@@ -218,6 +218,7 @@ jobs:
                 "preVersionCommand": "nx run-many -t build --projects=tag:npm:public",
                 "conventionalCommits": true,
                 "preserveMatchingDependencyRanges": false,
+                "fallbackCurrentVersionResolver": "disk",
                 "git": { "commit": true, "tag": true, "push": true }
               },
               "releaseTag": { "pattern": "release/{version}" }
@@ -257,6 +258,56 @@ jobs:
           expect "a's manifest at a tagged HEAD" "$(manifest a)" "0.1.1 -"
           expect "b's manifest at a tagged HEAD" "$(manifest b)" "0.1.1 ^0.1.1"
           expect "HEAD at a tagged HEAD" "$(git rev-parse HEAD)" "$head"
+
+      # A new repo, as @zukhruf/nx:npm-release leaves it: first no public
+      # project, so its release group matches none, then its first public
+      # package with no release tag yet (#8035).
+      - name: A repo with no public project, then its first release with no tag
+        env:
+          VERSION: ${{ github.workspace }}/.github/actions/nx-release-version/version.mjs
+        run: |
+          cd "$(mktemp -d "$GITHUB_WORKSPACE/release-first.XXXXXX")"
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          export NX_DAEMON=false
+          git init -q -b main
+          git config user.name test
+          git config user.email test@example.com
+          expect() { [ "$2" = "$3" ] || { echo "$1: got '$2', want '$3'" >&2; exit 1; }; }
+          run() {
+            : > out
+            GITHUB_OUTPUT=out GITHUB_SHA="$(git rev-parse HEAD)" node --input-type=module - < "$VERSION" > log 2>&1 || { cat log >&2; exit 1; }
+          }
+          printf '.nx\ndist\nout\nlog\n' > .gitignore
+          echo '{ "name": "root", "private": true, "workspaces": ["packages/*"] }' > package.json
+          cat > nx.json <<'EOF'
+          {
+            "release": {
+              "projects": ["tag:npm:public"],
+              "changelog": { "workspaceChangelog": { "file": false } },
+              "version": {
+                "preVersionCommand": "nx run-many -t build --projects=tag:npm:public",
+                "conventionalCommits": true,
+                "fallbackCurrentVersionResolver": "disk",
+                "git": { "commit": false, "tag": false, "push": false }
+              },
+              "releaseTag": { "pattern": "release/{version}" }
+            }
+          }
+          EOF
+          git add .
+          git commit -q -m 'chore: start the workspace'
+          run
+          expect "no public project" "$(cat out)" ""
+          grep -q "$(git rev-parse HEAD) has nothing to release: release group \"__default__\" matches no project." log || { cat log >&2; echo "no 'matches no project'" >&2; exit 1; }
+
+          mkdir -p packages/a
+          echo '{ "name": "a", "version": "0.1.0", "scripts": { "build": "mkdir -p dist && touch dist/built" }, "nx": { "tags": ["npm:public"] } }' > packages/a/package.json
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund > /dev/null
+          git add .
+          git commit -q -m 'feat(a): the first package'
+          run
+          expect "a first release" "$(cat out)" "$(printf 'version=0.1.1\ntagged=false')"
+          expect "a's manifest" "$(node -p "require('./packages/a/package.json').version")" "0.1.1"
 
   release-tag:
     runs-on: ubuntu-latest

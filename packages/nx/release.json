@@ -20,6 +20,7 @@
       "preVersionCommand": "nx run-many -t build --projects=tag:npm:public",
       "conventionalCommits": true,
       "preserveMatchingDependencyRanges": false,
+      "fallbackCurrentVersionResolver": "disk",
       "git": {
         "commit": false,
         "tag": false,

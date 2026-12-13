@@ -8,12 +8,35 @@
 // that the publish can send what npm does not have. The lock file is not
 // updated: nothing reads it after this step.
 //
+// A workspace whose release groups match no project, as a new repo before its
+// first public package, has nothing to release. nx release exits the process
+// on that config error instead of throwing it (nx 24.1.1
+// handleNxReleaseConfigError), so the check runs first, through the same
+// createNxReleaseConfig that releaseVersion calls.
+//
 // Run it from the workspace root as `node --input-type=module - < version.mjs`:
 // nx/release resolves from the workspace's node_modules.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
 import { releaseVersion } from 'nx/release';
+import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config.js';
+import { readNxJson } from 'nx/src/config/nx-json.js';
+import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils.js';
+import { createProjectGraphAsync } from 'nx/src/project-graph/project-graph.js';
+
+const graph = await createProjectGraphAsync({ exitOnError: true });
+const { error } = await createNxReleaseConfig(
+  graph,
+  await createProjectFileMapUsingProjectGraph(graph),
+  readNxJson().release ?? {},
+);
+if (error?.code === 'RELEASE_GROUP_MATCHES_NO_PROJECTS') {
+  console.log(
+    `${process.env.GITHUB_SHA} has nothing to release: release group "${error.data.releaseGroupName}" matches no project.`,
+  );
+  process.exit(0);
+}
 
 const tagged = execFileSync(
   'git',
