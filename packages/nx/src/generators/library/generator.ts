@@ -1,7 +1,6 @@
 import {
   type GeneratorCallback,
   type Tree,
-  addDependenciesToPackageJson,
   formatFiles,
   installPackagesTask,
   readJson,
@@ -12,6 +11,10 @@ import {
 
 import { appDirectory } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
+import {
+  rootDependencyNames,
+  settleRootDependencies,
+} from '../root-dependencies.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
@@ -140,16 +143,11 @@ export default async function libraryGenerator(
   const overrides = overridesOf(base);
   // `types: ["node"]` needs @types/node, as node-app adds it; a version that
   // is there stays.
-  const typesTask =
-    'types' in overrides
-      ? addDependenciesToPackageJson(
-          tree,
-          {},
-          { '@types/node': versions['@types/node'] },
-          'package.json',
-          true,
-        )
-      : () => undefined;
+  if ('types' in overrides) {
+    settleRootDependencies(tree, rootDependencyNames(tree), {
+      devDependencies: { '@types/node': versions['@types/node'] },
+    });
+  }
   writeJson(tree, `${projectRoot}/tsconfig.json`, rootTsconfig(rootOffset));
   writeJson(
     tree,
@@ -186,7 +184,5 @@ export default async function libraryGenerator(
   });
 
   await formatFiles(tree);
-  return runTasksInSerial(initTask, typesTask, () =>
-    installPackagesTask(tree, true),
-  );
+  return runTasksInSerial(initTask, () => installPackagesTask(tree, true));
 }

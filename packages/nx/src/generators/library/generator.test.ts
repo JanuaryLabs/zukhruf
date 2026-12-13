@@ -218,6 +218,15 @@ test('on the bundler base, the library adds @types/node to the root for types no
   );
 });
 
+test('on a root with no dependencies, as the preset leaves it, the library adds no empty dependencies', async () => {
+  const tree = workspace();
+  updateJson(tree, 'package.json', ({ dependencies: _, ...json }) => json);
+
+  await libraryGenerator(tree, options);
+
+  assert.equal('dependencies' in readJson(tree, 'package.json'), false);
+});
+
 test('a public library in a workspace with no repository stops the generator', async () => {
   const tree = generatorTree();
 
