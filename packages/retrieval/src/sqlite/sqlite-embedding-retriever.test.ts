@@ -446,6 +446,149 @@ test('retrieveMany embeds the queries in one model call and gives one list for e
   );
 });
 
+test('retrieveMany cuts each query to its own topK and breaks each tie of a query by the smaller id, and a topK larger than the passages gives them all', async () => {
+  // Arrange: x1 ties x2 and y1 ties y2, written in an order that is not the
+  // order of their ids.
+  using database = contract([
+    { id: 'z', vector: [0, 0, 1, 0] },
+    { id: 'y2', vector: [0, 3, 0, 0] },
+    { id: 'x2', vector: [2, 0, 0, 0] },
+    { id: 'y1', vector: [0, 1, 0, 0] },
+    { id: 'x1', vector: [1, 0, 0, 0] },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({
+      'toward x': [1, 0, 0, 0],
+      'toward y': [0, 1, 0, 0],
+    }),
+  });
+
+  // Act
+  const two = await retriever.retrieveMany(['toward y', 'toward x'], {
+    topK: 2,
+  });
+  const all = await retriever.retrieveMany(['toward y', 'toward x'], {
+    topK: 10,
+  });
+
+  // Assert
+  assert.deepEqual(
+    two.map(({ passages }) => ids(passages)),
+    [
+      ['y1', 'y2'],
+      ['x1', 'x2'],
+    ],
+  );
+  assert.deepEqual(
+    all.map(({ passages }) =>
+      passages.map(({ passage, score }) => [passage.id, score]),
+    ),
+    [
+      [
+        ['y1', 1],
+        ['y2', 1],
+        ['x1', 0],
+        ['x2', 0],
+        ['z', 0],
+      ],
+      [
+        ['x1', 1],
+        ['x2', 1],
+        ['y1', 0],
+        ['y2', 0],
+        ['z', 0],
+      ],
+    ],
+  );
+});
+
+test('a filter selects the passages before topK cuts them, so a call gives topK passages that pass it, best first, in retrieve and in each query of retrieveMany', async () => {
+  // Arrange: the passage most like each query is not of the product.
+  using database = contract([
+    { id: 'a', vector: [1, 0, 0, 0], product: 'other' },
+    { id: 'b', vector: [0, 1, 0, 0], product: 'other' },
+    { id: 'c', vector: [2, 1, 0, 0], product: 'vault' },
+    { id: 'd', vector: [1, 2, 0, 0], product: 'vault' },
+    { id: 'e', vector: [0, 0, 1, 0], product: 'vault' },
+  ]);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({
+      'toward a': [1, 0, 0, 0],
+      'toward b': [0, 1, 0, 0],
+    }),
+  });
+  const options = {
+    topK: 2,
+    filter: { field: 'metadata.product', operator: '==', value: 'vault' },
+  } as const;
+
+  // Act
+  const one = (await retriever.retrieve('toward a', options)).passages;
+  const many = await retriever.retrieveMany(['toward a', 'toward b'], options);
+
+  // Assert
+  assert.deepEqual(ids(one), ['c', 'd']);
+  assert.deepEqual(
+    many.map(({ passages }) => ids(passages)),
+    [
+      ['c', 'd'],
+      ['d', 'c'],
+    ],
+  );
+});
+
+test('a vector whose passage is gone is not given and takes no place in topK, in retrieve and in each query of retrieveMany', async () => {
+  // Arrange: the vector of a is the best of each query, and its passage is
+  // gone.
+  using database = contract([
+    { id: 'a', vector: [1, 1, 0, 0] },
+    { id: 'b', vector: [1, 0, 0, 0] },
+    { id: 'c', vector: [0, 1, 0, 0] },
+    { id: 'd', vector: [0, 0, 1, 0] },
+  ]);
+  database.exec(`DELETE FROM docs_passages WHERE id = 'a'`);
+  const retriever = new SqliteEmbeddingRetriever({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    vectors: 'docs_passage_vectors',
+    model: embeddingModel({
+      'toward a': [1, 1, 0, 0],
+      'toward b': [2, 1, 0, 0],
+    }),
+  });
+
+  // Act
+  const one = (await retriever.retrieve('toward a', { topK: 2 })).passages;
+  const many = await retriever.retrieveMany(['toward a', 'toward b'], {
+    topK: 2,
+  });
+
+  // Assert
+  assert.deepEqual(ids(one), ['b', 'c']);
+  assert.deepEqual(
+    many.map(({ passages }) => ids(passages)),
+    [
+      ['b', 'c'],
+      ['b', 'c'],
+    ],
+  );
+});
+
 test('the texts of customEmbeddings are embedded in place of query, and two texts search with the mean of their vectors, in retrieve and in each query of retrieveMany', async () => {
   // Arrange
   using database = contract([

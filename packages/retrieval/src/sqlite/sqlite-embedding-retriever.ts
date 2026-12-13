@@ -147,36 +147,39 @@ export class SqliteEmbeddingRetriever<
   /**
    * One SQL query for every query vector. It compares a query only with the
    * vectors of its own model identity, and breaks a tie of distance by the
-   * passage id, as `VectorSearch` of `@zukhruf/embeddings` does.
+   * passage id, as `VectorSearch` of `@zukhruf/embeddings` does. Each query
+   * vector is cut to `topK` by `ORDER BY ... LIMIT`, not ranked over every
+   * row, and the vector BLOB is read for the kept rows only (#8087). The cut
+   * comes after the join on the passages, which the filter needs, and which
+   * drops a vector whose passage is gone: nothing ties a vector to its
+   * passage in the contract.
    */
   #search(
     vectors: readonly (readonly number[])[],
     identity: ModelIdentity,
     options: CheckedRetrieveOptions<StoredPassage<M>>,
   ): ScoredPassage<StoredPassage<M>>[][] {
-    const parameters: SQLInputValue[] = [
-      ...vectors.flatMap((vector, index) => [
-        index,
-        toSql(Vector.from(vector)),
-      ]),
-      describe(identity),
-    ];
-    const filter = where(dialect, options.filter, parameters);
-    parameters.push(options.topK);
+    const model = describe(identity);
+    const parameters: SQLInputValue[] = [];
+    const top = vectors
+      .map((vector, index) => {
+        parameters.push(index, toSql(Vector.from(vector)), model);
+        const filter = where(dialect, options.filter, parameters);
+        parameters.push(options.topK);
+        return `SELECT * FROM (
+          SELECT ? AS "query", v."id", vec_distance_cosine(v."vector", ?) AS "distance"
+          FROM ${this.#vectors} v JOIN ${this.#passages} p ON p."id" = v."id"
+          WHERE v."model" = ? AND ${filter}
+          ORDER BY "distance", v."id" LIMIT ?
+        )`;
+      })
+      .join(' UNION ALL ');
+    parameters.push(model);
     const statement = this.#database.prepare(`
-      WITH "queries" ("query", "vector") AS (VALUES ${vectors.map(() => '(?, ?)').join(', ')}),
-      "scored" AS (
-        SELECT q."query", v."id", v."vector", vec_distance_cosine(v."vector", q."vector") AS "distance"
-        FROM "queries" q CROSS JOIN ${this.#vectors} v JOIN ${this.#passages} p ON p."id" = v."id"
-        WHERE v."model" = ? AND ${filter}
-      ),
-      "ranked" AS (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY "query" ORDER BY "distance", "id") AS "rank" FROM "scored"
-      )
-      SELECT r."query", r."distance", r."vector", p.*
-      FROM "ranked" r JOIN ${this.#passages} p ON p."id" = r."id"
-      WHERE r."rank" <= ?
-      ORDER BY r."query", r."rank"`);
+      WITH "top" AS (${top})
+      SELECT t."query", t."distance", v."vector", p.*
+      FROM "top" t JOIN ${this.#passages} p ON p."id" = t."id" JOIN ${this.#vectors} v ON v."id" = t."id" AND v."model" = ?
+      ORDER BY t."query", t."distance", t."id"`);
     const rows = passageRows(statement, 3, parameters, this.#metadata);
     const lists = vectors.map((): ScoredPassage<StoredPassage<M>>[] => []);
     for (const {
