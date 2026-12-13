@@ -338,10 +338,10 @@ console.log(await scifact.snapshot());
 // hf://datasets/mteb/scifact@d56462d0e63a25450459c4f213e49ffdb866f7f9
 
 // A folder on the disk.
-const duplicate = new DirFileSystem('apps/agent-backlog/data/duplicate');
-await using qrels = await duplicate.open('qrels.json');
-const judged = JSON.parse(await qrels.readFile('utf8'));
-console.log(await duplicate.snapshot());
+const backlog = new DirFileSystem('apps/agent-backlog/data/agent-backlog');
+await using card = await backlog.open('README.md');
+const configs = await card.readFile('utf8');
+console.log(await backlog.snapshot());
 // h1:<base64 of Go's directory hash of every file of the folder>
 ```
 

@@ -38,7 +38,7 @@ Make the file system once. Then give it to each format that reads a file of it, 
 ```ts
 import { getHFHubCachePath } from '@huggingface/hub';
 
-import { BeirLayout, JsonQrelsLayout } from '@zukhruf/evals/ranking';
+import { BeirLayout, HfDatasetLayout } from '@zukhruf/evals/ranking';
 import { DirFileSystem } from '@zukhruf/fs';
 import { HfFileSystem } from '@zukhruf/fs/hugging-face';
 
@@ -53,10 +53,13 @@ console.log(await scifact.snapshot());
 // hf://datasets/mteb/scifact@d56462d0e63a25450459c4f213e49ffdb866f7f9
 
 // A folder on the disk.
-const duplicate = new DirFileSystem('apps/agent-backlog/data/duplicate');
-const judged = await new JsonQrelsLayout().read(duplicate);
-console.log(await duplicate.snapshot());
-// h1:<base64 of Go's directory hash of corpus.jsonl, qrels.json and queries.jsonl>
+const backlog = new DirFileSystem('apps/agent-backlog/data/agent-backlog');
+const judged = await new HfDatasetLayout({
+  subset: 'duplicate',
+  split: 'test',
+}).read(backlog);
+console.log(await backlog.snapshot());
+// h1:<base64 of Go's directory hash of every file of the folder>
 ```
 
 A host that keeps results keys them by the snapshot and by the part of the tree that it declares, such as the layout. Another split of the same commit is then another key (ADR 0015):
