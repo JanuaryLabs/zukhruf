@@ -1,0 +1,68 @@
+import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
+import type { ChangeVerdicts } from '../scoring/many-to-one-verdicts.ts';
+
+/**
+ * One baseline and its changes, as `ManyToOneVerdicts` compares them: the
+ * primary measure gates the secondary ones. A host that declares comparisons
+ * narrows System and Measure to its own names.
+ */
+export type ManyToOneDesign<
+  System extends string = string,
+  Measure extends string = string,
+> = {
+  readonly kind: 'many-to-one';
+  readonly baseline: System;
+  readonly changes: readonly [System, ...System[]];
+  readonly primary: Measure;
+  readonly secondaries: readonly Measure[];
+};
+
+/** Every pair of the runs, one family for each measure, as `AllPairsVerdicts` compares them. */
+export type AllPairsDesign<
+  System extends string = string,
+  Measure extends string = string,
+> = {
+  readonly kind: 'all-pairs';
+  readonly systems: readonly [System, System, ...System[]];
+  readonly measures: readonly [Measure, ...Measure[]];
+};
+
+/**
+ * What a comparison declares beside its design: its name, the name of the
+ * evaluation that scored the runs, and the resamples and the seed of its test.
+ */
+export type Declared = {
+  readonly comparison: string;
+  readonly evaluation: string;
+  readonly test: { readonly resamples: number; readonly seed: number };
+};
+
+/**
+ * Each compared run's unjudged@k (trec_eval's unj, the complement of
+ * Judged@k): the share of its top k that no one graded, by its name. k is the
+ * pool's depth. It changes no verdict: a run outside the pool is scored with
+ * its holes as not relevant, and its coverage shows it beside the verdicts, as
+ * Anserini's tables put J@10 beside nDCG@10.
+ */
+export type Coverage = {
+  readonly k: number;
+  readonly unjudged: Readonly<Record<string, number>>;
+};
+
+export type ManyToOneResult = Declared & {
+  readonly design: ManyToOneDesign;
+  readonly coverage: Coverage;
+  readonly verdicts: readonly [ChangeVerdicts, ...ChangeVerdicts[]];
+};
+
+export type AllPairsResult = Declared & {
+  readonly design: AllPairsDesign;
+  readonly coverage: Coverage;
+  readonly families: readonly {
+    readonly measure: string;
+    readonly pairs: readonly PairVerdict[];
+  }[];
+};
+
+/** What `RunComparison.compare` gives and `JsonVerdicts` writes and reads: ranx's `Report`. */
+export type ComparisonResult = ManyToOneResult | AllPairsResult;

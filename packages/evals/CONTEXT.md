@@ -269,7 +269,7 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:
@@ -279,6 +279,21 @@ _Avoid_: run scorer, evaluator alone (pytrec_eval's full name says what it evalu
 **Run scores**:
 The value of each measure for each query of one run, and the run's name: the lines of trec_eval's `-q` output, ranx's `run.scores`. `RunScores` holds them as measure → query → value. The `all` line of each measure in the `-q` text is trec_eval's mean, a plain sum over the count, which can differ from `meanScores` in the last bit (ranking ADR 0016).
 _Avoid_: scores file (the file is the host's; `TrecRes` gives its text)
+
+**Run scorecards**:
+The scorecards of a run's scores: one for each query, each measure a `Ratio(value, 1)` and each query a test of weight 1, so a measure's total is its mean over the queries, as trec_eval's is. `RunScorecards` gives them as an `Experiment` for a comparison, or as the samples of a `RunLog` with each query's ranking in the run (ranking ADR 0017).
+_Avoid_: scores log (the run log is the host's; `RunScorecards` gives its samples)
+
+**Run comparison**:
+The paired comparison of runs from their run scores, ranx's `compare(qrels, runs, metrics, stat_test)`: `RunComparison` compares the design's runs on the design's measures, many-to-one or all-pairs, with one `PairedComparison`, and gives a `ComparisonResult` with the declaration and each run's coverage. The runs hold the same queries for each compared measure (ranking ADR 0017).
+_Avoid_: report (a page of `./report`; ranx names its result `Report`)
+
+**Verdicts JSON**:
+The text of a `ComparisonResult`, ranx's `Report.save`: the settings, then each run's coverage, then the verdicts or the families, with a 2-space indent and no time and no hash. `JsonVerdicts` parses and stringifies it; the file is the host's (ranking ADR 0017).
+_Avoid_: verdicts file (the file is the host's; `JsonVerdicts` gives its text)
+
+**Coverage**:
+Each compared run's unjudged@k (trec_eval's `unj`), by its name, with k the depth of the pool: shown beside the verdicts, it changes none of them (ranking ADR 0017).
 
 **Ranking**:
 One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.

@@ -2,12 +2,22 @@ export { AveragePrecision } from './average-precision.ts';
 export { BeirLayout } from './beir-layout.ts';
 export { BeirQrels } from './beir-qrels.ts';
 export { BinaryPreference } from './binary-preference.ts';
+export type {
+  AllPairsDesign,
+  AllPairsResult,
+  ComparisonResult,
+  Coverage,
+  Declared,
+  ManyToOneDesign,
+  ManyToOneResult,
+} from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
 export { DepthPool } from './depth-pool.ts';
 export { HfDatasetLayout } from './hf-dataset-layout.ts';
 export { HitRate } from './hit-rate.ts';
 export { InferredAveragePrecision } from './inferred-average-precision.ts';
 export { JsonQrels } from './json-qrels.ts';
+export { JsonVerdicts } from './json-verdicts.ts';
 export { JsonQrelsLayout } from './json-qrels-layout.ts';
 export type { Layout } from './layout.ts';
 export { NormalizedDcg } from './normalized-dcg.ts';
@@ -22,8 +32,10 @@ export { RankingComparer } from './ranking-comparer.ts';
 export { ReciprocalRank } from './reciprocal-rank.ts';
 export { RelevanceEvaluator } from './relevance-evaluator.ts';
 export { Run } from './run.ts';
+export { RunComparison } from './run-comparison.ts';
 export type { RunFormat } from './run-format.ts';
 export { RunSamples } from './run-samples.ts';
+export { RunScorecards } from './run-scorecards.ts';
 export type { RunEvaluation, RunScores } from './run-scores.ts';
 export type { ScoredDocument } from './scored-document.ts';
 export type { SplitData } from './test-collection.ts';
