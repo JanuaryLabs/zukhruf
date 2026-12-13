@@ -160,6 +160,8 @@ const qrels = new TrecQrels().parse(text);
 await writeFile(path, new TrecRun().stringify(run));
 ```
 
+Changed 2026-12-13 ([ranking ADR 0014](../../../../evals/docs/adr/ranking/0014-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md), #8018): `read` gives the parts of the split, `SplitData`, and the host builds the collection with its flag: `new TestCollection({ ...await new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)), ignoreIdenticalIds: false })`.
+
 The calls move once, after the file systems ship: 56 calls of the static methods and 14 of the printers in the tests of `./ranking`, and six sites in retrieval-eval (#7893). `@zukhruf/evals` gets `@zukhruf/fs` as a dependency; both are in the base layer (root ADR 0001). #7851, an export of the BEIR file names for hosts that read the texts themselves, is no longer needed: no host reads them itself.
 
 ### The same concepts in other systems
