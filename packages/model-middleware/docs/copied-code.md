@@ -21,6 +21,15 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the act and the assertions. The SQLite copy first applies the declaration of its table.
 - Not counted: `src/sqlserver.test.ts` gives the signal to a driver port and checks that the query gets it, as a SQL Server store hands the signal to its driver.
 
+## The request body of an error a middleware makes
+
+**The fields of an `APICallError` that a middleware makes for a call: `requestBodyValues` is the call's params without `abortSignal` and `headers`, and `url` is `''`.**
+
+- Places: `src/fallback.ts` (every model cools down) and `src/empty-response.ts` (`emptyResponse`).
+- Same: the destructuring and the two comments. The message, the status and the headers of the response differ, because each error says its own failure.
+- Not counted: `keyInput` of `src/key.ts` leaves out the same two fields for another reason, the key of a cache or a coalescing flight (#8315).
+- Rule: a fix in one copy goes into the other, and the commit names both files. A third place extracts it (#8330).
+
 ## RFC 8785 canonical JSON in two packages
 
 **`canonicalJson`: the JSON Canonicalization Scheme (object keys sorted by their UTF-16 code units at every depth, strings and numbers as `JSON.stringify` writes them).**

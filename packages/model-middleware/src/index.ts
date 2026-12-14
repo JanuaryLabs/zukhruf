@@ -25,6 +25,7 @@ export { decisionBatchingMiddleware } from './decision-batching.ts';
 export { decisionCacheMiddleware } from './decision-cache.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export { embeddingBatchingMiddleware } from './embedding-batching.ts';
+export { emptyResponseMiddleware } from './empty-response.ts';
 export { errorTranslationMiddleware } from './error-translation.ts';
 export {
   decisionFallbackMiddleware,

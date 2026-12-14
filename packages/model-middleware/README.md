@@ -488,6 +488,38 @@ const result = streamText({ model, prompt });
 - The AI SDK retries a call that rejects with an `APICallError` whose `isRetryable` is `true`, and it sees the translated error. Give back such an error, or the error itself, for a failure that should still be retried.
 - It is for language models only. The call of every other kind fails only by a rejection, which a `try`/`catch` around the call translates.
 
+## Retry an empty response
+
+A provider can end a call with no text, no reasoning, no tool call and no file, and a finish reason of `error` or `other`. That is a failure of the provider, not an answer: OpenRouter does not bill a response with zero completion tokens and a blank or error finish reason. The AI SDK still gives it to the caller as an empty answer, and an agent loop stops on it. `emptyResponseMiddleware` turns it into a retryable `APICallError`, as pydantic-ai raises `ModelEmptyResponseError`, so the AI SDK's `maxRetries` sends the call again ([ADR 0027](./docs/adr/0027-an-empty-response-middleware-turns-an-empty-error-or-other-finish-into-a-retryable-error.md)).
+
+```ts
+import { streamText, wrapLanguageModel } from 'ai';
+
+import {
+  emptyResponseMiddleware,
+  fallbackMiddleware,
+} from '@zukhruf/model-middleware';
+
+const backup = wrapLanguageModel({
+  model: anthropic('claude-sonnet-5'),
+  middleware: emptyResponseMiddleware(),
+});
+const model = wrapLanguageModel({
+  model: openrouter('deepseek/deepseek-v4.1-flash'),
+  middleware: [
+    fallbackMiddleware({ models: [backup] }),
+    emptyResponseMiddleware(),
+  ],
+});
+
+const result = streamText({ model, prompt });
+```
+
+- A part other than the frames of a stream (`stream-start`, `response-metadata`, `finish`, `ping`, `raw` and `error`) is content: a text, a reasoning, a tool input or call, a tool result, a file, a source. A generate result with any content part has content.
+- A stream gives an `error` part in place of its `finish` part, and ends. A generate call rejects. `generateText` retries it, and `streamText` too from `ai` 7.1.5, which retries an error part that comes before any output.
+- An empty finish of `stop`, `length`, `content-filter`, `tool-calls` or `interrupted` passes unchanged: an empty `stop` is the model's own choice. So does a finish after content, and a finish after an `error` part, whose error the caller already gets.
+- Put it inside the fallback and in the wrap of each fallback model. A fallback moves on when a stream's first part after `stream-start` is an `error` part, which an empty stream now gives.
+
 ## Limit the calls to a model
 
 A server answers only so many calls at once, or so many each minute, and a host that sends more gets 429s or a queue it cannot see. A rate-limit middleware takes a permit of a `RateLimiter` of `@zukhruf/async` before each call of the model and gives it back when the call settles. It takes any limiter with `acquire({ signal })`; `SemaphoreSlim`, `TokenBucketRateLimiter` and `SlidingWindowRateLimiter` of `@zukhruf/async` implement it ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
@@ -953,6 +985,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | The error of an `error` part                     | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `APICallError` of `@ai-sdk/provider`, status 408 | A timeout middleware: the attempt gave no answer within its `milliseconds`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. With `maxRetries: 0` the call rejects with the 408 itself; after the last of more attempts it rejects with `RetryError` of `ai`, whose `errors` hold each 408. The message names the kind, the model id and the milliseconds; `url` is empty and `requestBodyValues` are the call options without the signal and the headers. |
 | `APICallError` of `@ai-sdk/provider`, status 503 | A fallback middleware: every model cools down after its failures, so no model was called. `isRetryable` is true, and `responseHeaders` has `retry-after-ms`, the time until the first model may be tried again; the AI SDK waits that long before a retry when it is under 60 s. The message names the kind and the models; `url` is empty and `requestBodyValues` are the call options without the signal and the headers.                                                          |
+| `APICallError` of `@ai-sdk/provider`, no status  | `emptyResponseMiddleware`: the call ended with no content part and the finish reason `error` or `other`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. The message names the model id and the finish reason, unified and raw; `url` is empty and `requestBodyValues` are the call options without the signal and the headers.                                                                                                                           |
 | `BudgetExceededError`                            | A budget middleware: the `UsageBudget` of the call reached its `maxCalls` or its `maxTokens`, so the call never reached its model. `budget` is that budget, and the message names the limit and the count. The AI SDK does not retry it; when it refuses a retry, the call rejects with `RetryError` of `ai`, whose `lastError` it is.                                                                                                                                               |
 | `CoalescingWarning`                              | A warning (`process.emitWarning`), not a rejection: every caller of a shared stream of a coalescing middleware left, and the cancel of the model's stream failed. Its `code` is `ZUKHRUF_MODEL_MIDDLEWARE_STREAM_CANCEL_FAILED`, its `detail` names the model, and its `cause` is the failure. No caller sees it, since every caller already left.                                                                                                                                   |
 | `RangeError`                                     | `new UsageBudget` got a `maxCalls` or a `maxTokens` that is not an integer of 0 or more.                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1261,6 +1294,10 @@ function errorTranslationMiddleware(options: {
   translate(error: unknown): unknown; // the error the caller gets instead
 }): LanguageModelV4Middleware;
 
+// Empty responses (the wrap of a language call): no content and the finish
+// reason error or other give a retryable APICallError.
+function emptyResponseMiddleware(): LanguageModelV4Middleware;
+
 // Rate limits (the wrap of the call). Each takes the same options. RateLimiter
 // is @zukhruf/async's, which SemaphoreSlim, TokenBucketRateLimiter and
 // SlidingWindowRateLimiter implement.
@@ -1467,6 +1504,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0024](./docs/adr/0024-an-error-translation-middleware-maps-a-rejection-and-an-error-part-of-a-language-call.md): an error-translation middleware maps a rejection and an error part of a language call.
 - [ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md): equal calls to a model share one call through single-flight's memory store.
 - [ADR 0026](./docs/adr/0026-image-calls-are-traced-by-two-decorators-hooks-at-the-root-and-an-opentelemetry-span-at-a-subpath.md): image calls are traced by two decorators, hooks at the root and an OpenTelemetry span at a subpath.
+- [ADR 0027](./docs/adr/0027-an-empty-response-middleware-turns-an-empty-error-or-other-finish-into-a-retryable-error.md): an empty-response middleware turns an empty `error` or `other` finish into a retryable error.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

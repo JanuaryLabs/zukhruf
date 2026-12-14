@@ -48,6 +48,10 @@ _Avoid_: Deadline, total timeout (`abortSignal` of the call bounds every attempt
 The host's `translate` given each failure of a language call, so the caller gets the host's error in its place: the rejection of `doGenerate` or `doStream`, and the error of each `error` part of the stream. A failure once the call's own signal aborted is not translated.
 _Avoid_: Error mapping, error handler (`onError` of `streamText` observes an error and changes nothing), failure guard
 
+**Empty response**:
+A language call that ends with no content part (no text, reasoning, tool input or call, tool result, file or source) and the finish reason `error` or `other`: a failure of the provider, which OpenRouter does not bill, not an answer. `emptyResponseMiddleware` gives it as a retryable `APICallError`. An empty `stop` is the model's own choice, and is not one. pydantic-ai's `ModelEmptyResponseError`.
+_Avoid_: Blank answer, empty completion, no output (an empty `stop` has no output too)
+
 **Rate limiter**:
 The object that a rate-limit middleware asks for a permit before each call of the model: the `RateLimiter` type of `@zukhruf/async`, anything with `acquire({ signal })` that gives a disposable permit. `SemaphoreSlim` of `@zukhruf/async` is a concurrency limit, and its `TokenBucketRateLimiter` and `SlidingWindowRateLimiter` are rate limits. Models that one server serves share one. It counts requests, not tokens. The `RateLimiter` of .NET's `System.Threading.RateLimiting`.
 _Avoid_: Throttle, concurrency middleware (one middleware takes any of the limiters), quota, token limit (a count of model tokens)

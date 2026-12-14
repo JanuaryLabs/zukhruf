@@ -83,6 +83,7 @@ test('a consumer imports each subpath by its package name, the package declares 
       'embeddingTimeoutMiddleware',
       'embeddingTruncationMiddleware',
       'embeddingValidationMiddleware',
+      'emptyResponseMiddleware',
       'errorTranslationMiddleware',
       'fallbackMiddleware',
       'generateFromStreamMiddleware',
