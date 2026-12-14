@@ -47,6 +47,24 @@ function passedWhole(argv: TSESTree.MemberExpression): boolean {
   );
 }
 
+/**
+ * `process.argv[1]` read as a value: the path of the entry script, which a CLI
+ * needs to run itself again, as a helper command or a worker. Node gives that
+ * path in ESM by no other API: `import.meta.main` says only whether this module
+ * is the entry. In a comparison it is the main check, which stays reported.
+ */
+function isEntryScriptPath(argv: TSESTree.MemberExpression): boolean {
+  const index = argv.parent;
+  return (
+    index.type === 'MemberExpression' &&
+    index.object === argv &&
+    index.computed &&
+    index.property.type === 'Literal' &&
+    index.property.value === 1 &&
+    index.parent.type !== 'BinaryExpression'
+  );
+}
+
 const rule = ESLintUtils.RuleCreator.withoutDocs({
   meta: {
     type: 'suggestion',
@@ -75,7 +93,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         // A `process` that the file declares is not Node's.
         const declared = ASTUtils.findVariable(scope, 'process')?.defs ?? [];
         if (declared.length > 0) return;
-        if (passedWhole(node)) return;
+        if (passedWhole(node) || isEntryScriptPath(node)) return;
         context.report({ node, messageId: 'byHand' });
       },
     };

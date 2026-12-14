@@ -67,6 +67,10 @@ const allowed = [
     shape: 'an argv of another object',
     code: `const [a] = options.argv;`,
   },
+  {
+    shape: "argv[1] read as the entry script's path, to run the CLI again",
+    code: `import path from 'node:path';\nconst entry = process.argv[1];\nif (entry !== undefined) spawn(process.execPath, [path.resolve(entry), 'token']);`,
+  },
 ];
 
 describe('parse-args', () => {
