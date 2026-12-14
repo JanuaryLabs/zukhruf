@@ -60,6 +60,14 @@ _Avoid_: Retry (the AI SDK's retry calls the same model again), failover client 
 The time for which a fallback middleware skips a model after its failures: after `failures` failures in a row, `milliseconds` on the clock that the cooldown holds. An answer starts the count again. When every model cools down, the call calls no model and rejects with a retryable 503 whose `retry-after-ms` is the time left. LiteLLM's `allowed_fails` and `cooldown_time`.
 _Avoid_: Circuit breaker (a breaker also has a half-open state that lets one trial through; a model whose cooldown ended is simply tried again), backoff (the wait between two attempts of one model), ban
 
+**Usage budget**:
+The calls and the tokens that one run may spend: a `UsageBudget` with a `maxCalls`, a `maxTokens` or both, which the budget middleware of every model of the run holds. A call counts when it starts, each retry too; its tokens are charged when it answers, for a stream at its `finish` part, so calls that run at once can pass `maxTokens` by their own tokens. Reranking, speech and transcription charge no tokens. It counts no money: prices are the host's. The run limit of LangChain's `modelCallLimitMiddleware`; LiteLLM's budgets, in tokens instead of money.
+_Avoid_: Quota (a provider's or a gateway's limit on its server), rate limit (calls per time; a budget never refills), cost limit (a budget holds no prices)
+
+**Budget exceeded**:
+The state of a usage budget whose calls reached `maxCalls` or whose charged tokens reached `maxTokens`. Every call through it then rejects with `BudgetExceededError` before it reaches its model, and the AI SDK does not retry it: the run is over.
+_Avoid_: Out of credits (a provider's 402, which its server answers; a spent budget calls no model), limit reached (a rate limiter's wait, which ends)
+
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid

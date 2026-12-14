@@ -1,4 +1,15 @@
 export {
+  BudgetExceededError,
+  UsageBudget,
+  budgetMiddleware,
+  decisionBudgetMiddleware,
+  embeddingBudgetMiddleware,
+  imageBudgetMiddleware,
+  rerankingBudgetMiddleware,
+  speechBudgetMiddleware,
+  transcriptionBudgetMiddleware,
+} from './budget.ts';
+export {
   type DecisionModelMiddleware,
   defaultDecisionSettingsMiddleware,
   wrapDecisionModel,

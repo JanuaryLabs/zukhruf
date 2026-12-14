@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -380,6 +380,64 @@ const { text } = await generateText({ model, prompt: 'Hi.' });
 - With `decisionBatchingMiddleware`, put the rate limit after it, next to the model: `middleware: [decisionBatchingMiddleware(), decisionRateLimitMiddleware({ limiter })]`. The limit then counts the merged calls that reach the server, not their callers. In the other order each caller takes a permit before its call can merge, so callers that wait for a permit miss the window of the batch.
 - The middleware never disposes the limiter: the host owns it, and several models can share it.
 
+## Cap the usage of a run
+
+An agent loop that does not converge, a tool that keeps failing or a retry storm calls the models of a run far more often than its author meant, and `stopWhen` of the AI SDK caps only the steps of one `generateText`. A `UsageBudget` holds the calls and the tokens that one run may spend, and a budget middleware on each model of the run spends it. Once a limit is reached, every call through the budget rejects with `BudgetExceededError` before it reaches its model, as LangChain's `modelCallLimitMiddleware` refuses a call past its `runLimit` and LiteLLM's budgets refuse a call past `max_budget` ([ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md)).
+
+| Middleware                      | For                          | Tokens charged                                                         |
+| ------------------------------- | ---------------------------- | ---------------------------------------------------------------------- |
+| `budgetMiddleware`              | `wrapLanguageModel` of `ai`  | input and output tokens of `usage`; of a stream's `finish` part        |
+| `embeddingBudgetMiddleware`     | `wrapEmbeddingModel` of `ai` | `usage.tokens`                                                         |
+| `rerankingBudgetMiddleware`     | `wrapRerankingModel`         | none: a rerank result has no usage                                     |
+| `decisionBudgetMiddleware`      | `wrapDecisionModel`          | input and output tokens of `usage`                                     |
+| `imageBudgetMiddleware`         | `wrapImageModel` of `ai`     | `usage.totalTokens`, or input and output tokens when there is no total |
+| `speechBudgetMiddleware`        | `wrapSpeechModel`            | none: its `usage` is the provider's own JSON                           |
+| `transcriptionBudgetMiddleware` | `wrapTranscriptionModel`     | none: its `usage` is the provider's own JSON                           |
+
+```ts
+import {
+  embedMany,
+  generateText,
+  wrapEmbeddingModel,
+  wrapLanguageModel,
+} from 'ai';
+
+import {
+  BudgetExceededError,
+  UsageBudget,
+  budgetMiddleware,
+  embeddingBudgetMiddleware,
+} from '@zukhruf/model-middleware';
+
+// one budget for the run, shared by every model of it
+const budget = new UsageBudget({ maxCalls: 50, maxTokens: 200_000 });
+const embedder = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: embeddingBudgetMiddleware({ budget }),
+});
+const model = wrapLanguageModel({
+  model: openai('gpt-6.1-sol'),
+  middleware: budgetMiddleware({ budget }),
+});
+
+try {
+  await embedMany({ model: embedder, values: texts });
+  const { text } = await generateText({ model, prompt: 'Hi.' });
+} catch (error) {
+  if (!(error instanceof BudgetExceededError)) throw error;
+  // the run is over: report what it spent
+  console.log(budget.calls, budget.tokens, budget.remainingTokens);
+}
+```
+
+- A call counts when it starts, so calls that run at once cannot pass `maxCalls`: the one past the limit rejects while the others run.
+- Tokens are charged when a call answers: a generate call when it resolves, a stream when its `finish` part arrives. A call starts while the charged tokens are under `maxTokens`, so calls that run at once can pass it by their own tokens, which are known only afterwards. A call that fails, and a stream that ends without a `finish` part, charges none. For a hard bound, also set `maxOutputTokens` on each call.
+- A reranking, speech or transcription model counts calls only. With a `maxTokens`, it is refused once the other models of the budget spent the tokens; on its own, a `maxTokens` never refuses it.
+- Each retry of the AI SDK is a call through the middleware, so it counts. The AI SDK retries only an `APICallError` whose `isRetryable` is true, so it does not retry `BudgetExceededError`: a call refused at its first attempt rejects with the error itself (`streamText` gives it as an `error` part). When the retry of a failure is refused, the call rejects with `RetryError` of `ai`, whose `lastError` is the `BudgetExceededError`.
+- `calls`, `tokens`, `remainingCalls` and `remainingTokens` give the budget's state; a limit the budget was not given has `Infinity` remaining. A budget has no reset: a new run takes a new budget, and a thread's budget is one the host keeps across its runs.
+- Put the budget middleware last, next to the model, so it counts the calls that reach the provider: a cache before it answers a hit without a call, and `decisionBatchingMiddleware` before it merges its callers into one call.
+- The budget counts calls and tokens, not money: a price needs a price table, which is the host's. A host that caps money reads `tokens` with its own prices.
+
 ## Fall back to another model
 
 A provider goes down, answers 429 or 5xx, refuses a key or a region, or drops a model, and the AI SDK retries only the same model. A fallback middleware tries the next of its `models` when an attempt fails before it answers, and gives the first answer. A cooldown skips a model for a time after its failures in a row, as LiteLLM's `allowed_fails` and `cooldown_time` ([ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md)).
@@ -534,7 +592,7 @@ The first value of a key must stay: the middlewares read a key once and trust it
 
 ## Errors
 
-An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens"). The package has no error class of its own: no caller's next step differs from "fix the setup".
+An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens"). The package has one error class, `BudgetExceededError`, because its next step differs from every other one: the run is over, and a retry is refused too.
 
 | Error                                            | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -545,6 +603,8 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | The error of an `error` part                     | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `APICallError` of `@ai-sdk/provider`, status 408 | A timeout middleware: the attempt gave no answer within its `milliseconds`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. With `maxRetries: 0` the call rejects with the 408 itself; after the last of more attempts it rejects with `RetryError` of `ai`, whose `errors` hold each 408. The message names the kind, the model id and the milliseconds; `url` is empty and `requestBodyValues` are the call options without the signal and the headers. |
 | `APICallError` of `@ai-sdk/provider`, status 503 | A fallback middleware: every model cools down after its failures, so no model was called. `isRetryable` is true, and `responseHeaders` has `retry-after-ms`, the time until the first model may be tried again; the AI SDK waits that long before a retry when it is under 60 s. The message names the kind and the models; `url` is empty and `requestBodyValues` are the call options without the signal and the headers.                                                          |
+| `BudgetExceededError`                            | A budget middleware: the `UsageBudget` of the call reached its `maxCalls` or its `maxTokens`, so the call never reached its model. `budget` is that budget, and the message names the limit and the count. The AI SDK does not retry it; when it refuses a retry, the call rejects with `RetryError` of `ai`, whose `lastError` it is.                                                                                                                                               |
+| `RangeError`                                     | `new UsageBudget` got a `maxCalls` or a `maxTokens` that is not an integer of 0 or more.                                                                                                                                                                                                                                                                                                                                                                                             |
 | The errors of `decisionBatchingMiddleware`       | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                                       |
 
 ## What the package does not do
@@ -555,6 +615,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 - **It does not see a call that reads the state of a server**, such as an OpenAI call with `previousResponseId`. A host does not wrap such a model.
 - **It does not join two equal misses that run at the same time.** Both call the model, and the first write wins.
 - **It does not fall back from an embedding or a reranking model.** Another embedding model gives vectors of another space, and another reranker scores on another scale, which do not compare with the first model's in one index or one ranking ([ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md)).
+- **It does not cap money.** A usage budget counts calls and tokens; a price needs a price table, which is the host's ([ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md)).
 - **It does not count tokens for a rate limit.** A rate-limit middleware counts requests; a count of tokens needs the model's tokenizer ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
 
 ## Who uses it
@@ -812,6 +873,40 @@ function transcriptionFallbackMiddleware(
   options: FallbackOptions<TranscriptionModelV4>,
 ): TranscriptionModelMiddleware;
 
+// Usage budgets (the wrap of the call). One budget serves every model of a run.
+class UsageBudget {
+  constructor(
+    limits:
+      // integers of 0 or more
+      | { readonly maxCalls: number }
+      | { readonly maxTokens: number }
+      | { readonly maxCalls: number; readonly maxTokens: number },
+  );
+  get calls(): number; // the calls that started, each retry too
+  get tokens(): number; // the tokens that the answered calls reported
+  get remainingCalls(): number; // Infinity with no maxCalls
+  get remainingTokens(): number; // at least 0; Infinity with no maxTokens
+}
+class BudgetExceededError extends Error {
+  readonly budget: UsageBudget; // the budget that refused the call
+}
+type BudgetOptions = { readonly budget: UsageBudget };
+function budgetMiddleware(options: BudgetOptions): LanguageModelV4Middleware;
+function embeddingBudgetMiddleware(
+  options: BudgetOptions,
+): EmbeddingModelV4Middleware;
+function rerankingBudgetMiddleware(
+  options: BudgetOptions,
+): RerankingModelMiddleware;
+function decisionBudgetMiddleware(
+  options: BudgetOptions,
+): DecisionModelMiddleware;
+function imageBudgetMiddleware(options: BudgetOptions): ImageModelV4Middleware;
+function speechBudgetMiddleware(options: BudgetOptions): SpeechModelMiddleware;
+function transcriptionBudgetMiddleware(
+  options: BudgetOptions,
+): TranscriptionModelMiddleware;
+
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
   // The table of a store. The host applies it. The name has no schema.
@@ -860,6 +955,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md): a batching middleware keeps its window in `dataloader`, and lets each caller leave on its own signal.
 - [ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md): a rate-limit middleware takes any rate limiter, and holds its permit for one attempt.
 - [ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md): a fallback middleware tries the next model when an attempt fails before it answers.
+- [ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md): a usage budget refuses a call once it is spent, and charges each call after it.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
