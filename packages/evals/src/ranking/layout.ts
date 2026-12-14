@@ -6,18 +6,20 @@ import type { FileSystem } from '@zukhruf/fs';
 import { type IdFields, JsonLines } from './json-lines.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import type { SplitData, TestCollection } from './test-collection.ts';
-
-type Document = { readonly title: string | undefined; readonly text: string };
+import type { Document, TopicsData } from './topics.ts';
 
 /**
  * The files of a test collection, a Data Mapper between its parts and a
  * folder: `read` reads the corpus, the queries and the qrels from a file
- * system, and `write` writes the files that `read` reads back to the same
- * parts. Whether the queries are documents of the corpus is not in the
- * files: the host declares it when it builds the `TestCollection`.
+ * system, `readTopics` reads the corpus and every query of a folder that has
+ * no qrels yet and opens no qrels file, and `write` writes the files that
+ * `read` reads back to the same parts. Whether the queries are documents of
+ * the corpus is not in the files: the host declares it when it builds the
+ * `Topics` or the `TestCollection`.
  */
 export interface Layout {
   read(fileSystem: FileSystem): Promise<SplitData>;
+  readTopics(fileSystem: FileSystem): Promise<TopicsData>;
   write(collection: TestCollection, directory: string): Promise<void>;
   /** The description of the layout, which a host keys a result by. */
   toJSON(): { readonly format: string };
@@ -25,10 +27,11 @@ export interface Layout {
 
 const CORPUS = 'corpus.jsonl';
 const QUERIES = 'queries.jsonl';
+const IDS: IdFields = ['_id'];
 
 // corpus.jsonl and queries.jsonl beside the qrels file of a layout, as BEIR's
-// GenericDataLoader loads one split of a folder: the queries are the queries
-// that the qrels judge.
+// GenericDataLoader loads one split of a folder: read keeps the queries that
+// the qrels judge, and readTopics, which opens no qrels file, every query.
 export class CollectionFiles {
   readonly #qrels: string;
   readonly #format: QrelsFormat;
@@ -50,9 +53,20 @@ export class CollectionFiles {
         queries: new JsonLines(QUERIES, queries),
         qrels: this.#format.parse(qrels),
       },
-      ['_id'],
+      IDS,
       (query) =>
         `${this.#qrels} judges the query "${query}", which ${QUERIES} lacks`,
+    );
+  }
+
+  async readTopics(fileSystem: FileSystem): Promise<TopicsData> {
+    const [corpus, queries] = await readTogether(fileSystem, [CORPUS, QUERIES]);
+    return topicsData(
+      {
+        corpus: new JsonLines(CORPUS, corpus),
+        queries: new JsonLines(QUERIES, queries),
+      },
+      IDS,
     );
   }
 
@@ -77,33 +91,51 @@ export class CollectionFiles {
 // Opens the files together and reads each as UTF-8. When an open rejects, the
 // handles that the other opens gave are closed, and the read rejects with the
 // error of the first file in the order of the names.
+export function readTogether(
+  fileSystem: FileSystem,
+  names: readonly [string, string],
+): Promise<[string, string]>;
+export function readTogether(
+  fileSystem: FileSystem,
+  names: readonly [string, string, string],
+): Promise<[string, string, string]>;
 export async function readTogether(
   fileSystem: FileSystem,
-  [corpus, queries, qrels]: readonly [string, string, string],
-): Promise<[string, string, string]> {
+  names: readonly string[],
+): Promise<string[]> {
   await using handles = new AsyncDisposableStack();
-  const opened = await Promise.allSettled([
-    fileSystem.open(corpus),
-    fileSystem.open(queries),
-    fileSystem.open(qrels),
-  ]);
+  const opened = await Promise.allSettled(
+    names.map((name) => fileSystem.open(name)),
+  );
   for (const result of opened)
     if (result.status === 'fulfilled') handles.use(result.value);
-  const files = [
-    handle(opened[0]),
-    handle(opened[1]),
-    handle(opened[2]),
-  ] as const;
-  return await Promise.all([
-    files[0].readFile('utf8'),
-    files[1].readFile('utf8'),
-    files[2].readFile('utf8'),
-  ]);
+  const files = opened.map(handle);
+  return await Promise.all(files.map((file) => file.readFile('utf8')));
 }
 
 function handle(opened: PromiseSettledResult<FileHandle>): FileHandle {
   if (opened.status === 'rejected') throw opened.reason;
   return opened.value;
+}
+
+/**
+ * The corpus and the queries of a collection from the rows of their files,
+ * whose ids are in the fields `ids`: every query, in the order of its file.
+ */
+export function topicsData(
+  files: { readonly corpus: JsonLines; readonly queries: JsonLines },
+  ids: IdFields,
+): TopicsData {
+  const corpus = new Map<string, Document>();
+  for (const row of files.corpus)
+    corpus.set(row.newId(corpus, ids), {
+      title: row.title(),
+      text: row.text(),
+    });
+  const queries = new Map<string, string>();
+  for (const row of files.queries)
+    queries.set(row.newId(queries, ids), row.text());
+  return { corpus, queries };
 }
 
 /**
@@ -121,15 +153,7 @@ export function splitData(
   ids: IdFields,
   lackedQuery: (query: string) => string,
 ): SplitData {
-  const corpus = new Map<string, Document>();
-  for (const row of files.corpus)
-    corpus.set(row.newId(corpus, ids), {
-      title: row.title(),
-      text: row.text(),
-    });
-
-  const all = new Map<string, string>();
-  for (const row of files.queries) all.set(row.newId(all, ids), row.text());
+  const { corpus, queries: all } = topicsData(files, ids);
   // BEIR keeps the queries of the qrels, in their order, and fails on one
   // that queries.jsonl lacks (data_loader.py:87).
   const queries = new Map<string, string>();

@@ -6,16 +6,13 @@ import { type FileSystem, isErrno } from '@zukhruf/fs';
 import { DatasetCard } from './dataset-card.ts';
 import { JsonLinesQrels } from './json-lines-qrels.ts';
 import { type IdFields, JsonLines, type Row } from './json-lines.ts';
-import { type Layout, readTogether, splitData } from './layout.ts';
+import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
 import type { SplitData, TestCollection } from './test-collection.ts';
+import type { Document, TopicsData } from './topics.ts';
 
-type Document = { readonly title: string | undefined; readonly text: string };
+type TopicsPaths = { readonly corpus: string; readonly queries: string };
 
-type Paths = {
-  readonly corpus: string;
-  readonly queries: string;
-  readonly qrels: string;
-};
+type Paths = TopicsPaths & { readonly qrels: string };
 
 const CARD = 'README.md';
 // The card of a repository with no README.md yet: no config and no text.
@@ -72,6 +69,23 @@ export class HfDatasetLayout implements Layout {
       IDS,
       (query) =>
         `${paths.qrels} judges the query "${query}", which ${paths.queries} lacks`,
+    );
+  }
+
+  /** The corpus and every query of the split; the card needs no qrels config. */
+  async readTopics(fileSystem: FileSystem): Promise<TopicsData> {
+    const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
+    const paths = this.#topicsPaths(card);
+    const [corpus, queries] = await readTogether(fileSystem, [
+      paths.corpus,
+      paths.queries,
+    ]);
+    return topicsData(
+      {
+        corpus: new JsonLines(paths.corpus, corpus),
+        queries: new JsonLines(paths.queries, queries),
+      },
+      IDS,
     );
   }
 
@@ -162,10 +176,13 @@ export class HfDatasetLayout implements Layout {
       throw new RangeError(
         `${CARD} has no config "default" or "qrels" for the qrels; its configs are ${names.join(', ')}`,
       );
+    return { ...this.#topicsPaths(card), qrels: this.#path(card, qrels) };
+  }
+
+  #topicsPaths(card: DatasetCard): TopicsPaths {
     return {
       corpus: this.#path(card, this.#corpus()),
-      queries: this.#path(card, this.#queries(names)),
-      qrels: this.#path(card, qrels),
+      queries: this.#path(card, this.#queries(card.names())),
     };
   }
 

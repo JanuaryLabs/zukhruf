@@ -206,6 +206,44 @@ void test('read of SciFact (mteb/scifact) with no subset gives the shared corpus
   assert.deepEqual(grades(read.qrels), { '1': { '5836': 1 } });
 });
 
+void test('readTopics of SciFact (mteb/scifact) with no qrels config and no qrels files gives the shared corpus and every query', async () => {
+  // Arrange
+  const {
+    'qrels/train.jsonl': _train,
+    'qrels/test.jsonl': _test,
+    ...topics
+  } = SCIFACT;
+  await using folder = await new TemporaryFiles().directory('topics-', {
+    files: {
+      ...topics,
+      'README.md': SCIFACT['README.md'].replace(
+        /- config_name: default\n(.*\n){5}/,
+        '',
+      ),
+    },
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).readTopics(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.deepEqual(read, {
+    corpus: new Map([
+      ['4983', { title: 'Microstructural development', text: 'Alterations' }],
+      [
+        '5836',
+        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+      ],
+    ]),
+    queries: new Map([
+      ['0', '0-dimensional biomaterials'],
+      ['1', '1 in 5 million in UK'],
+    ]),
+  });
+});
+
 void test.each(
   [
     {

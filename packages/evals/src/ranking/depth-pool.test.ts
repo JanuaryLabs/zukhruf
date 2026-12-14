@@ -6,6 +6,7 @@ import {
   DepthPool,
   Pool,
   TestCollection,
+  Topics,
   TrecQrels,
   TrecRun,
 } from './index.ts';
@@ -51,6 +52,88 @@ test("pool gives, for each query, the union of each run's first depth documents:
       ],
       ['q2', new Map([['y', -1]])],
     ]),
+  );
+});
+
+test('pool of topics with no judged qrels gives every pooled pair of each query of the topics -1, as trectools pools from the runs alone, and a query that no run answers no entry', () => {
+  // Arrange
+  const topics = new Topics({
+    corpus: new Map([['a', { title: undefined, text: 'a' }]]),
+    queries: new Map([
+      ['q1', 'one'],
+      ['q2', 'two'],
+      ['q3', 'three'],
+    ]),
+    ignoreIdenticalIds: false,
+  });
+  const runs = [
+    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\nq2 Q0 c 1 1 one\n'),
+    new TrecRun().parse('q2 Q0 a 1 1 two\nq9 Q0 a 1 1 two\n'),
+  ];
+
+  // Act
+  const pool = new DepthPool({ depth: 2 }).pool(topics, runs);
+
+  // Assert
+  assert.deepEqual(
+    pool.qrels,
+    new Map([
+      [
+        'q1',
+        new Map([
+          ['a', -1],
+          ['b', -1],
+        ]),
+      ],
+      [
+        'q2',
+        new Map([
+          ['c', -1],
+          ['a', -1],
+        ]),
+      ],
+    ]),
+  );
+});
+
+test('pool keeps the human grades of a test collection, and gives the same corpus and queries as plain topics -1 for every pooled pair', () => {
+  // Arrange
+  const judged = collection('q1 0 a 2\nq1 0 b 0\n', false);
+  const topics = new Topics({
+    corpus: judged.corpus,
+    queries: judged.queries,
+    ignoreIdenticalIds: false,
+  });
+  const run = new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\n');
+  const depthPool = new DepthPool({ depth: 2 });
+
+  // Act
+  const graded = depthPool.pool(judged, [run]);
+  const ungraded = depthPool.pool(topics, [run]);
+
+  // Assert
+  assert.deepEqual(
+    { graded: graded.qrels, ungraded: ungraded.qrels },
+    {
+      graded: new Map([
+        [
+          'q1',
+          new Map([
+            ['a', 2],
+            ['b', 0],
+          ]),
+        ],
+      ]),
+      ungraded: new Map([
+        [
+          'q1',
+          new Map([
+            ['a', -1],
+            ['b', -1],
+          ]),
+        ],
+      ]),
+    },
   );
 });
 

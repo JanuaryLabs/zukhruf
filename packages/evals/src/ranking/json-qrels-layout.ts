@@ -3,6 +3,7 @@ import type { FileSystem } from '@zukhruf/fs';
 import { JsonQrels } from './json-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
 import type { SplitData, TestCollection } from './test-collection.ts';
+import type { TopicsData } from './topics.ts';
 
 /** `corpus.jsonl`, `queries.jsonl` and ranx's `qrels.json`. */
 export class JsonQrelsLayout implements Layout {
@@ -10,6 +11,10 @@ export class JsonQrelsLayout implements Layout {
 
   read(fileSystem: FileSystem): Promise<SplitData> {
     return this.#files.read(fileSystem);
+  }
+
+  readTopics(fileSystem: FileSystem): Promise<TopicsData> {
+    return this.#files.readTopics(fileSystem);
   }
 
   write(collection: TestCollection, directory: string): Promise<void> {

@@ -256,12 +256,16 @@ The order of the documents of one query: the score as a double from the highest,
 **Query set**:
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
+**Topics**:
+The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus. A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
+_Avoid_: unjudged collection, queries alone (the topics hold the corpus too)
+
 **Test collection**:
-The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), with `ignoreIdenticalIds`. `TestCollection` holds them and refuses parts that do not agree: a judged query that the queries lack, a query that the qrels do not judge, and a judged document that the corpus lacks. `ignoreIdenticalIds` says that the queries are documents of the corpus under the same ids, so a ranked document whose id is its query's id is not scored (BEIR's and MTEB's `ignore_identical_ids`). A layout reads the parts and writes a `TestCollection` (ranking ADRs 0008 and 0014).
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), with `ignoreIdenticalIds`: topics whose every query is judged. `TestCollection` extends `Topics`, holds them and refuses parts that do not agree: a judged query that the queries lack, a query that the qrels do not judge, and a judged document that the corpus lacks. `ignoreIdenticalIds` says that the queries are documents of the corpus under the same ids, so a ranked document whose id is its query's id is not scored (BEIR's and MTEB's `ignore_identical_ids`). A layout reads the parts and writes a `TestCollection` (ranking ADRs 0008 and 0014).
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Layout**:
-The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
+The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
 _Avoid_: loader, dataset reader
 
 **Hugging Face subset**:
@@ -308,7 +312,7 @@ The lowest grade that a binary measure reads as relevant: trec_eval's `-l`, ir_m
 The documents that a test collection graded, as trec_eval reads the qrels: each document that the qrels hold. A grade below 0 is in the pool but unjudged, such as a document that a sampled pool did not grade (trec_eval's `RELVALUE_UNJUDGED`); a document that the qrels do not hold is not in the pool (`RELVALUE_NONPOOL`).
 
 **Depth-k pool**:
-TREC's pool of the pairs to judge: for each query of a test collection, the union of each run's first k documents in trec_eval's order (trectools' `TrecPoolMaker.make_pool(runs, strategy="topX")`). `DepthPool({ depth }).pool(collection, runs)` gives a `Pool`: a pair that the qrels grade keeps its grade, and any other pooled pair gets -1, in the pool but not judged. With `ignoreIdenticalIds`, a query's own document leaves each list before the cut. `select('to-grade')` gives the pairs whose grade is below 0, the ones a judge grades (ranking ADR 0016).
+TREC's pool of the pairs to judge: for each query of the topics, the union of each run's first k documents in trec_eval's order (trectools' `TrecPoolMaker.make_pool(runs, strategy="topX")`, which pools from the runs with no qrels). `DepthPool({ depth }).pool(topics, runs)` gives a `Pool`: of a `TestCollection`, a pair that its qrels grade keeps its human grade, and any other pooled pair gets -1, in the pool but not judged; of plain `Topics`, every pooled pair gets -1 (ranking ADR 0018). With `ignoreIdenticalIds`, a query's own document leaves each list before the cut. `select('to-grade')` gives the pairs whose grade is below 0, the ones a judge grades (ranking ADR 0016).
 _Avoid_: pool alone outside `./ranking` (`@zukhruf/pool` is a worker pool), hole (BEIR's word)
 
 **Unjudged document**:
@@ -447,11 +451,11 @@ The record of one run: each sample with the parts of its runner, and the id, lab
 _Avoid_: results, experiment (an `Experiment` holds only the scorecards of ADR 0004)
 
 **Sample**:
-One answer of a run log, to one test, in one epoch, with its case (whose weight it counts with), scorecard and metadata. It is answered, with its answer, or failed, with the answer null and its error. This core is what every runner knows; a runner that knows more adds a **part**, such as a **call** (core ADR 0012).
+One answer of a run log, to one test, in one epoch, with its case (whose weight it counts with), scorecard and metadata. It is answered, with its answer, or failed, with the answer null and its error. This core is what every runner knows; a runner that knows more adds a **part**, such as a **call** or its **model calls** (core ADR 0012, ADR 0018).
 _Avoid_: row, result (runner words)
 
 **Part**:
-What a runner knows of a sample beyond its core, added to the sample's type by intersection, such as `{ readonly call: ModelCall }`. A building block that reads a part takes only a run log whose samples have it (core ADR 0012).
+What a runner knows of a sample beyond its core, added to the sample's type by intersection, such as `{ readonly call: Call }` or `{ readonly calls: readonly ModelCall[] }`. A building block that reads a part takes only a run log whose samples have it (core ADR 0012).
 _Avoid_: extension, optional field
 
 **Call**:
@@ -459,10 +463,10 @@ The call to the system that gave a sample's answer: new, with its latency, or **
 _Avoid_: execution, request
 
 **Model call**:
-A call to a model, answered or failed, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012).
+A paid call to a model, answered or failed, new or **replayed**, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012). A sample lists the model calls its answer made, beside its own **call**: an LLM eval's answer lists its one model call, a search with an embedder and a reranker lists both, and a BM25 search none (core ADR 0018).
 
 **Replayed**:
-A call whose answer came from a cache of the runner or the harness, with no new call. It has no latency, as its time is a cache read. A replayed model call keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its samples that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.
+A call whose answer came from a cache of the runner or the harness, with no new call. It has no latency, as its time is a cache read. A replayed model call keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its model calls that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.
 
 **Response model** and **request model**:
 The model that generated an answer, as its response names it, and the model that a call asked for (OpenTelemetry GenAI's `gen_ai.response.model` and `gen_ai.request.model`, both on the span of the call). Both belong to a **model call**. They differ when a router serves a request with another model. A replayed answer has the response model of the call that first gave it.

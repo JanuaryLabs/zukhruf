@@ -40,6 +40,7 @@ export type { RunEvaluation, RunScores } from './run-scores.ts';
 export type { ScoredDocument } from './scored-document.ts';
 export type { SplitData } from './test-collection.ts';
 export { TestCollection } from './test-collection.ts';
+export { Topics, type TopicsData } from './topics.ts';
 export { TrecQrels } from './trec-qrels.ts';
 export { TrecRes } from './trec-res.ts';
 export { TrecRun } from './trec-run.ts';

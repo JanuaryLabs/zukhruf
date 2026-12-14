@@ -159,3 +159,38 @@ void test.each(
       });
     }),
 );
+
+void test.each(
+  [
+    { name: 'beirLayout', layout: new BeirLayout({ split: 'test' }) },
+    { name: 'jsonQrelsLayout', layout: new JsonQrelsLayout() },
+  ],
+  ({ name, layout }) =>
+    test(`${name}.readTopics of a folder with no qrels file gives the corpus and every query in the order of queries.jsonl, and closes the two files it opened`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('topics-', {
+        files: {
+          'corpus.jsonl': '{"_id": "d1", "text": "x"}\n',
+          'queries.jsonl':
+            '{"_id": "q2", "text": "two"}\n{"_id": 1, "text": "one"}\n',
+        },
+      });
+      const fileSystem = new WatchedFileSystem(folder.path);
+
+      // Act
+      const topics = await layout.readTopics(fileSystem);
+
+      // Assert
+      assert.deepEqual(topics, {
+        corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
+        queries: new Map([
+          ['q2', 'two'],
+          ['1', 'one'],
+        ]),
+      });
+      assert.deepEqual(
+        fileSystem.handles.map(({ fd }) => fd),
+        [-1, -1],
+      );
+    }),
+);

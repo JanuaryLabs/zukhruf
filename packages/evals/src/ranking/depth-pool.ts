@@ -1,15 +1,18 @@
 import { Pool } from './pool.ts';
 import type { Run } from './run.ts';
-import type { TestCollection } from './test-collection.ts';
+import { TestCollection } from './test-collection.ts';
+import type { Topics } from './topics.ts';
 
 // The grade of a pooled pair that no one judged: trec_eval reads every
 // negative grade as in the pool but not judged (ranking ADR 0004).
 const UNJUDGED = -1;
+// The human grades of a query of topics that carry no qrels.
+const NONE: ReadonlyMap<string, number> = new Map();
 
 /**
  * TREC's depth-k pool (trectools' `TrecPoolMaker.make_pool(runs,
- * strategy="topX")`): for each query of the collection, the union of each
- * run's first `depth` documents in trec_eval's order.
+ * strategy="topX")`): for each query of the topics, the union of each run's
+ * first `depth` documents in trec_eval's order.
  */
 export class DepthPool {
   readonly #depth: number;
@@ -23,11 +26,13 @@ export class DepthPool {
   }
 
   /**
-   * A pair that the collection's qrels grade keeps its grade, and a pair
-   * that they do not grade gets -1. A query that no run answers has no
-   * entry.
+   * Pools from the topics and the runs, as trectools' `make_pool(runs)` does,
+   * so no qrels are needed. Of a `TestCollection`, a pair that its qrels
+   * grade keeps its human grade; every other pooled pair, and each pair of
+   * plain `Topics`, gets -1, in the pool but not judged. A query that no run
+   * answers has no entry.
    */
-  pool(collection: TestCollection, runs: readonly Run[]): Pool {
+  pool(topics: Topics, runs: readonly Run[]): Pool {
     const repeated = Map.groupBy(
       runs.map((run) => run.name),
       (name) => name,
@@ -41,8 +46,13 @@ export class DepthPool {
         `Each run of a pool has its own name, but ${repeated.join(', ')} repeats`,
       );
     const qrels = new Map<string, ReadonlyMap<string, number>>();
-    for (const query of collection.queries.keys()) {
-      const judged = collection.qrels.case(query).expected;
+    for (const query of topics.queries.keys()) {
+      // A TestCollection judges each of its queries, so its qrels hold a
+      // case for each.
+      const human =
+        topics instanceof TestCollection
+          ? topics.qrels.case(query).expected
+          : NONE;
       const grades = new Map<string, number>();
       for (const run of runs) {
         if (!run.queries.has(query)) continue;
@@ -51,11 +61,11 @@ export class DepthPool {
         // pool drops it too: no grade is paid for a query against itself,
         // and the document that moves up into the top depth is pooled.
         const ranked = run.ranked(query);
-        const documents = collection.ignoreIdenticalIds
+        const documents = topics.ignoreIdenticalIds
           ? ranked.filter(({ id }) => id !== query)
           : ranked;
         for (const { id } of documents.slice(0, this.#depth))
-          if (!grades.has(id)) grades.set(id, judged.get(id) ?? UNJUDGED);
+          if (!grades.has(id)) grades.set(id, human.get(id) ?? UNJUDGED);
       }
       if (grades.size > 0) qrels.set(query, grades);
     }
