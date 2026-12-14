@@ -1,6 +1,6 @@
 import type { TranscriptionModelV4CallOptions } from '@ai-sdk/provider';
 
-import { bytesOf, cacheKey } from './key.ts';
+import { bytesOf, cacheKey, keyInput } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
@@ -22,16 +22,15 @@ export function transcriptionCacheMiddleware({
   return {
     specificationVersion: 'v4',
     wrapGenerate: ({ doGenerate, params, model }) => {
-      const { abortSignal, headers, ...input } = params;
       return throughCache({
         store,
         key: cacheKey(
           'transcription',
           FORMAT,
           model,
-          transcriptionKeyInput(input),
+          transcriptionKeyInput(params),
         ),
-        signal: abortSignal,
+        signal: params.abortSignal,
         call: doGenerate,
         kept: ({ request, ...answer }) => answer,
       });
@@ -40,12 +39,13 @@ export function transcriptionCacheMiddleware({
 }
 
 /**
- * The input of the key of a transcription call, from its params without the
- * abort signal and the headers: the audio is keyed by its bytes, so the same
- * audio as base64 text and as bytes is one input.
+ * The input of the key of a transcription call, its `keyInput` with the audio
+ * keyed by its bytes, so the same audio as base64 text and as bytes is one
+ * input.
  */
 export function transcriptionKeyInput(
-  input: Omit<TranscriptionModelV4CallOptions, 'abortSignal' | 'headers'>,
+  params: TranscriptionModelV4CallOptions,
 ): Omit<TranscriptionModelV4CallOptions, 'abortSignal' | 'headers'> {
+  const input = keyInput(params);
   return { ...input, audio: bytesOf(input.audio) };
 }

@@ -34,6 +34,23 @@ export function cacheKey(
 }
 
 /**
+ * The input of the key of a call: its call options without the abort signal
+ * and the headers. The signal belongs to one caller, and the headers carry the
+ * transport (the `user-agent` of `ai`, a trace id), not the question, so two
+ * calls that differ only in them have one key in a cache and in a flight
+ * (docs/adr/0011, docs/adr/0025).
+ */
+export function keyInput<
+  Options extends {
+    readonly abortSignal?: unknown;
+    readonly headers?: unknown;
+  },
+>(options: Options): Omit<Options, 'abortSignal' | 'headers'> {
+  const { abortSignal, headers, ...input } = options;
+  return input;
+}
+
+/**
  * The canonical JSON (RFC 8785) of a value, so equal values whose objects list
  * their keys in another order give one text. A byte value (a typed array, a
  * `DataView`, a `Buffer` or an `ArrayBuffer`) is `{"sha256": <hex>}`, the

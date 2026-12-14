@@ -14,7 +14,7 @@ import { SingleFlight } from '@zukhruf/single-flight';
 import { MemoryStore } from '@zukhruf/single-flight/memory';
 
 import { imageKeyInput } from './image-cache.ts';
-import { cacheKey } from './key.ts';
+import { cacheKey, keyInput } from './key.ts';
 import type { SpeechModelMiddleware } from './speech.ts';
 import { transcriptionKeyInput } from './transcription-cache.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
@@ -51,9 +51,8 @@ export function coalescingMiddleware(): LanguageModelV4Middleware {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
       const { abortSignal, ...unsignaled } = params;
-      const { headers, ...input } = unsignaled;
       const { value, joined } = await generates(model).run(
-        cacheKey('generate', FORMAT, model, input),
+        cacheKey('generate', FORMAT, model, keyInput(params)),
         async () => await model.doGenerate(unsignaled),
         { signal: abortSignal },
       );
@@ -61,12 +60,11 @@ export function coalescingMiddleware(): LanguageModelV4Middleware {
     },
     async wrapStream({ params, model }) {
       const { abortSignal, ...unsignaled } = params;
-      const { headers, ...input } = unsignaled;
       const {
         value: { parts, ...result },
         joined,
       } = await streams(model).run(
-        cacheKey('stream', FORMAT, model, input),
+        cacheKey('stream', FORMAT, model, keyInput(params)),
         async () => {
           const { stream, ...started } = await model.doStream(unsignaled);
           return { ...started, parts: new Broadcast(stream, model) };
@@ -108,9 +106,8 @@ export function imageCoalescingMiddleware(): ImageModelV4Middleware {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
       const { abortSignal, ...unsignaled } = params;
-      const { headers, ...input } = unsignaled;
       const { value, joined } = await flights(model).run(
-        cacheKey('image', FORMAT, model, imageKeyInput(input)),
+        cacheKey('image', FORMAT, model, imageKeyInput(params)),
         async () => await model.doGenerate(unsignaled),
         { signal: abortSignal },
       );
@@ -134,9 +131,8 @@ export function speechCoalescingMiddleware(): SpeechModelMiddleware {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
       const { abortSignal, ...unsignaled } = params;
-      const { headers, ...input } = unsignaled;
       const { value, joined } = await flights(model).run(
-        cacheKey('speech', FORMAT, model, input),
+        cacheKey('speech', FORMAT, model, keyInput(params)),
         async () => await model.doGenerate(unsignaled),
         { signal: abortSignal },
       );
@@ -157,9 +153,8 @@ export function transcriptionCoalescingMiddleware(): TranscriptionModelMiddlewar
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
       const { abortSignal, ...unsignaled } = params;
-      const { headers, ...input } = unsignaled;
       const { value, joined } = await flights(model).run(
-        cacheKey('transcription', FORMAT, model, transcriptionKeyInput(input)),
+        cacheKey('transcription', FORMAT, model, transcriptionKeyInput(params)),
         async () => await model.doGenerate(unsignaled),
         { signal: abortSignal },
       );

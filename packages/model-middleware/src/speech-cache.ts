@@ -1,4 +1,4 @@
-import { cacheKey } from './key.ts';
+import { cacheKey, keyInput } from './key.ts';
 import type { SpeechModelMiddleware } from './speech.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
@@ -20,11 +20,10 @@ export function speechCacheMiddleware({
   return {
     specificationVersion: 'v4',
     wrapGenerate: ({ doGenerate, params, model }) => {
-      const { abortSignal, headers, ...input } = params;
       return throughCache({
         store,
-        key: cacheKey('speech', FORMAT, model, input),
-        signal: abortSignal,
+        key: cacheKey('speech', FORMAT, model, keyInput(params)),
+        signal: params.abortSignal,
         call: doGenerate,
         kept: ({ request, ...answer }) =>
           answer.audio.length === 0 ? undefined : answer,

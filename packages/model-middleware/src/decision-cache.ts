@@ -1,5 +1,5 @@
 import type { DecisionModelMiddleware } from './decision.ts';
-import { bytesOf, cacheKey } from './key.ts';
+import { bytesOf, cacheKey, keyInput } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 
@@ -21,7 +21,7 @@ export function decisionCacheMiddleware({
   return {
     specificationVersion: 'v4',
     wrapDecide: ({ doDecide, params, model }) => {
-      const { abortSignal, headers, ...input } = params;
+      const input = keyInput(params);
       const state = input.state.map((part) =>
         part.type === 'file' && part.data.type === 'data'
           ? { ...part, data: { ...part.data, data: bytesOf(part.data.data) } }
@@ -30,7 +30,7 @@ export function decisionCacheMiddleware({
       return throughCache({
         store,
         key: cacheKey('decision', FORMAT, model, { ...input, state }),
-        signal: abortSignal,
+        signal: params.abortSignal,
         call: doDecide,
         kept: (result) =>
           Object.values(result.answers).some(({ type }) => type === 'refusal')

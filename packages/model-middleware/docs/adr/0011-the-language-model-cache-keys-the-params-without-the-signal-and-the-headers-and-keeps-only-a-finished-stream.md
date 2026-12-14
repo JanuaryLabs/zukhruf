@@ -4,6 +4,8 @@ Status: Accepted 2026-12-13 (backlog #8012).
 
 Status: amended 2026-12-14 (backlog #8205). `languageModelCacheMiddleware` is `cacheMiddleware`, as the AI SDK names a middleware of a language model with no kind (`defaultSettingsMiddleware`, `extractReasoningMiddleware`) and only one of another model with its kind (`defaultEmbeddingSettingsMiddleware`). No alias keeps the old name. `LanguageModelCacheHit` keeps its name: the AI SDK has no type of a hit to follow.
 
+Status: amended 2026-12-14 (backlog #8315). The rule lives in one function, `keyInput` of `src/key.ts`, which gives a kind's call options without `abortSignal` and `headers` and which every cache and coalescing key calls.
+
 Decision-makers: Ezz gave his go on the API paper of #8012 on 2026-12-13, with its section "Decided here without a question": structured clone, not JSON, and `onHit` on the language cache only. The zukhruf session that built #8012 chose the tests.
 
 offers-evals keeps its own language-model cache (`packages/provider/src/cache.ts`, #4241). Its key hashes every call param except the signal, and so the `user-agent` header of `ai` too (ADR 0008). Its value is JSON.

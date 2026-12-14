@@ -4,7 +4,7 @@ import type {
   ImageModelV4Middleware,
 } from '@ai-sdk/provider';
 
-import { bytesOf, cacheKey } from './key.ts';
+import { bytesOf, cacheKey, keyInput } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 
@@ -26,11 +26,10 @@ export function imageCacheMiddleware({
   return {
     specificationVersion: 'v4',
     wrapGenerate: async ({ doGenerate, params, model }) => {
-      const { abortSignal, headers, ...input } = params;
       return await throughCache({
         store,
-        key: cacheKey('image', FORMAT, model, imageKeyInput(input)),
-        signal: abortSignal,
+        key: cacheKey('image', FORMAT, model, imageKeyInput(params)),
+        signal: params.abortSignal,
         call: doGenerate,
         kept: (result) => (result.images.length === 0 ? undefined : result),
       });
@@ -39,13 +38,14 @@ export function imageCacheMiddleware({
 }
 
 /**
- * The input of the key of an image call, from its params without the abort
- * signal and the headers: an input image or mask is keyed by its bytes, so the
- * same image as base64 text and as bytes is one input.
+ * The input of the key of an image call, its `keyInput` with an input image or
+ * mask keyed by its bytes, so the same image as base64 text and as bytes is
+ * one input.
  */
 export function imageKeyInput(
-  input: Omit<ImageModelV4CallOptions, 'abortSignal' | 'headers'>,
+  params: ImageModelV4CallOptions,
 ): Omit<ImageModelV4CallOptions, 'abortSignal' | 'headers'> {
+  const input = keyInput(params);
   return {
     ...input,
     files: input.files?.map(fileBytes),

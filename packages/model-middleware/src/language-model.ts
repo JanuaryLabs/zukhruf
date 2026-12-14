@@ -7,7 +7,7 @@ import type {
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
 
-import { cacheKey } from './key.ts';
+import { cacheKey, keyInput } from './key.ts';
 import { type ModelCacheStore, storeOptions } from './store.ts';
 import { storedAnswer, throughCache } from './through-cache.ts';
 
@@ -49,20 +49,18 @@ export function cacheMiddleware({
   return {
     specificationVersion: 'v4',
     wrapGenerate: ({ doGenerate, params, model }) => {
-      const { abortSignal, headers, ...input } = params;
       return throughCache({
         store,
-        key: cacheKey('generate', FORMAT, model, input),
-        signal: abortSignal,
+        key: cacheKey('generate', FORMAT, model, keyInput(params)),
+        signal: params.abortSignal,
         call: doGenerate,
         kept: ({ request, ...answer }) => answer,
         onHit: (result) => onHit?.({ type: 'generate', result }),
       });
     },
     async wrapStream({ doStream, params, model }) {
-      const { abortSignal, headers, ...input } = params;
-      const key = cacheKey('stream', FORMAT, model, input);
-      const options = storeOptions(abortSignal);
+      const key = cacheKey('stream', FORMAT, model, keyInput(params));
+      const options = storeOptions(params.abortSignal);
       const stored = await storedAnswer<StoredStream>(store, key, options);
       if (stored !== undefined) {
         const { parts, response } = stored;
