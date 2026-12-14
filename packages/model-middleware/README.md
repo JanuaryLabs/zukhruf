@@ -308,6 +308,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `@zukhruf/embeddings`                                                       | `Collection` wraps its model with `embeddingCacheMiddleware` over a `SqliteModelCacheStore` of the table `model_cache`.                                                                                                                                        | #3134, #8012 |
 | `@zukhruf/vector-decisions`                                                 | The reader wraps its model with the `Classification` prompt, the embedding cache and Venn's unit vectors.                                                                                                                                                      | #4375, #8012 |
 | agent-backlog `apps/eval` (retrieval-eval `apps/agent-backlog` until #8172) | `collection-index.ts` keeps vectors in one `model_cache` table; `similar-reranked*.ts` wrap OpenRouter's `mongodb/rerank-3-lite` with `wrapRerankingModel` and `rerankingCacheMiddleware`, so a re-run reads the first scores and is byte-identical (bb068ab). | #8124        |
+| context-compiler `apps/what-is-going-on`                                    | `src/decisions.ts` wraps its decision model in `CoalescingDecisionModel`, so the d1 calls about one text that reach it before the next macrotask go to the model as one call with all their questions (context-compiler 3c2cf27).                              | #8140        |
 
 ## The same concepts in other systems
 
