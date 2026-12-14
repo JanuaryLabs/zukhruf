@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
+import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 /**
@@ -20,12 +20,13 @@ const run = async (source: string): Promise<unknown> => {
   return JSON.parse(consumer.stdout);
 };
 
-test('a consumer imports each subpath by its package name, and the package has no runtime dependency on ai', async () => {
+test('a consumer imports each subpath by its package name, and the package declares ai for /calls', async () => {
   // Act
   const result = await run(`
     const root = await import('@zukhruf/model-middleware');
     const { SqliteModelCacheStore } = await import('@zukhruf/model-middleware/sqlite');
     const { SqlServerModelCacheStore } = await import('@zukhruf/model-middleware/sqlserver');
+    const calls = await import('@zukhruf/model-middleware/calls');
     const { default: manifest } = await import('@zukhruf/model-middleware/package.json', { with: { type: 'json' } });
     const store = new root.MemoryModelCacheStore();
     console.log(JSON.stringify({
@@ -37,6 +38,7 @@ test('a consumer imports each subpath by its package name, and the package has n
       ].map(({ specificationVersion }) => specificationVersion),
       sqlite: typeof SqliteModelCacheStore,
       sqlserver: typeof SqlServerModelCacheStore,
+      calls: Object.keys(calls).toSorted(),
       dependencies: Object.keys(manifest.dependencies ?? {}),
     }));
   `);
@@ -103,46 +105,67 @@ test('a consumer imports each subpath by its package name, and the package has n
     middlewares: ['v4', 'v4', 'v4'],
     sqlite: 'function',
     sqlserver: 'function',
+    calls: ['embedEach', 'rerankEach'],
     dependencies: [
       '@ai-sdk/provider',
       '@ai-sdk/provider-utils',
       '@zukhruf/async',
       '@zukhruf/schema-drift',
       '@zukhruf/sql',
+      'ai',
       'dataloader',
     ],
   });
 });
 
-test('the built package imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time', async () => {
-  // Arrange
-  const dist = join(import.meta.dirname, '..', 'dist');
-  const files = (await readdir(dist)).filter((file) => file.endsWith('.js'));
+void test.each(
+  [
+    {
+      name: 'the built root and store subpaths import only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time',
+      folder: [],
+      found: 'node:crypto',
+      allowed: (specifier: string) =>
+        specifier.startsWith('node:') ||
+        specifier === '@ai-sdk/provider' ||
+        specifier === '@ai-sdk/provider-utils' ||
+        specifier === '@zukhruf/async' ||
+        specifier === 'dataloader' ||
+        specifier.startsWith('@zukhruf/schema-drift/') ||
+        specifier.startsWith('@zukhruf/sql/'),
+    },
+    {
+      name: 'the built /calls subpath imports only ai, @ai-sdk/provider for APICallError and its own files at run time',
+      folder: ['calls'],
+      found: 'ai',
+      allowed: (specifier: string) =>
+        specifier === 'ai' || specifier === '@ai-sdk/provider',
+    },
+  ],
+  ({ name, folder, found, allowed }) =>
+    test(name, async () => {
+      // Arrange
+      const dist = join(import.meta.dirname, '..', 'dist', ...folder);
+      const files = (await readdir(dist)).filter((file) =>
+        file.endsWith('.js'),
+      );
 
-  // Act
-  const specifiers = new Set<string>();
-  for (const file of files) {
-    const source = await readFile(join(dist, file), 'utf8');
-    for (const match of source.matchAll(
-      /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g,
-    ))
-      specifiers.add(match[1] ?? '');
-  }
+      // Act
+      const specifiers = new Set<string>();
+      for (const file of files) {
+        const source = await readFile(join(dist, file), 'utf8');
+        for (const match of source.matchAll(
+          /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g,
+        ))
+          specifiers.add(match[1] ?? '');
+      }
 
-  // Assert
-  assert.ok(specifiers.has('node:crypto'), 'the scan found no imports');
-  assert.deepEqual(
-    [...specifiers].filter(
-      (specifier) =>
-        !specifier.startsWith('node:') &&
-        !specifier.startsWith('./') &&
-        specifier !== '@ai-sdk/provider' &&
-        specifier !== '@ai-sdk/provider-utils' &&
-        specifier !== '@zukhruf/async' &&
-        specifier !== 'dataloader' &&
-        !specifier.startsWith('@zukhruf/schema-drift/') &&
-        !specifier.startsWith('@zukhruf/sql/'),
-    ),
-    [],
-  );
-});
+      // Assert
+      assert.ok(specifiers.has(found), `the scan found no import of ${found}`);
+      assert.deepEqual(
+        [...specifiers].filter(
+          (specifier) => !specifier.startsWith('./') && !allowed(specifier),
+        ),
+        [],
+      );
+    }),
+);

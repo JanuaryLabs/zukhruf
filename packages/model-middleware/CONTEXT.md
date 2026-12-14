@@ -68,6 +68,14 @@ _Avoid_: Quota (a provider's or a gateway's limit on its server), rate limit (ca
 The state of a usage budget whose calls reached `maxCalls` or whose charged tokens reached `maxTokens`. Every call through it then rejects with `BudgetExceededError` before it reaches its model, and the AI SDK does not retry it: the run is over.
 _Avoid_: Out of credits (a provider's 402, which its server answers; a spent budget calls no model), limit reached (a rate limiter's wait, which ends)
 
+**Call layer**:
+The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
+_Avoid_: Middleware (for the call layer), wrapper, helper
+
+**Refused text**:
+A text or a document that the model rejects with an `APICallError` of status 400 when it is asked alone, or that is left alone in a half that holds a refusal while the other half succeeded. Its result is `rejected` with that 400. Any other failure is not a refusal, and rejects the whole call.
+_Avoid_: Failed text (any failure), invalid input (a check of the model layer), poison text
+
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid

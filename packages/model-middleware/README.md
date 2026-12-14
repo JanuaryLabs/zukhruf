@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -489,6 +489,45 @@ finalStep.response.modelId; // the id of the model that answered
 - `experimental_decide` checks the question types of the wrapped model, and `generateImage` splits by its `maxImagesPerCall`: give it fallback models that support as much.
 - A host behind AI Gateway or OpenRouter can use their `models` option instead, which fails over on the gateway's server.
 
+## Call a model for each text
+
+A provider refuses a whole call with an HTTP 400 when one text of it is too long, empty or flagged, and `embedMany` then rejects every text of the call. `embedEach` of `@zukhruf/model-middleware/calls` gives one result for each text instead, in the order of the texts, as `Promise.allSettled` does: a text that the model refuses is `rejected` with its 400, and every other text is `fulfilled` with its vector. `rerankEach` does the same for the documents of a pointwise reranker ([ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md)).
+
+```ts
+import { wrapEmbeddingModel } from 'ai';
+
+import {
+  embeddingCacheMiddleware,
+  embeddingValidationMiddleware,
+} from '@zukhruf/model-middleware';
+import { embedEach, rerankEach } from '@zukhruf/model-middleware/calls';
+
+const model = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: [
+    embeddingValidationMiddleware(),
+    embeddingCacheMiddleware({ store }),
+  ],
+});
+
+const results = await embedEach({ model, values: texts, maxParallelCalls: 4 });
+for (const [index, result] of results.entries())
+  if (result.status === 'rejected') console.error(texts[index], result.reason);
+
+const { ranking, rejected } = await rerankEach({
+  model: reranker,
+  query: 'refund policy',
+  documents,
+});
+ranking.slice(0, 10); // the top ten accepted documents, with their indexes in documents
+```
+
+- Each call is an `embedMany` or a `rerank` of `ai`, so `maxRetries`, `abortSignal`, `headers`, `providerOptions`, `maxParallelCalls` and telemetry are the AI SDK's own. The middlewares of the model run in each call.
+- When a call fails with an `APICallError` of status 400, the call layer asks again for each half of its texts, down to single texts. A text is refused only when a call that holds it alone fails with a 400: the 400 of a larger call can come from the whole request, such as its size, so it refuses no text. A text refused alone is in no later call.
+- Any other failure rejects the whole call as it is: a 401, a 429 after the AI SDK's retries, a 5xx, a timeout or a failed check of a middleware is not a refusal of one text. An abort rejects with its reason, and no call starts after it.
+- A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
+- `rerankEach` takes no `topN`: each call would cut its own group. It joins the scores of several calls into one ranking, which only a pointwise reranker allows. Cut the ranking with `slice`.
+
 ## Keep the cache in SQL Server
 
 ```ts
@@ -640,6 +679,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `generateFromStreamMiddleware` | none                                                                                                      | `generate_from_stream` (`langchain_core/language_models/chat_models.py`)                       | none                                                  |
 | `fallbackMiddleware`           | `OrderedFailoverChatClient` (`Microsoft.Extensions.AI` `ChatRouting`)                                     | `withFallbacks`; `modelFallbackMiddleware` of `langchain/agents`                               | `fallbacks`, with `allowed_fails` and `cooldown_time` |
 | `rateLimitMiddleware`          | `RateLimitingChatClient` over a `RateLimiter` of `System.Threading.RateLimiting` (the `IChatClient` docs) | `maxConcurrency` of `AsyncCaller`; Python's `InMemoryRateLimiter` (a token bucket of requests) | `max_parallel_requests`, `rpm`                        |
+| `embedEach`, `rerankEach`      | `GenerateAsync`, `GenerateVectorAsync` (extension methods of `IEmbeddingGenerator`)                       | none                                                                                           | none                                                  |
 
 `decisionBatchingMiddleware` is request batching, the primary feature of Facebook's DataLoader: "DataLoader will coalesce all individual loads which occur within a single frame of execution (a single tick of the event loop) and then call your batch function with all requested keys" (graphql/dataloader, which the middleware runs on). Netflix Hystrix calls it request collapsing ("automated batching through request collapsing"), and java-dataloader, GreenDonut (.NET) and graph-gophers/dataloader (Go) batch the same way. None of them lets one caller leave a batch on its own signal: Java and JavaScript have no cancellation, and .NET and Go cancel the whole batch with the token of its first caller. The middleware adds that rule ([ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)). `@zukhruf/single-flight` is another concept: it joins the callers of the same key to one shared outcome while a flight runs, across processes. A batch sends the different questions of many callers in one call, and each caller gets its own answers.
 
@@ -931,6 +971,35 @@ class SqlServerModelCacheStore implements ModelCacheStore {
     readonly signal?: AbortSignal;
   }): Promise<SqlServerModelCacheStore>;
 }
+
+// @zukhruf/model-middleware/calls
+type EmbedEachResult =
+  | { readonly status: 'fulfilled'; readonly embedding: number[] }
+  | { readonly status: 'rejected'; readonly reason: unknown }; // the 400 of the text
+
+// One result for each value, in the order of the values.
+function embedEach(
+  options: Omit<Parameters<typeof embedMany>[0], 'values'> & {
+    values: readonly string[];
+  },
+): Promise<readonly EmbedEachResult[]>;
+
+type RankedDocument = RerankResult<string>['ranking'][number]; // ai
+
+interface RerankEachResult {
+  readonly ranking: RankedDocument[]; // the accepted documents by score
+  readonly rejected: readonly {
+    readonly index: number; // in documents
+    readonly reason: unknown; // the 400 of the document
+  }[];
+}
+
+// For pointwise rerankers only.
+function rerankEach(
+  options: Omit<Parameters<typeof rerank<string>>[0], 'documents' | 'topN'> & {
+    documents: readonly string[];
+  },
+): Promise<RerankEachResult>;
 ```
 
 The model types are those of `@ai-sdk/provider`.
@@ -956,6 +1025,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md): a rate-limit middleware takes any rate limiter, and holds its permit for one attempt.
 - [ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md): a fallback middleware tries the next model when an attempt fails before it answers.
 - [ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md): a usage budget refuses a call once it is spent, and charges each call after it.
+- [ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md): the call layer gives one result for each text, and isolates the texts that a model refuses.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
