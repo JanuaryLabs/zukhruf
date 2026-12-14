@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import canonicalize from 'canonicalize';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -18,7 +27,10 @@ import {
 
 // The files of a stage that ranks a corpus. Its code imports a helper that
 // imports a deeper module, a type from a file that does not exist (Node
-// erases `import type`), and a package that depends on another package.
+// erases `import type`), and a package that depends on another package, which
+// holds a data file and a native addon beside its manifest, and on an
+// installed peer. Its optional binding and its development tool are not
+// installed.
 const files: Readonly<Record<string, string>> = {
   'code/stage.ts': [
     "import type { Missing } from './missing.ts';",
@@ -39,12 +51,22 @@ const files: Readonly<Record<string, string>> = {
     type: 'module',
     exports: './index.js',
     dependencies: { dep: '^2.0.0' },
+    devDependencies: { tool: '^1.0.0' },
+    optionalDependencies: { 'binding-x64': '^1.0.0' },
+    peerDependencies: { peer: '^3.0.0' },
   }),
   'node_modules/pkg/index.js': 'export const p = 1;\n',
+  'node_modules/peer/package.json': JSON.stringify({
+    name: 'peer',
+    version: '3.0.0',
+  }),
+  'node_modules/peer/index.js': 'export const peer = 1;\n',
   'node_modules/dep/package.json': JSON.stringify({
     name: 'dep',
     version: '2.0.0',
   }),
+  'node_modules/dep/data.json': '{"weights":[1,2]}\n',
+  'node_modules/dep/addon.node': 'addon',
   'data/in.txt': 'in',
   'corpus/a.jsonl': '{"id":"a"}\n',
   'out/result.txt': 'out',
@@ -54,8 +76,8 @@ function sha256(content: string): string {
   return `sha256:${hash('sha256', content)}`;
 }
 
-// The lock entry that a run of the stage over the files above records, in
-// the documented form of the lock (README, "Commit the lock file").
+// The lock entry of a run of the stage over the files above, in lock format
+// 1, which recorded each package by its version.
 const entry = {
   definition: sha256('{"depth":1,"model":"bm25"}'),
   modules: {
@@ -63,12 +85,80 @@ const entry = {
     'code/helper.ts': sha256(files['code/helper.ts']!),
     'code/stage.ts': sha256(files['code/stage.ts']!),
   },
-  packages: { dep: '2.0.0', pkg: '1.0.0' },
+  packages: { dep: '2.0.0', peer: '3.0.0', pkg: '1.0.0' },
   inputs: {
     'corpus/a.jsonl': sha256(files['corpus/a.jsonl']!),
     'data/in.txt': sha256('in'),
   },
   outputs: { 'out/result.txt': sha256('out') },
+};
+
+// The fields of a package.json that the documented recipe leaves out.
+const releaseFields = [
+  'version',
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+];
+
+// The fingerprint of an installed package, by the documented recipe (README,
+// "How the package knows the code of a stage"): the sha256 of the JSON list
+// of its files outside a node_modules folder, sorted by path, each with its
+// sha256, and its package.json as canonical JSON without its release fields.
+function installedBytes(
+  folder: string,
+  from: Readonly<Record<string, string>> = files,
+): string {
+  const listed = Object.entries(from)
+    .filter(([path]) => path.startsWith(`${folder}/`))
+    .map(([path, content]) => [path.slice(folder.length + 1), content])
+    .filter(([shown]) => !shown!.split('/').includes('node_modules'))
+    .map(([shown, content]) => {
+      if (shown !== 'package.json') return [shown, sha256(content!)];
+      const kept = Object.fromEntries(
+        Object.entries(JSON.parse(content!)).filter(
+          ([field]) => !releaseFields.includes(field),
+        ),
+      );
+      return [shown, sha256(canonicalize(kept)!)];
+    })
+    .sort(([a], [b]) => (a! < b! ? -1 : 1));
+  return sha256(JSON.stringify(listed));
+}
+
+// A package's reason for a byte change: the installed bytes before and after
+// the edit, and its version.
+function modified(
+  name: string,
+  version: string,
+  edit: Readonly<Record<string, string>>,
+): Reason {
+  const folder = `node_modules/${name}`;
+  return {
+    kind: 'package',
+    name,
+    change: 'modified',
+    before: installedBytes(folder),
+    after: installedBytes(folder, { ...files, ...edit }),
+    version,
+  };
+}
+
+const pkgEdit = { 'node_modules/pkg/index.js': 'export const p = 2;\n' };
+const dataEdit = { 'node_modules/dep/data.json': '{"weights":[1,3]}\n' };
+const addonEdit = { 'node_modules/dep/addon.node': 'addon, rebuilt' };
+const peerEdit = { 'node_modules/peer/index.js': 'export const peer = 2;\n' };
+
+// The entry that a run of the stage over the files above records, in the
+// documented form of the lock (README, "Commit the lock file").
+const recorded = {
+  ...entry,
+  packages: {
+    dep: installedBytes('node_modules/dep'),
+    peer: installedBytes('node_modules/peer'),
+    pkg: installedBytes('node_modules/pkg'),
+  },
 };
 
 async function write(
@@ -126,7 +216,7 @@ async function runOnce(root: string): Promise<void> {
     .toArray();
 }
 
-test('a run records the entry that the hand-written locks below hold', async () => {
+test('a run records each package by the sha256 of its installed bytes, in lock format 2', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {
     files,
@@ -140,8 +230,24 @@ test('a run records the entry that the hand-written locks below hold', async () 
     JSON.parse(
       await readFile(join(root.path, 'incremental.lock.json'), 'utf8'),
     ),
-    { version: 1, stages: { rank: entry } },
+    { version: 2, stages: { rank: recorded } },
   );
+});
+
+test('a lock of format 1 whose recorded versions are installed plans the stage up to date', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await writeLock(root.path, { version: 1, stages: { rank: entry } });
+
+  // Act
+  const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+  // Assert
+  assert.deepEqual(plan.steps, [
+    { action: 'skip', stage: 'rank', trigger: 'automatic' },
+  ]);
 });
 
 test('a stage whose lock entry matches its files is skipped', async () => {
@@ -195,9 +301,10 @@ void test.each(
       expected: [{ kind: 'never-run' }],
     },
     {
-      reason: 'lock-format: the lock has another format version',
-      lock: { version: 2, stages: { rank: entry } },
-      expected: [{ kind: 'lock-format', found: 2 }],
+      reason:
+        'lock-format: the lock has a format version this one does not know',
+      lock: { version: 3, stages: { rank: recorded } },
+      expected: [{ kind: 'lock-format', found: 3 }],
     },
     {
       reason: 'definition: the definition has another canonical JSON',
@@ -221,35 +328,108 @@ void test.each(
       ],
     },
     {
-      reason: 'package: a package under a package is at another version',
-      edit: {
-        'node_modules/dep/package.json': JSON.stringify({
-          name: 'dep',
-          version: '2.1.0',
-        }),
+      reason:
+        'package: a module of a package changed one byte at the same version',
+      edit: pkgEdit,
+      expected: [modified('pkg', '1.0.0', pkgEdit)],
+    },
+    {
+      reason: 'package: a data file of a package under a package is modified',
+      edit: dataEdit,
+      expected: [modified('dep', '2.0.0', dataEdit)],
+    },
+    {
+      reason:
+        'package: a native addon of a package under a package is modified',
+      edit: addonEdit,
+      expected: [modified('dep', '2.0.0', addonEdit)],
+    },
+    {
+      reason: 'package: an installed peer dependency of a package is modified',
+      edit: peerEdit,
+      expected: [modified('peer', '3.0.0', peerEdit)],
+    },
+    {
+      reason: 'package: a package the lock does not have is new',
+      lock: {
+        version: 2,
+        stages: {
+          rank: {
+            ...recorded,
+            packages: { ...recorded.packages, dep: undefined },
+          },
+        },
       },
       expected: [
         {
           kind: 'package',
           name: 'dep',
-          change: 'modified',
-          before: '2.0.0',
-          after: '2.1.0',
+          change: 'new',
+          after: installedBytes('node_modules/dep'),
+          version: '2.0.0',
         },
       ],
     },
     {
-      reason: 'package: a package the lock does not have is new',
+      reason: 'package: a package the closure no longer reaches is deleted',
       lock: {
-        version: 1,
-        stages: { rank: { ...entry, packages: { pkg: '1.0.0' } } },
+        version: 2,
+        stages: {
+          rank: {
+            ...recorded,
+            packages: { ...recorded.packages, old: sha256('old') },
+          },
+        },
       },
       expected: [
-        { kind: 'package', name: 'dep', change: 'new', version: '2.0.0' },
+        {
+          kind: 'package',
+          name: 'old',
+          change: 'deleted',
+          before: sha256('old'),
+        },
       ],
     },
     {
-      reason: 'package: a package the closure no longer reaches is deleted',
+      reason:
+        'package: a lock of format 1 recorded another version of a package',
+      lock: {
+        version: 1,
+        stages: {
+          rank: { ...entry, packages: { ...entry.packages, dep: '1.9.0' } },
+        },
+      },
+      expected: [
+        {
+          kind: 'package',
+          name: 'dep',
+          change: 'migrated',
+          before: '1.9.0',
+          after: '2.0.0',
+        },
+      ],
+    },
+    {
+      reason: 'package: a lock of format 1 does not have a package',
+      lock: {
+        version: 1,
+        stages: {
+          rank: { ...entry, packages: { ...entry.packages, dep: undefined } },
+        },
+      },
+      expected: [
+        {
+          kind: 'package',
+          name: 'dep',
+          change: 'new',
+          after: installedBytes('node_modules/dep'),
+          version: '2.0.0',
+        },
+      ],
+    },
+    {
+      reason:
+        'package: a lock of format 1 has a package the closure no longer reaches',
       lock: {
         version: 1,
         stages: {
@@ -257,7 +437,7 @@ void test.each(
         },
       },
       expected: [
-        { kind: 'package', name: 'old', change: 'deleted', version: '0.1.0' },
+        { kind: 'package', name: 'old', change: 'deleted', before: '0.1.0' },
       ],
     },
     {
@@ -393,6 +573,44 @@ void test.each(
       change: 'a file beside the glob that it does not match',
       edit: { 'corpus/notes.txt': 'notes' },
     },
+    {
+      change:
+        'a release that bumps the version and every dependency range of each package, with the same files',
+      edit: {
+        'node_modules/pkg/package.json': JSON.stringify({
+          name: 'pkg',
+          version: '1.1.0',
+          type: 'module',
+          exports: './index.js',
+          dependencies: { dep: '^2.1.0' },
+          devDependencies: { tool: '^1.1.0' },
+          optionalDependencies: { 'binding-x64': '^1.1.0' },
+          peerDependencies: { peer: '^3.1.0' },
+        }),
+        'node_modules/dep/package.json': JSON.stringify({
+          name: 'dep',
+          version: '2.1.0',
+        }),
+        'node_modules/peer/package.json': JSON.stringify({
+          name: 'peer',
+          version: '3.1.0',
+        }),
+      },
+    },
+    {
+      change: 'an optional dependency, which is not walked, is installed',
+      edit: {
+        'node_modules/binding-x64/package.json': JSON.stringify({
+          name: 'binding-x64',
+          version: '1.0.0',
+        }),
+        'node_modules/binding-x64/binding.node': 'binding',
+      },
+    },
+    {
+      change: "a file in a package's own node_modules folder",
+      edit: { 'node_modules/pkg/node_modules/stray/index.js': 'stray' },
+    },
   ],
   ({ change, edit }) =>
     test(`a stage stays up to date after ${change} is written`, async () => {
@@ -496,6 +714,136 @@ void test.each(
       ]);
     }),
 );
+
+type WrittenLock = {
+  readonly stages: Readonly<
+    Record<string, { readonly packages: Readonly<Record<string, string>> }>
+  >;
+};
+
+async function readLockFile(root: string): Promise<WrittenLock> {
+  return JSON.parse(
+    await readFile(join(root, 'incremental.lock.json'), 'utf8'),
+  );
+}
+
+test('two installed copies of one package are one key, with their fingerprints sorted and joined', async () => {
+  // Arrange
+  const copies = {
+    ...files,
+    'code/stage.ts': [
+      "import { p } from 'pkg';",
+      "import { o } from 'other';",
+      'export const value = p + o;',
+      '',
+    ].join('\n'),
+    'node_modules/other/package.json': JSON.stringify({
+      name: 'other',
+      version: '1.0.0',
+      type: 'module',
+      exports: './index.js',
+      dependencies: { dep: '^1.0.0' },
+    }),
+    'node_modules/other/index.js': 'export const o = 1;\n',
+    'node_modules/other/node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      version: '1.0.0',
+    }),
+    'node_modules/other/node_modules/dep/index.js': 'export const d = 1;\n',
+  };
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: copies,
+  });
+
+  // Act
+  await runOnce(root.path);
+
+  // Assert
+  assert.equal(
+    (await readLockFile(root.path)).stages.rank!.packages.dep,
+    [
+      installedBytes('node_modules/dep', copies),
+      installedBytes('node_modules/other/node_modules/dep', copies),
+    ]
+      .sort()
+      .join(', '),
+  );
+});
+
+test('a symbolic link inside a package is recorded by its text: a link to another target makes the stage stale', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'node_modules/dep/model-a.bin': 'a' },
+  });
+  await symlink('model-a.bin', join(root.path, 'node_modules/dep/model.bin'));
+  await runOnce(root.path);
+  const lock = await readLockFile(root.path);
+  await rm(join(root.path, 'node_modules/dep/model.bin'));
+  await symlink('model-b.bin', join(root.path, 'node_modules/dep/model.bin'));
+  // The lock of a run over the new link, to read the fingerprint after.
+  const lockAfter = async () => {
+    await using after = await new TemporaryFiles().directory('incremental-', {
+      files: { ...files, 'node_modules/dep/model-a.bin': 'a' },
+    });
+    await symlink(
+      'model-b.bin',
+      join(after.path, 'node_modules/dep/model.bin'),
+    );
+    await runOnce(after.path);
+    return await readLockFile(after.path);
+  };
+
+  // Act
+  const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+  // Assert
+  assert.deepEqual(plan.steps, [
+    {
+      action: 'run',
+      stage: 'rank',
+      trigger: 'automatic',
+      reasons: [
+        {
+          kind: 'package',
+          name: 'dep',
+          change: 'modified',
+          before: lock.stages.rank!.packages.dep,
+          after: (await lockAfter()).stages.rank!.packages.dep,
+          version: '2.0.0',
+        },
+      ],
+    },
+  ]);
+});
+
+test('a reason from a lock of format 2 names the version installed now, and none for a package no longer reached', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await writeLock(root.path, {
+    version: 2,
+    stages: {
+      rank: {
+        ...recorded,
+        packages: {
+          ...recorded.packages,
+          old: sha256('old'),
+          pkg: sha256('pkg before'),
+        },
+      },
+    },
+  });
+
+  // Act
+  const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+  // Assert
+  assert.equal(
+    plan.toString(),
+    'rank: run (automatic): package pkg@1.0.0 modified, package old deleted',
+  );
+});
 
 test('a stage that reads its own earlier outputs is stale when one is edited or deleted', async () => {
   // Arrange
@@ -731,7 +1079,7 @@ test('a plan reads as one line for each step, and as JSON', async () => {
         ...entry,
         inputs: { 'corpus/a.jsonl': entry.inputs['corpus/a.jsonl'] },
         outputs: { 'runs/rank.txt': sha256('run') },
-        packages: { dep: '1.9.0', pkg: '1.0.0' },
+        packages: { ...entry.packages, dep: '1.9.0' },
       },
       judge: {
         ...entry,
@@ -765,7 +1113,7 @@ test('a plan reads as one line for each step, and as JSON', async () => {
           {
             kind: 'package',
             name: 'dep',
-            change: 'modified',
+            change: 'migrated',
             before: '1.9.0',
             after: '2.0.0',
           },

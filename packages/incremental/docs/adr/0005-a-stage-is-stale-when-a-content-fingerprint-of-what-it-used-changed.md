@@ -4,6 +4,8 @@ Superseded in part on 2026-12-12 (#8008) for the runtime. The runtime is no long
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-15 (capricious #8280): a package is fingerprinted by its installed bytes, not by its version, and the lock is format 2 ([ADR 0011](./0011-a-package-is-fingerprinted-by-its-installed-bytes.md)).
+
 Changed 2026-12-10 (step B of #7756): the resolver is `oxc-resolver` 11.25.0, and the imports are read with `oxc-parser` 0.162.0. The probe compared each resolver with Node's own `import.meta.resolve(specifier, parent)` (`--experimental-import-meta-resolve`, the same conditions) for every import of a closure:
 
 | Closure                                                                        | Imports | `oxc-resolver` | TypeScript 6.0.2 `resolveModuleName`, NodeNext | Time, oxc / TypeScript |

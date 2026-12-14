@@ -130,7 +130,7 @@ test('a first run runs each stage in order and writes the lock in its documented
     await lockText(root.path),
     `${JSON.stringify(
       {
-        version: 1,
+        version: 2,
         stages: {
           rank: {
             definition: digest('{"depth":1}'),
@@ -318,6 +318,205 @@ void test.each(
       assert.deepEqual(JSON.parse(await lockText(root.path)), before);
     }),
 );
+
+// The files above with code that imports an installed package.
+const withPackage: Readonly<Record<string, string>> = {
+  ...files,
+  'code/rank.ts': "import { p } from 'pkg';\nexport const rank = p;\n",
+  'code/score.ts': "import { p } from 'pkg';\nexport const score = p;\n",
+  'node_modules/pkg/package.json': JSON.stringify({
+    name: 'pkg',
+    version: '1.0.0',
+    type: 'module',
+    exports: './index.js',
+  }),
+  'node_modules/pkg/index.js': 'export const p = 1;\n',
+};
+
+// The packages of a stage's entry in the lock.
+async function packagesOf(
+  root: string,
+  stage: string,
+): Promise<Readonly<Record<string, string>>> {
+  const lock: {
+    readonly stages: Readonly<
+      Record<string, { readonly packages: Readonly<Record<string, string>> }>
+    >;
+  } = JSON.parse(await lockText(root));
+  return lock.stages[stage]!.packages;
+}
+
+// The lock of format 1 for the lock of format 2 that a run wrote: each
+// package by the given version.
+async function versionedLock(root: string, version: string): Promise<void> {
+  const lock: { readonly stages: Readonly<Record<string, object>> } =
+    JSON.parse(await lockText(root));
+  await put(
+    root,
+    lockName,
+    JSON.stringify({
+      version: 1,
+      stages: Object.fromEntries(
+        Object.entries(lock.stages).map(([name, entry]) => [
+          name,
+          { ...entry, packages: { pkg: version } },
+        ]),
+      ),
+    }),
+  );
+}
+
+test('a run over a lock of format 1 whose versions are installed skips the stage, and writes the lock of format 2, also for the stage it did not select', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  const written = await lockText(root.path);
+  await versionedLock(root.path, '1.0.0');
+
+  // Act
+  const events = await pipelineOf(root.path, stages)
+    .run({ targets: ['rank'] })
+    .toArray();
+
+  // Assert
+  assert.deepEqual(events, [{ type: 'skip', stage: 'rank' }]);
+  assert.equal(await lockText(root.path), written);
+});
+
+test('a run over a lock of format 1 with another version runs each stage with a package reason that names both versions', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  const written = await lockText(root.path);
+  await versionedLock(root.path, '0.9.0');
+  const reasons: Reason[] = [
+    {
+      kind: 'package',
+      name: 'pkg',
+      change: 'migrated',
+      before: '0.9.0',
+      after: '1.0.0',
+    },
+  ];
+
+  // Act
+  const events = await pipelineOf(root.path, stages).run().toArray();
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'rank', reasons },
+    { type: 'done', stage: 'rank' },
+    { type: 'start', stage: 'score', reasons },
+    { type: 'done', stage: 'score' },
+  ]);
+  assert.equal(await lockText(root.path), written);
+});
+
+test('a package that changed one byte at the same version makes the stage run again', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  const before = await packagesOf(root.path, 'rank');
+  await put(root.path, 'node_modules/pkg/index.js', 'export const p = 2;\n');
+
+  // Act
+  const events = await pipelineOf(root.path, stages).run().toArray();
+
+  // Assert
+  const after = await packagesOf(root.path, 'rank');
+  assert.notEqual(after.pkg, before.pkg);
+  assert.deepEqual(events, [
+    {
+      type: 'start',
+      stage: 'rank',
+      reasons: [
+        {
+          kind: 'package',
+          name: 'pkg',
+          change: 'modified',
+          before: before.pkg!,
+          after: after.pkg!,
+          version: '1.0.0',
+        },
+      ],
+    },
+    { type: 'done', stage: 'rank' },
+  ]);
+});
+
+test('a stage that a run over a lock of format 1 does not select keeps the version it recorded, so a later plan still names both versions', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  await versionedLock(root.path, '0.9.0');
+  await pipelineOf(root.path, stages)
+    .run({ targets: ['rank'] })
+    .toArray();
+
+  // Act
+  const plan = await pipelineOf(root.path, stages).plan({
+    targets: ['score'],
+  });
+
+  // Assert
+  assert.equal(JSON.parse(await lockText(root.path)).version, 2);
+  assert.deepEqual(await packagesOf(root.path, 'score'), { pkg: '0.9.0' });
+  assert.equal(
+    plan.toString(),
+    [
+      'rank: skip (automatic): up to date',
+      'score: run (automatic): package pkg 0.9.0 -> 1.0.0',
+    ].join('\n'),
+  );
+});
+
+test('a run over a lock of format 1 keeps the entry of a stage it does not select whose code does not parse, and migrates the others', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const stages = [
+    rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+    score(root.path, writes(root.path, 'scores/score.txt', '0.5')),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  const migratedRank = await packagesOf(root.path, 'rank');
+  await versionedLock(root.path, '1.0.0');
+  await put(root.path, 'code/score.ts', 'export const score = ;\n');
+
+  // Act
+  const events = await pipelineOf(root.path, stages)
+    .run({ targets: ['rank'] })
+    .toArray();
+
+  // Assert
+  assert.deepEqual(events, [{ type: 'skip', stage: 'rank' }]);
+  assert.deepEqual(await packagesOf(root.path, 'rank'), migratedRank);
+  assert.deepEqual(await packagesOf(root.path, 'score'), { pkg: '1.0.0' });
+});
 
 test('a stage that fails after a stage that ran leaves the lock with the new entry of that stage', async () => {
   // Arrange

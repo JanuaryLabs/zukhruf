@@ -45,14 +45,24 @@ function textOf(reason: Reason): string {
     case 'output':
       return `${reason.kind} "${reason.path}" ${reason.change}`;
     case 'package':
-      return reason.change === 'modified'
-        ? `package ${reason.name} ${reason.before} -> ${reason.after}`
-        : `package ${reason.name}@${reason.version} ${reason.change}`;
+      return packageText(reason);
     case 'untracked-code':
       return reason.why === 'commonjs'
         ? `untracked code: commonjs "${reason.module}"`
         : `untracked code: ${reason.why} "${reason.specifier}" in "${reason.module}"`;
     case 'upstream':
       return `upstream "${reason.stage}"`;
+  }
+}
+
+function packageText(reason: Extract<Reason, { kind: 'package' }>): string {
+  switch (reason.change) {
+    case 'new':
+    case 'modified':
+      return `package ${reason.name}@${reason.version} ${reason.change}`;
+    case 'deleted':
+      return `package ${reason.name} deleted`;
+    case 'migrated':
+      return `package ${reason.name} ${reason.before} -> ${reason.after}`;
   }
 }

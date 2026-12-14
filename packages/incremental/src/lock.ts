@@ -6,26 +6,36 @@ import { hasCode, isRecord } from './guards.ts';
 import { LockFileError } from './lock-file-error.ts';
 import type { RelativePath } from './stage.ts';
 
-export const lockVersion = 1;
+export const lockVersion = 2;
 
-/** A plain path or package name with its fingerprint: a sha256, or a version. */
+/** A plain path or package name with its fingerprint. */
 export type Fingerprints = Readonly<Record<string, string>>;
 
 /** What a stage's last successful run used and made. */
 export type LockEntry = {
   readonly definition: string;
   readonly modules: Fingerprints;
+  /**
+   * Each package by name with the sha256 of its installed bytes (ADR 0011).
+   * A value with no "sha256:" prefix is the version that a lock of format 1
+   * recorded: a package that the migration found at another version keeps
+   * it until its stage runs.
+   */
   readonly packages: Fingerprints;
   readonly inputs: Fingerprints;
   readonly outputs: Fingerprints;
 };
 
-/** The lock as plan reads it. A lock of another format is compared with nothing. */
+/**
+ * The lock as plan reads it. A lock of format 1 has the same entries, each
+ * package by its version, and is migrated against the packages installed now;
+ * a lock of another format is compared with nothing.
+ */
 export type Lock =
   | { readonly kind: 'absent' }
   | { readonly kind: 'other-format'; readonly found: number }
   | {
-      readonly kind: 'current';
+      readonly kind: 'versioned' | 'current';
       readonly stages: Readonly<Record<string, LockEntry>>;
     };
 
@@ -48,7 +58,7 @@ export async function readLock(
   }
   if (!isRecord(parsed) || typeof parsed.version !== 'number')
     throw new LockFileError(shown, 'has no numeric "version"');
-  if (parsed.version !== lockVersion)
+  if (parsed.version !== lockVersion && parsed.version !== 1)
     return { kind: 'other-format', found: parsed.version };
   if (!isRecord(parsed.stages))
     throw new LockFileError(shown, 'has no "stages" object');
@@ -59,7 +69,10 @@ export async function readLock(
       throw new LockFileError(shown, `has a stage "${name}" ${entry}`);
     stages[name] = entry;
   }
-  return { kind: 'current', stages };
+  return {
+    kind: parsed.version === lockVersion ? 'current' : 'versioned',
+    stages,
+  };
 }
 
 // The entry, or why it is not one.

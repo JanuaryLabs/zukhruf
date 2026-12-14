@@ -4,7 +4,7 @@ import {
   SnapshotDifferential,
 } from '@zukhruf/snapshot-differential';
 
-import type { CodeIdentity } from './code-identity.ts';
+import type { CodeIdentity, PackageIdentity } from './code-identity.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
 import type { Reason } from './status.ts';
 
@@ -15,6 +15,40 @@ export type Current = {
   readonly inputs: ReadonlyMap<string, string>;
   readonly outputs: ReadonlyMap<string, string>;
 };
+
+// A lock's package fingerprint that is a version of lock format 1, not a
+// sha256 of installed bytes.
+function isVersion(fingerprint: string): boolean {
+  return !fingerprint.startsWith('sha256:');
+}
+
+/**
+ * The entry with each package of lock format 1 migrated (ADR 0011). A package
+ * recorded by its version and installed at that version counts as unchanged,
+ * and takes the fingerprint it has now. Any other package keeps its version,
+ * which no sha256 equals, so its stage stays stale until it runs.
+ */
+export function migrated(entry: LockEntry, code: CodeIdentity): LockEntry {
+  return {
+    ...entry,
+    packages: Object.fromEntries(
+      Object.entries(entry.packages).map(([name, fingerprint]) => {
+        const installed = code.packages.get(name);
+        return [
+          name,
+          isVersion(fingerprint) && installed?.version === fingerprint
+            ? installed.fingerprint
+            : fingerprint,
+        ];
+      }),
+    ),
+  };
+}
+
+/** Whether the entry holds a package of lock format 1. */
+export function holdsVersions(entry: LockEntry): boolean {
+  return Object.values(entry.packages).some(isVersion);
+}
 
 type Fingerprinted = { readonly path: string; readonly fingerprint: string };
 
@@ -48,10 +82,10 @@ export async function reasonsAgainst(
     reasons.push({ kind: 'module', path: key, change });
   for (const difference of await differences(
     'packages',
-    entry.packages,
-    current.code.packages,
+    migrated(entry, current.code).packages,
+    packageFingerprints(current.code),
   ))
-    reasons.push(packageReason(difference));
+    reasons.push(packageReason(difference, current.code.packages));
   reasons.push(...current.code.untracked);
   for (const { key, change } of await differences(
     'inputs',
@@ -68,16 +102,42 @@ export async function reasonsAgainst(
   return reasons;
 }
 
-function packageReason(difference: Difference): Reason {
+function packageFingerprints(code: CodeIdentity): Map<string, string> {
+  return new Map(
+    [...code.packages].map(([name, { fingerprint }]) => [name, fingerprint]),
+  );
+}
+
+// The reason of a package whose fingerprint differs, with the version
+// installed now. A version of lock format 1 that differs is a migration.
+function packageReason(
+  difference: Difference,
+  installed: ReadonlyMap<string, PackageIdentity>,
+): Reason {
   const name = difference.key;
+  const now = (): string => installed.get(name)!.version;
   if (difference.change === 'new')
-    return { kind: 'package', name, change: 'new', version: difference.after };
+    return {
+      kind: 'package',
+      name,
+      change: 'new',
+      after: difference.after,
+      version: now(),
+    };
   if (difference.change === 'deleted')
     return {
       kind: 'package',
       name,
       change: 'deleted',
-      version: difference.before,
+      before: difference.before,
+    };
+  if (isVersion(difference.before))
+    return {
+      kind: 'package',
+      name,
+      change: 'migrated',
+      before: difference.before,
+      after: now(),
     };
   return {
     kind: 'package',
@@ -85,6 +145,7 @@ function packageReason(difference: Difference): Reason {
     change: 'modified',
     before: difference.before,
     after: difference.after,
+    version: now(),
   };
 }
 
@@ -108,7 +169,7 @@ export async function entryOf(
     packages: await snapshot(
       'packages',
       saved?.packages,
-      current.code.packages,
+      packageFingerprints(current.code),
     ),
     inputs: await snapshot('inputs', saved?.inputs, current.inputs),
     outputs: await snapshot('outputs', saved?.outputs, current.outputs),

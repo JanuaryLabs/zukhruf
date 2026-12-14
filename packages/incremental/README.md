@@ -120,17 +120,17 @@ A target that names no stage is an `UnknownTargetError`, which names the known s
 
 A stage is up to date when its lock entry matches what it uses now. The package compares in DVC's order, and reports every reason, not only the first ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md)):
 
-| Reason           | When                                                                                                                                                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                      |
-| `lock-format`    | The lock was written in another format version.                                                                                                                                                                           |
-| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                  |
-| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                |
-| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is new, deleted or at another version.                                                                                         |
-| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call. |
-| `input`          | An input file is new, modified or deleted.                                                                                                                                                                                |
-| `output`         | An output file is modified or deleted.                                                                                                                                                                                    |
-| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                                                                                      |
+| Reason           | When                                                                                                                                                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                                                                                      |
+| `lock-format`    | The lock was written in a format version that the package does not read. A lock of format 1 is read and migrated (see "Commit the lock file").                                                                                                                                            |
+| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                                                                                  |
+| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                                                                                |
+| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is `new`, `deleted`, or `modified` (other installed bytes, with both hashes and the version now), or `migrated`: a lock of format 1 recorded it at another version than the one installed now. |
+| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call.                                                                 |
+| `input`          | An input file is new, modified or deleted.                                                                                                                                                                                                                                                |
+| `output`         | An output file is modified or deleted.                                                                                                                                                                                                                                                    |
+| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                                                                                                                                                      |
 
 The input fingerprints are taken before the stage runs, and the output fingerprints after it. An input edited during a run is thus stale at the next call.
 
@@ -150,22 +150,22 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 - A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs.
 - The `signal` stops the run before the next stage, and the running stage gets it. An abort ends the stream with the signal's reason, between two stages and during one, as Node's functions that take a signal end; the aborted stage writes no lock entry. A stage that throws while the signal is not aborted fails as `StageFailedError`, with its error as the `cause`.
 - A manual stage that is not a target gives no event: it never runs, and `plan` shows it as `hold`.
-- The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it.
+- The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it, unless the lock was of format 1: the run writes it in format 2 before any stage.
 - The file lock `<lock>.lock` is a SQLite file that stays beside the lock. The host keeps it out of git.
 - The package never deletes an output, before or after a run ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
 
 ## Commit the lock file
 
-The lock file is the record of what made each output: for each stage, the hash of its definition, the hash of each module, the version of each package, and the hash of each input and output file. A result traces back through the lock to the files and the code that made it, and to each earlier stage. This works only when the host commits the lock to git, as DVC users commit `dvc.lock`. A host that does not commit its outputs still has their hashes in the lock of each commit.
+The lock file is the record of what made each output: for each stage, the hash of its definition, the hash of each module, the hash of the installed bytes of each package, and the hash of each input and output file. A result traces back through the lock to the files and the code that made it, and to each earlier stage. This works only when the host commits the lock to git, as DVC users commit `dvc.lock`. A host that does not commit its outputs still has their hashes in the lock of each commit.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "stages": {
     "run:bm25": {
       "definition": "sha256:…",
       "modules": { "systems/bm25.ts": "sha256:…" },
-      "packages": { "better-sqlite3": "12.4.1" },
+      "packages": { "better-sqlite3": "sha256:…" },
       "inputs": { "corpus/docs.jsonl": "sha256:…" },
       "outputs": { "runs/bm25.txt": "sha256:…" }
     }
@@ -177,15 +177,17 @@ The lock file is the record of what made each output: for each stage, the hash o
 - `modules`, `packages`, `inputs` and `outputs` are four snapshots of `@zukhruf/snapshot-differential`. Their keys are plain paths and package names, as in `dvc.lock`, so a git diff of the lock reads plainly; at the boundary each becomes the differential's key, the JSON array of the primary key values ([ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md)).
 - A stage that the list no longer declares has no entry after the next write, as DVC rewrites `dvc.lock` from the stages it knows.
 - The lock's path is an input of the `Pipeline`, under its root. Its file lock is `<lock>.lock` beside it.
+- A lock of format 1 recorded each package by its version. The package reads it and migrates each entry against the packages installed now: a package installed at the recorded version counts as unchanged, and takes the hash of its installed bytes; a package at another version is a `package` reason with the change `migrated`, which names both versions. So a lock of format 1 makes no stage stale by its format alone. A run writes the lock in format 2, with every entry it holds, also of a stage it did not select ([ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md)). A package that the migration found at another version keeps its old version in place of the hash, such as `"pkg": "0.9.0"`, until its stage runs: a value with no `sha256:` prefix is a version of format 1, so every later plan still says `migrated` with both versions. A stage whose code does not parse keeps its entry of format 1 as it is, and does not fail a run that does not select it.
 
 ## How the package knows the code of a stage
 
 - **Own code by content.** The package resolves the static imports of each entry module, with the given export conditions, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
-- **Packages by version.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` entry resolved from its folder, and records every name and version, so a bump of a nested package is seen. Gradle hashes what is installed in the same way.
-- **Not the runtime.** Node's version, the platform and the architecture are left out, so a lock committed on one machine is valid on another. A stage that depends on them puts them in its definition (see "Declare a stage", [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)).
+- **Packages by their installed bytes.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` and `peerDependencies` entry resolved from its folder (one that is not installed is left out), and records every package it reaches by the hash of its installed bytes, so a change of a nested package is seen, and a release that bumps a version but ships the same files is not ([ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md)). Gradle hashes the jars of a runtime classpath in the same way.
+- **The hash of a package** is the sha256 of the JSON list of its files, sorted by their POSIX path in the package's folder, each as `[path, "sha256:…"]`. Every file counts, also data, a native addon or a README, since a package can read any of them. A file of up to 64 MiB is read whole, a larger one streamed. A `node_modules` folder inside the package is left out: each package in it that the code reaches is recorded under its own name. A symbolic link is recorded by its text, `link:<target>`, and not followed. The `package.json` is hashed as canonical JSON (RFC 8785) without `version`, `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies`: a release rewrites them, and their ranges do not decide what runs. The installed tree does: each installed dependency and peer dependency is hashed on its own, a development dependency never runs, and an optional dependency is not walked (see "Not the runtime"). Each package is hashed once in a plan or a run, for every stage that reaches it. The version stays in each `package` reason for people.
+- **Not the runtime.** Node's version, the platform and the architecture are left out, so a lock committed on one machine is valid on another. A stage that depends on them puts them in its definition (see "Declare a stage", [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)). Two limits follow from hashing installed bytes. The `optionalDependencies` are not walked: they are mostly native bindings named for a platform (`@oxc-parser/binding-linux-x64-gnu`), which would give a lock a key for each machine, so a change of an optional native binding is not seen. And bytes that a package writes into its own folder count: an install script that builds or downloads a platform binary, or a model cache such as the `.cache` folder of `@huggingface/transformers`, makes the stages that reach the package stale on another machine, or after their own run. No current host reaches such a package.
 - **What cannot be known is stale.** An `import()` of an expression, an unresolved specifier or a non-file URL makes the stage stale at every call, with the reason `untracked-code`. So does an own module that Node runs as CommonJS (`why: 'commonjs'`), and a call of `require`, of `createRequire` or of a member named `require` in an ES module (`why: 'require'`, with the call's text): the package follows ESM loads only. A module is CommonJS by Node's rule: a `.cjs` or `.cts` file, or another file whose nearest `package.json` says `"type": "commonjs"`, or has no `"type"` and the file has no `import` or `export` (Node's syntax detection). Gradle turns off caching for code that it cannot identify, and wireit runs a script that is not fully tracked at every call.
 
-- **Several installed versions of one package** are one key with the versions sorted and joined by `, `, such as `"semver": "6.3.1, 7.7.2"`, so the lock keeps one key per name.
+- **Several installed copies of one package** are one key with the hashes sorted and joined by `, `, such as `"semver": "sha256:…, sha256:…"`, so the lock keeps one key per name; a reason joins their versions in the same way, such as `6.3.1, 7.7.2`.
 - **A module outside the root**, such as a workspace package beside it, has a path with `..` from the root, such as `../../packages/retrieval/src/index.ts`.
 
 The package resolves with `oxc-resolver`, and reads the imports of a module with `oxc-parser` ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md), "Changed"). It gives the resolver the host's conditions and Node's own (`node`, `import`, `module-sync`), a relative specifier needs its extension, and the legacy `main` of a package with no `exports` looks up index files, as Node's ESM loader does. An `import type` or `export type` is erased by Node, so it is not followed. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
@@ -311,22 +313,36 @@ type Reason =
       readonly path: RelativePath;
       readonly change: Change;
     }
+  // `before` and `after` are the sha256 of the installed bytes, `version`
+  // the version installed now; a deleted package's `before` is the lock's
+  // fingerprint of it.
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'new';
+      readonly after: string;
       readonly version: string;
     }
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'deleted';
-      readonly version: string;
+      readonly before: string;
     }
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'modified';
+      readonly before: string;
+      readonly after: string;
+      readonly version: string;
+    }
+  // A lock of format 1 recorded the package at the version `before`; `after`
+  // is the version installed now.
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'migrated';
       readonly before: string;
       readonly after: string;
     }
@@ -485,9 +501,10 @@ class PipelineBusyError extends Error {
 - [ADR 0002](./docs/adr/0002-a-pipeline-checks-its-stages-in-its-constructor.md): a pipeline checks its stages in its constructor.
 - [ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md): the order of the stages comes from their files only.
 - [ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md): every cycle is refused, and a manual stage runs only as a target.
-- [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed (superseded in part by ADR 0010).
+- [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed (superseded in part by ADR 0010; changed by ADR 0011 for packages).
 - [ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md): the package prints nothing, and a run is a stream of events.
 - [ADR 0007](./docs/adr/0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md): one run at a time holds the file lock of the lock.
 - [ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md): the package never deletes an output.
 - [ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md): the lock compares its snapshots with @zukhruf/snapshot-differential.
 - [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md): the runtime is not part of a stage's fingerprint.
+- [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2.

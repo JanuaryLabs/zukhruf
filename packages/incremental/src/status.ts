@@ -12,22 +12,44 @@ export type Reason =
       readonly path: RelativePath;
       readonly change: Change;
     }
+  /**
+   * A package that the closure reaches now and the lock does not have.
+   * `after` is the sha256 of its installed bytes, `version` its version now.
+   */
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'new';
+      readonly after: string;
       readonly version: string;
     }
+  /** A package that the closure no longer reaches: `before` is the lock's fingerprint of it. */
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'deleted';
-      readonly version: string;
+      readonly before: string;
     }
+  /**
+   * A package with other installed bytes: `before` and `after` are their
+   * sha256, `version` the version installed now, for people.
+   */
   | {
       readonly kind: 'package';
       readonly name: string;
       readonly change: 'modified';
+      readonly before: string;
+      readonly after: string;
+      readonly version: string;
+    }
+  /**
+   * A package that a lock of format 1 recorded at another version than the
+   * one installed now: `before` is that version, `after` the version now.
+   */
+  | {
+      readonly kind: 'package';
+      readonly name: string;
+      readonly change: 'migrated';
       readonly before: string;
       readonly after: string;
     }

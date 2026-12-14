@@ -27,7 +27,7 @@ The JSON value of the settings that change a stage's result beyond its files, su
 _Avoid_: Config, params (DVC's params file is a kind of input), options
 
 **Code identity**:
-What the code of a stage is: the content of each own module of the static import closure of its entry modules, the name and version of each package that the closure reaches and of each package under it in the installed tree. Not the runtime: a stage that depends on it puts it in its definition. Gradle hashes the classpath of a task's actions; Nx and Turborepo hash files and lockfile entries.
+What the code of a stage is: the content of each own module of the static import closure of its entry modules, and the installed bytes of each package that the closure reaches and of each package under it in the installed tree, by name. Not the runtime: a stage that depends on it puts it in its definition. Gradle hashes the classpath of a task's actions; Nx and Turborepo hash files and lockfile entries.
 _Avoid_: Code hash, version, commit (an uncommitted edit does not change a commit)
 
 **Root**:
@@ -45,7 +45,7 @@ The lock of `@zukhruf/fs` on `<lock>.lock`, which one run holds at a time. It is
 _Avoid_: Mutex, lock (the record)
 
 **Fingerprint**:
-The sha256 of a file's content, of a definition's canonical JSON, or of a module. A package's fingerprint is its version.
+The sha256 of a file's content, of a definition's canonical JSON, of a module, or of a package's installed bytes. A package's version is not its fingerprint: a reason names it for people.
 _Avoid_: Checksum, digest, hash (when the role is meant), mtime
 
 ### The status
@@ -59,7 +59,7 @@ A stage that is not up to date. It has at least one reason. DVC says "changed"; 
 _Avoid_: Dirty, invalid, changed, outdated
 
 **Reason**:
-One fact that makes a stage stale, such as an input that was modified or a package at another version. A stale stage reports every reason, as `dvc status` does.
+One fact that makes a stage stale, such as an input that was modified or a package with other installed bytes. A stale stage reports every reason, as `dvc status` does.
 _Avoid_: Cause (the cause of an error), diff
 
 **Untracked code**:

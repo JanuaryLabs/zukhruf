@@ -2,11 +2,9 @@ import { stat } from 'node:fs/promises';
 import { join, posix, resolve, win32 } from 'node:path';
 import { Readable } from 'node:stream';
 
-import type { ResolverFactory } from 'oxc-resolver';
-
 import { FileLock } from '@zukhruf/fs';
 
-import { codeIdentity, codeResolver } from './code-identity.ts';
+import { CodeReader, codeIdentity } from './code-identity.ts';
 import {
   definitionFingerprint,
   inputFingerprints,
@@ -14,14 +12,20 @@ import {
 } from './fingerprint.ts';
 import { hasCode } from './guards.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
-import { type Lock, readLock, writeLock } from './lock.ts';
+import { type Lock, type LockEntry, readLock, writeLock } from './lock.ts';
 import { MissingOutputError } from './missing-output-error.ts';
 import { PipelineBusyError } from './pipeline-busy-error.ts';
 import { Plan } from './plan.ts';
 import { StageFailedError } from './stage-failed-error.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
 import type { Glob, Input, RelativePath, Stage } from './stage.ts';
-import { type Current, entryOf, reasonsAgainst } from './staleness.ts';
+import {
+  type Current,
+  entryOf,
+  holdsVersions,
+  migrated,
+  reasonsAgainst,
+} from './staleness.ts';
 import type { PlanStep, Reason, RunEvent, Selection } from './status.ts';
 import { UnknownTargetError } from './unknown-target-error.ts';
 
@@ -97,13 +101,13 @@ export class Pipeline {
   async plan(selection: Selection = {}): Promise<Plan> {
     const roles = this.#roles(selection.targets);
     const lock = await readLock(join(this.#root, this.#lock), this.#lock);
-    const resolver = codeResolver(this.#conditions);
+    const reader = new CodeReader(this.#conditions);
     const runs = new Set<number>();
     const steps: PlanStep[] = [];
     for (const [position, ordered] of this.#ordered.entries()) {
       const role = roles.get(position);
       if (role === undefined) continue;
-      const reasons = await this.#reasons(ordered, lock, resolver);
+      const reasons = await this.#reasons(ordered, lock, reader);
       for (const upstream of ordered.upstream)
         if (runs.has(upstream))
           reasons.push({
@@ -195,21 +199,16 @@ export class Pipeline {
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
     const lock = await readLock(lockPath, this.#lock);
-    const names = new Set(this.#names);
-    // The entries of the declared stages: a stage that the list no longer
-    // declares has none after the next write.
-    const entries = new Map(
-      lock.kind === 'current'
-        ? Object.entries(lock.stages).filter(([name]) => names.has(name))
-        : [],
-    );
-    const resolver = codeResolver(this.#conditions);
+    const reader = new CodeReader(this.#conditions);
+    const entries = await this.#entries(lock, reader);
+    // A lock of format 1 is written in this format before any stage runs.
+    if (lock.kind === 'versioned') await writeLock(lockPath, entries);
     const ran = new Set<number>();
     for (const [position, ordered] of this.#ordered.entries()) {
       if (roles.get(position) !== 'select') continue;
       signal.throwIfAborted();
       const { stage } = ordered;
-      const current = await this.#current(ordered, resolver);
+      const current = await this.#current(ordered, reader);
       const entry = entries.get(stage.name);
       const [first, ...rest] =
         entry === undefined
@@ -254,26 +253,71 @@ export class Pipeline {
       }
   }
 
+  // The entry of each declared stage that has one: a stage that the list no
+  // longer declares has none after the next write. A package of lock format
+  // 1 is migrated against the code of its stage now, also when the run does
+  // not select the stage, so the lock it writes holds the hashes. A stage
+  // whose code does not parse keeps its entry as it is: its run would fail,
+  // and it does not fail a run that does not select it.
+  async #entries(
+    lock: Lock,
+    reader: CodeReader,
+  ): Promise<Map<string, LockEntry>> {
+    const entries = new Map<string, LockEntry>();
+    if (lock.kind !== 'current' && lock.kind !== 'versioned') return entries;
+    for (const { stage } of this.#ordered) {
+      if (!Object.hasOwn(lock.stages, stage.name)) continue;
+      const entry = lock.stages[stage.name]!;
+      entries.set(
+        stage.name,
+        holdsVersions(entry)
+          ? await this.#migrated(entry, stage, reader)
+          : entry,
+      );
+    }
+    return entries;
+  }
+
+  async #migrated(
+    entry: LockEntry,
+    stage: Stage,
+    reader: CodeReader,
+  ): Promise<LockEntry> {
+    try {
+      return migrated(
+        entry,
+        await codeIdentity(this.#root, reader, stage.code),
+      );
+    } catch (error) {
+      if (error instanceof SyntaxError) return entry;
+      throw error;
+    }
+  }
+
   // Every reason the stage is stale, in DVC's order, before the upstream.
   async #reasons(
     ordered: Ordered,
     lock: Lock,
-    resolver: ResolverFactory,
+    reader: CodeReader,
   ): Promise<Reason[]> {
-    if (lock.kind !== 'current') return [missingEntry(lock)];
-    const entry = lock.stages[ordered.stage.name];
-    if (entry === undefined) return [missingEntry(lock)];
-    return reasonsAgainst(entry, await this.#current(ordered, resolver));
+    if (lock.kind !== 'current' && lock.kind !== 'versioned')
+      return [missingEntry(lock)];
+    const { name } = ordered.stage;
+    if (!Object.hasOwn(lock.stages, name)) return [missingEntry(lock)];
+    return reasonsAgainst(
+      lock.stages[name]!,
+      await this.#current(ordered, reader),
+    );
   }
 
   // What the stage uses now: the inputs before its run.
   async #current(
     { stage, inputs, outputs }: Ordered,
-    resolver: ResolverFactory,
+    reader: CodeReader,
   ): Promise<Current> {
     return {
       definition: definitionFingerprint(stage.definition),
-      code: await codeIdentity(this.#root, resolver, stage.code),
+      code: await codeIdentity(this.#root, reader, stage.code),
       inputs: await inputFingerprints(this.#root, inputs),
       outputs: await outputFingerprints(this.#root, outputs),
     };
