@@ -7,9 +7,9 @@ export type Document = {
  * The corpus and the queries of a collection, as a `Layout` reads them from a
  * folder that has no qrels yet (ir_datasets' `msmarco-passage/eval`).
  */
-export type TopicsData = {
+export type TopicsData<Q = string> = {
   readonly corpus: ReadonlyMap<string, Document>;
-  readonly queries: ReadonlyMap<string, string>;
+  readonly queries: ReadonlyMap<string, Q>;
 };
 
 /**
@@ -17,9 +17,13 @@ export type TopicsData = {
  * trectools and PyTerrier's `get_topics()` name them. A depth pool pools runs
  * from them before any judgment, as trectools' `make_pool(runs)` does.
  */
-export class Topics {
+export class Topics<Q = string> {
   readonly corpus: ReadonlyMap<string, Document>;
-  readonly queries: ReadonlyMap<string, string>;
+  /**
+   * Each query by its id: a string, or a record of the host's that its
+   * layout's `QueryFormat` reads (ranking ADR 0019).
+   */
+  readonly queries: ReadonlyMap<string, Q>;
   /**
    * The queries are documents of the corpus under the same ids, so a scorer
    * of this collection leaves out a ranked document whose id is its query's
@@ -31,7 +35,7 @@ export class Topics {
     corpus,
     queries,
     ignoreIdenticalIds,
-  }: TopicsData & { readonly ignoreIdenticalIds: boolean }) {
+  }: TopicsData<Q> & { readonly ignoreIdenticalIds: boolean }) {
     // BEIR's load() reads the first document of the corpus
     // (beir/datasets/data_loader.py:79), so it fails on a folder with none.
     if (corpus.size === 0)

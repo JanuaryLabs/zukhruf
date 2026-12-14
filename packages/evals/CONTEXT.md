@@ -260,6 +260,10 @@ The order of the documents of one query: the score as a double from the highest,
 **Query set**:
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
+**Query**:
+What one topic asks of the corpus, by its id: a string, the default, or a host's record, such as an information need and its keywords. `Topics<Q>` and the classes that extend it hold each query as a `Q`, plain data that survives `structuredClone`. Nothing in the package reads a query: the scorers and the pool read ids only, as ranx and pytrec_eval do, and a layout reads and writes each row of `queries.jsonl` with a `QueryFormat<Q>`. `TextQuery`, the default, reads `text` and ignores the other fields, as BEIR and MTEB read a query (ranking ADR 0019).
+_Avoid_: question (a query may hold no question), prompt
+
 **Topics**:
 The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus. A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
 _Avoid_: unjudged collection, queries alone (the topics hold the corpus too)
@@ -273,7 +277,7 @@ The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), wit
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Layout**:
-The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
+The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes a `TestCollection` to a folder: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Each takes an optional `queries`, the `QueryFormat<Q>` of its rows of queries; with none it is a `Layout<string>` that reads `text` (ranking ADR 0019). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
 _Avoid_: loader, dataset reader
 
 **Hugging Face subset**:
@@ -281,7 +285,7 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat`, whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat`, whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of `queries.jsonl`: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, and `TextQuery` implements it for a string (ranking ADR 0019).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:

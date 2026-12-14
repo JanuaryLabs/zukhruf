@@ -26,6 +26,7 @@ export { type Pair, Pool } from './pool.ts';
 export { Qrels } from './qrels.ts';
 export { QrelsCase } from './qrels-case.ts';
 export type { QrelsFormat } from './qrels-format.ts';
+export { type QueryFormat, TextQuery } from './query-format.ts';
 export { QrelsVarsCase } from './qrels-vars-case.ts';
 export { RankedMatches } from './ranked-matches.ts';
 export type { Ranking } from './ranking.ts';

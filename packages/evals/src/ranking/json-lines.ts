@@ -1,3 +1,5 @@
+import type { QueryFormat } from './query-format.ts';
+
 /**
  * The names of the field that holds the id of a row, in the order a reader
  * tries them: BEIR's `_id`, or also MTEB v2's `id`.
@@ -77,6 +79,27 @@ export class Row {
         `${this.#where} holds the ${names.join(' or ')} "${id}" a second time`,
       );
     return id;
+  }
+
+  /**
+   * The query of the row, which `format` parses from its fields with the id
+   * fields `ids` left out; the error of a row that does not parse names its
+   * line.
+   */
+  query<Q>(format: QueryFormat<Q>, ids: IdFields): Q {
+    const fields = Object.fromEntries(
+      Object.entries(this.#value).filter(
+        ([name]) => !ids.some((id) => id === name),
+      ),
+    );
+    try {
+      return format.parse(fields);
+    } catch (error) {
+      throw new TypeError(
+        `${this.#where}: ${Error.isError(error) ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
 
   title(): string | undefined {

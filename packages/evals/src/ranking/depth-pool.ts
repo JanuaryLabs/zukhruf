@@ -34,7 +34,7 @@ export class DepthPool {
    * gets -1, in the pool but not judged. A query that no run answers has no
    * entry.
    */
-  pool(topics: Topics, runs: readonly Run[]): Pool {
+  pool(topics: Topics<unknown>, runs: readonly Run[]): Pool {
     const repeated = Map.groupBy(
       runs.map((run) => run.name),
       (name) => name,

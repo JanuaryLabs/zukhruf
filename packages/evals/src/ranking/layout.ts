@@ -5,6 +5,7 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { type IdFields, JsonLines } from './json-lines.ts';
 import type { QrelsFormat } from './qrels-format.ts';
+import type { QueryFormat } from './query-format.ts';
 import type { TestCollection } from './test-collection.ts';
 import type { SplitData } from './topics-with-qrels.ts';
 import type { Document, TopicsData } from './topics.ts';
@@ -16,12 +17,13 @@ import type { Document, TopicsData } from './topics.ts';
  * no qrels yet and opens no qrels file, and `write` writes the files that
  * `read` reads back to the same parts. Whether the queries are documents of
  * the corpus is not in the files: the host declares it when it builds the
- * `Topics` or the `TestCollection`.
+ * `Topics` or the `TestCollection`. Each query is a `Q`, which the layout's
+ * `QueryFormat` reads from its row and writes back (ranking ADR 0019).
  */
-export interface Layout {
-  read(fileSystem: FileSystem): Promise<SplitData>;
-  readTopics(fileSystem: FileSystem): Promise<TopicsData>;
-  write(collection: TestCollection, directory: string): Promise<void>;
+export interface Layout<Q = string> {
+  read(fileSystem: FileSystem): Promise<SplitData<Q>>;
+  readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
+  write(collection: TestCollection<Q>, directory: string): Promise<void>;
   /** The description of the layout, which a host keys a result by. */
   toJSON(): { readonly format: string };
 }
@@ -33,16 +35,18 @@ const IDS: IdFields = ['_id'];
 // corpus.jsonl and queries.jsonl beside the qrels file of a layout, as BEIR's
 // GenericDataLoader loads one split of a folder: read keeps the queries that
 // the qrels judge, and readTopics, which opens no qrels file, every query.
-export class CollectionFiles {
+export class CollectionFiles<Q> {
   readonly #qrels: string;
   readonly #format: QrelsFormat;
+  readonly #queries: QueryFormat<Q>;
 
-  constructor(qrels: string, format: QrelsFormat) {
+  constructor(qrels: string, format: QrelsFormat, queries: QueryFormat<Q>) {
     this.#qrels = qrels;
     this.#format = format;
+    this.#queries = queries;
   }
 
-  async read(fileSystem: FileSystem): Promise<SplitData> {
+  async read(fileSystem: FileSystem): Promise<SplitData<Q>> {
     const [corpus, queries, qrels] = await readTogether(fileSystem, [
       CORPUS,
       QUERIES,
@@ -55,12 +59,13 @@ export class CollectionFiles {
         qrels: this.#format.parse(qrels),
       },
       IDS,
+      this.#queries,
       (query) =>
         `${this.#qrels} judges the query "${query}", which ${QUERIES} lacks`,
     );
   }
 
-  async readTopics(fileSystem: FileSystem): Promise<TopicsData> {
+  async readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
     const [corpus, queries] = await readTogether(fileSystem, [CORPUS, QUERIES]);
     return topicsData(
       {
@@ -68,16 +73,18 @@ export class CollectionFiles {
         queries: new JsonLines(QUERIES, queries),
       },
       IDS,
+      this.#queries,
     );
   }
 
-  async write(collection: TestCollection, directory: string): Promise<void> {
+  async write(collection: TestCollection<Q>, directory: string): Promise<void> {
     const corpus = [...collection.corpus].map(
       // JSON.stringify leaves out a title that is undefined.
       ([_id, { title, text }]) => `${JSON.stringify({ _id, title, text })}\n`,
     );
     const queries = [...collection.queries].map(
-      ([_id, text]) => `${JSON.stringify({ _id, text })}\n`,
+      ([_id, query]) =>
+        `${JSON.stringify({ _id, ...this.#queries.stringify(query) })}\n`,
     );
     const qrels = join(directory, this.#qrels);
     await mkdir(dirname(qrels), { recursive: true });
@@ -121,47 +128,50 @@ function handle(opened: PromiseSettledResult<FileHandle>): FileHandle {
 
 /**
  * The corpus and the queries of a collection from the rows of their files,
- * whose ids are in the fields `ids`: every query, in the order of its file.
+ * whose ids are in the fields `ids`: every query, which `format` parses, in
+ * the order of its file.
  */
-export function topicsData(
+export function topicsData<Q>(
   files: { readonly corpus: JsonLines; readonly queries: JsonLines },
   ids: IdFields,
-): TopicsData {
+  format: QueryFormat<Q>,
+): TopicsData<Q> {
   const corpus = new Map<string, Document>();
   for (const row of files.corpus)
     corpus.set(row.newId(corpus, ids), {
       title: row.title(),
       text: row.text(),
     });
-  const queries = new Map<string, string>();
+  const queries = new Map<string, Q>();
   for (const row of files.queries)
-    queries.set(row.newId(queries, ids), row.text());
+    queries.set(row.newId(queries, ids), row.query(format, ids));
   return { corpus, queries };
 }
 
 /**
  * The parts of a split from the rows of its corpus and its queries, whose
- * ids are in the fields `ids`, and its qrels. Only the queries that the qrels
- * judge are kept, and a judged query that the queries lack is refused with
- * the message `lackedQuery` gives.
+ * ids are in the fields `ids`, and its qrels; `format` parses each query.
+ * Only the queries that the qrels judge are kept, and a judged query that the
+ * queries lack is refused with the message `lackedQuery` gives.
  */
-export function splitData(
+export function splitData<Q>(
   files: {
     readonly corpus: JsonLines;
     readonly queries: JsonLines;
     readonly qrels: SplitData['qrels'];
   },
   ids: IdFields,
+  format: QueryFormat<Q>,
   lackedQuery: (query: string) => string,
-): SplitData {
-  const { corpus, queries: all } = topicsData(files, ids);
+): SplitData<Q> {
+  const { corpus, queries: all } = topicsData(files, ids, format);
   // BEIR keeps the queries of the qrels, in their order, and fails on one
   // that queries.jsonl lacks (data_loader.py:87).
-  const queries = new Map<string, string>();
+  const queries = new Map<string, Q>();
   for (const query of files.qrels.queries) {
-    const text = all.get(query);
-    if (text === undefined) throw new RangeError(lackedQuery(query));
-    queries.set(query, text);
+    // A Q may be undefined, so has() tells a lacked query from it.
+    if (!all.has(query)) throw new RangeError(lackedQuery(query));
+    queries.set(query, all.get(query)!);
   }
 
   return { corpus, queries, qrels: files.qrels };

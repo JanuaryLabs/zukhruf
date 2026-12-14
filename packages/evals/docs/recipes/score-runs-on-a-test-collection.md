@@ -136,6 +136,7 @@ Map(3) { 'q1' => 0.5, 'q2' => 1, 'q3' => 0 }
 ## Things to know
 
 - **One evaluator holds the collection and the measures, and `evaluate` takes one run**, as pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)` does. Runs of one evaluator always compare on the same queries and measures.
+- **The evaluator reads the ids of the queries only**, so it scores a `TestCollection<Q>` of any query: a string, or the record that a layout's `QueryFormat` reads ([ranking ADR 0019](../adr/ranking/0019-a-query-is-a-string-or-a-hosts-record-and-a-query-format-reads-and-writes-its-row.md)).
 - **A run whose every document is its query's own scores 0 on each judged query.** No document is left, as pytrec_eval scores a query with no result.
 - **`TrecRes` writes each value as its full double, where trec_eval prints 4 decimals**, so a comparison of two runs reads the exact values. `stringify` refuses what `parse` cannot read back: an id with white space, a measure named `runid`, a query named `all`, a measure with no query and a value that is not finite.
 - **The file IO stays with the program.** `TrecRes` parses and stringifies text, as the other formats of `./ranking` do ([ranking ADR 0013](../adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).

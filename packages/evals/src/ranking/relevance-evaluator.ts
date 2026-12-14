@@ -17,11 +17,11 @@ import type { TestCollection } from './test-collection.ts';
  * the run lacks scores 0, so two runs compare paired.
  */
 export class RelevanceEvaluator {
-  readonly #collection: TestCollection;
+  readonly #collection: TestCollection<unknown>;
   readonly #scorer: ScorerSet<QrelsCase, Ranking>;
 
   constructor(
-    collection: TestCollection,
+    collection: TestCollection<unknown>,
     measures: Readonly<Record<string, Scorer<Ranking>>>,
   ) {
     this.#collection = collection;

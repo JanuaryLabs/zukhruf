@@ -5,7 +5,7 @@ import { Topics, type TopicsData } from './topics.ts';
  * The corpus, the queries and the qrels of one split, as a `Layout` reads
  * them from its files (MTEB's `RetrievalSplitData`).
  */
-export type SplitData = TopicsData & { readonly qrels: Qrels };
+export type SplitData<Q = string> = TopicsData<Q> & { readonly qrels: Qrels };
 
 /**
  * Topics and the qrels made so far, which judge one query of the topics or
@@ -15,7 +15,7 @@ export type SplitData = TopicsData & { readonly qrels: Qrels };
  * judged query is a query of the topics, and each judged document is a
  * document of the corpus.
  */
-export class TopicsWithQrels extends Topics {
+export class TopicsWithQrels<Q = string> extends Topics<Q> {
   readonly qrels: Qrels;
 
   constructor({
@@ -23,7 +23,7 @@ export class TopicsWithQrels extends Topics {
     queries,
     qrels,
     ignoreIdenticalIds,
-  }: SplitData & { readonly ignoreIdenticalIds: boolean }) {
+  }: SplitData<Q> & { readonly ignoreIdenticalIds: boolean }) {
     super({ corpus, queries, ignoreIdenticalIds });
     // A grade of such a pair would be read by no scorer and no pool.
     for (const query of qrels.queries)

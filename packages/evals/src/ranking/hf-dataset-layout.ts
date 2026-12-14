@@ -7,9 +7,12 @@ import { DatasetCard } from './dataset-card.ts';
 import { JsonLinesQrels } from './json-lines-qrels.ts';
 import { type IdFields, JsonLines, type Row } from './json-lines.ts';
 import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
+import { type QueryFormat, type WhenText, orText } from './query-format.ts';
 import type { TestCollection } from './test-collection.ts';
 import type { SplitData } from './topics-with-qrels.ts';
 import type { Document, TopicsData } from './topics.ts';
+
+type Options = { readonly subset?: string; readonly split: string };
 
 type TopicsPaths = { readonly corpus: string; readonly queries: string };
 
@@ -34,26 +37,30 @@ const GLOB = /[*?[]/;
  * `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`,
  * `queries` (or `query`) and `default` (or `qrels`).
  */
-export class HfDatasetLayout implements Layout {
+export class HfDatasetLayout<Q = string> implements Layout<Q> {
   readonly #subset: string | undefined;
   readonly #split: string;
+  readonly #queryFormat: QueryFormat<Q>;
 
+  /** Reads and writes each query with `queries`. */
+  constructor(options: Options & { readonly queries: QueryFormat<Q> });
+  /** Reads and writes each query as its `text` (`TextQuery`). */
+  constructor(options: WhenText<Q, Options>);
   constructor({
     subset,
     split,
-  }: {
-    readonly subset?: string;
-    readonly split: string;
-  }) {
+    queries,
+  }: Options & { readonly queries?: QueryFormat<Q> }) {
     if (!SPLIT.test(split))
       throw new RangeError(
         `The split "${split}" is not a split name of Hugging Face datasets (^\\w+(\\.\\w+)*$, so no dash)`,
       );
     this.#subset = subset;
     this.#split = split;
+    this.#queryFormat = orText(queries);
   }
 
-  async read(fileSystem: FileSystem): Promise<SplitData> {
+  async read(fileSystem: FileSystem): Promise<SplitData<Q>> {
     const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
     const paths = this.#paths(card);
     const [corpus, queries, qrels] = await readTogether(fileSystem, [
@@ -68,13 +75,14 @@ export class HfDatasetLayout implements Layout {
         qrels: new JsonLinesQrels(paths.qrels).parse(qrels),
       },
       IDS,
+      this.#queryFormat,
       (query) =>
         `${paths.qrels} judges the query "${query}", which ${paths.queries} lacks`,
     );
   }
 
   /** The corpus and every query of the split; the card needs no qrels config. */
-  async readTopics(fileSystem: FileSystem): Promise<TopicsData> {
+  async readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
     const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
     const paths = this.#topicsPaths(card);
     const [corpus, queries] = await readTogether(fileSystem, [
@@ -87,6 +95,7 @@ export class HfDatasetLayout implements Layout {
         queries: new JsonLines(paths.queries, queries),
       },
       IDS,
+      this.#queryFormat,
     );
   }
 
@@ -97,7 +106,7 @@ export class HfDatasetLayout implements Layout {
    * configs name, or to the shared `corpus.jsonl` and `queries.jsonl`, and
    * gain the rows they lack; the qrels go to `qrels/<subset>/<split>.jsonl`.
    */
-  async write(collection: TestCollection, directory: string): Promise<void> {
+  async write(collection: TestCollection<Q>, directory: string): Promise<void> {
     const text = await readIfAny(join(directory, CARD));
     const card = DatasetCard.parse(CARD, text ?? NEW_CARD);
     const names = card.names();
@@ -131,9 +140,13 @@ export class HfDatasetLayout implements Layout {
       directory,
       paths.queries,
       collection.queries,
-      (row) => row.text(),
-      (one, other) => one === other,
-      (_id, text) => JSON.stringify({ _id, text }),
+      (row) => row.query(this.#queryFormat, IDS),
+      // Two queries are the same when they write the same fields.
+      (one, other) =>
+        JSON.stringify(this.#queryFormat.stringify(one)) ===
+        JSON.stringify(this.#queryFormat.stringify(other)),
+      (_id, query) =>
+        JSON.stringify({ _id, ...this.#queryFormat.stringify(query) }),
     );
 
     const withCorpus = names.includes(configs.corpus)
