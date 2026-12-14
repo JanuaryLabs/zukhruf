@@ -4,9 +4,12 @@ import { test } from '@zukhruf/parameterized-test';
 
 import {
   DepthPool,
+  JsonQrels,
   Pool,
+  Qrels,
   TestCollection,
   Topics,
+  TopicsWithQrels,
   TrecQrels,
   TrecRun,
 } from './index.ts';
@@ -133,6 +136,78 @@ test('pool keeps the human grades of a test collection, and gives the same corpu
           ]),
         ],
       ]),
+    },
+  );
+});
+
+test('pool of topics with qrels keeps the grades of the queries that their qrels judge and gives -1 to every other pooled pair, of a judged query or of a query that no qrels judge, as TREC pools again with the judgments of earlier rounds', () => {
+  // Arrange
+  const topics = new TopicsWithQrels({
+    corpus: new Map(
+      ['a', 'b', 'c'].map((id) => [id, { title: undefined, text: id }]),
+    ),
+    queries: new Map([
+      ['q1', 'one'],
+      ['q2', 'two'],
+      ['q3', 'three'],
+    ]),
+    qrels: new TrecQrels().parse('q1 0 a 2\nq1 0 b 0\n'),
+    ignoreIdenticalIds: false,
+  });
+  const runs = [
+    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 x 2 1 one\nq2 Q0 a 1 1 one\n'),
+    new TrecRun().parse('q1 Q0 b 1 1 two\nq2 Q0 c 1 1 two\n'),
+  ];
+
+  // Act
+  const pool = new DepthPool({ depth: 2 }).pool(topics, runs);
+
+  // Assert
+  assert.deepEqual(
+    pool.qrels,
+    new Map([
+      [
+        'q1',
+        new Map([
+          ['a', 2],
+          ['x', -1],
+          ['b', 0],
+        ]),
+      ],
+      [
+        'q2',
+        new Map([
+          ['a', -1],
+          ['c', -1],
+        ]),
+      ],
+    ]),
+  );
+});
+
+test('pool of a test collection writes the same qrels file, byte for byte, as topics with qrels of its corpus, queries and qrels', () => {
+  // Arrange
+  const judged = collection('q1 0 a 2\nq1 0 b 0\nq2 0 c 1\n', false);
+  const topics = new TopicsWithQrels(judged);
+  const runs = [
+    new TrecRun().parse('q1 Q0 a 1 3 one\nq1 Q0 x 2 2 one\nq2 Q0 y 1 1 one\n'),
+    new TrecRun().parse('q1 Q0 b 1 3 two\nq2 Q0 c 1 1 two\n'),
+  ];
+  const depthPool = new DepthPool({ depth: 2 });
+
+  // Act
+  const [ofCollection, ofTopics] = [judged, topics].map((part) =>
+    new JsonQrels().stringify(new Qrels(depthPool.pool(part, runs).qrels)),
+  );
+
+  // Assert
+  assert.deepEqual(
+    { ofCollection, ofTopics },
+    {
+      ofCollection:
+        '{\n  "q1": {\n    "a": 2,\n    "x": -1,\n    "b": 0\n  },\n  "q2": {\n    "y": -1,\n    "c": 1\n  }\n}\n',
+      ofTopics:
+        '{\n  "q1": {\n    "a": 2,\n    "x": -1,\n    "b": 0\n  },\n  "q2": {\n    "y": -1,\n    "c": 1\n  }\n}\n',
     },
   );
 });

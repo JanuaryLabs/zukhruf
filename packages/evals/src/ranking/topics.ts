@@ -1,5 +1,3 @@
-import type { Qrels } from './qrels.ts';
-
 export type Document = {
   readonly title: string | undefined;
   readonly text: string;
@@ -44,23 +42,4 @@ export class Topics {
     this.queries = new Map(queries);
     this.ignoreIdenticalIds = ignoreIdenticalIds;
   }
-}
-
-/**
- * Refuses qrels that judge a query the topics lack, or a document their
- * corpus lacks, with a RangeError: a grade of such a pair would be read by no
- * scorer and no pool.
- */
-export function refuseOutside(topics: Topics, qrels: Qrels): void {
-  for (const query of qrels.queries)
-    if (!topics.queries.has(query))
-      throw new RangeError(
-        `The qrels of the test collection judge the query "${query}", which its queries lack`,
-      );
-  for (const query of qrels.queries)
-    for (const document of qrels.case(query).expected.keys())
-      if (!topics.corpus.has(document))
-        throw new RangeError(
-          `The qrels of the test collection judge the document "${document}" for the query "${query}", which its corpus lacks`,
-        );
 }

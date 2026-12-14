@@ -2,7 +2,8 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { JsonQrels } from './json-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
-import type { SplitData, TestCollection } from './test-collection.ts';
+import type { TestCollection } from './test-collection.ts';
+import type { SplitData } from './topics-with-qrels.ts';
 import type { TopicsData } from './topics.ts';
 
 /** `corpus.jsonl`, `queries.jsonl` and ranx's `qrels.json`. */

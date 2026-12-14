@@ -7,7 +7,8 @@ import { DatasetCard } from './dataset-card.ts';
 import { JsonLinesQrels } from './json-lines-qrels.ts';
 import { type IdFields, JsonLines, type Row } from './json-lines.ts';
 import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
-import type { SplitData, TestCollection } from './test-collection.ts';
+import type { TestCollection } from './test-collection.ts';
+import type { SplitData } from './topics-with-qrels.ts';
 import type { Document, TopicsData } from './topics.ts';
 
 type TopicsPaths = { readonly corpus: string; readonly queries: string };

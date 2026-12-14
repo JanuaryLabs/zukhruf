@@ -1,12 +1,12 @@
 import { Pool } from './pool.ts';
 import type { Run } from './run.ts';
-import { TestCollection } from './test-collection.ts';
+import { TopicsWithQrels } from './topics-with-qrels.ts';
 import type { Topics } from './topics.ts';
 
 // The grade of a pooled pair that no one judged: trec_eval reads every
 // negative grade as in the pool but not judged (ranking ADR 0004).
 const UNJUDGED = -1;
-// The human grades of a query of topics that carry no qrels.
+// The human grades of a query that no qrels judge.
 const NONE: ReadonlyMap<string, number> = new Map();
 
 /**
@@ -27,10 +27,12 @@ export class DepthPool {
 
   /**
    * Pools from the topics and the runs, as trectools' `make_pool(runs)` does,
-   * so no qrels are needed. Of a `TestCollection`, a pair that its qrels
-   * grade keeps its human grade; every other pooled pair, and each pair of
-   * plain `Topics`, gets -1, in the pool but not judged. A query that no run
-   * answers has no entry.
+   * so no qrels are needed. Of `TopicsWithQrels`, a `TestCollection` among
+   * them, a pair that their qrels grade keeps its human grade, as TREC keeps
+   * earlier judgments when it pools again; every other pooled pair, those of
+   * a query their qrels do not judge too, and each pair of plain `Topics`,
+   * gets -1, in the pool but not judged. A query that no run answers has no
+   * entry.
    */
   pool(topics: Topics, runs: readonly Run[]): Pool {
     const repeated = Map.groupBy(
@@ -47,10 +49,8 @@ export class DepthPool {
       );
     const qrels = new Map<string, ReadonlyMap<string, number>>();
     for (const query of topics.queries.keys()) {
-      // A TestCollection judges each of its queries, so its qrels hold a
-      // case for each.
       const human =
-        topics instanceof TestCollection
+        topics instanceof TopicsWithQrels && topics.qrels.queries.has(query)
           ? topics.qrels.case(query).expected
           : NONE;
       const grades = new Map<string, number>();

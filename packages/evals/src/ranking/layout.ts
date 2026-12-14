@@ -5,7 +5,8 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { type IdFields, JsonLines } from './json-lines.ts';
 import type { QrelsFormat } from './qrels-format.ts';
-import type { SplitData, TestCollection } from './test-collection.ts';
+import type { TestCollection } from './test-collection.ts';
+import type { SplitData } from './topics-with-qrels.ts';
 import type { Document, TopicsData } from './topics.ts';
 
 /**
