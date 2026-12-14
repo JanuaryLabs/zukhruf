@@ -11,6 +11,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { Bootstrap, type ModelCall, Ratio, RunLog } from '../index.ts';
+import type { Calls } from '../scoring/run-log.ts';
 import { TextVarsCase } from '../structured/index.ts';
 import {
   PromptfooCall,
@@ -24,11 +25,11 @@ import {
 // The readers of these tests: the test id is the var q, the case is the
 // expected value of the vars with weight 1, the answer is the output, and the
 // call is a model call that asked for one model and whose row names no
-// response model.
+// response model, the one model call of its answer.
 const readers: PromptfooReaders<
   unknown,
   { readonly expected: unknown; readonly weight: number },
-  ModelCall
+  Calls<ModelCall>
 > = {
   test: (result) => String(result.vars['q']),
   cases: { from: (vars) => ({ expected: vars['expected'], weight: 1 }) },
@@ -107,7 +108,7 @@ export default class {
   };
 }
 
-test('an answered row is a sample with its case, its answer, its ratios, its metadata and the usage of its call', async (t) => {
+test('an answered row is a sample with its case, its answer, its ratios, its metadata and the usage of its call, which is the one model call of the answer', async (t) => {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: evaluation({
@@ -157,6 +158,7 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
       ratios: sample.scorecard.ratios,
       metadata: sample.metadata,
       call: sample.call,
+      calls: sample.calls,
     },
     {
       test: 'a',
@@ -174,6 +176,15 @@ test('an answered row is a sample with its case, its answer, its ratios, its met
         responseModel: undefined,
         usage: { input: 10, output: 5, cachedInput: 3, cost: 0.01 },
       },
+      calls: [
+        {
+          replayed: false,
+          latencyMs: row.latencyMs,
+          requestModel: 'deepseek/deepseek-v4.1-flash',
+          responseModel: undefined,
+          usage: { input: 10, output: 5, cachedInput: 3, cost: 0.01 },
+        },
+      ],
     },
   );
 });
@@ -230,7 +241,7 @@ test('the repeats of a test are its epochs, in the order of the tests and then o
   );
 });
 
-test('a row that the provider replayed keeps the usage that the provider gave, and a replay with no tokens and no cost has no usage', async (t) => {
+test('a row that the provider replayed keeps the usage that the provider gave, a replay with no tokens and no cost has no usage, and each replay is the one model call of its answer', async (t) => {
   await using folder = await PromptfooFolder.create({
     environment: process.env,
     files: evaluation({
@@ -281,6 +292,10 @@ test('a row that the provider replayed keeps the usage that the provider gave, a
         },
       ],
     ],
+  );
+  assert.deepEqual(
+    samples.map(({ calls }) => calls),
+    samples.map(({ call }) => [call]),
   );
 });
 
@@ -917,7 +932,7 @@ test("promptfoo's own rows, of evaluate and of an afterAll extension, are the in
   const described: PromptfooReaders<
     unknown,
     { readonly expected: unknown; readonly weight: number },
-    ModelCall
+    Calls<ModelCall>
   > = { ...readers, test: (result) => result.testCase.description ?? '' };
   const inputs = [
     (results: EvaluateResult[]) => new PromptfooSamples(results, readers),

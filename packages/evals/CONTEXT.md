@@ -455,7 +455,7 @@ One answer of a run log, to one test, in one epoch, with its case (whose weight 
 _Avoid_: row, result (runner words)
 
 **Part**:
-What a runner knows of a sample beyond its core, added to the sample's type by intersection, such as `{ readonly call: Call }` or `{ readonly calls: readonly ModelCall[] }`. A building block that reads a part takes only a run log whose samples have it (core ADR 0012).
+What a runner knows of a sample beyond its core, added to the sample's type by intersection, such as `{ readonly call: Call }` or `Calls<Call>`, a call with its model calls. A building block that reads a part takes only a run log whose samples have it (core ADR 0012).
 _Avoid_: extension, optional field
 
 **Call**:
@@ -463,7 +463,7 @@ The call to the system that gave a sample's answer: new, with its latency, or **
 _Avoid_: execution, request
 
 **Model call**:
-A paid call to a model, answered or failed, new or **replayed**, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012). A sample lists the model calls its answer made, beside its own **call**: an LLM eval's answer lists its one model call, a search with an embedder and a reranker lists both, and a BM25 search none (core ADR 0018).
+A paid call to a model, answered or failed, new or **replayed**, with its **request model**, its **response model** when the response names one, and its usage when the runner measured one (core ADR 0012). A sample lists the model calls its answer made, beside its own **call**: an LLM eval's answer lists its one model call, a search with an embedder and a reranker lists both, and a BM25 search none. An answer that was **replayed** whole lists only replayed model calls (core ADR 0018).
 
 **Replayed**:
 A call whose answer came from a cache of the runner or the harness, with no new call. It has no latency, as its time is a cache read. A replayed model call keeps the usage of the call that first gave the answer, and it spent nothing: what a run spent is the usage of its model calls that were not replayed. Not the provider's prompt cache, which only lowers the price of the input of a new call.

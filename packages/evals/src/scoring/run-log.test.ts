@@ -13,6 +13,7 @@ import {
   type Sample,
   type Weighted,
 } from '../index.ts';
+import type { Calls } from './run-log.ts';
 
 const info = {
   id: 'eval-1',
@@ -69,24 +70,28 @@ test('the experiment of a log holds the ratio, the epoch and the weight of each 
   );
 });
 
-test('a run log keeps its facts and each sample as given, with its parts, a replay with the usage of its first call, in order, from an iterable that it reads once', () => {
+test('a run log keeps its facts and each sample as given, with its parts of either variant, a replay with the usage of its first call, in order, from an iterable that it reads once', () => {
   const samples: (Sample<
     string,
     { readonly expected: string; readonly weight: number }
-  > & { readonly call: ModelCall })[] = [
+  > &
+    Calls<Call>)[] = [
     {
       test: 'a',
       epoch: 0,
       case: { expected: 'five credits', weight: 1 },
       scorecard: { ratios: new Map([['recall', new Ratio(1, 1)]]) },
       metadata: { labels: 4, split: 'tuning' },
-      call: {
-        replayed: false,
-        latencyMs: 6403,
-        requestModel: 'claude-haiku-5-5',
-        responseModel: undefined,
-        usage: { input: 5567, output: 5309, cachedInput: 4021, cost: 0.002 },
-      },
+      call: { replayed: false, latencyMs: 6403 },
+      calls: [
+        {
+          replayed: false,
+          latencyMs: 6403,
+          requestModel: 'claude-haiku-5-5',
+          responseModel: undefined,
+          usage: { input: 5567, output: 5309, cachedInput: 4021, cost: 0.002 },
+        },
+      ],
       outcome: 'answered',
       answer: 'five credits',
     },
@@ -97,12 +102,15 @@ test('a run log keeps its facts and each sample as given, with its parts, a repl
       scorecard: { ratios: new Map([['recall', new Ratio(0, 0)]]) },
       metadata: { labels: 3, split: 'tuning' },
       // A replay keeps the usage of the call that first gave its answer.
-      call: {
-        replayed: true,
-        requestModel: 'claude-haiku-5-5',
-        responseModel: 'claude-haiku-5-5-20261101',
-        usage: { input: 4021, output: 312, cachedInput: 0, cost: 0.001 },
-      },
+      call: { replayed: true },
+      calls: [
+        {
+          replayed: true,
+          requestModel: 'claude-haiku-5-5',
+          responseModel: 'claude-haiku-5-5-20261101',
+          usage: { input: 4021, output: 312, cachedInput: 0, cost: 0.001 },
+        },
+      ],
       outcome: 'answered',
       answer: 'none',
     },

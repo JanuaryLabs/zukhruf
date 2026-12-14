@@ -42,7 +42,7 @@ const call = new PromptfooModelCall({
 void test.each(
   [
     {
-      name: 'a new call has its latency, the models the host reads and the usage of the row',
+      name: 'a new call has its latency, the models the host reads and the usage of the row, and is the one model call of the answer',
       result: row(false),
       expected: {
         replayed: false,
@@ -53,7 +53,7 @@ void test.each(
       },
     },
     {
-      name: 'a replay has no latency and keeps the models and the usage of the call that first gave its answer',
+      name: 'a replay has no latency, keeps the models and the usage of the call that first gave its answer, and is the one model call of the answer',
       result: row(true),
       expected: {
         replayed: true,
@@ -65,7 +65,10 @@ void test.each(
   ],
   ({ name, result, expected }) =>
     test(name, () => {
-      assert.deepEqual(call.from(result), expected);
+      assert.deepEqual(call.from(result), {
+        call: expected,
+        calls: [expected],
+      });
     }),
 );
 
@@ -77,7 +80,7 @@ test('a row with no tokens and no cost has no usage, and a response that names n
     tokenUsage: { prompt: 0, completion: 0 },
   };
 
-  const read = call.from(result);
+  const { call: read } = call.from(result);
 
   assert.deepEqual(
     { usage: read.usage, responseModel: read.responseModel },

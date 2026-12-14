@@ -1,12 +1,13 @@
-import type { ModelCall, Usage } from '../scoring/run-log.ts';
+import type { Calls, ModelCall, Usage } from '../scoring/run-log.ts';
 import { PromptfooCall } from './promptfoo-call.ts';
 import type { PromptfooResult } from './promptfoo-samples.ts';
 
-// The call of a row whose provider calls a model (ADR 0012): the call of
-// PromptfooCall, the model the host asked for, the model the response named
-// and the usage. promptfoo 0.126.0 keeps no response model on a chat row (its
-// OpenRouter and OpenAI chat providers return none), so the host reads both
-// models from where its own provider and config write them.
+// The part of a row whose provider calls a model (ADR 0012, ADR 0018): its
+// call, the call of PromptfooCall with the model the host asked for, the
+// model the response named and the usage, and that call as the one model
+// call of the answer. promptfoo 0.126.0 keeps no response model on a chat row
+// (its OpenRouter and OpenAI chat providers return none), so the host reads
+// both models from where its own provider and config write them.
 export class PromptfooModelCall {
   readonly #call = new PromptfooCall();
   readonly #requestModel: (result: PromptfooResult) => string;
@@ -20,13 +21,17 @@ export class PromptfooModelCall {
     this.#responseModel = readers.responseModel;
   }
 
-  from(result: PromptfooResult): ModelCall {
-    return {
-      ...this.#call.from(result),
+  from(result: PromptfooResult): Calls<ModelCall> {
+    const made: ModelCall = {
+      ...this.#call.from(result).call,
       requestModel: this.#requestModel(result),
       responseModel: this.#responseModel(result),
       usage: PromptfooModelCall.#usage(result),
     };
+    // Each side narrows the call, so a replayed answer lists only its replay.
+    return made.replayed
+      ? { call: made, calls: [made] }
+      : { call: made, calls: [made] };
   }
 
   // The usage of the call that gave the answer. A row with no tokens and no

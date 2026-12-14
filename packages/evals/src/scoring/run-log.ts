@@ -22,19 +22,41 @@ export type Call =
   | { readonly replayed: false; readonly latencyMs: number }
   | { readonly replayed: true; readonly latencyMs?: never };
 
-// A part of a sample (ADR 0012): a call to a model, answered or failed, with
-// the model it asked for and the model the response names (OpenTelemetry GenAI
-// gen_ai.request.model and gen_ai.response.model on the span). responseModel
-// is undefined when the response named none, such as promptfoo's chat rows,
-// and usage when the runner measured none. A replay keeps its first call's
-// response model and usage; it spent nothing, so what a run spent is the
-// usage of its calls that were not replayed, as promptfoo keeps a cached
-// answer's tokens and counts its incurred tokens apart (ADR 0007, point 5).
+// A paid call to a model, answered or failed, new or replayed as a Call is,
+// with the model it asked for and the model the response names (OpenTelemetry
+// GenAI gen_ai.request.model and gen_ai.response.model on the span). A sample
+// lists the model calls it made in its part Calls, beside its own call (ADR
+// 0018): an answer of one model call lists that call, and a search with an
+// embedder and a reranker lists both. responseModel is undefined when the
+// response named none, such as promptfoo's chat rows, and usage when the
+// runner measured none. A replay keeps its first call's response model and
+// usage; it spent nothing, so what a run spent is the usage of its calls that
+// were not replayed, as promptfoo keeps a cached answer's tokens and counts
+// its incurred tokens apart (ADR 0007, point 5).
 export type ModelCall = Call & {
   readonly requestModel: string;
   readonly responseModel: string | undefined;
   readonly usage: Usage | undefined;
 };
+
+// A part of a sample (ADR 0018): its own call K, a Call or a ModelCall, and
+// the paid model calls that it made, new or replayed. An answer replayed whole
+// made no new call, so each of its model calls is a replay too; a new answer
+// may have made new calls and replayed others, such as a new reranker call on
+// an embedder's cached vectors. An answer of one model call lists that call
+// alone, and an answer of no paid call lists none.
+export type Calls<K extends Call> =
+  | {
+      readonly call: Extract<K, { readonly replayed: true }>;
+      readonly calls: readonly Extract<
+        ModelCall,
+        { readonly replayed: true }
+      >[];
+    }
+  | {
+      readonly call: Extract<K, { readonly replayed: false }>;
+      readonly calls: readonly ModelCall[];
+    };
 
 // What every runner knows of a sample (ADR 0012). The weight is the case's.
 type Facts<C extends Weighted> = {
@@ -48,7 +70,8 @@ type Facts<C extends Weighted> = {
 // One answer of a run, to one test, in one epoch (ADR 0007, points 2 and 3):
 // answered, with its answer, or failed, with the answer null and its error
 // (ADR 0005). A runner that knows more adds its parts by intersection, such
-// as Sample<Answer, C> & { readonly call: ModelCall } (ADR 0012).
+// as Sample<Answer, C> & { readonly call: Call } (ADR 0012), or its call
+// with its model calls, Sample<Answer, C> & Calls<Call> (ADR 0018).
 export type Sample<Answer, C extends Weighted> =
   | (Facts<C> & { readonly outcome: 'answered'; readonly answer: Answer })
   | (Facts<C> & {
@@ -81,6 +104,10 @@ export type RunInfo = {
 // measures Info right without one, as a log with no build is refused where one
 // with a build is asked for (ADR 0016); its annotation keeps it covariant, as a
 // field that takes an Info in, such as a function of one, would not compile.
+// The constructor infers Part from the whole sample, beside the Sample that
+// it checks: TypeScript 7.0 infers a part of two variants, such as Calls,
+// from Sample<Answer, C> & Part as one of the two, and then refuses the
+// samples of the other.
 export class RunLog<
   out Answer,
   out C extends Weighted,
@@ -92,7 +119,7 @@ export class RunLog<
 
   constructor(
     info: RunInfo & Info,
-    samples: Iterable<Sample<Answer, C> & Part>,
+    samples: Iterable<Sample<Answer, C> & NoInfer<Part>> & Iterable<Part>,
   ) {
     this.info = info;
     this.samples = [...samples];

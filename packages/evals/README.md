@@ -1197,19 +1197,32 @@ export type Sample<Answer, C extends Weighted> = {
 export type Call =
   | { readonly replayed: false; readonly latencyMs: number }
   | { readonly replayed: true; readonly latencyMs?: never }; // never: { replayed: cached, latencyMs } with a boolean cached is no Call
-/** A part (ADR 0012): a call to a model, answered or failed. A replay keeps its first call's response model and usage, and spent nothing. */
+/** A paid call to a model, answered or failed, new or replayed (ADR 0012). A sample lists the model calls it made in its part Calls, beside its own call (ADR 0018). A replay keeps its first call's response model and usage, and spent nothing. */
 export type ModelCall = Call & {
   readonly requestModel: string; // the model the call asked for (OpenTelemetry gen_ai.request.model)
   readonly responseModel: string | undefined; // the model the response names (gen_ai.response.model); undefined when it names none
   readonly usage: Usage | undefined; // undefined when the runner measured none
 };
+/** A part (ADR 0018): the sample's own call K, a Call or a ModelCall, and the paid model calls it made. An answer replayed whole lists only replayed model calls; a new answer may list new and replayed ones. */
+export type Calls<K extends Call> =
+  | {
+      readonly call: Extract<K, { readonly replayed: true }>;
+      readonly calls: readonly Extract<
+        ModelCall,
+        { readonly replayed: true }
+      >[];
+    }
+  | {
+      readonly call: Extract<K, { readonly replayed: false }>;
+      readonly calls: readonly ModelCall[];
+    };
 /** What every runner knows of a run. A runner that knows more adds parts by intersection (ADR 0016), such as { readonly build: Call }: the one-off work before the samples, built with its time or reused. */
 export type RunInfo = {
   readonly id: string;
   readonly label: string;
   readonly createdAt: Date;
 };
-/** The record of one run, its facts with the parts Info of their runner, such as { readonly build: Call }, and its samples with the parts Part of their runner, such as { readonly call: ModelCall }. A RangeError for two samples of one test and epoch, or epochs of one test with cases of other weights. */
+/** The record of one run, its facts with the parts Info of their runner, such as { readonly build: Call }, and its samples with the parts Part of their runner, such as Calls<Call>. Part is inferred from the whole sample, so a part of two variants infers (ADR 0018). A RangeError for two samples of one test and epoch, or epochs of one test with cases of other weights. */
 export class RunLog<
   out Answer,
   out C extends Weighted,
@@ -1218,7 +1231,7 @@ export class RunLog<
 > {
   constructor(
     info: RunInfo & Info,
-    samples: Iterable<Sample<Answer, C> & Part>,
+    samples: Iterable<Sample<Answer, C> & NoInfer<Part>> & Iterable<Part>,
   );
   readonly info: RunInfo & Info;
   readonly samples: readonly (Sample<Answer, C> & Part)[];
@@ -1310,30 +1323,30 @@ export const count: Intl.NumberFormat['format'];
 export class PromptfooSamples<
   Answer,
   C extends Weighted,
-  K extends Call,
-> implements Iterable<Sample<Answer, C> & { readonly call: K }> {
+  P extends { readonly call: Call },
+> implements Iterable<Sample<Answer, C> & P> {
   constructor(
     results: readonly PromptfooResult[],
     readers: {
       readonly test: (result: PromptfooResult) => string; // promptfoo has no stable test id
       readonly cases: CaseReader<C>; // reads the case from the vars
       readonly answer: (output: unknown) => Answer;
-      readonly call: { from(result: PromptfooResult): K }; // PromptfooCall, or PromptfooModelCall when the provider calls a model
+      readonly call: { from(result: PromptfooResult): P }; // the part of the call: PromptfooCall, or PromptfooModelCall when the provider calls a model
     },
   ); // RangeError: rows of more than one prompt, two rows of one test and epoch that promptfoo cannot order, or an error row that was neither retried nor graded by a hook; UnscoredAnswerError: a row that promptfoo graded as failed with no named score
 }
 
-/** The call of a row (ADR 0012): { replayed: true } when promptfoo answered it from its cache, else { replayed: false, latencyMs: result.latencyMs }. */
+/** The call part of a row (ADR 0012): { call: { replayed: true } } when promptfoo answered it from its cache, else { call: { replayed: false, latencyMs: result.latencyMs } }. */
 export class PromptfooCall {
-  from(result: PromptfooResult): Call;
+  from(result: PromptfooResult): { readonly call: Call };
 }
-/** The call of a row whose provider calls a model (ADR 0012): PromptfooCall's call, the two models the host reads, and the usage of tokenUsage and cost (none for a row with no tokens and no cost). */
+/** The part of a row whose provider calls a model (ADR 0012, ADR 0018): { call, calls: [call] }, where call is PromptfooCall's call with the two models the host reads and the usage of tokenUsage and cost (none for a row with no tokens and no cost). */
 export class PromptfooModelCall {
   constructor(readers: {
     readonly requestModel: (result: PromptfooResult) => string;
     readonly responseModel: (result: PromptfooResult) => string | undefined; // promptfoo keeps no response model on a chat row: read it where the provider writes it
   });
-  from(result: PromptfooResult): ModelCall;
+  from(result: PromptfooResult): Calls<ModelCall>;
 }
 
 /** A run with answers that no assertion scored, since an assertion threw or failed with no score: the score of each such test is unknown (ADR 0009). */
@@ -1919,17 +1932,18 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0004: two runs are compared by a paired bootstrap over their tests](docs/adr/0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md) (superseded in part by ADR 0014)
 - [ADR 0005: a failed call is the answer null](docs/adr/0005-a-failed-call-is-the-answer-null.md) (superseded in part by structured ADR 0018)
 - [ADR 0006: classification counts only the classes that the caller gives](docs/adr/0006-classification-counts-only-the-classes-that-the-caller-gives.md)
-- [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md) (superseded in part by ADR 0012)
+- [ADR 0007: a run log keeps each answer of a run with its case, scorecard, metadata, usage and latency](docs/adr/0007-a-run-log-keeps-each-answer-of-a-run-with-its-case-scorecard-metadata-usage-and-latency.md) (superseded in part by ADR 0012 and ADR 0018)
 - [ADR 0008: primitives are data in the core, and the renderers of `./report` visit them](docs/adr/0008-primitives-are-data-in-the-core-and-the-renderers-of-report-visit-them.md) (superseded in part by ADR 0011)
 - [ADR 0009: the promptfoo adapter gives the samples of a run with the latest result of each answer](docs/adr/0009-the-promptfoo-adapter-gives-the-samples-of-a-run-with-the-latest-result-of-each-answer.md) (superseded in part by ADR 0012)
 - [ADR 0010: a bootstrap resamples the tests of a run and recomputes the statistic of `Totals`](docs/adr/0010-a-bootstrap-resamples-the-tests-of-a-run-and-recomputes-the-statistic-of-totals.md)
 - [ADR 0011: a chart carries the table that a reader reads in its place](docs/adr/0011-a-chart-carries-the-table-that-a-reader-reads-in-its-place.md)
-- [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md) (superseded in part by ADR 0017)
+- [ADR 0012: a sample is a core and the parts that its runner knows](docs/adr/0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md) (superseded in part by ADR 0017 and ADR 0018)
 - [ADR 0013: many changes are compared with one baseline as one family, whose secondary scores wait for their primary](docs/adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md) (superseded in part by ADR 0014)
 - [ADR 0014: a verdict's p comes from the paired permutation test](docs/adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)
 - [ADR 0015: each scorer declares whether a higher value is better](docs/adr/0015-each-scorer-declares-whether-a-higher-value-is-better.md)
 - [ADR 0016: a run's facts are a core and the parts that its runner knows](docs/adr/0016-a-runs-facts-are-a-core-and-the-parts-that-its-runner-knows.md)
 - [ADR 0017: the speed of runs is their build, their latency at p50, p95 and p99, and their throughput, one row per run](docs/adr/0017-the-speed-of-runs-is-their-build-their-latency-at-p50-p95-and-p99-and-their-throughput-one-row-per-run.md)
+- [ADR 0018: the cost of runs is one row per run, and a sample lists its paid model calls beside its own call](docs/adr/0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)
 
 **Decisions of `./ranking`**
 

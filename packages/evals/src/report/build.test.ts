@@ -234,7 +234,7 @@ test('the types refuse a log with no build and a log whose reused build holds a 
     ]);
   const ofModelCalls = new Build([
     new RunLog({ ...info, build: { replayed: false, latencyMs: 3000 } }, [
-      { ...core, call: modelCall },
+      { ...core, call: modelCall, calls: [modelCall] },
     ]),
   ]);
 

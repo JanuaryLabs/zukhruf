@@ -1,5 +1,7 @@
 # A run log keeps each answer of a run with its case, scorecard, metadata, usage and latency
 
+Superseded in part on 2026-12-14 (#8183) for point 5. A sample lists its paid model calls in `calls: readonly ModelCall[]`, each replay with the usage of the call that first made it, and what a run spent is the usage of its model calls that were not replayed ([ADR 0018](./0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)).
+
 Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Superseded in part on 2026-12-08 (#7630) for points 2 and 5 and the status update of 2026-12-01. A sample is a core (test, epoch, case, scorecard, metadata, outcome) with no weight, latency or call: the weight is `case.weight`. A runner adds a `call: Call` (new with its `latencyMs`, or replayed with none) or a `call: ModelCall` (a `Call` with `requestModel`, `responseModel` and `usage`), and `RunInfo` has no `requestModel` ([ADR 0012](./0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)).

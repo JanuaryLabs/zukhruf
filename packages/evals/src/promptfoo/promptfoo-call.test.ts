@@ -37,6 +37,6 @@ void test.each(
   ],
   ({ name, result, call }) =>
     test(name, () => {
-      assert.deepEqual(new PromptfooCall().from(result), call);
+      assert.deepEqual(new PromptfooCall().from(result), { call });
     }),
 );

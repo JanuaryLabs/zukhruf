@@ -1,5 +1,7 @@
 # A host composes a page of sections, and each section is built from its input
 
+Status update (2026-12-14, #8183): `Cost` takes one run or more whose samples each list their paid model calls, and shows one row per run ([core ADR 0018](../0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)).
+
 Status update (2026-12-13, #8093): `Latency` takes one run or more, and `Throughput` takes one run or more that each name their wall time ([core ADR 0017](../0017-the-speed-of-runs-is-their-build-their-latency-at-p50-p95-and-p99-and-their-throughput-one-row-per-run.md)).
 
 Status update (2026-12-08, #7630): `CostAndLatency` is split into `Latency`, which takes a `RunLog` of calls, and `Cost`, which takes a `RunLog` of model calls, since a building block reads exactly the part it needs ([core ADR 0012](../0012-a-sample-is-a-core-and-the-parts-that-its-runner-knows.md)). Where this ADR names `CostAndLatency`, read those two.

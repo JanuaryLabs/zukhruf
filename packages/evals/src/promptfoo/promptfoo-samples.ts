@@ -52,14 +52,20 @@ const assertFailureReason = 1;
 const errorFailureReason = 2;
 
 // How the samples read a row: its test id (promptfoo has no stable one, ADR
-// 0004, point 1), its case from the vars, its answer from the output, and its
-// call. Only the host knows whether its provider calls a model, so it gives
-// PromptfooCall or PromptfooModelCall (ADR 0012).
-export type PromptfooReaders<Answer, C extends Weighted, K extends Call> = {
+// 0004, point 1), its case from the vars, its answer from the output, and the
+// part P of its call. Only the host knows whether its provider calls a model,
+// so it gives PromptfooCall, whose part is the call, or PromptfooModelCall,
+// whose part is the model call with that call as its one model call (ADR
+// 0012, ADR 0018).
+export type PromptfooReaders<
+  Answer,
+  C extends Weighted,
+  P extends { readonly call: Call },
+> = {
   readonly test: (result: PromptfooResult) => string;
   readonly cases: CaseReader<C>;
   readonly answer: (output: unknown) => Answer;
-  readonly call: { from(result: PromptfooResult): K };
+  readonly call: { from(result: PromptfooResult): P };
 };
 
 // The samples of one promptfoo run, for new RunLog(info, samples) (ADR
@@ -79,13 +85,13 @@ export type PromptfooReaders<Answer, C extends Weighted, K extends Call> = {
 export class PromptfooSamples<
   Answer,
   C extends Weighted,
-  K extends Call,
-> implements Iterable<Sample<Answer, C> & { readonly call: K }> {
-  readonly #samples: readonly (Sample<Answer, C> & { readonly call: K })[];
+  P extends { readonly call: Call },
+> implements Iterable<Sample<Answer, C> & P> {
+  readonly #samples: readonly (Sample<Answer, C> & P)[];
 
   constructor(
     results: readonly PromptfooResult[],
-    readers: PromptfooReaders<Answer, C, K>,
+    readers: PromptfooReaders<Answer, C, P>,
   ) {
     const prompts = [...new Set(results.map(({ promptIdx }) => promptIdx))];
     if (prompts.length > 1)
@@ -140,7 +146,7 @@ export class PromptfooSamples<
       .map((result) => PromptfooSamples.#sample(result, readers));
   }
 
-  [Symbol.iterator](): Iterator<Sample<Answer, C> & { readonly call: K }> {
+  [Symbol.iterator](): Iterator<Sample<Answer, C> & P> {
     return this.#samples.values();
   }
 
@@ -161,10 +167,10 @@ export class PromptfooSamples<
     return first;
   }
 
-  static #sample<Answer, C extends Weighted, K extends Call>(
+  static #sample<Answer, C extends Weighted, P extends { readonly call: Call }>(
     result: PromptfooResult,
-    readers: PromptfooReaders<Answer, C, K>,
-  ): Sample<Answer, C> & { readonly call: K } {
+    readers: PromptfooReaders<Answer, C, P>,
+  ): Sample<Answer, C> & P {
     const testCase = readers.cases.from(result.vars);
     const graded = result.failureReason !== errorFailureReason;
     // promptfoo writes the weight of each named score of a graded row, 1 when
@@ -195,7 +201,7 @@ export class PromptfooSamples<
             ['string', 'number', 'boolean'].includes(typeof entry[1]),
         ),
       ),
-      call: readers.call.from(result),
+      ...readers.call.from(result),
     };
     if (!graded) {
       if (typeof result.error !== 'string')

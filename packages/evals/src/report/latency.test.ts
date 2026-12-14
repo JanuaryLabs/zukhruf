@@ -340,7 +340,7 @@ test('the types refuse a log whose samples have no call and an empty list of run
   const ofNoRun = () => new Latency([]);
   const ofCalls = new Latency([new RunLog(info, [{ ...core, call }])]);
   const ofModelCalls = new Latency([
-    new RunLog(info, [{ ...core, call: modelCall }]),
+    new RunLog(info, [{ ...core, call: modelCall, calls: [modelCall] }]),
   ]);
 
   // The first two claims of this test are the errors that the type checker
