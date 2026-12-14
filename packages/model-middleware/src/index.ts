@@ -91,3 +91,12 @@ export {
   embeddingValidationMiddleware,
   rerankingValidationMiddleware,
 } from './validation.ts';
+export {
+  unavailableDecisionModel,
+  unavailableEmbeddingModel,
+  unavailableImageModel,
+  unavailableLanguageModel,
+  unavailableRerankingModel,
+  unavailableSpeechModel,
+  unavailableTranscriptionModel,
+} from './unavailable.ts';

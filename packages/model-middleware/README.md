@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -617,6 +617,50 @@ ranking.slice(0, 10); // the top ten accepted documents, with their indexes in d
 - When a call fails with an `APICallError` of status 400, the call layer asks again for each half of its texts, down to single texts. A text is refused only when a call that holds it alone fails with a 400: the 400 of a larger call can come from the whole request, such as its size, so it refuses no text. A text refused alone is in no later call.
 - Any other failure rejects the whole call as it is: a 401, a 429 after the AI SDK's retries, a 5xx, a timeout or a failed check of a middleware is not a refusal of one text. An abort rejects with its reason, and no call starts after it.
 - A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
+
+## Give a model that cannot be built
+
+A host cannot always build its model: the API key or the server URL is missing. The rest of the program still runs without it, such as a keyword search without an embedding model, so the host needs a model where a model is expected, whose error comes at the first call and not at the start. An unavailable model is that model, a null object of each kind: building it calls nothing, and every call rejects with a fresh `error()` before any request ([ADR 0023](./docs/adr/0023-an-unavailable-model-rejects-every-call-before-any-request.md)).
+
+```ts
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { embedMany } from 'ai';
+
+import { unavailableEmbeddingModel } from '@zukhruf/model-middleware';
+
+const MODEL = 'Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0';
+
+const baseURL = process.env.AGENT_BACKLOG_EMBEDDING_URL;
+const model =
+  baseURL === undefined
+    ? unavailableEmbeddingModel({
+        provider: 'llama.cpp.embedding',
+        modelId: MODEL,
+        error: () => new EmbeddingServerMissingError(),
+      })
+    : createOpenAICompatible({ name: 'llama.cpp', baseURL }).embeddingModel(
+        MODEL,
+      );
+
+// rejects with EmbeddingServerMissingError when the URL is not set
+await embedMany({ model, values: texts });
+```
+
+| Export                          | Gives                          | What the AI SDK reads                                                                                                                      |
+| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `unavailableLanguageModel`      | `LanguageModelV4`              | `supportedUrls: {}`, so a file part is downloaded before the call, and a fallback model after it gets its bytes                            |
+| `unavailableEmbeddingModel`     | `EmbeddingModelV4`             | no `maxEmbeddingsPerCall`, so `embedMany` makes one call; `supportsParallelCalls: true`                                                    |
+| `unavailableRerankingModel`     | `RerankingModelV4`             |                                                                                                                                            |
+| `unavailableDecisionModel`      | `Experimental_DecisionModelV4` | every question type, so `experimental_decide` calls it instead of refusing the type                                                        |
+| `unavailableImageModel`         | `ImageModelV4`                 | no `maxImagesPerCall`, so `generateImage` asks one image a call                                                                            |
+| `unavailableSpeechModel`        | `SpeechModelV4`                |                                                                                                                                            |
+| `unavailableTranscriptionModel` | `TranscriptionModelV4`         | `doGenerateFromUrl` and `doStream`, which reject too, so `transcribe` of a URL downloads nothing and `streamTranscription` gives `error()` |
+
+- `error` is a function: each call gets a fresh error with its own stack, and two calls never share one object.
+- The AI SDK does not retry the error: its retry loop retries only an `APICallError` whose `isRetryable` is `true`, so a call rejects with `error()` itself after one attempt. An `error()` that gives a retryable `APICallError` asks for the retries, and each attempt gets a fresh one.
+- `doStream` rejects; it gives no stream with an `error` part. `streamText` gives the error as its `error` part all the same.
+- A fallback middleware can name it: a host whose primary model has no key wraps the unavailable model with `fallbackMiddleware({ models: [backup] })`, and each call goes to the backup.
+
 - `rerankEach` takes no `topN`: each call would cut its own group. It joins the scores of several calls into one ranking, which only a pointwise reranker allows. Cut the ranking with `slice`.
 
 ## Keep the cache in SQL Server
@@ -1123,6 +1167,33 @@ function rerankEach(
 The model types are those of `@ai-sdk/provider`.
 
 ## Documentation
+
+// Unavailable models (a model the host cannot build). Every call rejects with a
+// fresh error() before any request; building one calls nothing.
+type UnavailableModelOptions = {
+readonly provider: string;
+readonly modelId: string;
+error(): Error; // called once for each call
+};
+function unavailableLanguageModel(
+options: UnavailableModelOptions,
+): LanguageModelV4; // supportedUrls {}
+function unavailableEmbeddingModel(
+options: UnavailableModelOptions,
+): EmbeddingModelV4; // maxEmbeddingsPerCall undefined, supportsParallelCalls true
+function unavailableRerankingModel(
+options: UnavailableModelOptions,
+): RerankingModelV4;
+function unavailableDecisionModel(
+options: UnavailableModelOptions,
+): Experimental_DecisionModelV4; // every question type
+function unavailableImageModel(options: UnavailableModelOptions): ImageModelV4; // maxImagesPerCall undefined
+function unavailableSpeechModel(
+options: UnavailableModelOptions,
+): SpeechModelV4;
+function unavailableTranscriptionModel(
+options: UnavailableModelOptions,
+): TranscriptionModelV4; // with doGenerateFromUrl and doStream
 
 - [ADR 0001](./docs/adr/0001-the-cache-is-its-own-package-after-dotnets-caching-embedding-generator.md): the cache is its own package, after .NET's caching embedding generator (superseded by ADR 0007).
 - [ADR 0002](./docs/adr/0002-the-cache-is-a-middleware-that-calls-the-model-for-the-misses-only.md): the cache is a middleware that calls the model for the misses only.

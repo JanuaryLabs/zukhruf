@@ -72,6 +72,10 @@ _Avoid_: Out of credits (a provider's 402, which its server answers; a spent bud
 The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
 _Avoid_: Middleware (for the call layer), wrapper, helper
 
+**Unavailable model**:
+A model of one kind that the host cannot build, such as one whose API key or server URL is missing, given where a model is expected: `unavailableLanguageModel` and its six siblings. Building it calls nothing; every call rejects before any request with a fresh error from the host's `error()`, which the AI SDK does not retry unless it is a retryable `APICallError`. A fallback middleware can name it. The Null Object pattern, whose behaviour is to fail.
+_Avoid_: Mock model (the `ai/test` classes, which answer and keep every call), stub, missing model (`NoSuchModelError` of a provider, thrown when a model id is resolved), disabled model
+
 **Refused text**:
 A text or a document that the model rejects with an `APICallError` of status 400 when it is asked alone, or that is left alone in a half that holds a refusal while the other half succeeded. Its result is `rejected` with that 400. Any other failure is not a refusal, and rejects the whole call.
 _Avoid_: Failed text (any failure), invalid input (a check of the model layer), poison text
