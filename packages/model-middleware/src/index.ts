@@ -15,6 +15,7 @@ export {
   wrapDecisionModel,
 } from './decision.ts';
 export { decisionBatchingMiddleware } from './decision-batching.ts';
+export { decisionCacheMiddleware } from './decision-cache.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export {
   decisionFallbackMiddleware,
@@ -30,6 +31,7 @@ export {
 } from './extraction.ts';
 export { generateFromStreamMiddleware } from './generate-from-stream.ts';
 export { defaultImageSettingsMiddleware } from './image.ts';
+export { imageCacheMiddleware } from './image-cache.ts';
 export {
   embeddingInstructionMiddleware,
   rerankingInstructionMiddleware,
@@ -61,6 +63,7 @@ export {
   defaultSpeechSettingsMiddleware,
   wrapSpeechModel,
 } from './speech.ts';
+export { speechCacheMiddleware } from './speech-cache.ts';
 export { MemoryModelCacheStore, type ModelCacheStore } from './store.ts';
 export {
   decisionTimeoutMiddleware,
@@ -76,6 +79,7 @@ export {
   defaultTranscriptionSettingsMiddleware,
   wrapTranscriptionModel,
 } from './transcription.ts';
+export { transcriptionCacheMiddleware } from './transcription-cache.ts';
 export {
   decisionTruncationMiddleware,
   embeddingTruncationMiddleware,

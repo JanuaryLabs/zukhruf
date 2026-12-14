@@ -1,4 +1,4 @@
-import { deserialize, serialize } from 'node:v8';
+import { serialize } from 'node:v8';
 
 import type {
   LanguageModelV4GenerateResult,
@@ -7,8 +7,9 @@ import type {
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
 
-import { cacheKey, undecodable } from './key.ts';
+import { cacheKey } from './key.ts';
 import { type ModelCacheStore, storeOptions } from './store.ts';
+import { storedAnswer, throughCache } from './through-cache.ts';
 
 /** What a hit gives back. The stored answer has no `request`. */
 export type LanguageModelCacheHit =
@@ -47,31 +48,24 @@ export function cacheMiddleware({
 }): LanguageModelV4Middleware {
   return {
     specificationVersion: 'v4',
-    async wrapGenerate({ doGenerate, params, model }) {
+    wrapGenerate: ({ doGenerate, params, model }) => {
       const { abortSignal, headers, ...input } = params;
-      const key = cacheKey('generate', FORMAT, model, input);
-      const options = storeOptions(abortSignal);
-      const stored = (await store.get([key], options)).get(key);
-      if (stored !== undefined) {
-        const result = decode<Omit<LanguageModelV4GenerateResult, 'request'>>(
-          key,
-          stored,
-        );
-        onHit?.({ type: 'generate', result });
-        return result;
-      }
-      const result = await doGenerate();
-      const { request, ...answer } = result;
-      await store.set(new Map([[key, serialize(answer)]]), options);
-      return result;
+      return throughCache({
+        store,
+        key: cacheKey('generate', FORMAT, model, input),
+        signal: abortSignal,
+        call: doGenerate,
+        kept: ({ request, ...answer }) => answer,
+        onHit: (result) => onHit?.({ type: 'generate', result }),
+      });
     },
     async wrapStream({ doStream, params, model }) {
       const { abortSignal, headers, ...input } = params;
       const key = cacheKey('stream', FORMAT, model, input);
       const options = storeOptions(abortSignal);
-      const stored = (await store.get([key], options)).get(key);
+      const stored = await storedAnswer<StoredStream>(store, key, options);
       if (stored !== undefined) {
-        const { parts, response } = decode<StoredStream>(key, stored);
+        const { parts, response } = stored;
         onHit?.({ type: 'stream', parts });
         return {
           stream: ReadableStream.from(parts),
@@ -107,13 +101,4 @@ export function cacheMiddleware({
       };
     },
   };
-}
-
-function decode<T>(key: string, value: Uint8Array): T {
-  try {
-    const decoded: T = deserialize(value);
-    return decoded;
-  } catch (error) {
-    throw undecodable(key, error);
-  }
 }

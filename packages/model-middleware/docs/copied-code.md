@@ -27,7 +27,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `src/key.ts` (the cache key and the batching key, #8207) and `packages/vector-decisions/src/service/canonical-json.ts` (the question handles, #4387).
 - Same: the sort and the output for JSON values; a lone surrogate keeps the escape of `JSON.stringify` in both, which RFC 8785 refuses and the npm package `canonicalize` 5.1.0 throws on (probed 2026-12-14).
-- Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON); `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
+- Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON), and its replacer writes a byte value as `{"sha256": <hex>}` (docs/adr/0021), which is a rule of the cache key, not of RFC 8785, so it does not go into the other copy; `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
 - Rule: a fix in one copy goes into the other, and the commit names both files (#4387).
 
 ## Code copied from the AI SDK

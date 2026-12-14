@@ -1,7 +1,18 @@
 import { hash } from 'node:crypto';
+import { types } from 'node:util';
+
+import { convertBase64ToUint8Array } from '@ai-sdk/provider-utils';
 
 /** The middleware that keeps an entry. Each kind keeps its entries apart, so one table holds all of them. */
-type Kind = 'embedding' | 'reranking' | 'generate' | 'stream';
+type Kind =
+  | 'embedding'
+  | 'reranking'
+  | 'generate'
+  | 'stream'
+  | 'decision'
+  | 'image'
+  | 'speech'
+  | 'transcription';
 
 /**
  * The key of an entry: the sha256, in hex, of the canonical JSON (RFC 8785) of
@@ -22,12 +33,42 @@ export function cacheKey(
   );
 }
 
-/** The canonical JSON (RFC 8785) of a value, so equal values whose objects list their keys in another order give one text. */
+/**
+ * The canonical JSON (RFC 8785) of a value, so equal values whose objects list
+ * their keys in another order give one text. A byte value (a typed array, a
+ * `DataView`, a `Buffer` or an `ArrayBuffer`) is `{"sha256": <hex>}`, the
+ * digest of its bytes, so the text does not hold the bytes (docs/adr/0021).
+ */
 export function canonicalJson(value: unknown): string {
   // The round trip through JSON reads the value as JSON.stringify does (toJSON,
   // no undefined field), so the canonical form sees only JSON values.
-  const json: unknown = JSON.parse(JSON.stringify(value));
+  const json: unknown = JSON.parse(JSON.stringify(value, digestOfBytes));
   return canonical(json);
+}
+
+/** The bytes of a file field of the AI SDK, which holds bytes or their base64 text. */
+export function bytesOf(data: Uint8Array | string): Uint8Array {
+  return typeof data === 'string' ? convertBase64ToUint8Array(data) : data;
+}
+
+// A replacer of JSON.stringify gets a value after its toJSON (a Buffer gives
+// an object of its bytes), so it reads the value from its holder.
+function digestOfBytes(this: object, key: string, value: unknown): unknown {
+  const original: unknown = Reflect.get(this, key);
+  if (ArrayBuffer.isView(original))
+    return {
+      sha256: hash(
+        'sha256',
+        new Uint8Array(
+          original.buffer,
+          original.byteOffset,
+          original.byteLength,
+        ),
+      ),
+    };
+  if (types.isAnyArrayBuffer(original))
+    return { sha256: hash('sha256', new Uint8Array(original)) };
+  return value;
 }
 
 // RFC 8785: object keys sorted by their UTF-16 code units at every depth, and

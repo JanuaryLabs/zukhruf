@@ -6,6 +6,8 @@ Status: amended 2026-12-14 (backlog #8207). The key is the sha256 of the canonic
 
 Status: amended 2026-12-14 (backlog #8205 W3). The consequence "The package has no error class of its own" below no longer holds: `BudgetExceededError` is the package's first error class, because its next step (stop the run, do not retry) differs from every other failure ([ADR 0019](./0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md)). A stored value that does not decode still throws `Error`.
 
+Status: amended 2026-12-14 (backlog #8205 W4a). The kinds are also `decision`, `image`, `speech` and `transcription`, each at format 1. A byte value in the array (a typed array, a `DataView`, a `Buffer`, an `ArrayBuffer`) is `{"sha256": <hex>}`, the sha256 of its bytes, not the object of its indexes that `JSON.stringify` writes ([ADR 0021](./0021-every-model-kind-has-an-exact-cache-and-a-byte-input-is-keyed-by-its-sha256.md)). The text of a key changes only for an input that holds bytes, such as a language prompt with a file part of bytes: its old entry is a miss once, never another input's answer. Every input with no bytes keeps its key (`src/key.test.ts`). The formats stay 1, as the values did not change.
+
 Decision-makers: Ezz gave his go on the API paper of #8012 on 2026-12-13, with its section "Decided here without a question". The zukhruf session that built #8012 chose the test cases.
 
 `EmbeddingCacheStore` kept `readonly number[]` for each key (ADR 0005). A store for scores or for language answers would copy it. .NET's `IDistributedCache` keeps `byte[]` under each key, and LangChain's `ByteStore` keeps bytes; neither knows what a value means.

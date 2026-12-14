@@ -1,0 +1,59 @@
+import { deserialize, serialize } from 'node:v8';
+
+import { undecodable } from './key.ts';
+import { type ModelCacheStore, storeOptions } from './store.ts';
+
+/**
+ * Answers one call from the store, or calls the model and writes the value
+ * that `kept` gives for its result. `kept` gives `undefined` for a result that
+ * the call function of the AI SDK reads as a failure, which is not kept. The
+ * value is `v8.serialize` of the answer, which keeps a `Uint8Array`, a `Date`
+ * and an `undefined` field (docs/adr/0011, docs/adr/0021).
+ */
+export async function throughCache<Result>({
+  store,
+  key,
+  signal,
+  call,
+  kept,
+  onHit,
+}: {
+  readonly store: ModelCacheStore;
+  readonly key: string;
+  readonly signal: AbortSignal | undefined;
+  readonly call: () => PromiseLike<Result>;
+  readonly kept: (result: Result) => Result | undefined;
+  /** Called with the stored answer of each call that the store answers. */
+  readonly onHit?: (answer: Result) => void;
+}): Promise<Result> {
+  const options = storeOptions(signal);
+  const stored = await storedAnswer<Result>(store, key, options);
+  if (stored !== undefined) {
+    onHit?.(stored);
+    return stored;
+  }
+  const result = await call();
+  const answer = kept(result);
+  if (answer !== undefined)
+    await store.set(new Map([[key, serialize(answer)]]), options);
+  return result;
+}
+
+/**
+ * The decoded answer that the store holds under a key, or `undefined` when it
+ * holds none. A value that does not decode throws the error of its key.
+ */
+export async function storedAnswer<Answer>(
+  store: ModelCacheStore,
+  key: string,
+  options: { readonly signal?: AbortSignal },
+): Promise<Answer | undefined> {
+  const stored = (await store.get([key], options)).get(key);
+  if (stored === undefined) return undefined;
+  try {
+    const decoded: Answer = deserialize(stored);
+    return decoded;
+  } catch (error) {
+    throw undecodable(key, error);
+  }
+}

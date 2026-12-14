@@ -91,6 +91,33 @@ const { text } = await generateText({ model, prompt });
 
 The middleware keeps each generate answer and each finished stream. A stream that the store answers replays the parts of the first stream. `onHit` gets each answer that the store gave, once for each call. The key holds every call param but the abort signal and the headers, so an upgrade of `ai`, which changes its `user-agent` header, keeps the entries ([ADR 0011](./docs/adr/0011-the-language-model-cache-keys-the-params-without-the-signal-and-the-headers-and-keeps-only-a-finished-stream.md)).
 
+## Cache the answers of a decision, image, speech or transcription model
+
+```ts
+import { transcribe } from 'ai';
+
+import {
+  transcriptionCacheMiddleware,
+  wrapTranscriptionModel,
+} from '@zukhruf/model-middleware';
+
+const model = wrapTranscriptionModel({
+  model: openai.transcription('whisper-1'),
+  middleware: transcriptionCacheMiddleware({ store }),
+});
+
+const { text } = await transcribe({ model, audio });
+```
+
+| Middleware                     | For                      | Not kept                                                           |
+| ------------------------------ | ------------------------ | ------------------------------------------------------------------ |
+| `decisionCacheMiddleware`      | `wrapDecisionModel`      | a result with a refusal, which `experimental_decide` throws on     |
+| `imageCacheMiddleware`         | `wrapImageModel` of `ai` | a result with no image, which `generateImage` retries or throws on |
+| `speechCacheMiddleware`        | `wrapSpeechModel`        | a result with no audio, which `generateSpeech` throws on           |
+| `transcriptionCacheMiddleware` | `wrapTranscriptionModel` | nothing but a failed call                                          |
+
+Each keeps one result for each call, under the key of its params without the abort signal and the headers, in the one store of the other caches. A hit calls no model. A byte input (the audio, an input image or mask, a file of the state) is keyed by the sha256 of its bytes, and base64 text by the sha256 of the bytes it encodes, so the key text does not hold the file. A decision is kept for the whole call, all its questions together: no probe has shown that the answer to one question does not depend on the others ([ADR 0021](./docs/adr/0021-every-model-kind-has-an-exact-cache-and-a-byte-input-is-keyed-by-its-sha256.md)).
+
 ## Batch the calls of a decision model
 
 ```ts
@@ -573,26 +600,32 @@ The package was `@zukhruf/embedding-cache` up to 2026-12-13 ([ADR 0007](./docs/a
 
 ## What a call does underneath
 
-The key of each entry is the sha256, in hex, of the canonical JSON of RFC 8785 of the array `[kind, format, model.provider, model.modelId, ...input]`: the array as `JSON.stringify` reads it, with the keys of each object sorted, so equal options in another key order give one key. A lone surrogate keeps its `\u` escape, which RFC 8785 refuses ([ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)). The format is 1 for each kind.
+The key of each entry is the sha256, in hex, of the canonical JSON of RFC 8785 of the array `[kind, format, model.provider, model.modelId, ...input]`: the array as `JSON.stringify` reads it, with the keys of each object sorted, so equal options in another key order give one key. A lone surrogate keeps its `\u` escape, which RFC 8785 refuses ([ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)). A byte value (a `Uint8Array` or another typed array, a `DataView`, a `Buffer`, an `ArrayBuffer`) is `{"sha256": <hex of its bytes>}` in the array, at any depth ([ADR 0021](./docs/adr/0021-every-model-kind-has-an-exact-cache-and-a-byte-input-is-keyed-by-its-sha256.md)). The format is 1 for each kind.
 
-| Kind        | Input                                                                                |
-| ----------- | ------------------------------------------------------------------------------------ |
-| `embedding` | `params.providerOptions ?? null, params.dimensions ?? null, text`, one key each text |
-| `reranking` | `params.providerOptions ?? null, params.query, document`, one key each document      |
-| `generate`  | the call params without `abortSignal` and `headers`                                  |
-| `stream`    | the call params without `abortSignal` and `headers`                                  |
+| Kind            | Input                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `embedding`     | `params.providerOptions ?? null, params.dimensions ?? null, text`, one key each text       |
+| `reranking`     | `params.providerOptions ?? null, params.query, document`, one key each document            |
+| `generate`      | the call params without `abortSignal` and `headers`                                        |
+| `stream`        | the call params without `abortSignal` and `headers`                                        |
+| `decision`      | the call params without `abortSignal` and `headers`; a file of the state as its bytes      |
+| `image`         | the call params without `abortSignal` and `headers`; each file and the mask as their bytes |
+| `speech`        | the call params without `abortSignal` and `headers`                                        |
+| `transcription` | the call params without `abortSignal` and `headers`; the audio as its bytes                |
 
-| Middleware                 | What a call does                                                                                                                                                                                                                                                                                                                             |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `embeddingCacheMiddleware` | One `store.get` of the keys; one `model.doEmbed` with the misses only, each text once, with the `abortSignal`, `headers`, `providerOptions` and `dimensions` of the call; one `store.set` of the new vectors; the vectors in the order of the texts. `usage` counts the tokens of the miss call only, so a full hit reports 0.               |
-| `rerankingCacheMiddleware` | One `store.get` of the keys; one `model.doRerank` with the distinct misses only, without `topN`, with the query, `abortSignal`, `headers` and `providerOptions` of the call; one `store.set` of the new scores; every document sorted by score, ties by the original index, cut to `topN`. A full hit has no response, metadata or warnings. |
-| `cacheMiddleware`          | One `store.get` of the key. A generate miss writes the result without `request`. A stream miss writes its parts and its response when the stream ends with a `finish` part and no `error` part. A hit calls no model and no middleware between the cache and the model.                                                                      |
+| Middleware                                                                                                 | What a call does                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embeddingCacheMiddleware`                                                                                 | One `store.get` of the keys; one `model.doEmbed` with the misses only, each text once, with the `abortSignal`, `headers`, `providerOptions` and `dimensions` of the call; one `store.set` of the new vectors; the vectors in the order of the texts. `usage` counts the tokens of the miss call only, so a full hit reports 0.               |
+| `rerankingCacheMiddleware`                                                                                 | One `store.get` of the keys; one `model.doRerank` with the distinct misses only, without `topN`, with the query, `abortSignal`, `headers` and `providerOptions` of the call; one `store.set` of the new scores; every document sorted by score, ties by the original index, cut to `topN`. A full hit has no response, metadata or warnings. |
+| `cacheMiddleware`                                                                                          | One `store.get` of the key. A generate miss writes the result without `request`. A stream miss writes its parts and its response when the stream ends with a `finish` part and no `error` part. A hit calls no model and no middleware between the cache and the model.                                                                      |
+| `decisionCacheMiddleware`, `imageCacheMiddleware`, `speechCacheMiddleware`, `transcriptionCacheMiddleware` | One `store.get` of the key. A miss calls the model and writes its result without `request`, unless the result is one the call function of `ai` reads as a failure. A hit gives the stored result, its `usage` too, and calls no model and no middleware between the cache and the model.                                                     |
 
-| Value             | Bytes                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| a vector          | its float64 numbers, little-endian, 8 bytes a number ([ADR 0004](./docs/adr/0004-a-hit-gives-the-numbers-that-the-model-gave.md)) |
-| a score           | one float64, little-endian                                                                                                        |
-| a language answer | `v8.serialize` of the answer, which keeps a `Date` and a `Uint8Array`                                                             |
+| Value                                                    | Bytes                                                                                                                             |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| a vector                                                 | its float64 numbers, little-endian, 8 bytes a number ([ADR 0004](./docs/adr/0004-a-hit-gives-the-numbers-that-the-model-gave.md)) |
+| a score                                                  | one float64, little-endian                                                                                                        |
+| a language answer                                        | `v8.serialize` of the answer, which keeps a `Date` and a `Uint8Array`                                                             |
+| a decision, an image, a speech or a transcription result | `v8.serialize` of the result without `request`, so images and audio come back byte for byte as `Uint8Array`                       |
 
 | Store                      | Where a value lives                                                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -673,6 +706,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `embeddingCacheMiddleware`     | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator`                   | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })`                       | `Cache`, one key each input                           |
 | `rerankingCacheMiddleware`     | none                                                                                                      | none                                                                                           | `Cache`, one key each request                         |
 | `cacheMiddleware`              | `CachingChatClient`, `DistributedCachingChatClient`                                                       | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string                          | `Cache`                                               |
+| `transcriptionCacheMiddleware` | none                                                                                                      | none                                                                                           | `Cache`, call type `transcription`                    |
 | the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                                          | `namespace + sha256(text)`                                                                     | a hash of the call                                    |
 | `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                                    | `ByteStore` (`mget`, `mset`)                                                                   | a cache backend                                       |
 | `decisionBatchingMiddleware`   | none; request batching is Facebook's DataLoader                                                           | none                                                                                           | none                                                  |
@@ -780,6 +814,20 @@ function wrapDecisionModel(options: {
   readonly providerId?: string;
 }): Experimental_DecisionModelV4;
 function decisionBatchingMiddleware(): DecisionModelMiddleware;
+
+// One key for each call; a byte input is keyed by its sha256.
+function decisionCacheMiddleware(options: {
+  readonly store: ModelCacheStore;
+}): DecisionModelMiddleware;
+function imageCacheMiddleware(options: {
+  readonly store: ModelCacheStore;
+}): ImageModelV4Middleware;
+function speechCacheMiddleware(options: {
+  readonly store: ModelCacheStore;
+}): SpeechModelMiddleware;
+function transcriptionCacheMiddleware(options: {
+  readonly store: ModelCacheStore;
+}): TranscriptionModelMiddleware;
 
 // Each takes the call options of its model type, without the input and the signal.
 function defaultDecisionSettingsMiddleware(options: {
@@ -1026,6 +1074,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md): a fallback middleware tries the next model when an attempt fails before it answers.
 - [ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md): a usage budget refuses a call once it is spent, and charges each call after it.
 - [ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md): the call layer gives one result for each text, and isolates the texts that a model refuses.
+- [ADR 0021](./docs/adr/0021-every-model-kind-has-an-exact-cache-and-a-byte-input-is-keyed-by-its-sha256.md): every model kind has an exact cache, and a byte input is keyed by its sha256.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request batching in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -77,11 +77,11 @@ A text or a document that the model rejects with an `APICallError` of status 400
 _Avoid_: Failed text (any failure), invalid input (a check of the model layer), poison text
 
 **Key**:
-The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
+The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it. A byte value in the input (audio, an image, a file) is the sha256 of its bytes in the array, not its bytes.
 _Avoid_: Hash, content key, cid
 
 **Kind**:
-The middleware that keeps an entry: `embedding`, `reranking`, `generate` or `stream`. It is the first element of the key, so one table holds the entries of every middleware.
+The middleware that keeps an entry: `embedding`, `reranking`, `generate`, `stream`, `decision`, `image`, `speech` or `transcription`. It is the first element of the key, so one table holds the entries of every middleware.
 _Avoid_: Type, namespace
 
 **Format**:
@@ -101,7 +101,7 @@ Where the middlewares keep each key and its value: memory, a SQLite table or a S
 _Avoid_: Backend, repository, cache (for the store alone)
 
 **Value**:
-The bytes that a store keeps under a key: a vector or a score as float64 numbers, little-endian, or a language answer as its `v8.serialize` structured clone. A hit decodes it to exactly what the model gave.
+The bytes that a store keeps under a key: a vector or a score as float64 numbers, little-endian, or a language, decision, image, speech or transcription result as its `v8.serialize` structured clone. A hit decodes it to exactly what the model gave.
 _Avoid_: Vector (for any value), blob, payload
 
 **Pointwise reranker**:
