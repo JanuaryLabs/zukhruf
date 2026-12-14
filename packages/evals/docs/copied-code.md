@@ -44,8 +44,8 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 **The render check of a section over a log of calls (test code).**
 
 - Places: `src/report/latency.test.ts` and `src/report/cost.test.ts` (split from one test of `CostAndLatency`, core ADR 0012, #7630).
-- Same: the `test.each` of a log with new calls and a log with every answer replayed, which renders the section with `render` of `src/testing/render.ts` and checks the claim in the HTML, the Markdown heading and no NaN.
-- Changed: the name of the section in the test's title, and each file's own `sample` builder.
+- Same: a `test.each` that renders the section with `render` of `src/testing/render.ts` and checks the claim in the HTML, the Markdown heading and no NaN, with a case of new calls and a case of a fully replayed run.
+- Changed: the name of the section in the test's title; each file's own `sample` builder; Cost builds through `section(samples)` and has the cases "with new calls", "with every call replayed" and "with no model call" (ADR 0018, #8183); Latency builds `new Latency(logs)` and has "with new calls", "with every answer replayed" and "of many runs, one replayed in full".
 - A fix to one copy is made in both. A third place moves it into `src/testing/`.
 
 **The texts of a section's table (test code).**
