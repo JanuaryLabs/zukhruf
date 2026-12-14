@@ -95,7 +95,7 @@ class FirstChunkOnly implements Toxic {
 }
 ```
 
-- The end of `chunks` goes to the other side when `pipe` returns, after the last chunk that it wrote. A `pipe` that never returns holds the end.
+- The end of `chunks` goes to the other side when `pipe` returns, after the last chunk that it wrote, and so does the close when a close ended `chunks`. A `pipe` that never returns holds the end and the close.
 - `stub.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream.
 - An error of the sending socket is a throw of `chunks`. A `pipe` that does not catch it ends the connection.
 - `stub.clock` is the clock of the proxy. `stub.reset()` ends both sockets with a TCP reset, at once.
@@ -173,7 +173,7 @@ export interface ToxicStub {
 /** A fault on one stream of each connection of a proxy. */
 export interface Toxic {
   readonly stream: Stream;
-  /** Writes with stub.write the chunks that go on; its return sends the end on. */
+  /** Writes with stub.write the chunks that go on; its return sends the end, or the close that ended chunks, on. */
   pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void>;
 }
 
