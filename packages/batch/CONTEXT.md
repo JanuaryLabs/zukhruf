@@ -37,7 +37,7 @@ Why a succeeded result has no output: its reply does not fit the output, or it e
 _Avoid_: Parse error, invalid result
 
 **Cost**:
-What one succeeded result cost, in US dollars: genai-prices' `input_price`, `output_price` and `total_price` of its model and usage, at the batch price for a provider batch and the standard price for a local batch.
+What one succeeded result cost, in US dollars: genai-prices' `input_price`, `output_price` and `total_price` of its model and usage, at the batch price for a provider batch and the standard price for a local batch. `ModelPrices` gives the same cost for a call made outside any batch (`new ModelPrices({})`, the standard price), and prices an embedding's `{ tokens }` as input tokens.
 _Avoid_: Price (the rate per token, not the amount)
 
 **Estimate**:
