@@ -188,7 +188,7 @@ A non-zero exit code of a run is not an error.
 | the tests and e2e scripts of sdk-it                                                       | `Command#run`, and `Command#start` with `stdout: 'stream'` for its three LSP tests                                                                                              | backlog #6156               |
 | `cli` and `started` of context-compiler, `run` of text2sql, `collectOutput` of deepagents | `Command#run`, `Command#start`, `NodeCommand#run`                                                                                                                               | backlog #6157, #6159, #6160 |
 | capricious `@capricious/cli`                                                              | `Command#run` of `git rev-parse` and `git cat-file` to read a run file at a past commit, `ExitError` (`packages/cli/src/stages.ts`, `cli.ts`)                                   | #7685                       |
-| the tests of tokenshare `@tokenshare/cli`                                                 | `Command#run` and `Command#start` with `ready: { line }`, to run the CLI as a member's machine would (`packages/cli/src/tokenshare.test.ts`, theagentlabdev/tokenshare 4b60742) | none                        |
+| the tests of tokenshare's CLI, the npm package `tokenshare`                               | `Command#run` and `Command#start` with `ready: { line }`, to run the CLI as a member's machine would (`packages/cli/src/tokenshare.test.ts`, theagentlabdev/tokenshare 4b60742) | none                        |
 
 ## The same concepts in other systems
 
