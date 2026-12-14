@@ -15,6 +15,10 @@ export { Lock } from './lock.ts';
 export { poll, type PollOptions } from './poll.ts';
 export { type RateLimiter } from './rate-limiter.ts';
 export { type AcquireOptions, SemaphoreSlim } from './semaphore-slim.ts';
+export {
+  SlidingWindowRateLimiter,
+  type SlidingWindowRateLimiterOptions,
+} from './sliding-window-rate-limiter.ts';
 export { timeout, type Timeout, type TimeoutOptions } from './timeout.ts';
 export {
   TokenBucketRateLimiter,

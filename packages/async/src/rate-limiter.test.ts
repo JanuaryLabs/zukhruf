@@ -7,10 +7,11 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   type RateLimiter,
   SemaphoreSlim,
+  SlidingWindowRateLimiter,
   TokenBucketRateLimiter,
 } from './index.ts';
 
-test('SemaphoreSlim and TokenBucketRateLimiter are each a RateLimiter with no adapter', async () => {
+test('SemaphoreSlim, TokenBucketRateLimiter and SlidingWindowRateLimiter are each a RateLimiter with no adapter', async () => {
   // Arrange
   const limiters: readonly RateLimiter[] = [
     new SemaphoreSlim(1),
@@ -18,6 +19,11 @@ test('SemaphoreSlim and TokenBucketRateLimiter are each a RateLimiter with no ad
       tokenLimit: 1,
       tokensPerPeriod: 1,
       replenishmentPeriod: 1_000,
+      clock: createClock(0),
+    }),
+    new SlidingWindowRateLimiter({
+      permitLimit: 1,
+      window: 1_000,
       clock: createClock(0),
     }),
   ];
@@ -29,5 +35,5 @@ test('SemaphoreSlim and TokenBucketRateLimiter are each a RateLimiter with no ad
 
   // Assert
   for (const permit of permits) permit[Symbol.dispose]();
-  assert.equal(permits.length, 2);
+  assert.equal(permits.length, 3);
 });

@@ -1,6 +1,6 @@
 import { OutstandingDisposables } from './outstanding-disposables.ts';
 import type { RateLimiter } from './rate-limiter.ts';
-import { untilAborted } from './until-aborted.ts';
+import { WaitLine } from './wait-line.ts';
 
 export interface AcquireOptions {
   /** Cancels the wait: the caller leaves the line, and the acquire rejects with `signal.reason`. */
@@ -15,8 +15,8 @@ export interface AcquireOptions {
  */
 export class SemaphoreSlim implements RateLimiter {
   #free: number;
-  /** The turns of the waiters, first in line first. A dispose calls the first one. */
-  readonly #line: (() => void)[] = [];
+  /** The callers that wait for a permit. A dispose gives it to the first one. */
+  readonly #line = new WaitLine<void>();
   /** The permits that holders have not disposed yet, so a second dispose of one permit frees nothing. */
   readonly #held = new OutstandingDisposables(() => this.#release());
 
@@ -37,17 +37,7 @@ export class SemaphoreSlim implements RateLimiter {
     signal?.throwIfAborted();
     const free = this.tryAcquire();
     if (free) return free;
-    const turn = Promise.withResolvers<void>();
-    this.#line.push(turn.resolve);
-    try {
-      await untilAborted(turn.promise, signal);
-    } catch (error) {
-      const place = this.#line.indexOf(turn.resolve);
-      // The turn came in the same step as the cancel: the permit passes on.
-      if (place === -1) this.#release();
-      else this.#line.splice(place, 1);
-      throw error;
-    }
+    await this.#line.wait(signal, () => this.#release());
     return this.#held.issue();
   }
 
@@ -59,8 +49,6 @@ export class SemaphoreSlim implements RateLimiter {
   }
 
   #release(): void {
-    const next = this.#line.shift();
-    if (next) next();
-    else this.#free++;
+    if (!this.#line.next()) this.#free++;
   }
 }

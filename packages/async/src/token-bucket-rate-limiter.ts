@@ -3,7 +3,7 @@ import { TIMER_MAX } from './delay.ts';
 import { milliseconds } from './milliseconds.ts';
 import type { RateLimiter } from './rate-limiter.ts';
 import type { AcquireOptions } from './semaphore-slim.ts';
-import { untilAborted } from './until-aborted.ts';
+import { WaitLine } from './wait-line.ts';
 
 export interface TokenBucketRateLimiterOptions {
   /** The most tokens the bucket holds. The bucket starts full. */
@@ -34,8 +34,8 @@ export class TokenBucketRateLimiter implements RateLimiter {
   #tokens: number;
   /** The `clock.performance.now()` time of the last period boundary that the tokens count. */
   #counted: number;
-  /** The turns of the waiters, first in line first. */
-  readonly #line: (() => void)[] = [];
+  /** The callers that wait for a token. */
+  readonly #line = new WaitLine<void>();
   /** The timer for the next period boundary, set only while callers wait. */
   #timer: unknown;
 
@@ -71,21 +71,16 @@ export class TokenBucketRateLimiter implements RateLimiter {
     signal?.throwIfAborted();
     const free = this.tryAcquire();
     if (free) return free;
-    const turn = Promise.withResolvers<void>();
-    this.#line.push(turn.resolve);
+    const turn = this.#line.wait(signal, () => {
+      this.#tokens++;
+      this.#grant();
+    });
     this.#schedule();
     try {
-      await untilAborted(turn.promise, signal);
+      await turn;
     } catch (error) {
-      const place = this.#line.indexOf(turn.resolve);
-      if (place === -1) {
-        // The turn came in the same step as the cancel: the token passes on.
-        this.#tokens++;
-        this.#grant();
-      } else {
-        this.#line.splice(place, 1);
-        this.#schedule();
-      }
+      // A caller that left may have emptied the line, which then needs no timer.
+      this.#schedule();
       throw error;
     }
     return spent;
@@ -115,11 +110,9 @@ export class TokenBucketRateLimiter implements RateLimiter {
 
   #grant(): void {
     this.#replenish();
-    while (this.#tokens > 0) {
-      const next = this.#line.shift();
-      if (!next) break;
+    while (this.#tokens > 0 && this.#line.length > 0) {
       this.#tokens--;
-      next();
+      this.#line.next();
     }
     this.#schedule();
   }

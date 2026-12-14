@@ -41,7 +41,7 @@ The right to go on that a caller holds while it does its work. A dispose of the 
 _Avoid_: Token (a token of a wait group counts work; a fencing token of `@zukhruf/mutex` orders writes), slot, ticket
 
 **Line**:
-The callers of a lock or a semaphore that wait for a permit, first come first. A dispose gives the permit to the first caller in the line. A caller that cancels leaves the line. The callers of a token bucket wait in a line too, for a token of the bucket.
+The callers of a lock or a semaphore that wait for a permit, first come first. A dispose gives the permit to the first caller in the line. A caller that cancels leaves the line. The callers of a token bucket wait in a line too, for a token of the bucket, and the callers of a sliding window for a place in the window.
 _Avoid_: Queue (`@zukhruf/sqlite-queue` keeps jobs), waiters list
 
 **Holder**:
@@ -52,9 +52,13 @@ _Avoid_: Owner (a holder can give its permit to other code), user
 `TokenBucketRateLimiter`. It lets callers through at a rate: a bucket of at most `tokenLimit` tokens, which starts full, and to which each `replenishmentPeriod` adds `tokensPerPeriod`. Each acquire spends one token of the bucket, and a spent token never comes back, so its dispose does nothing. The name is the one of .NET `System.Threading.RateLimiting.TokenBucketRateLimiter`; Go `golang.org/x/time/rate.Limiter` is a token bucket too. A token of the bucket is not a token of a wait group.
 _Avoid_: Rate limit (the rate is the bucket's options, not the bucket), throttle, leaky bucket (a leaky bucket lets callers out at a fixed pace, with no burst), lease (the word of .NET for the result of an acquire), limiter alone (a semaphore also limits)
 
+**Sliding window**:
+`SlidingWindowRateLimiter`. It lets at most `permitLimit` acquires through in any window of `window` milliseconds, wherever the window starts. It keeps the times of the last `permitLimit` grants, and a caller goes through when the oldest of them is at least `window` old. The window is exact: .NET `System.Threading.RateLimiting.SlidingWindowRateLimiter`, whose name it takes, splits the window into segments and is approximate; p-queue's `strict` mode keeps the times, as this one does. A grant is spent, so its dispose does nothing.
+_Avoid_: Sliding log (the algorithm, not the class), throttle, fixed window (windows on a grid, which let 2 × `permitLimit` through across a boundary), limiter alone (a semaphore and a token bucket also limit)
+
 **Rate limiter**:
-`RateLimiter`, the type of an object that gives a permit to a caller or makes it wait for one: `acquire({ signal })` gives a `Disposable`. `SemaphoreSlim` (a semaphore: a dispose gives the permit back) and `TokenBucketRateLimiter` (a token bucket: a spent token never comes back) implement it. The name is the one of .NET's abstract `System.Threading.RateLimiting.RateLimiter`, which its limiters derive from.
-_Avoid_: Throttle, limiter alone (say which one: a semaphore or a token bucket), lease (the word of .NET for the result of an acquire)
+`RateLimiter`, the type of an object that gives a permit to a caller or makes it wait for one: `acquire({ signal })` gives a `Disposable`. `SemaphoreSlim` (a semaphore: a dispose gives the permit back), `TokenBucketRateLimiter` (a token bucket: a spent token never comes back) and `SlidingWindowRateLimiter` (a sliding window: a grant is spent too) implement it. The name is the one of .NET's abstract `System.Threading.RateLimiting.RateLimiter`, which its limiters derive from.
+_Avoid_: Throttle, limiter alone (say which one: a semaphore, a token bucket or a sliding window), lease (the word of .NET for the result of an acquire)
 
 **Ref count**:
 `RefCount`. It keeps a handle of the event loop ref'd while work holds a token of it, and unrefs the handle when the last token is disposed. The name comes from libuv's ref and Node's `refCounted`; a ref count does not wait for anything.
