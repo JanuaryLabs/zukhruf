@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/model-middleware",
   "version": "0.8.70",
-  "description": "AI SDK middleware for every model type: wraps the AI SDK lacks (reranking, decision, extraction, speech, transcription), default settings, input and output shaping, an exact cache in memory, SQLite or SQL Server, and request coalescing.",
+  "description": "AI SDK middleware for every model type: wraps the AI SDK lacks (reranking, decision, extraction, speech, transcription), default settings, input and output shaping, attempt timeouts, an exact cache in memory, SQLite or SQL Server, and request coalescing.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -62,6 +62,7 @@
   "dependencies": {
     "@ai-sdk/provider": "^4.0.40",
     "@ai-sdk/provider-utils": "^5.0.92",
+    "@zukhruf/async": "^0.8.70",
     "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sql": "^0.8.70"
   },

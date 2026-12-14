@@ -40,6 +40,10 @@ _Avoid_: Parsing, sanitizing
 The division of each vector by its Euclidean norm, in float64, so each vector has unit length and a dot product is its cosine similarity. A vector of zeros has no unit vector, so it throws.
 _Avoid_: Scaling, standardization (it subtracts a mean)
 
+**Attempt timeout**:
+The time that one attempt of a call may take: one call of the model, such as one `doEmbed`, or one `doStream` until it gives its stream. At the time the attempt's request aborts and the attempt rejects with a retryable 408 `APICallError`, so the retries of the AI SDK try again. The `AttemptTimeout` of .NET's standard resilience handler.
+_Avoid_: Deadline, total timeout (`abortSignal` of the call bounds every attempt and the waits between them), step timeout (`timeout.stepMs` of the AI SDK, which starts outside the retries and is never retried)
+
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid

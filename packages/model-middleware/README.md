@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -272,6 +272,47 @@ The last middleware sits next to the model, so here the check reads the vectors 
 
 `generateFromStreamMiddleware` serves a model whose transport answers only streaming calls: `generateText` then works over it. It is the inverse of `simulateStreamingMiddleware` of the AI SDK, and folds the parts as the step of `streamText` does. The error of an `error` part rejects the call as it is, so the AI SDK still retries a retryable `APICallError`.
 
+## Bound one attempt
+
+The AI SDK retries a failed call `maxRetries` times, but it bounds no single attempt. `abortSignal` is a deadline for the whole call, retries included, and the `timeout` of `generateText` and `streamText` ends the call with a `TimeoutError` that is never retried. A timeout middleware bounds one attempt, one call of the model. At the time it aborts the attempt's request and rejects with a retryable `APICallError` of status 408, so the AI SDK tries again ([ADR 0015](./docs/adr/0015-a-timeout-middleware-bounds-one-attempt-and-rejects-with-a-retryable-408.md)).
+
+| Middleware                       | For                          | What one attempt is                                              |
+| -------------------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `timeoutMiddleware`              | `wrapLanguageModel` of `ai`  | a `doGenerate` call; a `doStream` call until it gives its stream |
+| `embeddingTimeoutMiddleware`     | `wrapEmbeddingModel` of `ai` | a `doEmbed` call                                                 |
+| `rerankingTimeoutMiddleware`     | `wrapRerankingModel`         | a `doRerank` call                                                |
+| `decisionTimeoutMiddleware`      | `wrapDecisionModel`          | a `doDecide` call                                                |
+| `imageTimeoutMiddleware`         | `wrapImageModel` of `ai`     | a `doGenerate` call                                              |
+| `speechTimeoutMiddleware`        | `wrapSpeechModel`            | a `doGenerate` call                                              |
+| `transcriptionTimeoutMiddleware` | `wrapTranscriptionModel`     | a `doGenerate` call                                              |
+
+```ts
+import { embedMany, wrapEmbeddingModel } from 'ai';
+
+import { embeddingTimeoutMiddleware } from '@zukhruf/model-middleware';
+
+const model = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: embeddingTimeoutMiddleware({
+    milliseconds: 30_000,
+    clock: globalThis,
+  }),
+});
+
+const { embeddings } = await embedMany({
+  model,
+  values: texts,
+  maxRetries: 2, // each attempt gets 30 s
+  abortSignal: AbortSignal.timeout(120_000), // the whole call, retries included
+});
+```
+
+- The clock is an input: `globalThis` in production, a fake clock in a test ([root ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)). The timer does not keep the process alive, and it stops when the attempt settles.
+- The model gets one signal that aborts at the time or at the abort of the caller's `abortSignal`. The attempt rejects at the time also when the model does not listen to its signal.
+- An abort of the caller's signal is never a 408: the attempt rejects with the caller's reason, and the AI SDK does not retry it.
+- A stream can be retried only before it starts. `timeoutMiddleware` bounds a `doStream` call until it gives its stream, and never cuts a stream that started. The `timeout.chunkMs` of `streamText` bounds the time between its chunks.
+- A transcription layer that wraps the call has no `doGenerateFromUrl` and no `doStream` (see "Wrap a decision, extraction, speech or transcription model").
+
 ## Keep the cache in SQL Server
 
 ```ts
@@ -377,14 +418,15 @@ The first value of a key must stay: the middlewares read a key once and trust it
 
 An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens"). The package has no error class of its own: no caller's next step differs from "fix the setup".
 
-| Error                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SchemaDriftError` of `@zukhruf/schema-drift` | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                                                                                                                                                   |
-| `TypeError`                                   | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                                                                                                                                                       |
-| `Error`                                       | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store.                                                                                                                                |
-| `Error` of a check                            | `embeddingValidationMiddleware` or `rerankingValidationMiddleware` found a number or a score that is not finite, two widths, a width that is not the call's `dimensions`, or a document ranked twice. `embeddingNormalizationMiddleware` got a vector of zeros. `rerankingRequestSplitMiddleware` got an index that is not a document of its call. `generateFromStreamMiddleware` read a stream that ended without a `finish` part, or a delta of a part that did not start. |
-| The error of an `error` part                  | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                              |
-| The errors of `decisionCoalescingMiddleware`  | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                               |
+| Error                                            | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SchemaDriftError` of `@zukhruf/schema-drift`    | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                                                                                                                                                           |
+| `TypeError`                                      | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                                                                                                                                                               |
+| `Error`                                          | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store.                                                                                                                                        |
+| `Error` of a check                               | `embeddingValidationMiddleware` or `rerankingValidationMiddleware` found a number or a score that is not finite, two widths, a width that is not the call's `dimensions`, or a document ranked twice. `embeddingNormalizationMiddleware` got a vector of zeros. `rerankingRequestSplitMiddleware` got an index that is not a document of its call. `generateFromStreamMiddleware` read a stream that ended without a `finish` part, or a delta of a part that did not start.         |
+| The error of an `error` part                     | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                                      |
+| `APICallError` of `@ai-sdk/provider`, status 408 | A timeout middleware: the attempt gave no answer within its `milliseconds`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. With `maxRetries: 0` the call rejects with the 408 itself; after the last of more attempts it rejects with `RetryError` of `ai`, whose `errors` hold each 408. The message names the kind, the model id and the milliseconds; `url` is empty and `requestBodyValues` are the call options without the signal and the headers. |
+| The errors of `decisionCoalescingMiddleware`     | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                                       |
 
 ## What the package does not do
 
@@ -567,6 +609,33 @@ function rerankingValidationMiddleware(): RerankingModelMiddleware;
 function embeddingNormalizationMiddleware(): EmbeddingModelV4Middleware;
 function generateFromStreamMiddleware(): LanguageModelV4Middleware;
 
+// Attempt timeouts (the wrap of the call). Each takes the same options.
+type AttemptTimeoutOptions = {
+  readonly milliseconds: number; // the time of one attempt
+  readonly clock: Clock; // @zukhruf/async: globalThis, or a fake clock
+};
+function timeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): LanguageModelV4Middleware;
+function embeddingTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): EmbeddingModelV4Middleware;
+function rerankingTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): RerankingModelMiddleware;
+function decisionTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): DecisionModelMiddleware;
+function imageTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): ImageModelV4Middleware;
+function speechTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): SpeechModelMiddleware;
+function transcriptionTimeoutMiddleware(
+  options: AttemptTimeoutOptions,
+): TranscriptionModelMiddleware;
+
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
   // The table of a store. The host applies it. The name has no schema.
@@ -611,6 +680,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md): the coalescing decision model moves here from relevance-filtering (superseded by ADR 0013).
 - [ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md): the package wraps the models that the AI SDK cannot wrap, and gives each model type its default settings.
 - [ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md): input and output shaping are middlewares of one call, and `embedMany` splits an embedding request itself.
+- [ADR 0015](./docs/adr/0015-a-timeout-middleware-bounds-one-attempt-and-rejects-with-a-retryable-408.md): a timeout middleware bounds one attempt, and rejects with a retryable 408.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

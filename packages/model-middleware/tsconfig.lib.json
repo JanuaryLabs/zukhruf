@@ -9,7 +9,13 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
+      "path": "../sql/tsconfig.lib.json"
+    },
+    {
       "path": "../schema-drift/tsconfig.lib.json"
+    },
+    {
+      "path": "../async/tsconfig.lib.json"
     },
     {
       "path": "../testing/tsconfig.lib.json"
@@ -19,9 +25,6 @@
     },
     {
       "path": "../process/tsconfig.lib.json"
-    },
-    {
-      "path": "../sql/tsconfig.lib.json"
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"

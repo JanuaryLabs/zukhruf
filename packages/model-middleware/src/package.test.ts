@@ -47,6 +47,7 @@ test('a consumer imports each subpath by its package name, and the package has n
       'MemoryModelCacheStore',
       'cacheMiddleware',
       'decisionCoalescingMiddleware',
+      'decisionTimeoutMiddleware',
       'decisionTruncationMiddleware',
       'defaultDecisionSettingsMiddleware',
       'defaultExtractionSettingsMiddleware',
@@ -57,15 +58,21 @@ test('a consumer imports each subpath by its package name, and the package has n
       'embeddingCacheMiddleware',
       'embeddingInstructionMiddleware',
       'embeddingNormalizationMiddleware',
+      'embeddingTimeoutMiddleware',
       'embeddingTruncationMiddleware',
       'embeddingValidationMiddleware',
       'generateFromStreamMiddleware',
+      'imageTimeoutMiddleware',
       'jsonInstructionMiddleware',
       'rerankingCacheMiddleware',
       'rerankingInstructionMiddleware',
       'rerankingRequestSplitMiddleware',
+      'rerankingTimeoutMiddleware',
       'rerankingTruncationMiddleware',
       'rerankingValidationMiddleware',
+      'speechTimeoutMiddleware',
+      'timeoutMiddleware',
+      'transcriptionTimeoutMiddleware',
       'wrapDecisionModel',
       'wrapExtractionModel',
       'wrapRerankingModel',
@@ -78,13 +85,14 @@ test('a consumer imports each subpath by its package name, and the package has n
     dependencies: [
       '@ai-sdk/provider',
       '@ai-sdk/provider-utils',
+      '@zukhruf/async',
       '@zukhruf/schema-drift',
       '@zukhruf/sql',
     ],
   });
 });
 
-test('the built package imports only node built-ins, @ai-sdk/provider-utils, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time', async () => {
+test('the built package imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time', async () => {
   // Arrange
   const dist = join(import.meta.dirname, '..', 'dist');
   const files = (await readdir(dist)).filter((file) => file.endsWith('.js'));
@@ -106,7 +114,9 @@ test('the built package imports only node built-ins, @ai-sdk/provider-utils, the
       (specifier) =>
         !specifier.startsWith('node:') &&
         !specifier.startsWith('./') &&
+        specifier !== '@ai-sdk/provider' &&
         specifier !== '@ai-sdk/provider-utils' &&
+        specifier !== '@zukhruf/async' &&
         !specifier.startsWith('@zukhruf/schema-drift/') &&
         !specifier.startsWith('@zukhruf/sql/'),
     ),
