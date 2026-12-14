@@ -758,6 +758,7 @@ A target in the `project.json` of a project replaces the inferred target, or mer
 | whatisgoingon | `nx.json` lists `@zukhruf/nx/opentofu`, for `infra`                                   | #4612  |
 | text2sql      | `nx.json` lists `@zukhruf/nx/opentofu`, for its 4 OpenTofu projects                   | #4613  |
 | meddit        | the [dokploy generator](#dokploy-generator) lists `@zukhruf/nx/opentofu` in `nx.json` | #4608  |
+| tokenshare    | the [dokploy generator](#dokploy-generator) lists `@zukhruf/nx/opentofu` in `nx.json` | #8333  |
 
 The backlog item of the area is #3339.
 
@@ -1221,12 +1222,13 @@ npx nx run nx:e2e:upgrade
 
 ### Who uses the generators
 
-| Consumer | How                                                   | Record |
-| -------- | ----------------------------------------------------- | ------ |
-| meddit   | `preset`, `node-app`, `react-app`, `pair`             | #4606  |
-| meddit   | `prisma`                                              | #4607  |
-| meddit   | `dokploy`                                             | #4608  |
-| factory  | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611  |
+| Consumer   | How                                                   | Record |
+| ---------- | ----------------------------------------------------- | ------ |
+| meddit     | `preset`, `node-app`, `react-app`, `pair`             | #4606  |
+| meddit     | `prisma`                                              | #4607  |
+| meddit     | `dokploy`                                             | #4608  |
+| tokenshare | `dokploy`, `npm-release`                              | #8333  |
+| factory    | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611  |
 
 The decisions are in [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md). The backlog item of the generators is #3337.
 
