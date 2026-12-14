@@ -32,7 +32,7 @@ The lock store calls its token source while it holds the key. Thus two tokens fo
 **Use a durable token source with a durable resource.** A database keeps the highest token after your process stops. A memory token source starts again at 1. Then the database refuses all new writes. Give the lock store a durable token source:
 
 ```ts
-import { FileTokenSource } from '@zukhruf/fencing';
+import { FileTokenSource } from '@zukhruf/fencing/file';
 import { Mutex } from '@zukhruf/mutex';
 import { MemoryStore } from '@zukhruf/mutex/memory';
 

@@ -7,11 +7,11 @@ import { describe } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { FileTokenSource } from './file/index.ts';
 import {
   CounterTokenSource,
   EpochTokenSource,
   type FencingToken,
-  FileTokenSource,
   MonotonicClockTokenSource,
   type TokenSource,
 } from './index.ts';

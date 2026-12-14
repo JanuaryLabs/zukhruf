@@ -9,8 +9,8 @@ import {
   safeFileName,
 } from '@zukhruf/fs';
 
-import { FencingToken } from './fencing-token.ts';
-import type { TokenSource } from './token-source.ts';
+import { FencingToken } from '../fencing-token.ts';
+import type { TokenSource } from '../token-source.ts';
 
 /**
  * Keeps one counter file per key in `directory`, so tokens keep growing across

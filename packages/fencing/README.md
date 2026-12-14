@@ -104,13 +104,15 @@ Select a token source:
 - **A leader issues the grants, and a new leader can take over**: use `EpochTokenSource` with the epoch of the leader's term, for example `term.epoch` of `@zukhruf/election`.
 
 ```ts
-import { FileTokenSource } from '@zukhruf/fencing';
+import { FileTokenSource } from '@zukhruf/fencing/file';
 
 const tokens = new FileTokenSource('/var/lib/my-app/fences', {
   clock: globalThis,
 });
 const token = await tokens.next('product:42');
 ```
+
+`FileTokenSource` is the one part on its own path, `@zukhruf/fencing/file`. It writes its counters with `@zukhruf/fs`, and that package loads `node:sqlite`. The root `@zukhruf/fencing` holds only the parts with no file system, so a host that needs only a token in memory, such as the memory store of `@zukhruf/single-flight`, loads no SQLite (#8295).
 
 `clock` is the clock that the write of a counter waits on. The write waits only on Windows, while Windows refuses the file for a moment (see `patiently` of `@zukhruf/fs`). Give `globalThis` in production, and a fake clock in a test.
 
@@ -186,6 +188,7 @@ class MonotonicClockTokenSource implements TokenSource {
   constructor({ clock }: { clock: MonotonicClock }); // clock: process in production
 }
 
+// from '@zukhruf/fencing/file'
 class FileTokenSource implements TokenSource {
   constructor(directory: string, { clock }: { clock: Clock }); // clock: globalThis in production
 }

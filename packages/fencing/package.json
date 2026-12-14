@@ -28,6 +28,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./file": {
+      "@zukhruf/source": "./src/file/index.ts",
+      "types": "./dist/file/index.d.ts",
+      "import": "./dist/file/index.js",
+      "default": "./dist/file/index.js"
     }
   },
   "files": [

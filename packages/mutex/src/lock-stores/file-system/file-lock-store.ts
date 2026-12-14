@@ -2,7 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { type Clock, poll } from '@zukhruf/async';
-import { FileTokenSource, type TokenSource } from '@zukhruf/fencing';
+import type { TokenSource } from '@zukhruf/fencing';
+import { FileTokenSource } from '@zukhruf/fencing/file';
 import { FileLock, assertLocalDirectory, safeFileName } from '@zukhruf/fs';
 import { SQLITE_NOTADB, sqliteResultCode } from '@zukhruf/sqlite-open';
 

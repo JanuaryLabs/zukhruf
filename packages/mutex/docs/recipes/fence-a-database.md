@@ -20,7 +20,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type FencingToken, FileTokenSource } from '@zukhruf/fencing';
+import type { FencingToken } from '@zukhruf/fencing';
+import { FileTokenSource } from '@zukhruf/fencing/file';
 import { Mutex } from '@zukhruf/mutex';
 import { MemoryStore } from '@zukhruf/mutex/memory';
 import { open } from '@zukhruf/sqlite-open';

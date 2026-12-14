@@ -82,7 +82,7 @@ See [failure modes](../concepts/failure-modes.md).
 | `clock`                      | —                                           | The clock that a waiter sleeps on. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). |
 | `tokens`                     | `new FileTokenSource(directory, { clock })` | The token source. The default keeps one counter file for each key, so tokens continue after a restart.                                                                                                                     |
 
-The token sources come from `@zukhruf/fencing`, for example `import { FileTokenSource } from '@zukhruf/fencing'`.
+The token sources come from `@zukhruf/fencing`, and `FileTokenSource` from its subpath: `import { FileTokenSource } from '@zukhruf/fencing/file'`.
 
 ## Evidence
 

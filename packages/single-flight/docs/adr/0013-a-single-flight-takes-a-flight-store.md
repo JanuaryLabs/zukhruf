@@ -1,5 +1,7 @@
 # A single flight takes a flight store
 
+Superseded in part on 2026-12-14 (#8295) for the consequence that `/memory` loads `@zukhruf/fs` through the root of `@zukhruf/fencing`. `FileTokenSource` moved to `@zukhruf/fencing/file`, and the root keeps only the parts with no file system, so `/memory` loads no `@zukhruf/fs` and no `node:sqlite` ([fencing README](../../../fencing/README.md#token-sources)).
+
 Status: Accepted 2026-12-14 (backlog #8285).
 
 Decision-makers: Ezz ruled on 2026-12-14 that `SingleFlight` takes a store, as the `Mutex` of `@zukhruf/mutex` takes a `LockStore`, rather than a separate group for one process in `@zukhruf/async`. He ruled on the questions Q1 to Q4 of the API paper the same day. The session decided Q5 from the glossary.
