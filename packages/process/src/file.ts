@@ -1,13 +1,15 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 
 import type { Environment } from './end.ts';
 import { errorCode } from './error-code.ts';
 
 /**
- * The path that the process starts from: a name without a slash on the `PATH`
- * of `env`, any other name at its path from `cwd`.
+ * The absolute path that the process starts from: a name without a slash on
+ * the `PATH` of `env`, any other name at its path from `cwd`. A relative
+ * folder of the `PATH` is taken from `cwd` too, where the program runs, as
+ * Node's spawn searches it from the cwd of the child.
  *
  * This predicts the start instead of trying it (ADR 0002). Under the keeper,
  * `sh` always starts, and a failed `exec` ends with 126 or 127, the codes that
@@ -28,7 +30,7 @@ export async function findFile(
   let refused: Error | undefined;
   for (const folder of (env['PATH'] ?? '').split(delimiter)) {
     if (folder === '') continue;
-    const path = join(folder, file);
+    const path = resolve(cwd, folder, file);
     try {
       await executable(path);
       return path;

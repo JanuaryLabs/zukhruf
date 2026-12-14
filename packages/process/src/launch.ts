@@ -1,6 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
-import { resolve } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
@@ -189,7 +188,7 @@ async function graceSleep(
     [env, cwd],
   ] as const) {
     try {
-      return resolve(await findFile('sleep', from, folder));
+      return await findFile('sleep', from, folder);
     } catch (error) {
       // Not on this PATH (ENOENT), or not runnable there (EACCES): try the
       // next, then wait no grace. Another failure is not a missing sleep.

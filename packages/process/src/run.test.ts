@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, realpath, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -66,6 +66,27 @@ test('a name with no slash is found on the PATH of the given environment, not on
     assert.equal(Reflect.get(Object(error.cause), 'code'), 'ENOENT');
     return true;
   });
+});
+
+test('a name with no slash is found under a relative folder of the PATH from the cwd of the command, not from the cwd of this process (#8077)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('process-');
+  await mkdir(join(folder.path, 'bin'));
+  await writeFile(
+    join(folder.path, 'bin', 'zukhruf-tool'),
+    '#!/bin/sh\necho found\n',
+  );
+  await chmod(join(folder.path, 'bin', 'zukhruf-tool'), 0o755);
+
+  // Act
+  const run = await new Command('zukhruf-tool', [], {
+    clock: globalThis,
+    env: { PATH: 'bin' },
+    cwd: folder.path,
+  }).run();
+
+  // Assert
+  assert.equal(run.stdout, 'found\n');
 });
 
 test('a name with a slash is found at its path from the cwd of the command', async () => {
