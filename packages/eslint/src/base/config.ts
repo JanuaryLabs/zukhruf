@@ -114,8 +114,10 @@ export const base: Concept = {
         name: 'zukhruf/base/recommended-changes',
         files: SOURCE,
         rules: {
+          // TypeScript reports a redeclaration itself (TS2451), and the lint
+          // rule also refuses a type and a value of one name, the companion
+          // object; typescript-eslint advises against it in TypeScript.
           'no-redeclare': 'off',
-          '@typescript-eslint/no-redeclare': 'error',
           'no-unused-private-class-members': 'off',
           '@typescript-eslint/no-non-null-assertion': 'off',
           '@typescript-eslint/no-explicit-any': 'off',
