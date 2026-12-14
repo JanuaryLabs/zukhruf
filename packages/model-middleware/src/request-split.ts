@@ -9,24 +9,41 @@ import type { RerankingModelMiddleware } from './reranking.ts';
 
 type Documents = RerankingModelV4CallOptions['documents'];
 
+// The limits of one model call: at least one of the two.
+type Limits =
+  | {
+      readonly maxInputBytesPerCall: number;
+      readonly maxDocumentsPerCall?: number;
+    }
+  | {
+      readonly maxDocumentsPerCall: number;
+      readonly maxInputBytesPerCall?: number;
+    };
+
 // The groups of documents in order, as `splitByEmbeddingLimits` of ai 7.1.5
 // groups the values of `embedMany` (docs/copied-code.md): a document that
-// would take a group over the budget starts the next one, so a document over
-// the budget goes alone.
+// would take a group past either limit starts the next one, so a document over
+// the budget goes alone. Each call sends the query, so each group's bytes
+// start at the bytes of the query.
 function groups<Document>(
   documents: readonly Document[],
   bytes: (document: Document) => number,
-  maxInputBytesPerCall: number,
+  queryBytes: number,
+  { maxInputBytesPerCall = Infinity, maxDocumentsPerCall = Infinity }: Limits,
 ): Document[][] {
   const result: Document[][] = [];
   let group: Document[] = [];
-  let groupBytes = 0;
+  let groupBytes = queryBytes;
   for (const document of documents) {
     const size = bytes(document);
-    if (group.length > 0 && groupBytes + size > maxInputBytesPerCall) {
+    if (
+      group.length > 0 &&
+      (group.length >= maxDocumentsPerCall ||
+        groupBytes + size > maxInputBytesPerCall)
+    ) {
       result.push(group);
       group = [];
-      groupBytes = 0;
+      groupBytes = queryBytes;
     }
     group.push(document);
     groupBytes += size;
@@ -37,38 +54,41 @@ function groups<Document>(
 
 function split(
   documents: Documents,
-  maxInputBytesPerCall: number,
+  query: string,
+  limits: Limits,
 ): Documents[] {
+  const queryBytes = Buffer.byteLength(query);
   return documents.type === 'text'
     ? groups(
         documents.values,
         (text: string) => Buffer.byteLength(text),
-        maxInputBytesPerCall,
+        queryBytes,
+        limits,
       ).map((values) => ({ type: 'text', values }))
     : groups(
         documents.values,
         (object: JSONObject) => Buffer.byteLength(JSON.stringify(object)),
-        maxInputBytesPerCall,
+        queryBytes,
+        limits,
       ).map((values) => ({ type: 'object', values }));
 }
 
 /**
- * Sends the documents of a call in groups of at most `maxInputBytesPerCall`
- * UTF-8 bytes, one model call each, and gives every document sorted by its
- * score, cut to `topN`. A call within the budget reaches the model unchanged.
- * For pointwise rerankers only: a listwise reranker scores a document against
- * the others of its call (docs/adr/0014).
+ * Sends the documents of a call in groups, one model call each, and gives
+ * every document sorted by its score, cut to `topN`. A group holds at most
+ * `maxDocumentsPerCall` documents and at most `maxInputBytesPerCall` UTF-8
+ * bytes, the query's included. A call within the limits reaches the model
+ * unchanged. For pointwise rerankers only: a listwise reranker scores a
+ * document against the others of its call (docs/adr/0014).
  */
-export function rerankingRequestSplitMiddleware({
-  maxInputBytesPerCall,
-}: {
-  readonly maxInputBytesPerCall: number;
-}): RerankingModelMiddleware {
+export function rerankingRequestSplitMiddleware(
+  limits: Limits,
+): RerankingModelMiddleware {
   return {
     specificationVersion: 'v4',
     async wrapRerank({ doRerank, params, model }) {
       const { documents, topN, ...call } = params;
-      const parts = split(documents, maxInputBytesPerCall);
+      const parts = split(documents, call.query, limits);
       if (parts.length === 1) return await doRerank();
 
       const results = await Promise.all(

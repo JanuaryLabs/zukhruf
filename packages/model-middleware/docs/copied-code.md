@@ -40,12 +40,12 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the copy takes two objects, never `undefined`, because each middleware has its settings and each call its params. It starts from the spread of both and corrects each key, so it needs no type assertion, which the lint of the repository refuses.
 - Rule: a fix of `mergeObjects` in `ai` goes into the copy. The copy goes when `ai` ships default settings for each model type, or exports the merge from its root.
 
-**`groups`: the split of a call's inputs into groups within a UTF-8 byte budget.**
+**`groups`: the split of a call's inputs into groups within a count and a UTF-8 byte budget.**
 
 - Source: `splitByEmbeddingLimits` of `ai`, `dist/index.js:9898` of 7.1.3 (in 7.1.5 too), which `embedMany` uses. `ai` does not export it, not even through `ai/internal`.
 - Copy: `src/request-split.ts`, which `rerankingRequestSplitMiddleware` uses (docs/adr/0014).
-- Same: the rule. The inputs stay in order, an input that would take a group over the budget starts the next group, so an input over the budget goes alone.
-- Differs: the copy groups rerank documents, and counts an object document by the bytes of its JSON. It has no count limit (`maxEmbeddingsPerCall`), and it does not throw on a budget of 0 or less, which gives each document its own call.
+- Same: the rule. The inputs stay in order, an input that would take a group past the count (`maxDocumentsPerCall`, as `maxEmbeddingsPerCall`) or over the budget starts the next group, so an input over the budget goes alone. A limit that is not set has no bound (`Infinity`), as `embedMany` passes it.
+- Differs: the copy groups rerank documents, counts an object document by the bytes of its JSON, and starts the bytes of each group at the bytes of the query, which every call sends. Its type asks for at least one of the two limits. It does not throw on a limit of 0 or less, which gives each document its own call.
 - Rule: a fix of `splitByEmbeddingLimits` in `ai` goes into the copy. The copy goes when `ai` splits a rerank call itself (vercel/ai #17811).
 
 **`fold`: the content of a generate result from the parts of a stream.**

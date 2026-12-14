@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import {
+  embeddingCacheMiddleware,
+  embeddingValidationMiddleware,
+} from '@zukhruf/model-middleware';
 import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
+import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
@@ -58,8 +61,9 @@ function lengths(): MockEmbeddingModelV4 {
   }));
 }
 
-// The reader as a caller composes it: the prompt outside, then the cache, and
-// Venn's unit vectors around the model, so the cache keeps Venn's vectors. Disposing it closes the database.
+// The reader as a caller composes it: the prompt outside, then the cache,
+// Venn's unit vectors, and the check next to the model, so the cache keeps
+// Venn's vectors of checked ones. Disposing it closes the database.
 function reader(
   model: MockEmbeddingModelV4,
   path: string,
@@ -81,46 +85,67 @@ function reader(
           }),
         }),
         vennUnitVectors(),
+        embeddingValidationMiddleware(),
       ],
     }),
     [Symbol.dispose]: () => database.close(),
   };
 }
 
-test('a vector that is not finite, a wrong count or ragged rows are refused, and nothing is stored', async () => {
-  await using directory = await new TemporaryFiles().directory(
-    'vector-decisions-',
-  );
-  const path = join(directory.path, 'cache.sqlite');
-  const results: Awaited<ReturnType<Embed>>[] = [
-    { embeddings: [[1, Number.NaN]], warnings: [] },
-    { embeddings: [[1, 0]], warnings: [] },
+void test.each(
+  [
     {
-      embeddings: [
-        [1, 0],
-        [0, 1, 0],
-      ],
-      warnings: [],
+      name: 'a vector that is not finite',
+      result: { embeddings: [[1, Number.NaN]], warnings: [] },
+      values: ['broken'],
+      error: /The model gave the vector 0 with a number that is not finite\./,
     },
-  ];
-  const inputs = [['broken'], ['one', 'two'], ['short', 'long']];
+    {
+      name: 'a wrong count',
+      result: { embeddings: [[1, 0]], warnings: [] },
+      values: ['one', 'two'],
+      error: /The model gave 1 vectors for 2 texts\./,
+    },
+    {
+      name: 'a ragged result',
+      result: {
+        embeddings: [
+          [1, 0],
+          [0, 1, 0],
+        ],
+        warnings: [],
+      },
+      values: ['short', 'long'],
+      error: /The model gave vectors of 2 and of 3 numbers in one call\./,
+    },
+  ],
+  ({ name, result, values, error }) =>
+    test(`${name} is refused, and nothing is stored`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory(
+        'vector-decisions-',
+      );
+      const path = join(directory.path, 'cache.sqlite');
+      const working = model(async ({ values }) => ({
+        embeddings: values.map(() => [3, 4]),
+        warnings: [],
+      }));
 
-  for (const [index, result] of results.entries()) {
-    using stack = reader(model([result]), path);
-    await assert.rejects(
-      embedMany({ model: stack.model, values: inputs[index] ?? [] }),
-      { name: 'InvalidEmbeddingError' },
-    );
-  }
+      // Act
+      {
+        using stack = reader(model([result]), path);
+        await assert.rejects(embedMany({ model: stack.model, values }), error);
+      }
 
-  const working = model(async ({ values }) => ({
-    embeddings: values.map(() => [3, 4]),
-    warnings: [],
-  }));
-  using stack = reader(working, path);
-  await embedMany({ model: stack.model, values: ['broken', 'one', 'short'] });
-  assert.equal(working.doEmbedCalls[0]?.values.length, 3);
-});
+      // Assert: a later reader over the same store asks the model again.
+      using stack = reader(working, path);
+      await embedMany({ model: stack.model, values });
+      assert.deepEqual(
+        working.doEmbedCalls[0]?.values,
+        values.map((value) => `task: classification | query: ${value}`),
+      );
+    }),
+);
 
 test('the model receives each text after the prefix of its EmbeddingGemma prompt', async () => {
   await using directory = await new TemporaryFiles().directory(

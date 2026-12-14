@@ -5,7 +5,10 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import {
+  embeddingCacheMiddleware,
+  embeddingValidationMiddleware,
+} from '@zukhruf/model-middleware';
 import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
@@ -116,6 +119,7 @@ export class DecisionService {
           }),
         }),
         vennUnitVectors(),
+        embeddingValidationMiddleware(),
       ],
     });
     return new DecisionService(

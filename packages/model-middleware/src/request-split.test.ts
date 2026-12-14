@@ -49,42 +49,79 @@ void test.each(
   [
     {
       name: 'documents within the budget go in one call, with topN',
+      query: 'q',
       documents: ['abcd', 'bcde', 'cdef'],
-      budget: 12,
+      limits: { maxInputBytesPerCall: 13 },
       topN: 2,
       groups: [['abcd', 'bcde', 'cdef']],
       topNs: [2],
     },
     {
       name: 'a document that would take a group over the budget starts the next, and a document over the budget goes alone',
+      query: 'q',
       documents: ['abcd', 'bcde', 'cdef', 'defghijklmno'],
-      budget: 10,
+      limits: { maxInputBytesPerCall: 11 },
       topN: undefined,
       groups: [['abcd', 'bcde'], ['cdef'], ['defghijklmno']],
       topNs: [undefined, undefined, undefined],
     },
     {
       name: 'the budget counts UTF-8 bytes, so a letter with an accent counts two',
+      query: 'q',
       documents: ['éé', 'éé', 'ab'],
-      budget: 6,
+      limits: { maxInputBytesPerCall: 7 },
       topN: 2,
       groups: [['éé'], ['éé', 'ab']],
       topNs: [undefined, undefined],
     },
+    {
+      name: 'the bytes of the query count in the budget of every group',
+      query: 'qué',
+      documents: ['ab', 'cd', 'ef', 'gh', 'ij'],
+      limits: { maxInputBytesPerCall: 8 },
+      topN: undefined,
+      groups: [['ab', 'cd'], ['ef', 'gh'], ['ij']],
+      topNs: [undefined, undefined, undefined],
+    },
+    {
+      name: 'a group holds at most maxDocumentsPerCall documents',
+      query: 'q',
+      documents: ['a', 'b', 'c', 'd', 'e'],
+      limits: { maxDocumentsPerCall: 2 },
+      topN: 3,
+      groups: [['a', 'b'], ['c', 'd'], ['e']],
+      topNs: [undefined, undefined, undefined],
+    },
+    {
+      name: 'the count closes a group that the budget leaves open',
+      query: 'q',
+      documents: ['a', 'b', 'c'],
+      limits: { maxDocumentsPerCall: 2, maxInputBytesPerCall: 100 },
+      topN: undefined,
+      groups: [['a', 'b'], ['c']],
+      topNs: [undefined, undefined],
+    },
+    {
+      name: 'the budget closes a group that the count leaves open',
+      query: 'q',
+      documents: ['ab', 'cd', 'e'],
+      limits: { maxDocumentsPerCall: 3, maxInputBytesPerCall: 5 },
+      topN: undefined,
+      groups: [['ab', 'cd'], ['e']],
+      topNs: [undefined, undefined],
+    },
   ],
-  ({ name, documents, budget, topN, groups, topNs }) =>
+  ({ name, query, documents, limits, topN, groups, topNs }) =>
     test(`rerankingRequestSplitMiddleware: ${name}, and the caller gets the ranking of one call`, async () => {
       // Arrange
       const { model: inner, calls } = pointwise();
       const model = wrapRerankingModel({
         model: inner,
-        middleware: rerankingRequestSplitMiddleware({
-          maxInputBytesPerCall: budget,
-        }),
+        middleware: rerankingRequestSplitMiddleware(limits),
       });
       const whole = await rerank({
         model: pointwise().model,
-        query: 'q',
+        query,
         documents,
         ...(topN !== undefined && { topN }),
       });
@@ -92,7 +129,7 @@ void test.each(
       // Act
       const split = await rerank({
         model,
-        query: 'q',
+        query,
         documents,
         ...(topN !== undefined && { topN }),
       });
@@ -104,11 +141,23 @@ void test.each(
           documents.values,
           topN,
         ]),
-        groups.map((group, index) => ['q', group, topNs[index]]),
+        groups.map((group, index) => [query, group, topNs[index]]),
       );
       assert.deepEqual(split.ranking, whole.ranking);
     }),
 );
+
+nodeTest('rerankingRequestSplitMiddleware takes at least one limit', () => {
+  // Arrange
+  const options = {};
+
+  // Act
+  // @ts-expect-error a split with no limit would send every call whole
+  const middleware = () => rerankingRequestSplitMiddleware(options);
+
+  // Assert
+  assert.equal(typeof middleware, 'function');
+});
 
 nodeTest(
   'rerankingRequestSplitMiddleware counts an object document by the bytes of its JSON',
@@ -118,7 +167,7 @@ nodeTest(
     const model = wrapRerankingModel({
       model: inner,
       middleware: rerankingRequestSplitMiddleware({
-        maxInputBytesPerCall: '{"t":"ab"}'.length * 2,
+        maxInputBytesPerCall: 'q'.length + '{"t":"ab"}'.length * 2,
       }),
     });
     const documents = [{ t: 'ab' }, { t: 'cd' }, { t: 'e' }];

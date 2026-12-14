@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { RerankingModelV4CallOptions } from '@ai-sdk/provider';
+import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
 import { embedMany, rerank, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4, MockRerankingModelV4 } from 'ai/test';
 
@@ -60,6 +61,52 @@ test('embeddingInstructionMiddleware puts the instruction before each text that 
   assert.deepEqual(
     inner.doEmbedCalls.map(({ values }) => values),
     [['query: a', 'query: b c']],
+  );
+});
+
+test('embeddingInstructionMiddleware under the byte budget of the README keeps every call of embedMany within the limit of the provider', async () => {
+  // Arrange: the README's rule, a count per call and a byte budget lowered by
+  // the instruction bytes of that many texts.
+  const instruction = 'Represent this passage for retrieval: ';
+  const providerLimit = 1_000;
+  const maxEmbeddingsPerCall = 8;
+  const inner = new MockEmbeddingModelV4({
+    maxEmbeddingsPerCall: null,
+    doEmbed: async ({ values }) => ({
+      embeddings: values.map(() => [1]),
+      warnings: [],
+    }),
+  });
+  const model = wrapEmbeddingModel({
+    model: Object.assign(inner, {
+      [EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL]:
+        providerLimit - Buffer.byteLength(instruction) * maxEmbeddingsPerCall,
+    }),
+    middleware: [
+      {
+        specificationVersion: 'v4',
+        overrideMaxEmbeddingsPerCall: () => maxEmbeddingsPerCall,
+      },
+      embeddingInstructionMiddleware({ instruction }),
+    ],
+  });
+  // Short texts fill a call by the count, long ones by the bytes.
+  const values = [
+    ...Array.from({ length: 30 }, () => 'x'.repeat(10)),
+    ...Array.from({ length: 30 }, () => 'x'.repeat(150)),
+  ];
+
+  // Act
+  await embedMany({ model, values });
+
+  // Assert
+  const bytes = inner.doEmbedCalls.map(({ values }) =>
+    values.reduce((sum, value) => sum + Buffer.byteLength(value), 0),
+  );
+  assert.ok(bytes.length > 1, `one call of ${bytes[0]} bytes`);
+  assert.ok(
+    bytes.every((call) => call <= providerLimit),
+    `calls of ${bytes.join(', ')} bytes`,
   );
 });
 

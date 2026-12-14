@@ -20,14 +20,25 @@ The remove-code pass of #8205 searched `ai` 7.1.5, `@ai-sdk/provider` 4.0.40 and
 - Each W2 export is a middleware of one call, with no state: `transformParams` for the input, the wrap of the call for the output.
 - `embeddingInstructionMiddleware({ instruction })` puts the instruction before each embedding input, and `rerankingInstructionMiddleware({ instruction })` before the rerank query. Each applies to every call, so neither is "default" as `defaultInstructionsMiddleware` of `ai` is, which adds instructions only to a call that has none. A cache after it keys the instructed text.
 - `embeddingTruncationMiddleware`, `rerankingTruncationMiddleware` and `decisionTruncationMiddleware` take `{ maxGraphemes }` and cut each embedding input, each text document, or each text part of the state to its first graphemes, from `Intl.Segmenter`, so a cut never splits an emoji or a letter from its accent. An object document, the query, a file or JSON part and the questions reach the model whole. A token cut needs the model's tokenizer, so it is the host's. A host that stores vectors names its cut in the `modelId` of the wrap.
-- `rerankingRequestSplitMiddleware({ maxInputBytesPerCall })` sends the documents in groups of at most that many UTF-8 bytes, one call each, in parallel, without `topN`, and gives every document sorted by score, ties by index, cut to `topN`. It groups as `splitByEmbeddingLimits` does: a document that would take a group over the budget starts the next one, so a document over the budget goes alone. An object document counts the bytes of its JSON. A call within the budget reaches the model unchanged. The warnings of the calls join, their provider metadata merges for each provider as `embedMany` merges it, and the response is the first call's. For pointwise rerankers only, as the rerank cache (ADR 0010).
-- There is no `embeddingRequestSplitMiddleware`. A host sets the byte budget on the model before it wraps it, and calls `embedMany`:
+- `rerankingRequestSplitMiddleware({ maxDocumentsPerCall, maxInputBytesPerCall })` sends the documents in groups of at most that many documents and UTF-8 bytes, one call each, in parallel, without `topN`, and gives every document sorted by score, ties by index, cut to `topN`. Its type asks for at least one of the two limits, as a union, so a split with neither does not compile; a limit it leaves out has no bound. It groups as `splitByEmbeddingLimits` does with `maxEmbeddingsPerCall` and `maxInputBytesPerCall`: a document that would take a group past either limit starts the next one, so a document over the budget goes alone. Each call sends the query, so the bytes of each group start at the UTF-8 bytes of the query. An object document counts the bytes of its JSON. A call within the limits reaches the model unchanged. The warnings of the calls join, their provider metadata merges for each provider as `embedMany` merges it, and the response is the first call's. For pointwise rerankers only, as the rerank cache (ADR 0010).
+- There is no `embeddingRequestSplitMiddleware`. A host sets the byte budget on the model before it wraps it, and calls `embedMany`. `embedMany` splits the values before the instruction is added inside `doEmbed`, so a call would pass the budget by the bytes of the instruction times its values. With an instruction, the host also sets `maxEmbeddingsPerCall` with the AI SDK's own `overrideMaxEmbeddingsPerCall`, and sets the budget to the limit of the provider minus the bytes of the instruction times `maxEmbeddingsPerCall`:
 
   ```ts
   import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
 
-  const model = provider.textEmbeddingModel(id);
-  model[EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL] = 72_000;
+  const model = wrapEmbeddingModel({
+    model: Object.assign(provider.textEmbeddingModel(id), {
+      [EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL]:
+        providerLimit - Buffer.byteLength(instruction) * maxEmbeddingsPerCall,
+    }),
+    middleware: [
+      {
+        specificationVersion: 'v4',
+        overrideMaxEmbeddingsPerCall: () => maxEmbeddingsPerCall,
+      },
+      embeddingInstructionMiddleware({ instruction }),
+    ],
+  });
   ```
 
 - `embeddingValidationMiddleware()` throws when a number of a vector is not finite, when two vectors of one call differ in width, or when a width is not the `dimensions` of the call. `rerankingValidationMiddleware()` throws when a score is not finite, or a document is ranked twice. Each checks only what the AI SDK does not.
@@ -53,9 +64,9 @@ The remove-code pass of #8205 searched `ai` 7.1.5, `@ai-sdk/provider` 4.0.40 and
 
 ## Confirmation
 
-- `src/instruction.test.ts`: under the real `embedMany` and `rerank`, the instruction reaches the model, and two instructions over one store keep their entries apart.
+- `src/instruction.test.ts`: under the real `embedMany` and `rerank`, the instruction reaches the model, and two instructions over one store keep their entries apart; with the budget and the count of the rule above, no `doEmbed` call passes the limit of the provider.
 - `src/truncation.test.ts`: one table for each kind (shorter, equal, longer, an emoji of five code points, a combining accent); the query, an object document, a JSON part and the questions stay whole.
-- `src/request-split.test.ts`: the groups of a table of documents and budgets, and the ranking equal to that of one call of a pointwise reranker; an object document by its JSON bytes; the warnings and provider metadata of every call; an index outside its call refused.
+- `src/request-split.test.ts`: the groups of a table of documents and limits (a group closed by the count, by the bytes, by the count before the bytes and by the bytes before the count, and the bytes of the query in each group), and the ranking equal to that of one call of a pointwise reranker; a split with no limit does not compile; an object document by its JSON bytes; the warnings and provider metadata of every call; an index outside its call refused.
 - `src/validation.test.ts`, `src/normalization.test.ts`: each refusal, and a valid answer as the model gave it; a unit vector of a vector whose squares overflow float64.
 - `src/generate-from-stream.test.ts`: for a table of `doGenerate` answers, the stream that `simulateStreamingMiddleware` makes of each, folded, gives `generateText` what the answer itself gives; the error of an error part as it is; a stream with no finish part, or a delta of a part that did not start, refused; a later part's provider metadata, and the request and the response headers of the stream, kept.
 - `src/json-instruction.test.ts`: the prompt that the model gets is the helper's for the prompt that `generateText` makes, and the response format stays.

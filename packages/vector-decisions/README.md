@@ -118,7 +118,10 @@ The package does not port Venn's `ContextAbstention`, an older head that Venn re
 ```ts
 import { embedMany, wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
+import {
+  embeddingCacheMiddleware,
+  embeddingValidationMiddleware,
+} from '@zukhruf/model-middleware';
 import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import {
@@ -141,6 +144,7 @@ const reader = wrapEmbeddingModel({
       }),
     }),
     vennUnitVectors(),
+    embeddingValidationMiddleware(),
   ],
 });
 const { embeddings } = await embedMany({
@@ -153,7 +157,8 @@ The reader is an AI SDK embedding model, so any code of the AI SDK can use it. I
 
 - `embeddingGemmaPrompt(prompt)` puts the prefix of the prompt before each text, as EmbeddingGemma 2 defines it: `Classification` (`task: classification | query: `), `SentenceSimilarity` or `Clustering`. The venn-1 head reads vectors of the `Classification` prompt.
 - `embeddingCacheMiddleware` of `@zukhruf/model-middleware` asks the model only for the texts that it did not embed before, and gives back the numbers that it stored exactly. It sees the text with its prefix, so each prompt has its own vectors.
-- `vennUnitVectors()` normalizes each vector of the model in float64 and rounds it to float16, as Venn stores it, then gives the float32 unit vector of that. It runs next to the model, so the cache keeps Venn's vectors. A vector that is not finite, or a result that does not give one vector of the same length for each text, throws an `InvalidEmbeddingError`, and the cache stores nothing.
+- `vennUnitVectors()` normalizes each vector of the model in float64 and rounds it to float16, as Venn stores it, then gives the float32 unit vector of that. It runs inside the cache, so the cache keeps Venn's vectors.
+- `embeddingValidationMiddleware()` of `@zukhruf/model-middleware` sits next to the model, so it checks the vectors of the model before `vennUnitVectors` reads them. A vector that is not finite, or two vectors of one call that differ in width, throws, and the cache stores nothing. The cache throws on a result that does not give one vector for each text, and stores nothing either.
 
 The tests compare the vectors with the vectors of Venn's own `DecisionService.embed` for the same raw vectors (`src/reader/fixtures/generate.py`). They differ by at most 2 units in the last place of float32: Venn's norm is the float32 `sdot` of BLAS, whose order depends on the platform, and the package computes the norm in float64 and rounds it to float32, which is the same on every platform (ADR 0007).
 
@@ -430,7 +435,6 @@ The tests compare the answers of `experimental_decide` with the answers of Venn'
 | `InvalidModelArtifactError` | `modelDirectory` finds a file whose bytes do not match the digest of its manifest, a name that is not a file of the directory, or a `manifest.json` that is not valid. `DecisionService.load` also throws it for a `config.json` of another reader. `artifact` names the file. |
 | `InvalidHeadWeightsError`   | `CosineAbstention.fromWeights` does not find a tensor of the head, or the shapes of the tensors do not fit together. `tensor` names the tensor.                                                                                                                                |
 | `DimensionMismatchError`    | A question, an option or a state of `PreparedQuestion` has another number of values than the head reads.                                                                                                                                                                       |
-| `InvalidEmbeddingError`     | The model of the reader gives a vector that is not finite, or not one vector of the same length for each text. `vennUnitVectors` throws it, and the vector cache stores nothing.                                                                                               |
 | `ContractError`             | A request to `decide`, `registerQuestion`, `registerCalibration`, `registerIndex`, `index` or `streamIndex` breaks a rule of Venn. `code` is the rule, and `status` is 422, 404 or 413, as Venn gives it (see the table in "Decide").                                          |
 
 ## API
@@ -629,7 +633,6 @@ class InvalidHeadWeightsError extends Error {
   readonly tensor: string;
 }
 class DimensionMismatchError extends Error {}
-class InvalidEmbeddingError extends Error {}
 class ContractError extends Error {
   readonly code: ContractErrorCode; // the codes of the table in "Decide"
   readonly status: number;

@@ -186,7 +186,7 @@ Each of these middlewares changes the params of every call in `transformParams`,
 | `embeddingTruncationMiddleware`   | `wrapEmbeddingModel`        | each text cut to its first `maxGraphemes` graphemes                                                                                              |
 | `rerankingTruncationMiddleware`   | `wrapRerankingModel`        | each text document cut; an object document and the query whole                                                                                   |
 | `decisionTruncationMiddleware`    | `wrapDecisionModel`         | each text part of the state cut; a file or JSON part and the questions whole                                                                     |
-| `rerankingRequestSplitMiddleware` | `wrapRerankingModel`        | the documents in groups of at most `maxInputBytesPerCall` UTF-8 bytes, one call each, without `topN`                                             |
+| `rerankingRequestSplitMiddleware` | `wrapRerankingModel`        | the documents in groups of at most `maxDocumentsPerCall` documents and `maxInputBytesPerCall` UTF-8 bytes, one call each, without `topN`         |
 | `jsonInstructionMiddleware`       | `wrapLanguageModel` of `ai` | for a JSON call, the JSON instruction and its schema in the system message, from `injectJsonInstructionIntoMessages` of `@ai-sdk/provider-utils` |
 
 ```ts
@@ -211,15 +211,40 @@ const model = wrapEmbeddingModel({
 
 The first middleware transforms first, so here the cut counts the instruction too. A cut counts graphemes, as `Intl.Segmenter` gives them, so it never splits an emoji or a letter from its accent; a cut by tokens needs the model's tokenizer. A host that stores vectors names its instruction and its cut in the `modelId` of the wrap, so a vector of another cut never meets them.
 
-The request split serves pointwise rerankers only, as the rerank cache does: a listwise reranker scores a document against the others of its call. It groups the documents in order, as `embedMany` groups its values, so a document over the budget goes alone, and an object document counts the bytes of its JSON. The caller gets every document sorted by score, cut to `topN`. A call within the budget reaches the model unchanged.
+The request split serves pointwise rerankers only, as the rerank cache does: a listwise reranker scores a document against the others of its call. It takes `maxDocumentsPerCall`, `maxInputBytesPerCall` or both, and a call with neither does not compile. It groups the documents in order, as `embedMany` groups its values: a document that would take a group past either limit starts the next one, so a document over the budget goes alone. Each call sends the query, so the bytes of a group start at the UTF-8 bytes of the query; an object document counts the bytes of its JSON. The caller gets every document sorted by score, cut to `topN`. A call within the limits reaches the model unchanged.
 
-An embedding call needs no split middleware: `embedMany` splits its values by the byte budget that the model declares. Set it on the model before you wrap it:
+```ts
+const model = wrapRerankingModel({
+  model: openrouter.reranking('mongodb/rerank-3-lite'),
+  middleware: rerankingRequestSplitMiddleware({
+    maxDocumentsPerCall: 100,
+    maxInputBytesPerCall: 64_000,
+  }),
+});
+```
+
+An embedding call needs no split middleware: `embedMany` splits its values by the byte budget and the `maxEmbeddingsPerCall` that the model declares. Set the budget on the model before you wrap it. `embedMany` splits the values before `embeddingInstructionMiddleware` adds the instruction, so with an instruction set `maxEmbeddingsPerCall` too, and set the budget to the limit of the provider minus the bytes of the instruction times `maxEmbeddingsPerCall`:
 
 ```ts
 import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
 
-const model = provider.textEmbeddingModel(id);
-model[EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL] = 72_000;
+const instruction = 'passage: ';
+const providerLimit = 72_000; // UTF-8 bytes of one request
+const maxEmbeddingsPerCall = 96; // at most the model's own
+
+const model = wrapEmbeddingModel({
+  model: Object.assign(provider.textEmbeddingModel(id), {
+    [EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL]:
+      providerLimit - Buffer.byteLength(instruction) * maxEmbeddingsPerCall,
+  }),
+  middleware: [
+    {
+      specificationVersion: 'v4',
+      overrideMaxEmbeddingsPerCall: () => maxEmbeddingsPerCall,
+    },
+    embeddingInstructionMiddleware({ instruction }),
+  ],
+});
 ```
 
 `jsonInstructionMiddleware` keeps the response format of the call, so a provider with a JSON mode still uses it. A JSON call with no schema gets the instruction to answer with JSON.
@@ -243,7 +268,7 @@ const model = wrapEmbeddingModel({
 });
 ```
 
-The last middleware sits next to the model, so here the check reads the vectors of the model, and the normalization reads checked vectors. The AI SDK checks the count of the vectors and the range of each index itself.
+The last middleware sits next to the model, so here the check reads the vectors of the model, and the normalization reads checked vectors. The AI SDK checks the count of the vectors and the range of each index itself. A host that checks the width of its stored vectors sets `dimensions` on the call, for example with `defaultEmbeddingSettingsMiddleware`.
 
 `generateFromStreamMiddleware` serves a model whose transport answers only streaming calls: `generateText` then works over it. It is the inverse of `simulateStreamingMiddleware` of the AI SDK, and folds the parts as the step of `streamText` does. The error of an `error` part rejects the call as it is, so the AI SDK still retries a retryable `APICallError`.
 
@@ -523,9 +548,17 @@ function decisionTruncationMiddleware(options: {
   readonly maxGraphemes: number;
 }): DecisionModelMiddleware;
 // For pointwise rerankers only.
-function rerankingRequestSplitMiddleware(options: {
-  readonly maxInputBytesPerCall: number;
-}): RerankingModelMiddleware;
+function rerankingRequestSplitMiddleware(
+  options:
+    | {
+        readonly maxInputBytesPerCall: number;
+        readonly maxDocumentsPerCall?: number;
+      }
+    | {
+        readonly maxDocumentsPerCall: number;
+        readonly maxInputBytesPerCall?: number;
+      },
+): RerankingModelMiddleware;
 function jsonInstructionMiddleware(): LanguageModelV4Middleware;
 
 // Output shaping (the wrap of the call).

@@ -29,7 +29,7 @@ The cut of each embedding input, text document or text part of a decision state 
 _Avoid_: Trim, clip, character limit
 
 **Request split**:
-The calls that one rerank call becomes when its documents pass a budget of UTF-8 bytes: each group of documents goes to the model in its own call, and the scores join into one ranking. `embedMany` of the AI SDK splits an embedding call itself.
+The calls that one rerank call becomes when its documents pass a count of documents or a budget of UTF-8 bytes, the query's included: each group of documents goes to the model in its own call, and the scores join into one ranking. `embedMany` of the AI SDK splits an embedding call itself.
 _Avoid_: Batching (a batch API sends many calls at a lower price later), chunking (the cut of a document into passages)
 
 **Validation**:
