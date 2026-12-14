@@ -296,7 +296,7 @@ _Avoid_: verdicts file (the file is the host's; `JsonVerdicts` gives its text)
 Each compared run's unjudged@k (trec_eval's `unj`), by its name, with k the depth of the pool: shown beside the verdicts, it changes none of them (ranking ADR 0017).
 
 **Ranking**:
-One ranked list compared with the qrels of its query: the grade at each rank (undefined for a document that the qrels do not hold), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it.
+One ranked list compared with the qrels of its query: the document id at each rank (`ids`) and its grade (`grades`, undefined for a document that the qrels do not hold), the query's qrels (`qrels`), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it; a host's measure reads `ids` for a fact of a document beside its grade, such as a passage's source.
 
 **Cutoff**:
 The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure: `ndcg_cut_10`.
