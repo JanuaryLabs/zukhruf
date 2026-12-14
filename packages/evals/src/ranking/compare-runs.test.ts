@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { defaultRng } from '@zukhruf/random';
 
-import { RunComparison, type RunScores } from './index.ts';
+import { type RunScores, compareRuns } from './index.ts';
 
-// The expected numbers are what retrieval-eval's packages/compare gave for the
-// same scores and seed before it moved here (#8072).
+// The expected numbers are NumPy 2.5.4's for the same scores and seed: each
+// verdict's bootstrap and permutation test, in the form of
+// ../scoring/fixtures/paired-comparison/generate.py, drawn from default_rng of
+// the SHA-256 of its JSON [seed, baseline, change, measure] (#8224).
 
 const queries = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10'];
 
@@ -47,21 +48,8 @@ const measures = {
 };
 const coverage = { k: 10, unjudged: { bm25: 0, dense: 0.1, sparse: 0.2 } };
 
-function seeded(seed: number): RunComparison {
-  const generator = defaultRng(seed);
-  return new RunComparison({
-    resamples: 200,
-    randomIndex: (n) => {
-      const [index] = generator.integers(0, n, 1);
-      if (index === undefined)
-        throw new RangeError(`The generator gave no integer below ${n}`);
-      return index;
-    },
-  });
-}
-
-test('runComparison.compare passes the primary measure of a change that is better on it, and tests its secondary measures in the family', () => {
-  const result = seeded(7).compare(
+test('compareRuns passes the primary measure of a change that is better on it, and tests its secondary measures in the family', () => {
+  const result = compareRuns(
     {
       comparison: 'bm25-vs-dense',
       evaluation: 'toy',
@@ -108,11 +96,11 @@ test('runComparison.compare passes the primary measure of a change that is bette
       ties: 0,
       difference: {
         low: 0.24,
-        high: 0.29000000000000004,
+        high: 0.2902500000000001,
         observed: 0.26999999999999996,
       },
-      p: 0.01990049751243781,
-      adjusted: 0.01990049751243781,
+      p: 0.009950248756218905,
+      adjusted: 0.009950248756218905,
       result: 'better',
     },
   );
@@ -130,7 +118,7 @@ test('runComparison.compare passes the primary measure of a change that is bette
     [
       {
         name: 'MRR',
-        p: 0.009950248756218905,
+        p: 0.01990049751243781,
         adjusted: 0.01990049751243781,
         result: 'better',
       },
@@ -138,8 +126,8 @@ test('runComparison.compare passes the primary measure of a change that is bette
   );
 });
 
-test("runComparison.compare closes the gate of a change that is worse on the primary measure: a secondary measure's raw p below 0.05 is inconclusive with an adjusted p of 1", () => {
-  const result = seeded(7).compare(
+test("compareRuns closes the gate of a change that is worse on the primary measure: a secondary measure's raw p below 0.05 is inconclusive with an adjusted p of 1", () => {
+  const result = compareRuns(
     {
       comparison: 'bm25-vs-sparse',
       evaluation: 'toy',
@@ -169,8 +157,8 @@ test("runComparison.compare closes the gate of a change that is worse on the pri
       observed: verdicts.primary.verdict.difference.observed,
     },
     {
-      p: 0.01990049751243781,
-      adjusted: 0.01990049751243781,
+      p: 0.009950248756218905,
+      adjusted: 0.009950248756218905,
       result: 'worse',
       observed: -0.13999999999999999,
     },
@@ -193,8 +181,8 @@ test("runComparison.compare closes the gate of a change that is worse on the pri
   );
 });
 
-test("runComparison.compare gives every pair of an all-pairs design a verdict on each measure, each p adjusted by Holm over the measure's pairs", () => {
-  const result = seeded(7).compare(
+test("compareRuns gives every pair of an all-pairs design a verdict on each measure, each p adjusted by Holm over the measure's pairs", () => {
+  const result = compareRuns(
     {
       comparison: 'all',
       evaluation: 'toy',
@@ -233,7 +221,7 @@ test("runComparison.compare gives every pair of an all-pairs design a verdict on
           {
             first: 'bm25',
             second: 'dense',
-            p: 0.01990049751243781,
+            p: 0.009950248756218905,
             adjusted: 0.029850746268656716,
             result: 'better',
           },
@@ -257,7 +245,7 @@ test("runComparison.compare gives every pair of an all-pairs design a verdict on
   );
 });
 
-test("runComparison.compare echoes the declaration and gives the coverage of the design's runs only, in the design's order", () => {
+test("compareRuns echoes the declaration and gives the coverage of the design's runs only, in the design's order", () => {
   const declared = {
     comparison: 'sparse-vs-bm25',
     evaluation: 'toy',
@@ -271,7 +259,7 @@ test("runComparison.compare echoes the declaration and gives the coverage of the
     test: { resamples: 200, seed: 7 },
   } as const;
 
-  const result = seeded(7).compare(
+  const result = compareRuns(
     declared,
     [bm25, dense, sparse],
     measures,
@@ -365,15 +353,107 @@ void test.each(
     },
   ],
   ({ refusal, scores, measures: directions, coverage: covered, message }) =>
-    test(`runComparison.compare refuses ${refusal} with a TypeError that names it`, () => {
+    test(`compareRuns refuses ${refusal} with a TypeError that names it`, () => {
       assert.throws(
-        () => seeded(7).compare(manyToOne, scores, directions, covered),
+        () => compareRuns(manyToOne, scores, directions, covered),
         (error) => error instanceof TypeError && error.message === message,
       );
     }),
 );
 
-test('runComparison.compare compares only the measures of the design, so a run may hold measures that another lacks', () => {
+test("compareRuns echoes an all-pairs declaration and gives the coverage of the design's runs only, in the design's order", () => {
+  const declared = {
+    comparison: 'sparse-and-dense',
+    evaluation: 'toy',
+    design: {
+      kind: 'all-pairs',
+      systems: ['sparse', 'dense'],
+      measures: ['MRR'],
+    },
+    test: { resamples: 200, seed: 7 },
+  } as const;
+
+  const result = compareRuns(
+    declared,
+    [bm25, dense, sparse],
+    measures,
+    coverage,
+  );
+
+  assert.deepEqual(
+    {
+      comparison: result.comparison,
+      evaluation: result.evaluation,
+      design: result.design,
+      test: result.test,
+    },
+    declared,
+  );
+  assert.deepEqual(Object.entries(result.coverage.unjudged), [
+    ['sparse', 0.2],
+    ['dense', 0.1],
+  ]);
+  assert.equal(result.coverage.k, 10);
+});
+
+const allPairs = {
+  comparison: 'all',
+  evaluation: 'toy',
+  design: {
+    kind: 'all-pairs',
+    systems: ['bm25', 'dense', 'sparse'],
+    measures: ['nDCG@10', 'MRR'],
+  },
+  test: { resamples: 200, seed: 7 },
+} as const;
+
+void test.each(
+  [
+    {
+      refusal: 'a run of the design with no scores',
+      scores: [bm25, dense],
+      measures,
+      coverage,
+      message:
+        'all compares sparse, and no scores are of it; scores of: bm25, dense',
+    },
+    {
+      refusal: 'a run of the design with no coverage',
+      scores: [bm25, dense, sparse],
+      measures,
+      coverage: { k: 10, unjudged: { bm25: 0, dense: 0.1 } },
+      message:
+        'all compares sparse, and no coverage is of it; coverage of: bm25, dense',
+    },
+    {
+      refusal: 'a measure of the design with no direction',
+      scores: [bm25, dense, sparse],
+      measures: { 'nDCG@10': { higherIsBetter: true } },
+      coverage,
+      message: 'all compares MRR, and no measure is of it; measures: nDCG@10',
+    },
+    {
+      refusal: 'a run whose scores lack a measure of the design',
+      scores: [
+        bm25,
+        dense,
+        { run: 'sparse', scores: new Map([['nDCG@10', new Map([['q1', 1]])]]) },
+      ],
+      measures,
+      coverage,
+      message: 'sparse holds no MRR scores',
+    },
+  ],
+  ({ refusal, scores, measures: directions, coverage: covered, message }) =>
+    test(`compareRuns refuses, in an all-pairs design, ${refusal} with a TypeError that names it`, () => {
+      assert.throws(
+        () => compareRuns(allPairs, scores, directions, covered),
+        (error) => error instanceof TypeError && error.message === message,
+      );
+    }),
+);
+
+test('compareRuns compares only the measures of the design, so a run may hold measures that another lacks', () => {
   const withRecall: RunScores = {
     run: 'bm25',
     scores: new Map([
@@ -382,7 +462,7 @@ test('runComparison.compare compares only the measures of the design, so a run m
     ]),
   };
 
-  const result = seeded(7).compare(
+  const result = compareRuns(
     manyToOne,
     [withRecall, dense],
     measures,
@@ -397,4 +477,124 @@ test('runComparison.compare compares only the measures of the design, so a run m
     ],
     ['nDCG@10', 'MRR'],
   );
+});
+
+// Each design below draws other verdicts before the one it reads, so one
+// generator for all of them would move it.
+test("a measure's verdict is the same whether or not the design declares other measures and changes beside it", () => {
+  const denseVerdict = (
+    changes: readonly ['dense' | 'sparse', ...('dense' | 'sparse')[]],
+    secondaries: readonly string[],
+  ) => {
+    const result = compareRuns(
+      {
+        comparison: 'bm25-vs-dense',
+        evaluation: 'toy',
+        design: {
+          kind: 'many-to-one',
+          baseline: 'bm25',
+          changes,
+          primary: 'MRR',
+          secondaries,
+        },
+        test: { resamples: 200, seed: 7 },
+      },
+      [bm25, dense, sparse],
+      measures,
+      coverage,
+    );
+    assert.ok('verdicts' in result);
+    const found = result.verdicts.find(({ change }) => change === 'dense');
+    assert.ok(found !== undefined);
+    return found.primary.verdict;
+  };
+
+  const alone = denseVerdict(['dense'], []);
+
+  const beside = denseVerdict(['sparse', 'dense'], ['nDCG@10']);
+
+  assert.ok(alone.result !== 'untested');
+  assert.deepEqual(beside, alone);
+});
+
+test("a pair's verdict on a measure is the same whether or not the all-pairs design declares other measures and runs beside it", () => {
+  const denseSparseVerdict = (
+    systems: readonly [string, string, ...string[]],
+    compared: readonly [string, ...string[]],
+  ) => {
+    const result = compareRuns(
+      {
+        comparison: 'all',
+        evaluation: 'toy',
+        design: { kind: 'all-pairs', systems, measures: compared },
+        test: { resamples: 200, seed: 7 },
+      },
+      [bm25, dense, sparse],
+      measures,
+      coverage,
+    );
+    assert.ok('families' in result);
+    const pair = result.families
+      .find(({ measure }) => measure === 'nDCG@10')
+      ?.pairs.find(
+        ({ first, second }) => first === 'dense' && second === 'sparse',
+      );
+    assert.ok(pair !== undefined);
+    return pair.verdict;
+  };
+
+  const alone = denseSparseVerdict(['dense', 'sparse'], ['nDCG@10']);
+
+  const beside = denseSparseVerdict(
+    ['bm25', 'dense', 'sparse'],
+    ['MRR', 'nDCG@10'],
+  );
+
+  assert.ok(alone.result !== 'untested');
+  assert.deepEqual(beside, alone);
+});
+
+test('two comparisons of one seed give the same verdicts', () => {
+  const first = compareRuns(manyToOne, [bm25, dense], measures, coverage);
+
+  const second = compareRuns(manyToOne, [bm25, dense], measures, coverage);
+
+  assert.deepEqual(second, first);
+});
+
+test('two seeds draw other resamples, so the intervals of their verdicts differ', () => {
+  const intervals = (seed: number) => {
+    const result = compareRuns(
+      { ...manyToOne, test: { resamples: 200, seed } },
+      [bm25, dense],
+      measures,
+      coverage,
+    );
+    assert.ok('verdicts' in result);
+    const [{ primary, secondaries }] = result.verdicts;
+    return [primary, ...secondaries].map(({ verdict }) =>
+      verdict.result === 'untested'
+        ? verdict.result
+        : [verdict.difference.low, verdict.difference.high],
+    );
+  };
+
+  assert.notDeepEqual(intervals(8), intervals(7));
+});
+
+test('the resamples of the declaration are the resamples of its verdicts, so two counts give other intervals', () => {
+  const interval = (resamples: number) => {
+    const result = compareRuns(
+      { ...manyToOne, test: { resamples, seed: 7 } },
+      [bm25, dense],
+      measures,
+      coverage,
+    );
+    assert.ok('verdicts' in result);
+    const [{ primary }] = result.verdicts;
+    assert.ok(primary.verdict.result !== 'untested');
+    return primary.verdict.difference;
+  };
+
+  assert.notDeepEqual(interval(50), interval(200));
 });

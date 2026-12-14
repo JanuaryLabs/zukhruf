@@ -63,17 +63,20 @@ const identified = (each: (typeof logs)[number]) => ({
   experiment: each.experiment(),
 });
 
-let seed = 42;
-const randomIndex = (n: number) => {
-  seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
-  return Math.floor((seed / 2 ** 32) * n);
+// Each verdict asks for its own stream: a new generator of the seed 42.
+const stream = () => {
+  let seed = 42;
+  return (n: number) => {
+    seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
 };
 
 const verdicts = new AllPairsVerdicts({
   score: { name: 'nDCG@10', higherIsBetter: true },
   comparison: new PairedComparison({
     nResamples: 2000,
-    randomIndex,
+    stream,
     interval: new PercentileInterval({
       low: 0.025,
       high: 0.975,
@@ -105,15 +108,15 @@ Output:
 | run       | against   | difference               | p     | Holm-adjusted p | verdict       |
 | --------- | --------- | ------------------------ | ----- | --------------- | ------------- |
 | unicode61 | bm25      | +0.089 \[+0.085, +0.093] | 0.001 | 0.003           | ✓ better      |
-| porter    | bm25      | +0.091 \[+0.078, +0.103] | 0.002 | 0.004           | ✓ better      |
-| porter    | unicode61 | +0.002 \[-0.009, +0.012] | 0.878 | 0.878           | no difference |
+| porter    | bm25      | +0.091 \[+0.078, +0.103] | 0.001 | 0.003           | ✓ better      |
+| porter    | unicode61 | +0.002 \[-0.009, +0.012] | 0.927 | 0.927           | no difference |
 ```
 
 ## What the output shows
 
 - **The family is 3 pairs.** Holm corrects the three p-values together; the claim says "corrected for 3 pairs".
 - **unicode61 and porter are each better than bm25.** Each rises on every query. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them, and almost no resample is as extreme as the observed difference: p is close to its least value, 2 / 2001, and the adjusted p stays below 0.05. The first table lists bm25 under "better than" in both rows.
-- **porter and unicode61 show no difference.** porter is ahead by +0.002, but the interval reaches below 0, and the p of 0.878 is the largest of the family, so Holm leaves it as it is.
+- **porter and unicode61 show no difference.** porter is ahead by +0.002, but the interval reaches below 0, and the p of 0.927 is the largest of the family, so Holm leaves it as it is.
 - **A row reads "run against".** The difference is the run minus the run it is compared with, and "better" says that the run is better than the other one.
 
 ## Things to know
@@ -122,4 +125,5 @@ Output:
 - **The page names each run by its label**, the `info.label` of its log, as `Verdicts` does.
 - **One section is one score.** `AllPairsVerdicts` has one score; a page that compares the runs on a second score adds a second `AllPairsVerdicts` and a second `AllPairs`.
 - **An untested pair is in the table with no difference and no p**, and leaves the family: the claim counts it as untested.
+- **Each pair draws from its own stream.** `PairedComparison` asks `stream` once for each pair, by the ids of its two runs and the score's name, so a fourth run or a second score moves no pair's verdict (#8224).
 - **With a baseline, use many-to-one.** When one run is the baseline and the others are changes, `ManyToOneVerdicts` and `Verdicts` test k pairs, not k(k − 1)/2 ([recipe](compare-many-changes-with-one-control.md)).

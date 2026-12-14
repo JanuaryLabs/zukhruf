@@ -45,7 +45,7 @@ const comparison = () => {
   const generator = defaultRng(11);
   return new PairedComparison({
     nResamples: 1000,
-    randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+    stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
     interval: new PercentileInterval({
       low: 0.025,
       high: 0.975,
@@ -58,13 +58,13 @@ test('the pairs of three experiments, in the order of the experiments, are one H
   const experiments = experimentsOf();
   const raw = comparison();
   const alone = [
-    raw.verdict(experiments[0].experiment, experiments[1].experiment, 'ndcg', {
+    raw.verdict(experiments[0], experiments[1], 'ndcg', {
       higherIsBetter: true,
     }),
-    raw.verdict(experiments[0].experiment, experiments[2].experiment, 'ndcg', {
+    raw.verdict(experiments[0], experiments[2], 'ndcg', {
       higherIsBetter: true,
     }),
-    raw.verdict(experiments[1].experiment, experiments[2].experiment, 'ndcg', {
+    raw.verdict(experiments[1], experiments[2], 'ndcg', {
       higherIsBetter: true,
     }),
   ];

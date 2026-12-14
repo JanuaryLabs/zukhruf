@@ -99,7 +99,7 @@ const scripted = (resamples: number, ...extreme: number[]) => {
   const counter = { drawn: 0 };
   const comparison = new PairedComparison({
     nResamples: resamples,
-    randomIndex: (n) => {
+    stream: () => (n) => {
       counter.drawn += 1;
       if (n === tests.length) {
         const at = bootstrapped;
@@ -222,7 +222,7 @@ test('a change that is worse on its primary score, on 200 noisy tests, gets no c
     secondaries: [higher('secondary'), higher('other')],
     comparison: new PairedComparison({
       nResamples: 2000,
-      randomIndex: (n) => draws.integers(0, n, 1)[0] ?? Number.NaN,
+      stream: () => (n) => draws.integers(0, n, 1)[0] ?? Number.NaN,
       interval: new PercentileInterval({
         low: 0.025,
         high: 0.975,
@@ -651,7 +651,7 @@ void test.each(
       );
       const raw = scripted(199, ...extreme).comparison;
       const alone = changes.map((change) =>
-        raw.verdict(baseline.experiment, change.experiment, 'primary', {
+        raw.verdict(baseline, change, 'primary', {
           higherIsBetter: true,
         }),
       );

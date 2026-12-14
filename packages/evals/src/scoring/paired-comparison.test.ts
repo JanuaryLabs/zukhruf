@@ -32,7 +32,7 @@ const scorecard = scorer.score(
 );
 const paired = new PairedComparison({
   nResamples: 10,
-  randomIndex: () => 0,
+  stream: () => () => 0,
   interval: new PercentileInterval({
     low: 0.025,
     high: 0.975,
@@ -62,9 +62,14 @@ test('an experiment takes the ratios of a scorecard alone, so a host that scores
     change.add(id, recall(1), 1);
   }
 
-  const verdict = paired.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.ok(verdict.result !== 'untested');
   assert.equal(verdict.difference.observed, 1);
@@ -78,7 +83,13 @@ test('a paired comparison refuses two experiments that do not have the same test
   for (const id of ['t4', 't2']) change.add(id, scorecard, 1);
 
   assert.throws(
-    () => paired.verdict(baseline, change, 'recall', { higherIsBetter: true }),
+    () =>
+      paired.verdict(
+        { id: 'baseline', experiment: baseline },
+        { id: 'change', experiment: change },
+        'recall',
+        { higherIsBetter: true },
+      ),
     {
       name: 'RangeError',
       message:
@@ -96,7 +107,13 @@ test('a paired comparison refuses a test whose weight in the change is not its w
   change.add('t2', scorecard, 3);
 
   assert.throws(
-    () => paired.verdict(baseline, change, 'recall', { higherIsBetter: true }),
+    () =>
+      paired.verdict(
+        { id: 'baseline', experiment: baseline },
+        { id: 'change', experiment: change },
+        'recall',
+        { higherIsBetter: true },
+      ),
     {
       name: 'RangeError',
       message:
@@ -117,9 +134,14 @@ test('a paired comparison names the experiment that gives no ratio of the name',
 
   assert.throws(
     () =>
-      paired.verdict(precisionExperiment, recallExperiment, 'recall', {
-        higherIsBetter: true,
-      }),
+      paired.verdict(
+        { id: 'precision', experiment: precisionExperiment },
+        { id: 'recall', experiment: recallExperiment },
+        'recall',
+        {
+          higherIsBetter: true,
+        },
+      ),
     {
       name: 'Error',
       message:
@@ -128,9 +150,14 @@ test('a paired comparison names the experiment that gives no ratio of the name',
   );
   assert.throws(
     () =>
-      paired.verdict(recallExperiment, precisionExperiment, 'recall', {
-        higherIsBetter: true,
-      }),
+      paired.verdict(
+        { id: 'recall', experiment: recallExperiment },
+        { id: 'precision', experiment: precisionExperiment },
+        'recall',
+        {
+          higherIsBetter: true,
+        },
+      ),
     {
       name: 'Error',
       message:
@@ -148,9 +175,14 @@ test('the difference of a paired comparison weighs each test by the weight of it
   baseline.add('t2', recall(new Ratio(2, 2)), 1);
   change.add('t2', recall(new Ratio(0, 2)), 1);
 
-  const verdict = paired.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   // Weighted: the change is (6 + 0) / (6 + 2) = 0.75 and the baseline
   // (3 + 2) / (6 + 2) = 0.625; with no weights it would be 0.5 − 0.75.
@@ -190,13 +222,18 @@ test('a bootstrap resample where an experiment has no whole is left out, and the
   ];
   const comparison = new PairedComparison({
     nResamples: 4,
-    randomIndex: () => draws.shift() ?? Number.NaN,
+    stream: () => () => draws.shift() ?? Number.NaN,
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const verdict = comparison.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.ok(verdict.result !== 'untested');
   assert.deepEqual(
@@ -223,13 +260,18 @@ test('a paired comparison where no bootstrap resample gives both experiments a w
   const comparison = new PairedComparison({
     nResamples: 2,
     // Each resample is [t1, t1].
-    randomIndex: () => 0,
+    stream: () => () => 0,
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const verdict = comparison.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.deepEqual(verdict, {
     name: 'recall',
@@ -258,13 +300,18 @@ test('a paired comparison where no resample of the permutation test gives both e
   const draws = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0];
   const comparison = new PairedComparison({
     nResamples: 3,
-    randomIndex: () => draws.shift() ?? Number.NaN,
+    stream: () => () => draws.shift() ?? Number.NaN,
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const verdict = comparison.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.deepEqual(
     { verdict, left: draws.length },
@@ -292,15 +339,20 @@ test('a paired comparison on one test is untested and draws nothing, since a per
   change.add('t1', recall(1), 1);
   const comparison = new PairedComparison({
     nResamples: 10,
-    randomIndex: () => {
+    stream: () => () => {
       throw new Error('A comparison on one test draws nothing');
     },
     interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
   });
 
-  const verdict = comparison.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.deepEqual(verdict, {
     name: 'recall',
@@ -348,7 +400,10 @@ const seededExperiments = () => {
   return {
     baseline,
     change,
-    experiments: [experimentOf(baseline), experimentOf(change)] as const,
+    experiments: [
+      { id: 'baseline', experiment: experimentOf(baseline) },
+      { id: 'change', experiment: experimentOf(change) },
+    ] as const,
   };
 };
 
@@ -366,7 +421,7 @@ test("a verdict's p is the p of PairedPermutation on the units of the two experi
   const generator = defaultRng(5);
   const comparison = new PairedComparison({
     nResamples: 500,
-    randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+    stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
     interval: percentile,
   });
   const replay = defaultRng(5);
@@ -384,12 +439,47 @@ test("a verdict's p is the p of PairedPermutation on the units of the two experi
   assert.equal(verdict.p, permutation.p);
 });
 
+test('a verdict asks stream for the stream of the ids of its two experiments and its name, so an earlier verdict moves no later one', () => {
+  const { experiments } = seededExperiments();
+  const asked: unknown[] = [];
+  const comparison = new PairedComparison({
+    nResamples: 50,
+    stream: (compared) => {
+      asked.push(compared);
+      const generator = defaultRng(5);
+      return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
+    },
+    interval: percentile,
+  });
+  const [baseline, change] = experiments;
+
+  const first = comparison.verdict(baseline, change, 'ndcg', {
+    higherIsBetter: true,
+  });
+  const second = comparison.verdict(baseline, change, 'ndcg', {
+    higherIsBetter: true,
+  });
+
+  // One generator for both verdicts would move the second; its own stream
+  // repeats the first.
+  assert.deepEqual(
+    { asked, second },
+    {
+      asked: [
+        { baseline: 'baseline', change: 'change', name: 'ndcg' },
+        { baseline: 'baseline', change: 'change', name: 'ndcg' },
+      ],
+      second: first,
+    },
+  );
+});
+
 test("a verdict's interval is the percentile interval of IidBootstrap on the pairs of units, drawn first", () => {
   const { baseline, change, experiments } = seededExperiments();
   const generator = defaultRng(5);
   const comparison = new PairedComparison({
     nResamples: 500,
-    randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+    stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
     interval: percentile,
   });
   const replay = defaultRng(5);
@@ -437,13 +527,18 @@ test('the p of a drawn permutation test is never 0: with no resample as extreme 
   // resample swaps every pair and gives −1, against the observed +1.
   const comparison = new PairedComparison({
     nResamples: 99,
-    randomIndex: () => 1,
+    stream: () => () => 1,
     interval: percentile,
   });
 
-  const verdict = comparison.verdict(baseline, change, 'recall', {
-    higherIsBetter: true,
-  });
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    {
+      higherIsBetter: true,
+    },
+  );
 
   assert.ok(verdict.result !== 'untested');
   assert.deepEqual(
@@ -496,13 +591,18 @@ void test.each(
       }
       const comparison = new PairedComparison({
         nResamples: 1999,
-        randomIndex: twoScripts(50, extreme),
+        stream: () => twoScripts(50, extreme),
         interval: percentile,
       });
 
-      const verdict = comparison.verdict(baseline, change, 'recall', {
-        higherIsBetter,
-      });
+      const verdict = comparison.verdict(
+        { id: 'baseline', experiment: baseline },
+        { id: 'change', experiment: change },
+        'recall',
+        {
+          higherIsBetter,
+        },
+      );
 
       assert.ok(verdict.result !== 'untested');
       const { observed, low, high } = verdict.difference;

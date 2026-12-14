@@ -80,7 +80,7 @@ void test.each(cases, (fixture) =>
     const generator = defaultRng(fixture.seed);
     const paired = new PairedComparison({
       nResamples: fixture.nResamples,
-      randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+      stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: new PercentileInterval({
         low: 0.025,
         high: 0.975,
@@ -89,8 +89,8 @@ void test.each(cases, (fixture) =>
     });
 
     const verdict = paired.verdict(
-      experimentOf(fixture.baseline),
-      experimentOf(fixture.change),
+      { id: 'baseline', experiment: experimentOf(fixture.baseline) },
+      { id: 'change', experiment: experimentOf(fixture.change) },
       fixture.name,
       { higherIsBetter: fixture.higherIsBetter },
     );

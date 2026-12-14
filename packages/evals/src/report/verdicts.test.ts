@@ -102,7 +102,7 @@ const scripted = (...extreme: number[]) => {
   let swapped = 0;
   return new PairedComparison({
     nResamples: resamples,
-    randomIndex: (n) => {
+    stream: () => (n) => {
       if (n === tests.length) {
         const at = bootstrapped;
         bootstrapped += 1;
@@ -205,7 +205,7 @@ test('each row gives Experiment#total of each run and the numbers of its verdict
     secondaries: [higher('precision'), higher('f1')],
     comparison: new PairedComparison({
       nResamples: 200,
-      randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+      stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
     }),
   }).verdicts({
@@ -490,7 +490,7 @@ void test.each(
 const oneResample = () =>
   new PairedComparison({
     nResamples: 1,
-    randomIndex: () => 0,
+    stream: () => () => 0,
     interval: percentile,
   });
 
@@ -620,7 +620,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     secondaries: [],
     comparison: new PairedComparison({
       nResamples: 2,
-      randomIndex: () => draws.shift() ?? Number.NaN,
+      stream: () => () => draws.shift() ?? Number.NaN,
       interval: percentile,
     }),
   });

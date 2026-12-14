@@ -12,6 +12,7 @@ export type {
   ManyToOneResult,
 } from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
+export { ComparisonDesign, type Experiments } from './designs.ts';
 export { DepthPool } from './depth-pool.ts';
 export { HfDatasetLayout } from './hf-dataset-layout.ts';
 export { HitRate } from './hit-rate.ts';
@@ -32,7 +33,7 @@ export { RankingComparer } from './ranking-comparer.ts';
 export { ReciprocalRank } from './reciprocal-rank.ts';
 export { RelevanceEvaluator } from './relevance-evaluator.ts';
 export { Run } from './run.ts';
-export { RunComparison } from './run-comparison.ts';
+export { compareRuns } from './compare-runs.ts';
 export type { RunFormat } from './run-format.ts';
 export { RunSamples } from './run-samples.ts';
 export { RunScorecards } from './run-scorecards.ts';

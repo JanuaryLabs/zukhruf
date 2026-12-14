@@ -83,6 +83,7 @@
   "dependencies": {
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/python": "^0.8.70",
+    "@zukhruf/random": "^0.8.70",
     "@zukhruf/statistics": "^0.8.70",
     "yaml": "^2.9.1"
   },
@@ -106,7 +107,6 @@
     "@types/mdast": "^4.0.4",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
-    "@zukhruf/random": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm-table": "^2.0.1",

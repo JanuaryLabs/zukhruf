@@ -1,8 +1,8 @@
 import { GraphicalBonferroni } from '@zukhruf/statistics';
 
-import type { Experiment } from './experiment.ts';
 import {
   ALPHA,
+  type IdentifiedExperiment,
   type PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
@@ -14,13 +14,6 @@ import {
 export type Score = {
   readonly name: string;
   readonly higherIsBetter: boolean;
-};
-
-// An experiment with the id that names it in the verdicts: the info.id of its
-// RunLog, which Verdicts of ./report checks against the RunPair it renders.
-export type IdentifiedExperiment = {
-  readonly id: string;
-  readonly experiment: Experiment;
 };
 
 type Decided = TestedVerdict['result'];
@@ -193,10 +186,9 @@ export class ManyToOneVerdicts {
     this.#comparison = comparison;
   }
 
-  // One entry for each change, in the order of the changes. The scores are
-  // drawn change by change: the primary score, then the secondary scores in
-  // their order, and for each score the bootstrap's draws, then the
-  // permutation test's, so a seeded comparison repeats.
+  // One entry for each change, in the order of the changes. Each score of each
+  // change draws from its own stream (PairedComparison), so its verdict does not
+  // depend on the other scores and changes that the family holds (#8224).
   verdicts({
     baseline,
     changes,
@@ -217,14 +209,9 @@ export class ManyToOneVerdicts {
     }
     const draw = (change: IdentifiedExperiment, score: Score): Scored => ({
       score,
-      verdict: this.#comparison.verdict(
-        baseline.experiment,
-        change.experiment,
-        score.name,
-        {
-          higherIsBetter: score.higherIsBetter,
-        },
-      ),
+      verdict: this.#comparison.verdict(baseline, change, score.name, {
+        higherIsBetter: score.higherIsBetter,
+      }),
     });
     const drawn = (change: IdentifiedExperiment): Drawn => ({
       change,

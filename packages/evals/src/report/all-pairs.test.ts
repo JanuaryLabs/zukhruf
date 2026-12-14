@@ -73,7 +73,7 @@ const sectionOf = (
     score: { name: 'ndcg', higherIsBetter },
     comparison: new PairedComparison({
       nResamples: 256,
-      randomIndex: (n) => drawn++ % n,
+      stream: () => (n) => drawn++ % n,
       interval: percentile,
     }),
   }).verdicts([identified(first), identified(second), ...rest.map(identified)]);
@@ -335,7 +335,7 @@ test('each pair shows the p and the Holm-adjusted p of its verdict', () => {
     const generator = defaultRng(seed);
     return new PairedComparison({
       nResamples: 500,
-      randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+      stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
       interval: percentile,
     });
   };
@@ -375,7 +375,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     score: { name: 'recall', higherIsBetter: true },
     comparison: new PairedComparison({
       nResamples: 2,
-      randomIndex: () => draws.shift() ?? Number.NaN,
+      stream: () => () => draws.shift() ?? Number.NaN,
       interval: percentile,
     }),
   }).verdicts([
@@ -450,7 +450,7 @@ void test.each(
         score: { name: 'ndcg', higherIsBetter: true },
         comparison: new PairedComparison({
           nResamples: 2,
-          randomIndex: () => 0,
+          stream: () => () => 0,
           interval: percentile,
         }),
       }).verdicts([first, second, ...rest]);

@@ -4,10 +4,11 @@ import type { ChangeVerdicts } from '../scoring/many-to-one-verdicts.ts';
 /**
  * One baseline and its changes, as `ManyToOneVerdicts` compares them: the
  * primary measure gates the secondary ones. A host that declares comparisons
- * narrows System and Measure to its own names.
+ * names each run by its own System, such as a name and a revision, and narrows
+ * Measure to its own names.
  */
 export type ManyToOneDesign<
-  System extends string = string,
+  System = string,
   Measure extends string = string,
 > = {
   readonly kind: 'many-to-one';
@@ -18,10 +19,7 @@ export type ManyToOneDesign<
 };
 
 /** Every pair of the runs, one family for each measure, as `AllPairsVerdicts` compares them. */
-export type AllPairsDesign<
-  System extends string = string,
-  Measure extends string = string,
-> = {
+export type AllPairsDesign<System = string, Measure extends string = string> = {
   readonly kind: 'all-pairs';
   readonly systems: readonly [System, System, ...System[]];
   readonly measures: readonly [Measure, ...Measure[]];
@@ -64,5 +62,5 @@ export type AllPairsResult = Declared & {
   }[];
 };
 
-/** What `RunComparison.compare` gives and `JsonVerdicts` writes and reads: ranx's `Report`. */
+/** What `compareRuns` gives and `JsonVerdicts` writes and reads: ranx's `Report`. */
 export type ComparisonResult = ManyToOneResult | AllPairsResult;

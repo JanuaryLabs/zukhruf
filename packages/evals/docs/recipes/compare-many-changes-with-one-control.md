@@ -46,10 +46,13 @@ const experiment = (ndcgMove: number, mrrMove: number) => {
   return result;
 };
 
-let seed = 42;
-const randomIndex = (n: number) => {
-  seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
-  return Math.floor((seed / 2 ** 32) * n);
+// Each verdict asks for its own stream: a new generator of the seed 42.
+const stream = () => {
+  let seed = 42;
+  return (n: number) => {
+    seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
 };
 
 const verdicts = new ManyToOneVerdicts({
@@ -57,7 +60,7 @@ const verdicts = new ManyToOneVerdicts({
   secondaries: [{ name: 'MRR@10', higherIsBetter: true }],
   comparison: new PairedComparison({
     nResamples: 2000,
-    randomIndex,
+    stream,
     interval: new PercentileInterval({
       low: 0.025,
       high: 0.975,
@@ -88,7 +91,7 @@ Output:
 
 ```
 unicode61 against bm25 (family 2, gate open): better
-  MRR@10: better, p 0.0020, adjusted p 0.0020
+  MRR@10: better, p 0.0010, adjusted p 0.0020
 porter against bm25 (family 2, gate closed): worse
   MRR@10: inconclusive, p 0.0010, adjusted p 1.0000
 ```
@@ -102,6 +105,7 @@ porter against bm25 (family 2, gate closed): worse
 ## Things to know
 
 - **A two-experiment comparison is many-to-one with one change.** The graph has no other primary score, so its primary score is tested at 0.05, as before. Its secondary scores get weight only when the primary score passes as better, then with Holm at 0.05, and their adjusted p is never below the primary score's.
+- **Each score of each change draws from its own stream.** `PairedComparison` asks `stream` once for each verdict, by the ids of the baseline and the change and the name of the score, so a third change or another secondary score moves no verdict; only the family, and so the adjusted p, takes them in (#8224).
 - **A row is read with its family.** A change's adjusted p can fall when another change passes on all its scores; `Verdicts` names the family in its claim ("corrected for 3 changes") so that the reader knows.
 - **Every score is drawn and has an adjusted p.** Behind an inconclusive primary score, a secondary score's adjusted p is above its primary score's, as the textbook sweep gives it (`GraphicalBonferroni` of `@zukhruf/statistics`); behind a worse one it is 1. "Untested" stays the word for a score that no resample could test.
 - **An untested score leaves the family.** A change whose primary score is untested has `family` of the others only, its gate is closed, and its secondary scores have an adjusted p of 1.

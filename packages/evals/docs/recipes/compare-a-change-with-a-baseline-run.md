@@ -8,8 +8,8 @@
 
 1. Make one `Experiment` for the baseline and one `Experiment` for the change.
 2. Add the scorecard of each test to its experiment with `experiment.add(testId, scorecard, weight)`. Give the same test ids to the two experiments.
-3. Make a `PairedComparison` with the number of resamples, a seeded generator and a `PercentileInterval`.
-4. Call `verdict(baseline, change, name, { higherIsBetter })` once for each name.
+3. Make a `PairedComparison` with the number of resamples, a `stream` that gives each verdict a new seeded generator, and a `PercentileInterval`.
+4. Call `verdict(baseline, change, name, { higherIsBetter })` once for each name, with each experiment and its id.
 
 ## The program
 
@@ -56,10 +56,12 @@ for (const [id, expected, inBaseline, inChange] of tests) {
   change.add(id, scorecard(expected, inChange), 1);
 }
 
-const generator = defaultRng(42);
 const paired = new PairedComparison({
   nResamples: 10_000,
-  randomIndex: (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+  stream: () => {
+    const generator = defaultRng(42);
+    return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
+  },
   interval: new PercentileInterval({
     low: 0.025,
     high: 0.975,
@@ -68,9 +70,12 @@ const paired = new PairedComparison({
 });
 
 for (const name of ['recall', 'precision']) {
-  const verdict = paired.verdict(baseline, change, name, {
-    higherIsBetter: true,
-  });
+  const verdict = paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    name,
+    { higherIsBetter: true },
+  );
   if (verdict.result === 'untested') {
     console.log(`${name}: untested`);
     continue;
@@ -90,7 +95,7 @@ Output (the seed 42 makes the same output on each run):
 ```
 recall: better, difference 0.214 in [0.125, 0.300], p 0.0078
   8 improvements, 0 regressions, 4 ties of 12 tests
-precision: inconclusive, difference 0.037 in [-0.064, 0.137], p 0.5430
+precision: inconclusive, difference 0.037 in [-0.061, 0.138], p 0.5430
   6 improvements, 3 regressions, 3 ties of 12 tests
 ```
 
@@ -114,7 +119,7 @@ Both procedures pair the tests. A test that is hard for the baseline run is ofte
 - **A second `add` of a test id is one more epoch of that test.** The experiment takes the mean of the epochs of a test, name by name, and the test stays the unit of the resample (ADR 0004, decision 2). An epoch with another weight is a `RangeError`.
 - **An experiment reads only the ratios of a scorecard.** So a host that scores without a scorer of this package adds `{ ratios }` alone, as this program does (`src/scoring/paired-comparison.test.ts`). With a `ScorerSet`, add the scorecard that `scorer.score(actual, case)` gives.
 - **The p-value has no correction.** This program tests two names, so a caller that reads the p-values corrects them, such as with Holm. A caller that tests one name does not apply a correction (ADR 0004, decision 7).
-- **The generator is an input.** The order of the calls is the order of the draws: the bootstrap draws first, then the permutation test, and the precision verdict reads the generator after the recall verdict. A new seed gives other ends of the interval. With `defaultRng` of `@zukhruf/random`, the draws are the draws of NumPy's `default_rng` (`src/scoring/paired-comparison.golden.test.ts`).
+- **The generator is an input, one stream for each verdict.** `stream` gets the ids of the two experiments and the name of each verdict, and the verdict asks for it once: the bootstrap draws first, then the permutation test, from that stream alone. So the recall verdict does not move the precision verdict, and a third name moves neither (#8224). This program gives each verdict a new generator of the seed 42; `compareRuns` of `./ranking` seeds each verdict by the declaration's seed and its names. A new seed gives other ends of the interval. With `defaultRng` of `@zukhruf/random`, the draws are the draws of NumPy's `default_rng` (`src/scoring/paired-comparison.golden.test.ts`).
 - **A permutation test that draws never gives p = 0.** With more tests, 2^n patterns are more than the resamples, and the test draws them. It counts the observed difference as one resample, so p is at least 2 / (resamples + 1).
 - **One test gives an untested verdict.** A permutation test needs two pairs, as scipy's does.
 - **Give `higherIsBetter: false` for a name where lower is better**, such as the Brier score. Then better and worse change places (ADR 0004, decision 5).

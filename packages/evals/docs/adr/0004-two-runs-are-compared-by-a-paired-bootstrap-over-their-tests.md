@@ -1,5 +1,7 @@
 # Two runs are compared by a paired bootstrap over their tests
 
+Superseded in part on 2026-12-14 (#8224) for point 9. The generator stays an input, but each verdict draws from its own stream: `PairedComparison` takes `stream`, which gives the stream of one verdict by the ids of its two experiments and its name, where it took one `randomIndex` for all its verdicts ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)). The order of the calls is no longer the order of the draws.
+
 Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.
 
 Superseded in part on 2026-12-10 (#7757) for point 7 and the class. A verdict's p is the two-sided p of the paired permutation test, `PairedPermutation` of `@zukhruf/statistics`, and it is never 0. The interval stays the paired bootstrap's. `PairedBootstrap` is `PairedComparison`, and a comparison of fewer than two tests is untested ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).

@@ -70,6 +70,22 @@ export const decide = (
   higherIsBetter: boolean,
 ): TestedVerdict['result'] => resultOf(p <= ALPHA, observed, higherIsBetter);
 
+// An experiment with the id that names it in the verdicts: the info.id of its
+// RunLog, which Verdicts of ./report checks against the RunPair it renders.
+export type IdentifiedExperiment = {
+  readonly id: string;
+  readonly experiment: Experiment;
+};
+
+// What one verdict compares: the ids of its two experiments and its name.
+// PairedComparison gives it to its stream, which returns the random indices
+// that the verdict draws.
+export type Compared = {
+  readonly baseline: string;
+  readonly change: string;
+  readonly name: string;
+};
+
 // One test in the two experiments: its unit in each experiment, the mean of its
 // epochs times the weight of its case (testUnit).
 type Pair = {
@@ -132,40 +148,40 @@ const joinedTests = (
 // tests (a permutation test needs two pairs, as scipy's does), the bootstrap
 // kept no resample, either experiment has no whole on all the tests, so the
 // observed difference has no value, or the permutation test kept no resample.
-// Fewer than two tests draw nothing.
+// Fewer than two tests ask for no stream and draw nothing.
 //
-// The bootstrap draws first and the permutation test next, from the same
-// generator, which keeps its state between calls: the order of the calls is
-// the order of the draws. A verdict that the bootstrap leaves untested draws
-// nothing for the permutation test.
+// Each verdict draws from its own stream: the caller's stream gives one for the
+// ids of its two experiments and its name, and the verdict asks for it once
+// (#8224). So a verdict depends on its own tests and its stream only, never on
+// the other verdicts that a caller draws before it. The bootstrap draws first
+// and the permutation test next, from that stream. A verdict that the bootstrap
+// leaves untested draws nothing for the permutation test.
 export class PairedComparison {
-  readonly #bootstrap: IidBootstrap;
-  readonly #permutation: PairedPermutation;
+  readonly #stream: (compared: Compared) => (n: number) => number;
   readonly #interval: ConfidenceIntervalMethod;
   readonly #nResamples: number;
 
   constructor({
     nResamples,
-    randomIndex,
+    stream,
     interval,
   }: {
     readonly nResamples: number;
-    readonly randomIndex: (n: number) => number;
+    readonly stream: (compared: Compared) => (n: number) => number;
     readonly interval: ConfidenceIntervalMethod;
   }) {
-    this.#bootstrap = new IidBootstrap({ nResamples, randomIndex });
-    this.#permutation = new PairedPermutation({ nResamples, randomIndex });
+    this.#stream = stream;
     this.#interval = interval;
     this.#nResamples = nResamples;
   }
 
   verdict(
-    baseline: Experiment,
-    change: Experiment,
+    baseline: IdentifiedExperiment,
+    change: IdentifiedExperiment,
     name: string,
     { higherIsBetter }: { readonly higherIsBetter: boolean },
   ): Verdict {
-    const joined = joinedTests(baseline, change, name);
+    const joined = joinedTests(baseline.experiment, change.experiment, name);
     const pairs = joined.map((test): Pair => ({
       baseline: testUnit(test.baseline, name),
       change: testUnit(test.change, name),
@@ -186,10 +202,19 @@ export class PairedComparison {
     };
     const untested: UntestedVerdict = { ...counts, result: 'untested' };
     if (pairs.length < 2) return untested;
-    const distribution = this.#bootstrap.distribution(pairs, pairDifference);
+    const randomIndex = this.#stream({
+      baseline: baseline.id,
+      change: change.id,
+      name,
+    });
+    const nResamples = this.#nResamples;
+    const distribution = new IidBootstrap({
+      nResamples,
+      randomIndex,
+    }).distribution(pairs, pairDifference);
     const observed = pairDifference(pairs);
     if (observed === undefined || distribution.length === 0) return untested;
-    const permutation = this.#permutation.test(
+    const permutation = new PairedPermutation({ nResamples, randomIndex }).test(
       pairs.map((pair) => pair.baseline),
       pairs.map((pair) => pair.change),
       differenceOf,
@@ -202,7 +227,7 @@ export class PairedComparison {
       difference: new DifferenceInterval(interval.low, interval.high, observed),
       p: permutation.p,
       resamples: distribution.length,
-      nResamples: this.#nResamples,
+      nResamples,
     };
   }
 }

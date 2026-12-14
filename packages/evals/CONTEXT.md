@@ -117,7 +117,11 @@ One answer of one run to one test. A run can have many epochs of a test, and it 
 _Avoid_: repeat, trial
 
 **Paired comparison**:
-The comparison of two experiments on the same tests for one name: the paired bootstrap gives the difference interval, and the paired permutation test gives the p (ADR 0014). `PairedComparison` gives a verdict for one name. It draws the bootstrap first, then the permutation test, from one generator.
+The comparison of two experiments on the same tests for one name: the paired bootstrap gives the difference interval, and the paired permutation test gives the p (ADR 0014). `PairedComparison` gives a verdict for one name. It draws the bootstrap first, then the permutation test, from the verdict's stream.
+
+**Stream**:
+The random indices that one verdict draws, its bootstrap's first and its permutation test's next. `PairedComparison` asks its `stream` for one by what the verdict compares (`Compared`: the ids of its two experiments and its name), so no verdict draws from another's and declaring another score, change or run moves no verdict (#8224, ADR 0014). `compareRuns` gives each verdict a NumPy generator of the declaration's seed and those names.
+_Avoid_: generator (a stream may hold one; one generator for every verdict is the defect of #8224)
 
 **Paired bootstrap**:
 The bootstrap of two experiments on the same tests: each resample draws the tests with replacement, and both experiments read the same draw (Koehn 2004; Efron and Tibshirani 1993). It gives the difference interval of a verdict.
@@ -148,7 +152,7 @@ The set of tests whose combined chance of a false "better" or "worse" a comparis
 The rule that a change's secondary scores can pass only when its primary score is better (serial gatekeeping, Dmitrienko and Tamhane 2007). An open gate holds secondary scores of any result. A closed gate, after a primary score that is worse, inconclusive or untested, holds secondary scores that are inconclusive or untested: each has its p and an adjusted p that the graph does not reject at 0.05, or 1 behind a worse primary score, whose weight goes to the other changes' primary scores (rule (c)).
 
 **Many-to-one** and **all-pairs**:
-The two designs of a comparison of many experiments, by the names of R PMCMRplus and of multcomp's Dunnett and Tukey contrasts. Many-to-one compares k changes with one baseline: k tests (`ManyToOneVerdicts`). All-pairs compares every pair of k experiments on one score: k(k − 1) / 2 tests, with no baseline and no gate (`AllPairsVerdicts`). A two-run comparison is many-to-one with one change.
+The two designs of a comparison of many experiments, by the names of R PMCMRplus and of multcomp's Dunnett and Tukey contrasts. Many-to-one compares k changes with one baseline: k tests (`ManyToOneVerdicts`). All-pairs compares every pair of k experiments on one score: k(k − 1) / 2 tests, with no baseline and no gate (`AllPairsVerdicts`). A two-run comparison is many-to-one with one change. A declared design is data, `{ kind, … }`; `ComparisonDesign.from(design)` is its strategy, which names the runs and the measures that it compares, from the declaration alone, and gives its verdicts by the paired test that `verdicts` takes. `compareRuns` asks it, and a host reads from it which runs a declaration compares (#8245).
 
 **Improvements**, **regressions** and **ties**:
 The tests whose value is better, worse or the same in the change experiment, by the direction of the name. Braintrust's `summarize()` gives improvements and regressions. "Ties" is the label of this package.
@@ -289,7 +293,7 @@ The scorecards of a run's scores: one for each query, each measure a `Ratio(valu
 _Avoid_: scores log (the run log is the host's; `RunScorecards` gives its samples)
 
 **Run comparison**:
-The paired comparison of runs from their run scores, ranx's `compare(qrels, runs, metrics, stat_test)`: `RunComparison` compares the design's runs on the design's measures, many-to-one or all-pairs, with one `PairedComparison`, and gives a `ComparisonResult` with the declaration and each run's coverage. The runs hold the same queries for each compared measure (ranking ADR 0017).
+The paired comparison of runs from their run scores, ranx's `compare(qrels, runs, metrics, stat_test)`: `compareRuns` compares the design's runs on the design's measures, many-to-one or all-pairs, with one `PairedComparison` of the declaration's resamples whose stream is seeded by the declaration's seed and the names of each verdict, and gives a `ComparisonResult` with the declaration and each run's coverage. It asks the design's strategy, and has no branch on the design's kind (#8245). The runs hold the same queries for each compared measure (ranking ADR 0017).
 _Avoid_: report (a page of `./report`; ranx names its result `Report`)
 
 **Verdicts JSON**:

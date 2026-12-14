@@ -2,11 +2,14 @@ import { Holm } from '@zukhruf/statistics';
 
 import type {
   AdjustedVerdict,
-  IdentifiedExperiment,
   Score,
   UntestedScore,
 } from './many-to-one-verdicts.ts';
-import { type PairedComparison, decide } from './paired-comparison.ts';
+import {
+  type IdentifiedExperiment,
+  type PairedComparison,
+  decide,
+} from './paired-comparison.ts';
 
 // The verdict of second against first: the paired difference is second − first.
 export type PairVerdict = {
@@ -36,9 +39,9 @@ export class AllPairsVerdicts {
   }
 
   // The pairs (i, j) with i < j in the order of the experiments: (0, 1),
-  // (0, 2), ..., (1, 2), and so on, drawn in that order: for each pair the
-  // bootstrap's draws, then the permutation test's. Two experiments with one id
-  // are a RangeError.
+  // (0, 2), ..., (1, 2), and so on. Each pair draws from its own stream
+  // (PairedComparison), so its verdict does not depend on the other experiments
+  // (#8224). Two experiments with one id are a RangeError.
   verdicts(
     experiments: readonly [
       IdentifiedExperiment,
@@ -58,14 +61,9 @@ export class AllPairsVerdicts {
       experiments.slice(at + 1).map((second) => ({
         first: first.id,
         second: second.id,
-        verdict: this.#comparison.verdict(
-          first.experiment,
-          second.experiment,
-          this.#score.name,
-          {
-            higherIsBetter: this.#score.higherIsBetter,
-          },
-        ),
+        verdict: this.#comparison.verdict(first, second, this.#score.name, {
+          higherIsBetter: this.#score.higherIsBetter,
+        }),
       })),
     );
     const tested = drawn.flatMap(({ verdict }) =>

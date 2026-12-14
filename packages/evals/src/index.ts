@@ -27,6 +27,8 @@ export {
   type Usage,
 } from './scoring/run-log.ts';
 export {
+  type Compared,
+  type IdentifiedExperiment,
   PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
@@ -37,7 +39,6 @@ export {
   type AdjustedVerdict,
   type ChangeVerdicts,
   type ClosedGate,
-  type IdentifiedExperiment,
   ManyToOneVerdicts,
   type OpenGate,
   type Score,

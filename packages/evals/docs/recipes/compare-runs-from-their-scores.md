@@ -2,22 +2,20 @@
 
 **Use case.** You scored two retrieval systems and kept each run's per-query values in trec_eval's `-q` text. One has the higher mean nDCG@10: is it better, or is the difference luck from which queries the collection holds? A paired comparison answers it from the scores alone, with no new run of either system, and you keep its verdicts in a file that a later step reads back, such as the page of a report.
 
-**What you need.** Each run's scores (`TrecRes` reads the `-q` text), the direction of each measure (its scorer's `higherIsBetter`), each run's unjudged@k, `RunComparison` and `JsonVerdicts` of `./ranking`, and a seeded random generator of `@zukhruf/random`.
+**What you need.** Each run's scores (`TrecRes` reads the `-q` text), the direction of each measure (its scorer's `higherIsBetter`), each run's unjudged@k, `compareRuns` and `JsonVerdicts` of `./ranking`, and the resamples and the seed of the test.
 
 ## The steps
 
 1. Read each run's scores with `new TrecRes().parse(text)`. Every run holds the same queries for each measure that you compare.
-2. Build the comparison once with the resamples and the random index: `new RunComparison({ resamples, randomIndex })`.
-3. Call `compare(declared, scores, measures, coverage)` with the design: one baseline and its changes, on a primary measure and its secondary measures, or every pair of the runs on each measure.
-4. Write the result with `new JsonVerdicts().stringify(result)`, and read it back with `parse(text)`.
+2. Call `compareRuns(declared, scores, measures, coverage)` with the design: one baseline and its changes, on a primary measure and its secondary measures, or every pair of the runs on each measure. The declaration's `test` holds the resamples and the seed, and the comparison reads them from there only.
+3. Write the result with `new JsonVerdicts().stringify(result)`, and read it back with `parse(text)`.
 
 ## The program
 
 It compares a dense run with a BM25 run on 8 queries: nDCG@10 is the primary measure and MRR the secondary one, with the seed 42. It prints each verdict and checks that the verdicts text reads back to the same bytes.
 
 ```ts title="compare-runs-from-their-scores.ts"
-import { JsonVerdicts, RunComparison, TrecRes } from '@zukhruf/evals/ranking';
-import { defaultRng } from '@zukhruf/random';
+import { JsonVerdicts, TrecRes, compareRuns } from '@zukhruf/evals/ranking';
 
 // The per-query scores of two runs, as trec_eval -q or TrecRes.stringify wrote them.
 const bm25 = new TrecRes().parse(`runid all bm25
@@ -57,17 +55,7 @@ MRR q7 0.5
 MRR q8 1
 `);
 
-const test = { resamples: 1000, seed: 42 };
-const generator = defaultRng(test.seed);
-const result = new RunComparison({
-  resamples: test.resamples,
-  randomIndex: (n) => {
-    const [index] = generator.integers(0, n, 1);
-    if (index === undefined)
-      throw new RangeError(`The generator gave no integer below ${n}`);
-    return index;
-  },
-}).compare(
+const result = compareRuns(
   {
     comparison: 'bm25-vs-dense',
     evaluation: 'toy',
@@ -78,7 +66,7 @@ const result = new RunComparison({
       primary: 'nDCG@10',
       secondaries: ['MRR'],
     },
-    test,
+    test: { resamples: 1000, seed: 42 },
   },
   [bm25, dense],
   { 'nDCG@10': { higherIsBetter: true }, MRR: { higherIsBetter: true } },
@@ -125,4 +113,6 @@ true
 - **The comparison reads only the design's measures**, so a run's scores may hold every measure of its evaluation. A run of the design with no scores or no coverage, a measure with no direction, a run whose scores lack a design measure, and a query that one run holds for a measure and another does not, are each a `TypeError` that names them ([ranking ADR 0017](../adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)).
 - **Each query weighs the same.** `RunScorecards` makes each measure of each query a `Ratio(value, 1)`, so the difference is of the means over the queries, as trec_eval's mean is. `new RunScorecards(scores).samples(run)` gives the same scorecards as the samples of a `RunLog`, for a page of `./report`.
 - **An all-pairs design** (`{ kind: 'all-pairs', systems, measures }`) gives `families`: for each measure, every pair of the runs, each p adjusted by Holm over the measure's pairs ([recipe](compare-every-pair-of-runs.md)).
+- **The design is data; its strategy is the package's.** A declaration writes `{ kind, … }`, and `ComparisonDesign.from(design)` is the strategy that names its runs and measures and gives its verdicts, so the same checks hold for both designs, and a host reads a declaration's runs from `.systems` with no test ([ranking ADR 0017](../adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)).
+- **Each verdict draws from its own generator.** `compareRuns` seeds it with NumPy's `default_rng` of the SHA-256 of the JSON `[seed, baseline, change, measure]`, read as a big-endian integer, so a Python program can draw the same resamples, and declaring another measure or run moves no other verdict (#8224, [ranking ADR 0017](../adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)).
 - **The file IO stays with the program.** `JsonVerdicts` parses and stringifies text, as the other formats of `./ranking` do; `parse` refuses another shape with a `SyntaxError` that names the JSON path, such as `$.verdicts[0].primary`.
