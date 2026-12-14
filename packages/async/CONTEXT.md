@@ -41,12 +41,16 @@ The right to go on that a caller holds while it does its work. A dispose of the 
 _Avoid_: Token (a token of a wait group counts work; a fencing token of `@zukhruf/mutex` orders writes), slot, ticket
 
 **Line**:
-The callers of a lock or a semaphore that wait for a permit, first come first. A dispose gives the permit to the first caller in the line. A caller that cancels leaves the line.
+The callers of a lock or a semaphore that wait for a permit, first come first. A dispose gives the permit to the first caller in the line. A caller that cancels leaves the line. The callers of a token bucket wait in a line too, for a token of the bucket.
 _Avoid_: Queue (`@zukhruf/sqlite-queue` keeps jobs), waiters list
 
 **Holder**:
 A caller that holds a permit of a lock or a semaphore, from the grant to the dispose.
 _Avoid_: Owner (a holder can give its permit to other code), user
+
+**Token bucket**:
+`TokenBucketRateLimiter`. It lets callers through at a rate: a bucket of at most `tokenLimit` tokens, which starts full, and to which each `replenishmentPeriod` adds `tokensPerPeriod`. Each acquire spends one token of the bucket, and a spent token never comes back, so its dispose does nothing. The name is the one of .NET `System.Threading.RateLimiting.TokenBucketRateLimiter`; Go `golang.org/x/time/rate.Limiter` is a token bucket too. A token of the bucket is not a token of a wait group.
+_Avoid_: Rate limit (the rate is the bucket's options, not the bucket), throttle, leaky bucket (a leaky bucket lets callers out at a fixed pace, with no burst), lease (the word of .NET for the result of an acquire), limiter alone (a semaphore also limits)
 
 **Ref count**:
 `RefCount`. It keeps a handle of the event loop ref'd while work holds a token of it, and unrefs the handle when the last token is disposed. The name comes from libuv's ref and Node's `refCounted`; a ref count does not wait for anything.
