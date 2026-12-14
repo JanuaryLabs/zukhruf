@@ -44,6 +44,10 @@ _Avoid_: Scaling, standardization (it subtracts a mean)
 The time that one attempt of a call may take: one call of the model, such as one `doEmbed`, or one `doStream` until it gives its stream. At the time the attempt's request aborts and the attempt rejects with a retryable 408 `APICallError`, so the retries of the AI SDK try again. The `AttemptTimeout` of .NET's standard resilience handler.
 _Avoid_: Deadline, total timeout (`abortSignal` of the call bounds every attempt and the waits between them), step timeout (`timeout.stepMs` of the AI SDK, which starts outside the retries and is never retried)
 
+**Error translation**:
+The host's `translate` given each failure of a language call, so the caller gets the host's error in its place: the rejection of `doGenerate` or `doStream`, and the error of each `error` part of the stream. A failure once the call's own signal aborted is not translated.
+_Avoid_: Error mapping, error handler (`onError` of `streamText` observes an error and changes nothing), failure guard
+
 **Rate limiter**:
 The object that a rate-limit middleware asks for a permit before each call of the model: the `RateLimiter` type of `@zukhruf/async`, anything with `acquire({ signal })` that gives a disposable permit. `SemaphoreSlim` of `@zukhruf/async` is a concurrency limit, and its `TokenBucketRateLimiter` is a rate limit. Models that one server serves share one. It counts requests, not tokens. The `RateLimiter` of .NET's `System.Threading.RateLimiting`.
 _Avoid_: Throttle, concurrency middleware (one middleware takes either limiter), quota, token limit (a count of model tokens)
@@ -68,13 +72,13 @@ _Avoid_: Quota (a provider's or a gateway's limit on its server), rate limit (ca
 The state of a usage budget whose calls reached `maxCalls` or whose charged tokens reached `maxTokens`. Every call through it then rejects with `BudgetExceededError` before it reaches its model, and the AI SDK does not retry it: the run is over.
 _Avoid_: Out of credits (a provider's 402, which its server answers; a spent budget calls no model), limit reached (a rate limiter's wait, which ends)
 
-**Call layer**:
-The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
-_Avoid_: Middleware (for the call layer), wrapper, helper
-
 **Unavailable model**:
 A model of one kind that the host cannot build, such as one whose API key or server URL is missing, given where a model is expected: `unavailableLanguageModel` and its six siblings. Building it calls nothing; every call rejects before any request with a fresh error from the host's `error()`, which the AI SDK does not retry unless it is a retryable `APICallError`. A fallback middleware can name it. The Null Object pattern, whose behaviour is to fail.
 _Avoid_: Mock model (the `ai/test` classes, which answer and keep every call), stub, missing model (`NoSuchModelError` of a provider, thrown when a model id is resolved), disabled model
+
+**Call layer**:
+The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
+_Avoid_: Middleware (for the call layer), wrapper, helper
 
 **Refused text**:
 A text or a document that the model rejects with an `APICallError` of status 400 when it is asked alone, or that is left alone in a half that holds a refusal while the other half succeeded. Its result is `rejected` with that 400. Any other failure is not a refusal, and rejects the whole call.

@@ -18,6 +18,7 @@ export { decisionBatchingMiddleware } from './decision-batching.ts';
 export { decisionCacheMiddleware } from './decision-cache.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export { embeddingBatchingMiddleware } from './embedding-batching.ts';
+export { errorTranslationMiddleware } from './error-translation.ts';
 export {
   decisionFallbackMiddleware,
   fallbackMiddleware,
@@ -88,10 +89,6 @@ export {
   rerankingTruncationMiddleware,
 } from './truncation.ts';
 export {
-  embeddingValidationMiddleware,
-  rerankingValidationMiddleware,
-} from './validation.ts';
-export {
   unavailableDecisionModel,
   unavailableEmbeddingModel,
   unavailableImageModel,
@@ -100,3 +97,7 @@ export {
   unavailableSpeechModel,
   unavailableTranscriptionModel,
 } from './unavailable.ts';
+export {
+  embeddingValidationMiddleware,
+  rerankingValidationMiddleware,
+} from './validation.ts';

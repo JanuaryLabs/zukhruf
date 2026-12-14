@@ -404,6 +404,34 @@ const { embeddings } = await embedMany({
 - A stream can be retried only before it starts. `timeoutMiddleware` bounds a `doStream` call until it gives its stream, and never cuts a stream that started. The `timeout.chunkMs` of `streamText` bounds the time between its chunks.
 - A transcription layer that wraps the call has no `doGenerateFromUrl` and no `doStream` (see "Wrap a decision, extraction, speech or transcription model").
 
+## Translate the errors of a language model
+
+A host words a provider's failure in its own terms: a 401 becomes "sign in again", a 402 "your plan ran out". A language call fails in three ways: `doGenerate` or `doStream` rejects, the stream gives an `error` part and goes on, or a read of the stream fails, as when the connection drops. `errorTranslationMiddleware` gives the caller `translate(error)` in each, and passes every other part and result unchanged ([ADR 0024](./docs/adr/0024-an-error-translation-middleware-maps-a-rejection-and-an-error-part-of-a-language-call.md)).
+
+```ts
+import { APICallError } from '@ai-sdk/provider';
+import { streamText, wrapLanguageModel } from 'ai';
+
+import { errorTranslationMiddleware } from '@zukhruf/model-middleware';
+
+const model = wrapLanguageModel({
+  model: openai('gpt-5-mini'),
+  middleware: errorTranslationMiddleware({
+    translate: (error) =>
+      APICallError.isInstance(error) && error.statusCode === 401
+        ? new SignInAgainError({ cause: error })
+        : error,
+  }),
+});
+
+const result = streamText({ model, prompt });
+```
+
+- An error that comes once the call's `abortSignal` has aborted passes untranslated, so a caller's abort keeps its reason.
+- A `translate` that throws gives its thrown error in place of its result: the call rejects with it, the `error` part carries it and the stream goes on, or the stream errors with it.
+- The AI SDK retries a call that rejects with an `APICallError` whose `isRetryable` is `true`, and it sees the translated error. Give back such an error, or the error itself, for a failure that should still be retried.
+- It is for language models only. The call of every other kind fails only by a rejection, which a `try`/`catch` around the call translates.
+
 ## Limit the calls to a model
 
 A server answers only so many calls at once, or so many each minute, and a host that sends more gets 429s or a queue it cannot see. A rate-limit middleware takes a permit of a `RateLimiter` of `@zukhruf/async` before each call of the model and gives it back when the call settles. It takes any limiter with `acquire({ signal })`; `SemaphoreSlim` and `TokenBucketRateLimiter` of `@zukhruf/async` implement it ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
@@ -580,44 +608,6 @@ finalStep.response.modelId; // the id of the model that answered
 - `experimental_decide` checks the question types of the wrapped model, and `generateImage` splits by its `maxImagesPerCall`: give it fallback models that support as much.
 - A host behind AI Gateway or OpenRouter can use their `models` option instead, which fails over on the gateway's server.
 
-## Call a model for each text
-
-A provider refuses a whole call with an HTTP 400 when one text of it is too long, empty or flagged, and `embedMany` then rejects every text of the call. `embedEach` of `@zukhruf/model-middleware/calls` gives one result for each text instead, in the order of the texts, as `Promise.allSettled` does: a text that the model refuses is `rejected` with its 400, and every other text is `fulfilled` with its vector. `rerankEach` does the same for the documents of a pointwise reranker ([ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md)).
-
-```ts
-import { wrapEmbeddingModel } from 'ai';
-
-import {
-  embeddingCacheMiddleware,
-  embeddingValidationMiddleware,
-} from '@zukhruf/model-middleware';
-import { embedEach, rerankEach } from '@zukhruf/model-middleware/calls';
-
-const model = wrapEmbeddingModel({
-  model: openai.embedding('text-embedding-3-small'),
-  middleware: [
-    embeddingValidationMiddleware(),
-    embeddingCacheMiddleware({ store }),
-  ],
-});
-
-const results = await embedEach({ model, values: texts, maxParallelCalls: 4 });
-for (const [index, result] of results.entries())
-  if (result.status === 'rejected') console.error(texts[index], result.reason);
-
-const { ranking, rejected } = await rerankEach({
-  model: reranker,
-  query: 'refund policy',
-  documents,
-});
-ranking.slice(0, 10); // the top ten accepted documents, with their indexes in documents
-```
-
-- Each call is an `embedMany` or a `rerank` of `ai`, so `maxRetries`, `abortSignal`, `headers`, `providerOptions`, `maxParallelCalls` and telemetry are the AI SDK's own. The middlewares of the model run in each call.
-- When a call fails with an `APICallError` of status 400, the call layer asks again for each half of its texts, down to single texts. A text is refused only when a call that holds it alone fails with a 400: the 400 of a larger call can come from the whole request, such as its size, so it refuses no text. A text refused alone is in no later call.
-- Any other failure rejects the whole call as it is: a 401, a 429 after the AI SDK's retries, a 5xx, a timeout or a failed check of a middleware is not a refusal of one text. An abort rejects with its reason, and no call starts after it.
-- A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
-
 ## Give a model that cannot be built
 
 A host cannot always build its model: the API key or the server URL is missing. The rest of the program still runs without it, such as a keyword search without an embedding model, so the host needs a model where a model is expected, whose error comes at the first call and not at the start. An unavailable model is that model, a null object of each kind: building it calls nothing, and every call rejects with a fresh `error()` before any request ([ADR 0023](./docs/adr/0023-an-unavailable-model-rejects-every-call-before-any-request.md)).
@@ -661,6 +651,43 @@ await embedMany({ model, values: texts });
 - `doStream` rejects; it gives no stream with an `error` part. `streamText` gives the error as its `error` part all the same.
 - A fallback middleware can name it: a host whose primary model has no key wraps the unavailable model with `fallbackMiddleware({ models: [backup] })`, and each call goes to the backup.
 
+## Call a model for each text
+
+A provider refuses a whole call with an HTTP 400 when one text of it is too long, empty or flagged, and `embedMany` then rejects every text of the call. `embedEach` of `@zukhruf/model-middleware/calls` gives one result for each text instead, in the order of the texts, as `Promise.allSettled` does: a text that the model refuses is `rejected` with its 400, and every other text is `fulfilled` with its vector. `rerankEach` does the same for the documents of a pointwise reranker ([ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md)).
+
+```ts
+import { wrapEmbeddingModel } from 'ai';
+
+import {
+  embeddingCacheMiddleware,
+  embeddingValidationMiddleware,
+} from '@zukhruf/model-middleware';
+import { embedEach, rerankEach } from '@zukhruf/model-middleware/calls';
+
+const model = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: [
+    embeddingValidationMiddleware(),
+    embeddingCacheMiddleware({ store }),
+  ],
+});
+
+const results = await embedEach({ model, values: texts, maxParallelCalls: 4 });
+for (const [index, result] of results.entries())
+  if (result.status === 'rejected') console.error(texts[index], result.reason);
+
+const { ranking, rejected } = await rerankEach({
+  model: reranker,
+  query: 'refund policy',
+  documents,
+});
+ranking.slice(0, 10); // the top ten accepted documents, with their indexes in documents
+```
+
+- Each call is an `embedMany` or a `rerank` of `ai`, so `maxRetries`, `abortSignal`, `headers`, `providerOptions`, `maxParallelCalls` and telemetry are the AI SDK's own. The middlewares of the model run in each call.
+- When a call fails with an `APICallError` of status 400, the call layer asks again for each half of its texts, down to single texts. A text is refused only when a call that holds it alone fails with a 400: the 400 of a larger call can come from the whole request, such as its size, so it refuses no text. A text refused alone is in no later call.
+- Any other failure rejects the whole call as it is: a 401, a 429 after the AI SDK's retries, a 5xx, a timeout or a failed check of a middleware is not a refusal of one text. An abort rejects with its reason, and no call starts after it.
+- A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
 - `rerankEach` takes no `topN`: each call would cut its own group. It joins the scores of several calls into one ranking, which only a pointwise reranker allows. Cut the ranking with `slice`.
 
 ## Keep the cache in SQL Server
@@ -1024,6 +1051,11 @@ function transcriptionTimeoutMiddleware(
   options: AttemptTimeoutOptions,
 ): TranscriptionModelMiddleware;
 
+// Error translation (the wrap of a language call).
+function errorTranslationMiddleware(options: {
+  translate(error: unknown): unknown; // the error the caller gets instead
+}): LanguageModelV4Middleware;
+
 // Rate limits (the wrap of the call). Each takes the same options. RateLimiter
 // is @zukhruf/async's, which SemaphoreSlim and TokenBucketRateLimiter implement.
 type RateLimitOptions = { readonly limiter: RateLimiter };
@@ -1109,6 +1141,33 @@ function transcriptionBudgetMiddleware(
   options: BudgetOptions,
 ): TranscriptionModelMiddleware;
 
+// Unavailable models (a model the host cannot build). Every call rejects with a
+// fresh error() before any request; building one calls nothing.
+type UnavailableModelOptions = {
+  readonly provider: string;
+  readonly modelId: string;
+  error(): Error; // called once for each call
+};
+function unavailableLanguageModel(
+  options: UnavailableModelOptions,
+): LanguageModelV4; // supportedUrls {}
+function unavailableEmbeddingModel(
+  options: UnavailableModelOptions,
+): EmbeddingModelV4; // maxEmbeddingsPerCall undefined, supportsParallelCalls true
+function unavailableRerankingModel(
+  options: UnavailableModelOptions,
+): RerankingModelV4;
+function unavailableDecisionModel(
+  options: UnavailableModelOptions,
+): Experimental_DecisionModelV4; // every question type
+function unavailableImageModel(options: UnavailableModelOptions): ImageModelV4; // maxImagesPerCall undefined
+function unavailableSpeechModel(
+  options: UnavailableModelOptions,
+): SpeechModelV4;
+function unavailableTranscriptionModel(
+  options: UnavailableModelOptions,
+): TranscriptionModelV4; // with doGenerateFromUrl and doStream
+
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
   // The table of a store. The host applies it. The name has no schema.
@@ -1168,33 +1227,6 @@ The model types are those of `@ai-sdk/provider`.
 
 ## Documentation
 
-// Unavailable models (a model the host cannot build). Every call rejects with a
-// fresh error() before any request; building one calls nothing.
-type UnavailableModelOptions = {
-readonly provider: string;
-readonly modelId: string;
-error(): Error; // called once for each call
-};
-function unavailableLanguageModel(
-options: UnavailableModelOptions,
-): LanguageModelV4; // supportedUrls {}
-function unavailableEmbeddingModel(
-options: UnavailableModelOptions,
-): EmbeddingModelV4; // maxEmbeddingsPerCall undefined, supportsParallelCalls true
-function unavailableRerankingModel(
-options: UnavailableModelOptions,
-): RerankingModelV4;
-function unavailableDecisionModel(
-options: UnavailableModelOptions,
-): Experimental_DecisionModelV4; // every question type
-function unavailableImageModel(options: UnavailableModelOptions): ImageModelV4; // maxImagesPerCall undefined
-function unavailableSpeechModel(
-options: UnavailableModelOptions,
-): SpeechModelV4;
-function unavailableTranscriptionModel(
-options: UnavailableModelOptions,
-): TranscriptionModelV4; // with doGenerateFromUrl and doStream
-
 - [ADR 0001](./docs/adr/0001-the-cache-is-its-own-package-after-dotnets-caching-embedding-generator.md): the cache is its own package, after .NET's caching embedding generator (superseded by ADR 0007).
 - [ADR 0002](./docs/adr/0002-the-cache-is-a-middleware-that-calls-the-model-for-the-misses-only.md): the cache is a middleware that calls the model for the misses only.
 - [ADR 0003](./docs/adr/0003-the-key-is-the-sha256-of-the-provider-the-model-id-the-provider-options-and-the-text.md): the key is the sha256 of the provider, the model id, the provider options and the text (superseded in part by ADR 0008).
@@ -1217,6 +1249,8 @@ options: UnavailableModelOptions,
 - [ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md): the call layer gives one result for each text, and isolates the texts that a model refuses.
 - [ADR 0021](./docs/adr/0021-every-model-kind-has-an-exact-cache-and-a-byte-input-is-keyed-by-its-sha256.md): every model kind has an exact cache, and a byte input is keyed by its sha256.
 - [ADR 0022](./docs/adr/0022-the-embedding-and-reranking-models-batch-the-calls-of-one-window-into-one-model-call.md): the embedding and the reranking models batch the calls of one window into one model call.
+- [ADR 0023](./docs/adr/0023-an-unavailable-model-rejects-every-call-before-any-request.md): an unavailable model rejects every call before any request.
+- [ADR 0024](./docs/adr/0024-an-error-translation-middleware-maps-a-rejection-and-an-error-part-of-a-language-call.md): an error-translation middleware maps a rejection and an error part of a language call.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
