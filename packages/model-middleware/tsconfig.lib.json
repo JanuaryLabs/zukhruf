@@ -6,7 +6,11 @@
     "tsBuildInfoFile": "dist/tsconfig.lib.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts", "src/testing/**"],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/testing/**",
+    "src/scripted-text-stream.ts"
+  ],
   "references": [
     {
       "path": "../sql/tsconfig.lib.json"

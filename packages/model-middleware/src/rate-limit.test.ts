@@ -50,6 +50,7 @@ import {
   wrapSpeechModel,
   wrapTranscriptionModel,
 } from './index.ts';
+import { readStream, streamParts, usage } from './scripted-text-stream.ts';
 
 // The answer of one attempt of the model, as a number that each kind carries
 // in its own result.
@@ -68,44 +69,6 @@ type Kind = {
 };
 
 const response = { timestamp: new Date(0), modelId: 'test-model' };
-const usage = {
-  inputTokens: {
-    total: 1,
-    noCache: undefined,
-    cacheRead: undefined,
-    cacheWrite: undefined,
-  },
-  outputTokens: { total: 1, text: undefined, reasoning: undefined },
-};
-const finish: LanguageModelV4StreamPart = {
-  type: 'finish',
-  usage,
-  finishReason: { unified: 'stop', raw: undefined },
-};
-
-function streamParts(text: string): LanguageModelV4StreamPart[] {
-  return [
-    { type: 'stream-start', warnings: [] },
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    finish,
-  ];
-}
-
-// Reads a streamText call to its end, as a caller of the stream does: an error
-// part throws its error.
-async function readStream(
-  stream: AsyncIterable<{ type: string; text?: string; error?: unknown }>,
-): Promise<string> {
-  let text = '';
-  for await (const part of stream) {
-    if (part.type === 'error') throw part.error;
-    if (part.type === 'text-delta') text += part.text ?? '';
-  }
-  return text;
-}
-
 // streamText gives a caller's abort as an abort part of its stream, not as a
 // rejection, so the test of the caller's abort reads it on its own.
 const STREAM_TEXT: Kind = {

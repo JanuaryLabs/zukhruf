@@ -52,6 +52,14 @@ _Avoid_: Throttle, concurrency middleware (one middleware takes either limiter),
 What one attempt of a call holds while it runs: taken from the rate limiter with the call's signal before the model is called, and disposed when the call settles, or for a language stream when the stream finishes, errors or is cancelled. A retry takes a permit of its own. The lease of .NET's `RateLimiter`.
 _Avoid_: Lease (the .NET name, which also carries `IsAcquired`), token (a token of a token bucket is a permit that is never given back), slot
 
+**Fallback**:
+The next model that a call tries when an attempt of a model fails before it answers: the models of a fallback middleware, in order after the wrapped one, each called with the same params through its own wrap. A failure moves on unless the caller aborted or the request is bad as sent (status 400, 413 or 422); a language stream moves on only before its first part after `stream-start`. Embedding and reranking have none: another model gives vectors or scores that do not compare. The failover of .NET's `OrderedFailoverChatClient`, LangChain's `withFallbacks` and LiteLLM's `fallbacks`.
+_Avoid_: Retry (the AI SDK's retry calls the same model again), failover client (a fallback is a middleware of one model), router (a router picks a model before the call; a fallback picks the next after a failure)
+
+**Cooldown**:
+The time for which a fallback middleware skips a model after its failures: after `failures` failures in a row, `milliseconds` on the clock that the cooldown holds. An answer starts the count again. When every model cools down, the call calls no model and rejects with a retryable 503 whose `retry-after-ms` is the time left. LiteLLM's `allowed_fails` and `cooldown_time`.
+_Avoid_: Circuit breaker (a breaker also has a half-open state that lets one trial through; a model whose cooldown ended is simply tried again), backoff (the wait between two attempts of one model), ban
+
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid

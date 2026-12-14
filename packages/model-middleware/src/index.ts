@@ -6,6 +6,13 @@ export {
 export { decisionBatchingMiddleware } from './decision-batching.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export {
+  decisionFallbackMiddleware,
+  fallbackMiddleware,
+  imageFallbackMiddleware,
+  speechFallbackMiddleware,
+  transcriptionFallbackMiddleware,
+} from './fallback.ts';
+export {
   type ExtractionModelMiddleware,
   defaultExtractionSettingsMiddleware,
   wrapExtractionModel,

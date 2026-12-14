@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   APICallError,
   type ImageModelV4,
-  type LanguageModelV4StreamPart,
   type TranscriptionModelV4,
 } from '@ai-sdk/provider';
 import {
@@ -43,6 +42,7 @@ import {
   wrapSpeechModel,
   wrapTranscriptionModel,
 } from './index.ts';
+import { readStream, streamParts, usage } from './scripted-text-stream.ts';
 
 const MS = 1_000;
 
@@ -59,42 +59,6 @@ type Call = {
 };
 
 const response = { timestamp: new Date(0), modelId: 'test-model' };
-const usage = {
-  inputTokens: {
-    total: 1,
-    noCache: undefined,
-    cacheRead: undefined,
-    cacheWrite: undefined,
-  },
-  outputTokens: { total: 1, text: undefined, reasoning: undefined },
-};
-
-function streamParts(text: string): LanguageModelV4StreamPart[] {
-  return [
-    { type: 'stream-start', warnings: [] },
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: text },
-    { type: 'text-end', id: 't' },
-    {
-      type: 'finish',
-      usage,
-      finishReason: { unified: 'stop', raw: undefined },
-    },
-  ];
-}
-
-// Reads a streamText call to its end, as a caller of the stream does: an error
-// part throws its error.
-async function readStream(
-  stream: AsyncIterable<{ type: string; text?: string; error?: unknown }>,
-): Promise<string> {
-  let text = '';
-  for await (const part of stream) {
-    if (part.type === 'error') throw part.error;
-    if (part.type === 'text-delta') text += part.text ?? '';
-  }
-  return text;
-}
 
 type Kind = {
   readonly name: string;
