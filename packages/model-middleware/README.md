@@ -82,11 +82,11 @@ const instructed = wrapRerankingModel({
 ```ts
 import { generateText, wrapLanguageModel } from 'ai';
 
-import { languageModelCacheMiddleware } from '@zukhruf/model-middleware';
+import { cacheMiddleware } from '@zukhruf/model-middleware';
 
 const model = wrapLanguageModel({
   model: openai('gpt-5-mini'),
-  middleware: languageModelCacheMiddleware({
+  middleware: cacheMiddleware({
     store,
     onHit: (hit) => console.log('from the cache:', hit.type),
   }),
@@ -154,7 +154,7 @@ The package was `@zukhruf/embedding-cache` up to 2026-12-13 ([ADR 0007](./docs/a
 
 ## What a call does underneath
 
-The key of each entry is the sha256, in hex, of the JSON array `[kind, format, model.provider, model.modelId, ...input]`. The format is 1 for each kind.
+The key of each entry is the sha256, in hex, of the canonical JSON of RFC 8785 of the array `[kind, format, model.provider, model.modelId, ...input]`: the array as `JSON.stringify` reads it, with the keys of each object sorted, so equal options in another key order give one key. A lone surrogate keeps its `\u` escape, which RFC 8785 refuses ([ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)). The format is 1 for each kind.
 
 | Kind        | Input                                                                                |
 | ----------- | ------------------------------------------------------------------------------------ |
@@ -163,11 +163,11 @@ The key of each entry is the sha256, in hex, of the JSON array `[kind, format, m
 | `generate`  | the call params without `abortSignal` and `headers`                                  |
 | `stream`    | the call params without `abortSignal` and `headers`                                  |
 
-| Middleware                     | What a call does                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `embeddingCacheMiddleware`     | One `store.get` of the keys; one `model.doEmbed` with the misses only, each text once, with the `abortSignal`, `headers`, `providerOptions` and `dimensions` of the call; one `store.set` of the new vectors; the vectors in the order of the texts. `usage` counts the tokens of the miss call only, so a full hit reports 0.               |
-| `rerankingCacheMiddleware`     | One `store.get` of the keys; one `model.doRerank` with the distinct misses only, without `topN`, with the query, `abortSignal`, `headers` and `providerOptions` of the call; one `store.set` of the new scores; every document sorted by score, ties by the original index, cut to `topN`. A full hit has no response, metadata or warnings. |
-| `languageModelCacheMiddleware` | One `store.get` of the key. A generate miss writes the result without `request`. A stream miss writes its parts and its response when the stream ends with a `finish` part and no `error` part. A hit calls no model and no middleware between the cache and the model.                                                                      |
+| Middleware                 | What a call does                                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embeddingCacheMiddleware` | One `store.get` of the keys; one `model.doEmbed` with the misses only, each text once, with the `abortSignal`, `headers`, `providerOptions` and `dimensions` of the call; one `store.set` of the new vectors; the vectors in the order of the texts. `usage` counts the tokens of the miss call only, so a full hit reports 0.               |
+| `rerankingCacheMiddleware` | One `store.get` of the keys; one `model.doRerank` with the distinct misses only, without `topN`, with the query, `abortSignal`, `headers` and `providerOptions` of the call; one `store.set` of the new scores; every document sorted by score, ties by the original index, cut to `topN`. A full hit has no response, metadata or warnings. |
+| `cacheMiddleware`          | One `store.get` of the key. A generate miss writes the result without `request`. A stream miss writes its parts and its response when the stream ends with a `finish` part and no `error` part. A hit calls no model and no middleware between the cache and the model.                                                                      |
 
 | Value             | Bytes                                                                                                                             |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -239,14 +239,14 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## The same concepts in other systems
 
-| This package                   | .NET `Microsoft.Extensions.AI`                                                          | LangChain.js                                                             | LiteLLM                       |
-| ------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
-| `embeddingCacheMiddleware`     | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator` | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })` | `Cache`, one key each input   |
-| `rerankingCacheMiddleware`     | none                                                                                    | none                                                                     | `Cache`, one key each request |
-| `languageModelCacheMiddleware` | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
-| the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
-| `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
-| `CoalescingDecisionModel`      | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
+| This package               | .NET `Microsoft.Extensions.AI`                                                          | LangChain.js                                                             | LiteLLM                       |
+| -------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
+| `embeddingCacheMiddleware` | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator` | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })` | `Cache`, one key each input   |
+| `rerankingCacheMiddleware` | none                                                                                    | none                                                                     | `Cache`, one key each request |
+| `cacheMiddleware`          | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
+| the key and its format     | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
+| `ModelCacheStore`          | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
+| `CoalescingDecisionModel`  | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
 
 ## API
 
@@ -303,7 +303,7 @@ type LanguageModelCacheHit =
       readonly type: 'stream';
       readonly parts: readonly LanguageModelV4StreamPart[];
     };
-function languageModelCacheMiddleware(options: {
+function cacheMiddleware(options: {
   readonly store: ModelCacheStore;
   readonly onHit?: (hit: LanguageModelCacheHit) => void; // once for each call that the store answers
 }): LanguageModelV4Middleware;

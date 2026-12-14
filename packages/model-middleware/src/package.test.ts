@@ -33,7 +33,7 @@ test('a consumer imports each subpath by its package name, and the package has n
       middlewares: [
         root.embeddingCacheMiddleware({ store }),
         root.rerankingCacheMiddleware({ store }),
-        root.languageModelCacheMiddleware({ store }),
+        root.cacheMiddleware({ store }),
       ].map(({ specificationVersion }) => specificationVersion),
       sqlite: typeof SqliteModelCacheStore,
       sqlserver: typeof SqlServerModelCacheStore,
@@ -46,8 +46,8 @@ test('a consumer imports each subpath by its package name, and the package has n
     root: [
       'CoalescingDecisionModel',
       'MemoryModelCacheStore',
+      'cacheMiddleware',
       'embeddingCacheMiddleware',
-      'languageModelCacheMiddleware',
       'rerankingCacheMiddleware',
       'wrapRerankingModel',
     ],

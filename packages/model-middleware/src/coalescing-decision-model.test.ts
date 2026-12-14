@@ -208,6 +208,33 @@ describe('CoalescingDecisionModel', () => {
     assert.equal(calls[4]?.abortSignal, own);
   });
 
+  test('two calls whose provider options list the same keys in another order ask the inner model once (#8207)', async () => {
+    const calls: Call[] = [];
+    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+
+    await Promise.all(
+      [
+        { test: { temperature: 0, seed: 7 } },
+        { test: { seed: 7, temperature: 0 } },
+      ].map((providerOptions, n) =>
+        experimental_decide({
+          model: coalescing,
+          abortSignal: running,
+          state: 'Nvidia shows its next AI accelerator',
+          providerOptions,
+          questions: {
+            relevant: {
+              type: 'boolean',
+              instructions: question(n === 0 ? CHIPS : SECURITY),
+            },
+          },
+        }),
+      ),
+    );
+
+    assert.equal(calls.length, 1);
+  });
+
   test('calls that differ only in one option, or with a state that is not text, reach the inner model one by one, unchanged', async () => {
     const calls: Call[] = [];
     const probabilities = new Map([

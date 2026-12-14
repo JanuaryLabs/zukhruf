@@ -13,7 +13,7 @@ import {
   type LanguageModelCacheHit,
   MemoryModelCacheStore,
   type ModelCacheStore,
-  languageModelCacheMiddleware,
+  cacheMiddleware,
 } from './index.ts';
 
 const USAGE = {
@@ -93,7 +93,7 @@ test('a second generate call with the same params calls no model, gives the answ
   const hits: LanguageModelCacheHit[] = [];
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
       onHit: (hit) => hits.push(hit),
     }),
@@ -121,7 +121,7 @@ test('generateText with other headers and another signal hits, and another promp
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -150,6 +150,70 @@ test('generateText with other headers and another signal hits, and another promp
   );
 });
 
+test('generateText with the same provider options in another key order, at every depth, hits', async () => {
+  // Arrange
+  const fake = new MockLanguageModelV4({
+    doGenerate: async () => answer('hi'),
+  });
+  const model = wrapLanguageModel({
+    model: fake,
+    middleware: cacheMiddleware({ store: new MemoryModelCacheStore() }),
+  });
+  const first = await generateText({
+    model,
+    prompt: 'Say hi.',
+    providerOptions: {
+      openai: { reasoningEffort: 'low', user: 'u-1' },
+      gateway: { order: ['openai', 'azure'], only: ['openai'] },
+    },
+  });
+
+  // Act
+  const again = await generateText({
+    model,
+    prompt: 'Say hi.',
+    providerOptions: {
+      gateway: { only: ['openai'], order: ['openai', 'azure'] },
+      openai: { user: 'u-1', reasoningEffort: 'low' },
+    },
+  });
+
+  // Assert
+  assert.equal(again.text, first.text);
+  assert.equal(fake.doGenerateCalls.length, 1);
+});
+
+test('generateText with another nested provider option or another array order misses', async () => {
+  // Arrange
+  const fake = new MockLanguageModelV4({
+    doGenerate: async () => answer('hi'),
+  });
+  const model = wrapLanguageModel({
+    model: fake,
+    middleware: cacheMiddleware({ store: new MemoryModelCacheStore() }),
+  });
+  await generateText({
+    model,
+    prompt: 'Say hi.',
+    providerOptions: { gateway: { order: ['openai', 'azure'] } },
+  });
+
+  // Act
+  await generateText({
+    model,
+    prompt: 'Say hi.',
+    providerOptions: { gateway: { order: ['azure', 'openai'] } },
+  });
+  await generateText({
+    model,
+    prompt: 'Say hi.',
+    providerOptions: { gateway: { order: ['openai'] } },
+  });
+
+  // Assert
+  assert.equal(fake.doGenerateCalls.length, 3);
+});
+
 test('a hit runs no middleware that sits between the cache and the model', async () => {
   // Arrange
   const fake = new MockLanguageModelV4({
@@ -159,7 +223,7 @@ test('a hit runs no middleware that sits between the cache and the model', async
   const model = wrapLanguageModel({
     model: fake,
     middleware: [
-      languageModelCacheMiddleware({ store: new MemoryModelCacheStore() }),
+      cacheMiddleware({ store: new MemoryModelCacheStore() }),
       {
         specificationVersion: 'v4',
         wrapGenerate: async ({ doGenerate }) => {
@@ -184,7 +248,7 @@ test('a second stream with the same params replays the parts and the response of
   const hits: LanguageModelCacheHit[] = [];
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
       onHit: (hit) => hits.push(hit),
     }),
@@ -209,7 +273,7 @@ test('streamText over a hit gives the text of the first stream', async () => {
   const fake = streaming(() => parts('hi there'));
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -231,7 +295,7 @@ test('a generate answer does not answer a stream of the same params', async () =
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -254,7 +318,7 @@ test('a stream with an error part is not kept, so the next stream asks the model
   ]);
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -272,7 +336,7 @@ test('a stream with no finish part is not kept, so the next stream asks the mode
   const fake = streaming(() => parts('hi').slice(0, 5));
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -291,7 +355,7 @@ test('a stream that the reader cancels is not kept', async () => {
   const memory = new MemoryModelCacheStore();
   const model = wrapLanguageModel({
     model: streaming(() => parts('hi')),
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: {
         get: (keys) => memory.get(keys),
         set: (entries) => {
@@ -315,7 +379,7 @@ test('an error of store.set after a stream reaches the reader at the end of the 
   const failure = new Error('the disk is full');
   const model = wrapLanguageModel({
     model: streaming(() => parts('hi')),
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: {
         get: () => Promise.resolve(new Map()),
         set: () => Promise.reject(failure),
@@ -349,7 +413,7 @@ test('a generate answer that v8.serialize cannot copy fails the call with its er
         response: { body: { parse: () => 'not data' } },
       }),
     }),
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: {
         get: () => Promise.resolve(new Map()),
         set: async (entries) => {
@@ -383,7 +447,7 @@ test('a model error reaches the caller and stores nothing, so the next call asks
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: new MemoryModelCacheStore(),
     }),
   });
@@ -404,7 +468,7 @@ test('a stored value that does not decode fails the call with an error that name
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: languageModelCacheMiddleware({
+    middleware: cacheMiddleware({
       store: {
         get: async (keys) =>
           new Map(keys.map((key) => [key, new Uint8Array([1, 2, 3])])),
@@ -444,7 +508,7 @@ test('the store gets the abort signal of the call on its get and its set', async
   };
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({ doGenerate: async () => answer('hi') }),
-    middleware: languageModelCacheMiddleware({ store }),
+    middleware: cacheMiddleware({ store }),
   });
   const controller = new AbortController();
 

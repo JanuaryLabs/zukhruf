@@ -4,6 +4,8 @@ import type {
   Experimental_DecisionModelV4 as DecisionModel,
 } from '@ai-sdk/provider';
 
+import { canonicalJson } from './key.ts';
+
 // One call that waits for the window to close. Its promise settles once.
 type Caller = {
   readonly options: DecideOptions;
@@ -56,7 +58,7 @@ export class CoalescingDecisionModel implements DecisionModel {
       return this.#inner.doDecide(options);
     const { state, maxOutputTokens, reasoning, headers, providerOptions } =
       options;
-    const key = JSON.stringify({
+    const key = canonicalJson({
       state,
       maxOutputTokens,
       reasoning,

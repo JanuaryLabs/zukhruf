@@ -13,7 +13,7 @@ The object that a wrap function of the AI SDK takes: `wrapEmbeddingModel`, `wrap
 _Avoid_: Decorator (for a middleware), plugin, interceptor
 
 **Key**:
-The sha256 of the JSON array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key. The headers and the abort signal of a call are not in it.
+The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid
 
 **Kind**:

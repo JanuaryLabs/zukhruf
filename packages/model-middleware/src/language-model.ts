@@ -37,7 +37,7 @@ const FORMAT = 1;
  * the abort signal and the headers. A hit calls no model and no inner
  * middleware.
  */
-export function languageModelCacheMiddleware({
+export function cacheMiddleware({
   store,
   onHit,
 }: {
