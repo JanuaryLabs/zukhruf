@@ -49,8 +49,8 @@ The host's `translate` given each failure of a language call, so the caller gets
 _Avoid_: Error mapping, error handler (`onError` of `streamText` observes an error and changes nothing), failure guard
 
 **Rate limiter**:
-The object that a rate-limit middleware asks for a permit before each call of the model: the `RateLimiter` type of `@zukhruf/async`, anything with `acquire({ signal })` that gives a disposable permit. `SemaphoreSlim` of `@zukhruf/async` is a concurrency limit, and its `TokenBucketRateLimiter` is a rate limit. Models that one server serves share one. It counts requests, not tokens. The `RateLimiter` of .NET's `System.Threading.RateLimiting`.
-_Avoid_: Throttle, concurrency middleware (one middleware takes either limiter), quota, token limit (a count of model tokens)
+The object that a rate-limit middleware asks for a permit before each call of the model: the `RateLimiter` type of `@zukhruf/async`, anything with `acquire({ signal })` that gives a disposable permit. `SemaphoreSlim` of `@zukhruf/async` is a concurrency limit, and its `TokenBucketRateLimiter` and `SlidingWindowRateLimiter` are rate limits. Models that one server serves share one. It counts requests, not tokens. The `RateLimiter` of .NET's `System.Threading.RateLimiting`.
+_Avoid_: Throttle, concurrency middleware (one middleware takes any of the limiters), quota, token limit (a count of model tokens)
 
 **Permit**:
 What one attempt of a call holds while it runs: taken from the rate limiter with the call's signal before the model is called, and disposed when the call settles, or for a language stream when the stream finishes, errors or is cancelled. A retry takes a permit of its own. The lease of .NET's `RateLimiter`.

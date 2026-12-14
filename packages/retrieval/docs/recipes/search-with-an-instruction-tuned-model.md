@@ -1,8 +1,8 @@
 # Recipe: Search with an instruction-tuned embedding model
 
-**Use case.** An instruction-tuned embedding model, such as Qwen3-Embedding, expects a task instruction before each query, `Instruct: <task>\nQuery:<query>`, and none before a document. An embedding retriever sends each query text to its model as it is. So the instruction goes into the model: the AI SDK's `wrapEmbeddingModel` puts it before each text that the model gets, and the package needs no option for it.
+**Use case.** An instruction-tuned embedding model, such as Qwen3-Embedding, expects a task instruction before each query, `Instruct: <task>\nQuery:<query>`, and none before a document. An embedding retriever sends each query text to its model as it is. So the instruction goes into the model: `embeddingInstructionMiddleware` of `@zukhruf/model-middleware`, in the AI SDK's `wrapEmbeddingModel`, puts it before each text that the model gets, and the package needs no option for it.
 
-**What you need.** The passage contract, with document vectors that the model embedded without the instruction, as elt's Vectorizer embeds them, and that AI SDK embedding model.
+**What you need.** The passage contract, with document vectors that the model embedded without the instruction, as elt's Vectorizer embeds them, that AI SDK embedding model, and `@zukhruf/model-middleware`.
 
 ## The steps
 

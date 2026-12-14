@@ -171,7 +171,7 @@ Output:
 
 `vault-guide#1` and `vault-guide#2` score 0.707, under the threshold.
 
-An instruction-tuned model, such as Qwen3-Embedding, expects a task instruction before each query and none before a document. Wrap the model for the queries with the AI SDK's `wrapEmbeddingModel`, which keeps its provider and model id, so the stored vectors still match ([recipe](./docs/recipes/search-with-an-instruction-tuned-model.md)).
+An instruction-tuned model, such as Qwen3-Embedding, expects a task instruction before each query and none before a document. Wrap the model for the queries with `embeddingInstructionMiddleware` of `@zukhruf/model-middleware` in the AI SDK's `wrapEmbeddingModel`, which keeps its provider and model id, so the stored vectors still match ([recipe](./docs/recipes/search-with-an-instruction-tuned-model.md)).
 
 The retriever reads the model identity of the stored vectors first. When its query model has another provider or model id, the call fails with `ModelMismatchError` and sends no model call and no search. When the query vector has other dimensions than the stored vectors, the call fails with `DimensionMismatchError` of `@zukhruf/vectors` after the model call and sends no search ([ADR 0010](./docs/adr/0010-an-embedding-retriever-refuses-a-query-model-whose-identity-differs-from-the-stored-vectors.md)). The stand-in model below has no `doEmbed`, so a model call would fail with another error.
 
