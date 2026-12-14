@@ -1,5 +1,7 @@
 # A reranking model is wrapped with `wrapRerankingModel`, whose middleware has the members of the embedding middleware
 
+Superseded in part on 2026-12-14 (#8205) for the instruction before the cache. A host puts an instruction before the query with `rerankingInstructionMiddleware` before the cache, so the key holds the instructed query ([ADR 0014](./0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md)). The rest stays true.
+
 Status: Accepted 2026-12-13 (backlog #8012).
 
 Decision-makers: Ezz gave his go on the API paper of #8012 on 2026-12-13. The zukhruf session that built #8012 chose the tests.

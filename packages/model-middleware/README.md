@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, and gives each model type its default settings.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -59,19 +59,13 @@ const { ranking } = await rerank({
 
 The cache keeps one score for each (query, document). Wrap a pointwise reranker only, such as a cross-encoder, which scores each pair alone. A listwise reranker scores a document against the others, so its score of a document in one list is not its score in another ([ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md)).
 
-A middleware before the cache sees the call first. A host that puts an instruction before the query does it in a `transformParams` middleware before the cache, so the key holds the instructed query:
+A middleware before the cache sees the call first. A host that puts an instruction before the query puts `rerankingInstructionMiddleware` before the cache, so the key holds the instructed query ([ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md)):
 
 ```ts
 const instructed = wrapRerankingModel({
   model: openrouter.reranking('mongodb/rerank-3-lite'),
   middleware: [
-    {
-      specificationVersion: 'v4',
-      transformParams: async ({ params }) => ({
-        ...params,
-        query: `${INSTRUCTION}${params.query}`,
-      }),
-    },
+    rerankingInstructionMiddleware({ instruction: INSTRUCTION }),
     rerankingCacheMiddleware({ store }),
   ],
 });
@@ -181,6 +175,78 @@ const model = wrapDecisionModel({
 
 A setting of the call wins over its default. A setting that the call leaves out, or gives as `undefined`, takes its default. Two objects, such as the provider options, merge at every depth. An array, a `Date`, a `RegExp` or a `null` of the call replaces the default whole. These are the rules of `mergeObjects` of `ai` 7.1.5, which the package copies, because `ai` exports it only through `ai/internal`. The image settings leave out `n`: `generateImage` gives every call its own.
 
+## Shape the input of a call
+
+Each of these middlewares changes the params of every call in `transformParams`, and keeps the provider and the model id of its model ([ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md)). Put it before a cache, so the key holds the text that the model reads.
+
+| Middleware                        | For                         | What reaches the model                                                                                                                           |
+| --------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `embeddingInstructionMiddleware`  | `wrapEmbeddingModel`        | the instruction before each text                                                                                                                 |
+| `rerankingInstructionMiddleware`  | `wrapRerankingModel`        | the instruction before the query                                                                                                                 |
+| `embeddingTruncationMiddleware`   | `wrapEmbeddingModel`        | each text cut to its first `maxGraphemes` graphemes                                                                                              |
+| `rerankingTruncationMiddleware`   | `wrapRerankingModel`        | each text document cut; an object document and the query whole                                                                                   |
+| `decisionTruncationMiddleware`    | `wrapDecisionModel`         | each text part of the state cut; a file or JSON part and the questions whole                                                                     |
+| `rerankingRequestSplitMiddleware` | `wrapRerankingModel`        | the documents in groups of at most `maxInputBytesPerCall` UTF-8 bytes, one call each, without `topN`                                             |
+| `jsonInstructionMiddleware`       | `wrapLanguageModel` of `ai` | for a JSON call, the JSON instruction and its schema in the system message, from `injectJsonInstructionIntoMessages` of `@ai-sdk/provider-utils` |
+
+```ts
+import { embedMany, wrapEmbeddingModel } from 'ai';
+
+import {
+  embeddingCacheMiddleware,
+  embeddingInstructionMiddleware,
+  embeddingTruncationMiddleware,
+} from '@zukhruf/model-middleware';
+
+const model = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: [
+    embeddingInstructionMiddleware({ instruction: 'passage: ' }),
+    embeddingTruncationMiddleware({ maxGraphemes: 2_000 }),
+    embeddingCacheMiddleware({ store }),
+  ],
+  modelId: 'text-embedding-3-small/passage/2000',
+});
+```
+
+The first middleware transforms first, so here the cut counts the instruction too. A cut counts graphemes, as `Intl.Segmenter` gives them, so it never splits an emoji or a letter from its accent; a cut by tokens needs the model's tokenizer. A host that stores vectors names its instruction and its cut in the `modelId` of the wrap, so a vector of another cut never meets them.
+
+The request split serves pointwise rerankers only, as the rerank cache does: a listwise reranker scores a document against the others of its call. It groups the documents in order, as `embedMany` groups its values, so a document over the budget goes alone, and an object document counts the bytes of its JSON. The caller gets every document sorted by score, cut to `topN`. A call within the budget reaches the model unchanged.
+
+An embedding call needs no split middleware: `embedMany` splits its values by the byte budget that the model declares. Set it on the model before you wrap it:
+
+```ts
+import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
+
+const model = provider.textEmbeddingModel(id);
+model[EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL] = 72_000;
+```
+
+`jsonInstructionMiddleware` keeps the response format of the call, so a provider with a JSON mode still uses it. A JSON call with no schema gets the instruction to answer with JSON.
+
+## Check, normalize or fold the output of a call
+
+| Middleware                         | For                         | What the caller gets                                                                                                                      |
+| ---------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `embeddingValidationMiddleware`    | `wrapEmbeddingModel`        | the vectors as the model gave them, or an error when a number is not finite, two widths differ, or a width is not the call's `dimensions` |
+| `rerankingValidationMiddleware`    | `wrapRerankingModel`        | the ranking as the model gave it, or an error when a score is not finite or a document is ranked twice                                    |
+| `embeddingNormalizationMiddleware` | `wrapEmbeddingModel`        | each vector divided by its Euclidean norm in float64, so a dot product is the cosine similarity                                           |
+| `generateFromStreamMiddleware`     | `wrapLanguageModel` of `ai` | the answer of each generate call, folded from the stream of the model                                                                     |
+
+```ts
+const model = wrapEmbeddingModel({
+  model: openai.embedding('text-embedding-3-small'),
+  middleware: [
+    embeddingNormalizationMiddleware(),
+    embeddingValidationMiddleware(),
+  ],
+});
+```
+
+The last middleware sits next to the model, so here the check reads the vectors of the model, and the normalization reads checked vectors. The AI SDK checks the count of the vectors and the range of each index itself.
+
+`generateFromStreamMiddleware` serves a model whose transport answers only streaming calls: `generateText` then works over it. It is the inverse of `simulateStreamingMiddleware` of the AI SDK, and folds the parts as the step of `streamText` does. The error of an `error` part rejects the call as it is, so the AI SDK still retries a retryable `APICallError`.
+
 ## Keep the cache in SQL Server
 
 ```ts
@@ -286,12 +352,14 @@ The first value of a key must stay: the middlewares read a key once and trust it
 
 An error of the model, of `store.get` or of `store.set` reaches the caller as it is. A failed model call writes nothing. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens"). The package has no error class of its own: no caller's next step differs from "fix the setup".
 
-| Error                                         | When                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SchemaDriftError` of `@zukhruf/schema-drift` | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                    |
-| `TypeError`                                   | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                        |
-| `Error`                                       | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store. |
-| The errors of `decisionCoalescingMiddleware`  | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                |
+| Error                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SchemaDriftError` of `@zukhruf/schema-drift` | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                                                                                                                                                   |
+| `TypeError`                                   | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                                                                                                                                                       |
+| `Error`                                       | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store.                                                                                                                                |
+| `Error` of a check                            | `embeddingValidationMiddleware` or `rerankingValidationMiddleware` found a number or a score that is not finite, two widths, a width that is not the call's `dimensions`, or a document ranked twice. `embeddingNormalizationMiddleware` got a vector of zeros. `rerankingRequestSplitMiddleware` got an index that is not a document of its call. `generateFromStreamMiddleware` read a stream that ended without a `finish` part, or a delta of a part that did not start. |
+| The error of an `error` part                  | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                              |
+| The errors of `decisionCoalescingMiddleware`  | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                               |
 
 ## What the package does not do
 
@@ -320,6 +388,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
 | `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
 | `decisionCoalescingMiddleware` | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
+| `generateFromStreamMiddleware` | none                                                                                    | `generate_from_stream` (`langchain_core/language_models/chat_models.py`) | none                          |
 
 ## API
 
@@ -437,6 +506,34 @@ function defaultTranscriptionSettingsMiddleware(
   options,
 ): TranscriptionModelMiddleware;
 
+// Input shaping (transformParams).
+function embeddingInstructionMiddleware(options: {
+  readonly instruction: string;
+}): EmbeddingModelV4Middleware;
+function rerankingInstructionMiddleware(options: {
+  readonly instruction: string;
+}): RerankingModelMiddleware;
+function embeddingTruncationMiddleware(options: {
+  readonly maxGraphemes: number;
+}): EmbeddingModelV4Middleware;
+function rerankingTruncationMiddleware(options: {
+  readonly maxGraphemes: number;
+}): RerankingModelMiddleware;
+function decisionTruncationMiddleware(options: {
+  readonly maxGraphemes: number;
+}): DecisionModelMiddleware;
+// For pointwise rerankers only.
+function rerankingRequestSplitMiddleware(options: {
+  readonly maxInputBytesPerCall: number;
+}): RerankingModelMiddleware;
+function jsonInstructionMiddleware(): LanguageModelV4Middleware;
+
+// Output shaping (the wrap of the call).
+function embeddingValidationMiddleware(): EmbeddingModelV4Middleware;
+function rerankingValidationMiddleware(): RerankingModelMiddleware;
+function embeddingNormalizationMiddleware(): EmbeddingModelV4Middleware;
+function generateFromStreamMiddleware(): LanguageModelV4Middleware;
+
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
   // The table of a store. The host applies it. The name has no schema.
@@ -475,12 +572,13 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its table when it opens, and the host applies the declaration that the store exports.
 - [ADR 0007](./docs/adr/0007-the-package-holds-every-decorator-of-an-ai-sdk-model-and-is-zukhruf-model-middleware.md): the package holds every decorator of an AI SDK model, and is `@zukhruf/model-middleware`.
 - [ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md): one store of bytes serves every middleware, and the key is the sha256 of the kind, the format, the model and the input.
-- [ADR 0009](./docs/adr/0009-a-reranking-model-is-wrapped-with-wrap-reranking-model-whose-middleware-has-the-members-of-the-embedding-middleware.md): a reranking model is wrapped with `wrapRerankingModel`, whose middleware has the members of the embedding middleware.
+- [ADR 0009](./docs/adr/0009-a-reranking-model-is-wrapped-with-wrap-reranking-model-whose-middleware-has-the-members-of-the-embedding-middleware.md): a reranking model is wrapped with `wrapRerankingModel`, whose middleware has the members of the embedding middleware (superseded in part by ADR 0014).
 - [ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md): the rerank cache keeps one score for each query and document, and serves pointwise rerankers only.
 - [ADR 0011](./docs/adr/0011-the-language-model-cache-keys-the-params-without-the-signal-and-the-headers-and-keeps-only-a-finished-stream.md): the language-model cache keys the params without the signal and the headers, and keeps only a finished stream.
 - [ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md): the coalescing decision model moves here from relevance-filtering (superseded by ADR 0013).
 - [ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md): the package wraps the models that the AI SDK cannot wrap, and gives each model type its default settings.
-- [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge copied from the AI SDK.
+- [ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md): input and output shaping are middlewares of one call, and `embedMany` splits an embedding request itself.
+- [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
 

@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request coalescing in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, and the default settings of each model type. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request coalescing in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -19,6 +19,26 @@ _Avoid_: Decorate, compose, pipeline
 **Default settings**:
 The settings of a call that a middleware gives each call that does not set them: `defaultSettingsMiddleware` and `defaultEmbeddingSettingsMiddleware` of the AI SDK, and the six `default…SettingsMiddleware` of this package for the other model types. A setting of the call wins; objects such as the provider options merge at every depth, as `mergeObjects` of `ai` merges them.
 _Avoid_: Defaults (for the middleware), config, presets
+
+**Instruction**:
+The text that a middleware puts before each embedding input (`embeddingInstructionMiddleware`) or before the rerank query (`rerankingInstructionMiddleware`) of every call, as an instruction-tuned model asks. A cache after it keys the instructed text.
+_Avoid_: Prompt (the messages of a language model), prefix, default instructions (`defaultInstructionsMiddleware` of the AI SDK adds them only to a call that has none)
+
+**Truncation**:
+The cut of each embedding input, text document or text part of a decision state to its first graphemes, as `Intl.Segmenter` counts them, so a cut never splits what a reader sees as one character. A cut by tokens needs the model's tokenizer, so it is the host's.
+_Avoid_: Trim, clip, character limit
+
+**Request split**:
+The calls that one rerank call becomes when its documents pass a budget of UTF-8 bytes: each group of documents goes to the model in its own call, and the scores join into one ranking. `embedMany` of the AI SDK splits an embedding call itself.
+_Avoid_: Batching (a batch API sends many calls at a lower price later), chunking (the cut of a document into passages)
+
+**Validation**:
+The check of what the model gave that the AI SDK does not make: each number of a vector finite, one width for each call and the `dimensions` of the call; each score finite and each document ranked once. A failed check throws.
+_Avoid_: Parsing, sanitizing
+
+**Normalization**:
+The division of each vector by its Euclidean norm, in float64, so each vector has unit length and a dot product is its cosine similarity. A vector of zeros has no unit vector, so it throws.
+_Avoid_: Scaling, standardization (it subtracts a mean)
 
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.

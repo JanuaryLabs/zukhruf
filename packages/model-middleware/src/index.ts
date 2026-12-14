@@ -10,11 +10,19 @@ export {
   defaultExtractionSettingsMiddleware,
   wrapExtractionModel,
 } from './extraction.ts';
+export { generateFromStreamMiddleware } from './generate-from-stream.ts';
 export { defaultImageSettingsMiddleware } from './image.ts';
+export {
+  embeddingInstructionMiddleware,
+  rerankingInstructionMiddleware,
+} from './instruction.ts';
+export { jsonInstructionMiddleware } from './json-instruction.ts';
 export {
   type LanguageModelCacheHit,
   cacheMiddleware,
 } from './language-model.ts';
+export { embeddingNormalizationMiddleware } from './normalization.ts';
+export { rerankingRequestSplitMiddleware } from './request-split.ts';
 export {
   type RerankingModelMiddleware,
   defaultRerankingSettingsMiddleware,
@@ -32,3 +40,12 @@ export {
   defaultTranscriptionSettingsMiddleware,
   wrapTranscriptionModel,
 } from './transcription.ts';
+export {
+  decisionTruncationMiddleware,
+  embeddingTruncationMiddleware,
+  rerankingTruncationMiddleware,
+} from './truncation.ts';
+export {
+  embeddingValidationMiddleware,
+  rerankingValidationMiddleware,
+} from './validation.ts';

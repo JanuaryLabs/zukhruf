@@ -39,3 +39,19 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the rules. A value of the call wins, an undefined one keeps the default, two plain objects merge at every depth, an array, a `Date`, a `RegExp` or a `null` is replaced whole, and `__proto__`, `constructor` and `prototype` of the call are skipped. A probe on 2026-12-14 gave equal results, prototypes and key orders for twelve inputs.
 - Differs: the copy takes two objects, never `undefined`, because each middleware has its settings and each call its params. It starts from the spread of both and corrects each key, so it needs no type assertion, which the lint of the repository refuses.
 - Rule: a fix of `mergeObjects` in `ai` goes into the copy. The copy goes when `ai` ships default settings for each model type, or exports the merge from its root.
+
+**`groups`: the split of a call's inputs into groups within a UTF-8 byte budget.**
+
+- Source: `splitByEmbeddingLimits` of `ai`, `dist/index.js:9898` of 7.1.3 (in 7.1.5 too), which `embedMany` uses. `ai` does not export it, not even through `ai/internal`.
+- Copy: `src/request-split.ts`, which `rerankingRequestSplitMiddleware` uses (docs/adr/0014).
+- Same: the rule. The inputs stay in order, an input that would take a group over the budget starts the next group, so an input over the budget goes alone.
+- Differs: the copy groups rerank documents, and counts an object document by the bytes of its JSON. It has no count limit (`maxEmbeddingsPerCall`), and it does not throw on a budget of 0 or less, which gives each document its own call.
+- Rule: a fix of `splitByEmbeddingLimits` in `ai` goes into the copy. The copy goes when `ai` splits a rerank call itself (vercel/ai #17811).
+
+**`fold`: the content of a generate result from the parts of a stream.**
+
+- Source: the step of `streamText` of `ai`, `dist/index.js:5745-5832` of 7.1.3, which records the content of a step from its stream. `ai` does not export it.
+- Copy: `src/generate-from-stream.ts`, which `generateFromStreamMiddleware` uses (docs/adr/0014).
+- Same: a text or a reasoning part starts empty with the provider metadata of its start, adds each delta, and takes the provider metadata of each later part that has one; a text takes the citations of its end; a tool call, a tool result that is not preliminary, a file, a source and a custom part go into the content as they come.
+- Differs: the copy reads the parts of the model (`delta`), not the parts of `streamText` (`text`); it rejects with the error of an `error` part and on a delta of a part that did not start, where `streamText` gives an error part to its reader; it also keeps a tool approval request and a reasoning file.
+- Rule: a fix of the step of `streamText` in `ai` goes into the copy. The copy goes when `ai` ships the fold (the inverse of `simulateStreamingMiddleware`).
