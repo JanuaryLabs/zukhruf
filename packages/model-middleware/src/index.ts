@@ -22,6 +22,15 @@ export {
   cacheMiddleware,
 } from './language-model.ts';
 export { embeddingNormalizationMiddleware } from './normalization.ts';
+export {
+  decisionRateLimitMiddleware,
+  embeddingRateLimitMiddleware,
+  imageRateLimitMiddleware,
+  rateLimitMiddleware,
+  rerankingRateLimitMiddleware,
+  speechRateLimitMiddleware,
+  transcriptionRateLimitMiddleware,
+} from './rate-limit.ts';
 export { rerankingRequestSplitMiddleware } from './request-split.ts';
 export {
   type RerankingModelMiddleware,

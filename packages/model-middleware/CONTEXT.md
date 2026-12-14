@@ -44,6 +44,14 @@ _Avoid_: Scaling, standardization (it subtracts a mean)
 The time that one attempt of a call may take: one call of the model, such as one `doEmbed`, or one `doStream` until it gives its stream. At the time the attempt's request aborts and the attempt rejects with a retryable 408 `APICallError`, so the retries of the AI SDK try again. The `AttemptTimeout` of .NET's standard resilience handler.
 _Avoid_: Deadline, total timeout (`abortSignal` of the call bounds every attempt and the waits between them), step timeout (`timeout.stepMs` of the AI SDK, which starts outside the retries and is never retried)
 
+**Rate limiter**:
+The object that a rate-limit middleware asks for a permit before each call of the model: the `RateLimiter` type of `@zukhruf/async`, anything with `acquire({ signal })` that gives a disposable permit. `SemaphoreSlim` of `@zukhruf/async` is a concurrency limit, and its `TokenBucketRateLimiter` is a rate limit. Models that one server serves share one. It counts requests, not tokens. The `RateLimiter` of .NET's `System.Threading.RateLimiting`.
+_Avoid_: Throttle, concurrency middleware (one middleware takes either limiter), quota, token limit (a count of model tokens)
+
+**Permit**:
+What one attempt of a call holds while it runs: taken from the rate limiter with the call's signal before the model is called, and disposed when the call settles, or for a language stream when the stream finishes, errors or is cancelled. A retry takes a permit of its own. The lease of .NET's `RateLimiter`.
+_Avoid_: Lease (the .NET name, which also carries `IsAcquired`), token (a token of a token bucket is a permit that is never given back), slot
+
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
 _Avoid_: Hash, content key, cid

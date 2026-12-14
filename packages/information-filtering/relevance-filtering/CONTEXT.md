@@ -25,7 +25,7 @@ A model that answers a typed question about a text with a calibrated probability
 _Avoid_: LLM, judge, classifier
 
 **Batching decision model**:
-A decision model wrapped with `decisionBatchingMiddleware` of `@zukhruf/model-middleware`, through its `wrapDecisionModel`. The calls that reach it in one turn of the event loop, about the same text, go to the wrapped model as one call with all their questions, and each caller gets its own answers. The scorers of several interests then share one call for each article. The standard term is request batching (Facebook's DataLoader).
+A decision model wrapped with `decisionBatchingMiddleware` of `@zukhruf/model-middleware`, through its `wrapDecisionModel`. The calls that reach it in one turn of the event loop, about the same text, go to the wrapped model as one call with all their questions, and each caller gets its own answers. The scorers of several interests then share one call for each article. The standard term is request batching (Facebook's DataLoader). The host puts `decisionRateLimitMiddleware` after it, so the limit of the server counts the merged calls.
 _Avoid_: Coalescing decision model (request coalescing joins the callers of the same key to one outcome), batcher, router, cache
 
 **Description vector**:

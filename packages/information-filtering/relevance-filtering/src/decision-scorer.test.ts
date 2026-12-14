@@ -6,7 +6,19 @@ import {
   Experimental_DecisionRefusalError,
 } from 'ai';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+import {
+  decisionBatchingMiddleware,
+  decisionRateLimitMiddleware,
+  wrapDecisionModel,
+} from '@zukhruf/model-middleware';
+
 import { DecisionScorer, type Stream, UtilityThreshold } from './index.ts';
+
+// The decision model of the provider interface, which wrapDecisionModel takes
+// and the scorer takes too; ai's Experimental_DecisionModel also admits a
+// model id.
+type ProviderDecisionModel = Parameters<typeof wrapDecisionModel>[0]['model'];
 
 // A signal that no test aborts.
 const running = new AbortController().signal;
@@ -228,12 +240,82 @@ describe('DecisionScorer', () => {
     );
   });
 
-  test('keeps at most 8 calls to the model in flight on a stream of 20 articles', async () => {
+  // Counts the calls in flight, and answers each call after a timer, so the
+  // calls that the scorer starts meanwhile run together.
+  function counting(): {
+    readonly model: ProviderDecisionModel;
+    readonly most: () => number;
+  } {
     let inFlight = 0;
     let most = 0;
-    // Answers each call after a timer, so the calls that the scorer starts
-    // meanwhile run together.
-    const counting: Experimental_DecisionModel = {
+    return {
+      most: () => most,
+      model: {
+        specificationVersion: 'v4',
+        provider: 'test',
+        modelId: 'decision-stand-in',
+        supportedQuestionTypes: ['boolean'],
+        doDecide: async ({ questions }) => {
+          inFlight += 1;
+          most = Math.max(most, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          inFlight -= 1;
+          return {
+            answers: Object.fromEntries(
+              Object.keys(questions).map((id) => [
+                id,
+                { type: 'boolean', probability: 0.5 },
+              ]),
+            ),
+            warnings: [],
+          };
+        },
+      },
+    };
+  }
+
+  test('sets no limit of its own: on a stream of 20 articles all 20 calls to the model are in flight at once', async () => {
+    const server = counting();
+    const articles = Array.from(
+      { length: 20 },
+      (_, n) => [`a${n}`, `Article ${n}`, 10] as const,
+    );
+
+    const scores = await new DecisionScorer({
+      model: server.model,
+      description: DESCRIPTION,
+    }).score(stream(...articles), { signal: running });
+
+    assert.equal(server.most(), 20);
+    assert.equal(scores.ranked().length, 20);
+  });
+
+  test('with the host model limited by decisionRateLimitMiddleware and a SemaphoreSlim of 8, keeps at most 8 calls to the model in flight on a stream of 20 articles', async () => {
+    const server = counting();
+    const articles = Array.from(
+      { length: 20 },
+      (_, n) => [`a${n}`, `Article ${n}`, 10] as const,
+    );
+
+    const scores = await new DecisionScorer({
+      model: wrapDecisionModel({
+        model: server.model,
+        middleware: decisionRateLimitMiddleware({
+          limiter: new SemaphoreSlim(8),
+        }),
+      }),
+      description: DESCRIPTION,
+    }).score(stream(...articles), { signal: running });
+
+    assert.equal(server.most(), 8);
+    assert.equal(scores.ranked().length, 20);
+  });
+
+  test('with decisionBatchingMiddleware before decisionRateLimitMiddleware, the limit counts the merged calls that reach the model: two interests over 3 articles with a SemaphoreSlim of 1 send 3 calls of 2 questions, one at a time', async () => {
+    const asked: number[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const server: ProviderDecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
       modelId: 'decision-stand-in',
@@ -241,7 +323,8 @@ describe('DecisionScorer', () => {
       doDecide: async ({ questions }) => {
         inFlight += 1;
         most = Math.max(most, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        asked.push(Object.keys(questions).length);
+        await new Promise((resolve) => setTimeout(resolve, 1));
         inFlight -= 1;
         return {
           answers: Object.fromEntries(
@@ -254,18 +337,31 @@ describe('DecisionScorer', () => {
         };
       },
     };
-    const articles = Array.from(
-      { length: 20 },
-      (_, n) => [`a${n}`, `Article ${n}`, 10] as const,
+    const model = wrapDecisionModel({
+      model: server,
+      middleware: [
+        decisionBatchingMiddleware(),
+        decisionRateLimitMiddleware({ limiter: new SemaphoreSlim(1) }),
+      ],
+    });
+    const articles = stream(
+      ['gpu', 'Nvidia ships a new GPU', 10],
+      ['bank', 'A bank raises rates', 11],
+      ['leak', 'A leaked chip roadmap', 12],
     );
 
-    const scores = await new DecisionScorer({
-      model: counting,
-      description: DESCRIPTION,
-    }).score(stream(...articles), { signal: running });
+    const [chips, security] = await Promise.all(
+      [DESCRIPTION, 'Cybersecurity.'].map((description) =>
+        new DecisionScorer({ model, description }).score(articles, {
+          signal: running,
+        }),
+      ),
+    );
 
-    assert.equal(most, 8);
-    assert.equal(scores.ranked().length, 20);
+    assert.deepEqual(asked, [2, 2, 2]);
+    assert.equal(most, 1);
+    assert.equal(chips?.ranked().length, 3);
+    assert.equal(security?.ranked().length, 3);
   });
 
   test('ranks the same when the answers arrive in another order than the questions', async () => {
@@ -327,14 +423,15 @@ describe('DecisionScorer', () => {
     assert.deepEqual(scores.ranked(), ['gpu', 'arizona', 'tsmc', 'paint']);
   });
 
-  test('a model that fails stops the other calls: the score fails only once they have aborted, and the model is asked about no later article', async () => {
+  test('with the host model limited to 8 calls by decisionRateLimitMiddleware, a model that fails stops the other calls: the score fails only once they have aborted, and the permit of the failed call starts at most one more call, which aborts with them', async () => {
     const failure = new Error('The decision server is down.');
     const asked: string[] = [];
     const aborted: string[] = [];
     // Fails the first article from a timer, and holds every other call until
     // a while after its signal aborts, as a request settles only once its
-    // abort has reached the socket.
-    const failing: Experimental_DecisionModel = {
+    // abort has reached the socket. A call whose signal has already aborted
+    // rejects at once, as fetch does.
+    const failing: ProviderDecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
       modelId: 'decision-stand-in',
@@ -349,6 +446,10 @@ describe('DecisionScorer', () => {
           return new Promise((_, reject) =>
             setTimeout(() => reject(failure), 10),
           );
+        if (abortSignal.aborted) {
+          aborted.push(text);
+          throw abortSignal.reason;
+        }
         return new Promise((_, reject) =>
           abortSignal.addEventListener(
             'abort',
@@ -368,27 +469,42 @@ describe('DecisionScorer', () => {
     );
 
     await assert.rejects(
-      new DecisionScorer({ model: failing, description: DESCRIPTION }).score(
-        stream(...articles),
-        { signal: running },
-      ),
+      new DecisionScorer({
+        model: wrapDecisionModel({
+          model: failing,
+          middleware: decisionRateLimitMiddleware({
+            limiter: new SemaphoreSlim(8),
+          }),
+        }),
+        description: DESCRIPTION,
+      }).score(stream(...articles), { signal: running }),
       (error) => error === failure,
     );
-    assert.deepEqual(
-      aborted,
-      Array.from({ length: 7 }, (_, n) => `Article ${n + 1}`),
-    );
+    const askedAtFailure = [...asked];
+    const abortedAtFailure = [...aborted];
     await new Promise((resolve) => setTimeout(resolve, 20));
 
+    // The 8 permits went to the first 8 articles.
     assert.deepEqual(
-      asked,
+      asked.slice(0, 8),
       Array.from({ length: 8 }, (_, n) => `Article ${n}`),
     );
+    // One call failed and freed one permit, so at most one call started after
+    // the failure.
+    assert.ok(
+      asked.length <= 8 + 1,
+      `${asked.length - 8} calls started after the failure`,
+    );
+    // Every call but the failed one aborted before the score failed, and no
+    // call started after it.
+    assert.deepEqual(new Set(abortedAtFailure), new Set(asked.slice(1)));
+    assert.equal(abortedAtFailure.length, asked.length - 1);
+    assert.deepEqual(asked, askedAtFailure);
   });
 
   // The stand-in holds each call until its signal aborts, so a scorer that
   // does not pass the stop would wait for ever: the timeout fails it fast.
-  test('a stop while the model answers ends the score with the reason of the signal only once the calls that run have aborted, and no question starts after the stop', async () => {
+  test('with the host model limited to 8 calls by decisionRateLimitMiddleware, a stop while the model answers ends the score with the reason of the signal only once the calls that run have aborted, and no question starts after the stop', async () => {
     const stop = new AbortController();
     const reason = new Error('The reader stops.');
     const asked: string[] = [];
@@ -396,7 +512,7 @@ describe('DecisionScorer', () => {
     // Holds each call until a while after its signal aborts, as a request
     // settles only once its abort has reached the socket. The stop comes from
     // a timer while the first 8 calls run.
-    const stopping: Experimental_DecisionModel = {
+    const stopping: ProviderDecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
       modelId: 'decision-stand-in',
@@ -427,10 +543,15 @@ describe('DecisionScorer', () => {
     setTimeout(() => stop.abort(reason), 10);
 
     await assert.rejects(
-      new DecisionScorer({ model: stopping, description: DESCRIPTION }).score(
-        stream(...articles),
-        { signal: stop.signal },
-      ),
+      new DecisionScorer({
+        model: wrapDecisionModel({
+          model: stopping,
+          middleware: decisionRateLimitMiddleware({
+            limiter: new SemaphoreSlim(8),
+          }),
+        }),
+        description: DESCRIPTION,
+      }).score(stream(...articles), { signal: stop.signal }),
       (error) => error === reason,
     );
     assert.deepEqual(

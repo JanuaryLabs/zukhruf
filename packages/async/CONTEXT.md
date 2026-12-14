@@ -52,6 +52,10 @@ _Avoid_: Owner (a holder can give its permit to other code), user
 `TokenBucketRateLimiter`. It lets callers through at a rate: a bucket of at most `tokenLimit` tokens, which starts full, and to which each `replenishmentPeriod` adds `tokensPerPeriod`. Each acquire spends one token of the bucket, and a spent token never comes back, so its dispose does nothing. The name is the one of .NET `System.Threading.RateLimiting.TokenBucketRateLimiter`; Go `golang.org/x/time/rate.Limiter` is a token bucket too. A token of the bucket is not a token of a wait group.
 _Avoid_: Rate limit (the rate is the bucket's options, not the bucket), throttle, leaky bucket (a leaky bucket lets callers out at a fixed pace, with no burst), lease (the word of .NET for the result of an acquire), limiter alone (a semaphore also limits)
 
+**Rate limiter**:
+`RateLimiter`, the type of an object that gives a permit to a caller or makes it wait for one: `acquire({ signal })` gives a `Disposable`. `SemaphoreSlim` (a semaphore: a dispose gives the permit back) and `TokenBucketRateLimiter` (a token bucket: a spent token never comes back) implement it. The name is the one of .NET's abstract `System.Threading.RateLimiting.RateLimiter`, which its limiters derive from.
+_Avoid_: Throttle, limiter alone (say which one: a semaphore or a token bucket), lease (the word of .NET for the result of an acquire)
+
 **Ref count**:
 `RefCount`. It keeps a handle of the event loop ref'd while work holds a token of it, and unrefs the handle when the last token is disposed. The name comes from libuv's ref and Node's `refCounted`; a ref count does not wait for anything.
 _Avoid_: Keep-alive (the word of HTTP and of TCP), wait group (a wait group lets callers wait for zero)

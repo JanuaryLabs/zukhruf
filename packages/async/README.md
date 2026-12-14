@@ -186,7 +186,7 @@ async function call(url: string) {
 }
 ```
 
-- A spent token never comes back: its dispose does nothing. The token is a `Disposable` so that a token bucket and a semaphore fit one `acquire({ signal }): Promise<Disposable>`.
+- A spent token never comes back: its dispose does nothing. The token is a `Disposable` so that a token bucket and a semaphore fit one `acquire({ signal }): Promise<Disposable>`: the `RateLimiter` type, which both implement, as .NET's limiters derive from its `RateLimiter`. Code that takes a `RateLimiter`, as the rate-limit middlewares of `@zukhruf/model-middleware` do, takes either.
 - The bucket counts the tokens from the time on the clock when a caller asks. It sets one timer, for the end of the period, only while a caller waits, so a bucket that nobody waits on keeps no timer and does not keep the process alive. A caller that waits keeps the process alive until it gets its token or cancels.
 - `tryAcquire()` spends a token only when one is free and nobody waits, else it gives `undefined`. It never goes before a caller in the line.
 - A cancel, a cancel before the call, and a cancel in the same step as the turn have the same rules as for a semaphore. A caller that cancels takes no token.
@@ -729,7 +729,13 @@ class Lock {
   run<T>(work: () => Promise<T>, options: AcquireOptions): Promise<T>;
 }
 
-class SemaphoreSlim {
+// A semaphore and a token bucket are each one; a caller that takes either
+// takes a RateLimiter.
+type RateLimiter = {
+  acquire(options: AcquireOptions): Promise<Disposable>;
+};
+
+class SemaphoreSlim implements RateLimiter {
   constructor(permits: number); // RangeError: not a positive integer
   acquire(options: AcquireOptions): Promise<Disposable>;
   tryAcquire(): Disposable | undefined;
@@ -742,7 +748,7 @@ interface TokenBucketRateLimiterOptions {
   clock: Clock;
 }
 
-class TokenBucketRateLimiter {
+class TokenBucketRateLimiter implements RateLimiter {
   constructor(options: TokenBucketRateLimiterOptions); // RangeError: options out of range
   acquire(options: AcquireOptions): Promise<Disposable>; // the dispose does nothing
   tryAcquire(): Disposable | undefined;

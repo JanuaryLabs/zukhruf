@@ -1,4 +1,5 @@
 import { OutstandingDisposables } from './outstanding-disposables.ts';
+import type { RateLimiter } from './rate-limiter.ts';
 import { untilAborted } from './until-aborted.ts';
 
 export interface AcquireOptions {
@@ -12,7 +13,7 @@ export interface AcquireOptions {
  * in the order in which the callers came. A dispose of a permit gives it to
  * the first waiter, so a later caller never takes it first.
  */
-export class SemaphoreSlim {
+export class SemaphoreSlim implements RateLimiter {
   #free: number;
   /** The turns of the waiters, first in line first. A dispose calls the first one. */
   readonly #line: (() => void)[] = [];

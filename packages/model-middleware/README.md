@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -313,6 +313,73 @@ const { embeddings } = await embedMany({
 - A stream can be retried only before it starts. `timeoutMiddleware` bounds a `doStream` call until it gives its stream, and never cuts a stream that started. The `timeout.chunkMs` of `streamText` bounds the time between its chunks.
 - A transcription layer that wraps the call has no `doGenerateFromUrl` and no `doStream` (see "Wrap a decision, extraction, speech or transcription model").
 
+## Limit the calls to a model
+
+A server answers only so many calls at once, or so many each minute, and a host that sends more gets 429s or a queue it cannot see. A rate-limit middleware takes a permit of a `RateLimiter` of `@zukhruf/async` before each call of the model and gives it back when the call settles. It takes any limiter with `acquire({ signal })`; `SemaphoreSlim` and `TokenBucketRateLimiter` of `@zukhruf/async` implement it ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
+
+| Middleware                         | For                          | What one permit covers                                       |
+| ---------------------------------- | ---------------------------- | ------------------------------------------------------------ |
+| `rateLimitMiddleware`              | `wrapLanguageModel` of `ai`  | a `doGenerate` call; a `doStream` call until its stream ends |
+| `embeddingRateLimitMiddleware`     | `wrapEmbeddingModel` of `ai` | a `doEmbed` call                                             |
+| `rerankingRateLimitMiddleware`     | `wrapRerankingModel`         | a `doRerank` call                                            |
+| `decisionRateLimitMiddleware`      | `wrapDecisionModel`          | a `doDecide` call                                            |
+| `imageRateLimitMiddleware`         | `wrapImageModel` of `ai`     | a `doGenerate` call                                          |
+| `speechRateLimitMiddleware`        | `wrapSpeechModel`            | a `doGenerate` call                                          |
+| `transcriptionRateLimitMiddleware` | `wrapTranscriptionModel`     | a `doGenerate` call                                          |
+
+A concurrency limit: at most 4 calls at once, for a llama.cpp server with 4 slots. The embedding and the reranking model of that server share the limiter.
+
+```ts
+import { wrapEmbeddingModel } from 'ai';
+
+import { SemaphoreSlim } from '@zukhruf/async';
+import {
+  embeddingRateLimitMiddleware,
+  rerankingRateLimitMiddleware,
+  wrapRerankingModel,
+} from '@zukhruf/model-middleware';
+
+const limiter = new SemaphoreSlim(4);
+const embedder = wrapEmbeddingModel({
+  model: local.embedding('Qwen3-Embedding-0.6B'),
+  middleware: embeddingRateLimitMiddleware({ limiter }),
+});
+const reranker = wrapRerankingModel({
+  model: local.reranking('Qwen3-Reranker-0.6B'),
+  middleware: rerankingRateLimitMiddleware({ limiter }),
+});
+```
+
+A rate limit: at most 60 requests each minute, with a burst of 10.
+
+```ts
+import { generateText, wrapLanguageModel } from 'ai';
+
+import { TokenBucketRateLimiter } from '@zukhruf/async';
+import { rateLimitMiddleware } from '@zukhruf/model-middleware';
+
+const model = wrapLanguageModel({
+  model: openai('gpt-6.1-sol'),
+  middleware: rateLimitMiddleware({
+    limiter: new TokenBucketRateLimiter({
+      tokenLimit: 10,
+      tokensPerPeriod: 1,
+      replenishmentPeriod: 1_000,
+      clock: globalThis,
+    }),
+  }),
+});
+
+const { text } = await generateText({ model, prompt: 'Hi.' });
+```
+
+- A permit is taken with the call's own `abortSignal`. A caller that aborts while it waits leaves the line, its call never reaches the model, and it rejects with its reason.
+- A permit covers one attempt. A retry of the AI SDK goes through the middleware again and takes a permit of its own, so a server that answered 429 is not called again before the limiter lets it.
+- A stream holds its permit until it finishes, errors or is cancelled by its reader, as .NET's `RateLimitingChatClient` holds its lease until the enumeration ends. A stream that nobody reads to its end and nobody cancels keeps its permit.
+- The limit counts requests, not tokens: a count of tokens before the call needs the model's tokenizer, which is the host's.
+- With `decisionBatchingMiddleware`, put the rate limit after it, next to the model: `middleware: [decisionBatchingMiddleware(), decisionRateLimitMiddleware({ limiter })]`. The limit then counts the merged calls that reach the server, not their callers. In the other order each caller takes a permit before its call can merge, so callers that wait for a permit miss the window of the batch.
+- The middleware never disposes the limiter: the host owns it, and several models can share it.
+
 ## Keep the cache in SQL Server
 
 ```ts
@@ -435,6 +502,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 - **It does not cache a listwise reranker.** Its score of a document depends on the other documents, so a key for each document gives wrong scores ([ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md)).
 - **It does not see a call that reads the state of a server**, such as an OpenAI call with `previousResponseId`. A host does not wrap such a model.
 - **It does not join two equal misses that run at the same time.** Both call the model, and the first write wins.
+- **It does not count tokens for a rate limit.** A rate-limit middleware counts requests; a count of tokens needs the model's tokenizer ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
 
 ## Who uses it
 
@@ -447,15 +515,16 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## The same concepts in other systems
 
-| This package                   | .NET `Microsoft.Extensions.AI`                                                          | LangChain.js                                                             | LiteLLM                       |
-| ------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
-| `embeddingCacheMiddleware`     | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator` | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })` | `Cache`, one key each input   |
-| `rerankingCacheMiddleware`     | none                                                                                    | none                                                                     | `Cache`, one key each request |
-| `cacheMiddleware`              | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
-| the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
-| `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
-| `decisionBatchingMiddleware`   | none; request batching is Facebook's DataLoader                                         | none                                                                     | none                          |
-| `generateFromStreamMiddleware` | none                                                                                    | `generate_from_stream` (`langchain_core/language_models/chat_models.py`) | none                          |
+| This package                   | .NET `Microsoft.Extensions.AI`                                                                            | LangChain.js                                                                                   | LiteLLM                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------ |
+| `embeddingCacheMiddleware`     | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator`                   | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })`                       | `Cache`, one key each input    |
+| `rerankingCacheMiddleware`     | none                                                                                                      | none                                                                                           | `Cache`, one key each request  |
+| `cacheMiddleware`              | `CachingChatClient`, `DistributedCachingChatClient`                                                       | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string                          | `Cache`                        |
+| the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                                          | `namespace + sha256(text)`                                                                     | a hash of the call             |
+| `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                                    | `ByteStore` (`mget`, `mset`)                                                                   | a cache backend                |
+| `decisionBatchingMiddleware`   | none; request batching is Facebook's DataLoader                                                           | none                                                                                           | none                           |
+| `generateFromStreamMiddleware` | none                                                                                                      | `generate_from_stream` (`langchain_core/language_models/chat_models.py`)                       | none                           |
+| `rateLimitMiddleware`          | `RateLimitingChatClient` over a `RateLimiter` of `System.Threading.RateLimiting` (the `IChatClient` docs) | `maxConcurrency` of `AsyncCaller`; Python's `InMemoryRateLimiter` (a token bucket of requests) | `max_parallel_requests`, `rpm` |
 
 `decisionBatchingMiddleware` is request batching, the primary feature of Facebook's DataLoader: "DataLoader will coalesce all individual loads which occur within a single frame of execution (a single tick of the event loop) and then call your batch function with all requested keys" (graphql/dataloader, which the middleware runs on). Netflix Hystrix calls it request collapsing ("automated batching through request collapsing"), and java-dataloader, GreenDonut (.NET) and graph-gophers/dataloader (Go) batch the same way. None of them lets one caller leave a batch on its own signal: Java and JavaScript have no cancellation, and .NET and Go cancel the whole batch with the token of its first caller. The middleware adds that rule ([ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)). `@zukhruf/single-flight` is another concept: it joins the callers of the same key to one shared outcome while a flight runs, across processes. A batch sends the different questions of many callers in one call, and each caller gets its own answers.
 
@@ -638,6 +707,31 @@ function transcriptionTimeoutMiddleware(
   options: AttemptTimeoutOptions,
 ): TranscriptionModelMiddleware;
 
+// Rate limits (the wrap of the call). Each takes the same options. RateLimiter
+// is @zukhruf/async's, which SemaphoreSlim and TokenBucketRateLimiter implement.
+type RateLimitOptions = { readonly limiter: RateLimiter };
+function rateLimitMiddleware(
+  options: RateLimitOptions,
+): LanguageModelV4Middleware;
+function embeddingRateLimitMiddleware(
+  options: RateLimitOptions,
+): EmbeddingModelV4Middleware;
+function rerankingRateLimitMiddleware(
+  options: RateLimitOptions,
+): RerankingModelMiddleware;
+function decisionRateLimitMiddleware(
+  options: RateLimitOptions,
+): DecisionModelMiddleware;
+function imageRateLimitMiddleware(
+  options: RateLimitOptions,
+): ImageModelV4Middleware;
+function speechRateLimitMiddleware(
+  options: RateLimitOptions,
+): SpeechModelMiddleware;
+function transcriptionRateLimitMiddleware(
+  options: RateLimitOptions,
+): TranscriptionModelMiddleware;
+
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
   // The table of a store. The host applies it. The name has no schema.
@@ -684,6 +778,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md): input and output shaping are middlewares of one call, and `embedMany` splits an embedding request itself.
 - [ADR 0015](./docs/adr/0015-a-timeout-middleware-bounds-one-attempt-and-rejects-with-a-retryable-408.md): a timeout middleware bounds one attempt, and rejects with a retryable 408.
 - [ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md): a batching middleware keeps its window in `dataloader`, and lets each caller leave on its own signal.
+- [ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md): a rate-limit middleware takes any rate limiter, and holds its permit for one attempt.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

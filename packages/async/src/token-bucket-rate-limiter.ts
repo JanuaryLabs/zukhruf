@@ -1,6 +1,7 @@
 import type { Clock } from './clock.ts';
 import { TIMER_MAX } from './delay.ts';
 import { milliseconds } from './milliseconds.ts';
+import type { RateLimiter } from './rate-limiter.ts';
 import type { AcquireOptions } from './semaphore-slim.ts';
 import { untilAborted } from './until-aborted.ts';
 
@@ -25,7 +26,7 @@ const spent: Disposable = Object.freeze({ [Symbol.dispose]: () => {} });
  * spends one token. A caller that finds no token waits in a line, and the
  * tokens go to the line in the order in which the callers came.
  */
-export class TokenBucketRateLimiter {
+export class TokenBucketRateLimiter implements RateLimiter {
   readonly #limit: number;
   readonly #perPeriod: number;
   readonly #period: number;

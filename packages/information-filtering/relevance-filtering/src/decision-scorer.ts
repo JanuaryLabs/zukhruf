@@ -5,12 +5,6 @@ import { ErrGroup } from '@zukhruf/async';
 import type { Scorer, Stream } from './scorer.ts';
 import { Scores, compareIds } from './scores.ts';
 
-// The most calls to the model that one score keeps in flight. The server owns
-// its capacity: llama.cpp gives itself 4 slots by default (--parallel -1, at
-// b11960). Twice that keeps each slot fed while an answer travels back, so a
-// slot does not wait on a round trip (docs/adr/0008).
-const IN_FLIGHT = 8;
-
 // A decision model answers a typed question about a text with a calibrated
 // probability, for example Liquid AI's d1-2B. Research rounds 13 and 14
 // (#3383) found that its probability ranks better than the frozen
@@ -33,9 +27,12 @@ export class DecisionScorer implements Scorer {
     stream: Stream,
     { signal }: { readonly signal: AbortSignal },
   ): Promise<Scores> {
+    // The scorer sets no limit of its own: the server's capacity is a fact of
+    // the host's model, which carries it as a rate-limit middleware of
+    // @zukhruf/model-middleware (docs/adr/0008).
     const scored = await ErrGroup.map(
       stream.entries(),
-      { limit: IN_FLIGHT, signal },
+      { limit: Infinity, signal },
       async ([id, { publishedAt, text }], abortSignal) => {
         const { answers } = await experimental_decide({
           model: this.#model,

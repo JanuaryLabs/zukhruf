@@ -6,7 +6,7 @@
 
 ## The steps
 
-1. Make the AI SDK decision model once, and wrap it with `wrapDecisionModel` and `decisionBatchingMiddleware` of `@zukhruf/model-middleware`.
+1. Make the AI SDK decision model once, and wrap it with `wrapDecisionModel` of `@zukhruf/model-middleware`: first `decisionBatchingMiddleware`, then `decisionRateLimitMiddleware` with a `SemaphoreSlim` of 8 from `@zukhruf/async`, so that at most 8 merged calls reach the server at once.
 2. For each interest, make a `DecisionScorer` with the wrapped model and the description of the interest. The scorer reads nothing else.
 3. Score the articles, a map by article id, for all interests together with `Promise.all`, with one signal. The model gets one call for each article, with the question of each interest. Ctrl-C aborts the signal and stops the questions.
 4. For each day, show `scores.ranked({ from, to }).slice(0, n)`.
@@ -21,25 +21,31 @@ llama serve -hf LiquidAI/d1-2B-GGUF:Q8_0
 ```
 
 ```sh
-npm install @zukhruf/relevance-filtering @zukhruf/model-middleware ai @ai-sdk/typesafe-ai zod
+npm install @zukhruf/relevance-filtering @zukhruf/model-middleware @zukhruf/async ai @ai-sdk/typesafe-ai zod
 ```
 
 ```ts title="rank-with-a-decision-model.ts"
 import { createTypeSafeAi } from '@ai-sdk/typesafe-ai';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import {
   decisionBatchingMiddleware,
+  decisionRateLimitMiddleware,
   wrapDecisionModel,
 } from '@zukhruf/model-middleware';
 import { DecisionScorer, UtilityThreshold } from '@zukhruf/relevance-filtering';
 
-// One call for each article asks the questions of all the interests.
+// One call for each article asks the questions of all the interests, and at
+// most 8 calls reach the server at once: two times its 4 slots.
 const model = wrapDecisionModel({
   model: createTypeSafeAi({
     baseURL: process.env.DECISION_URL ?? 'http://127.0.0.1:9931/v1',
     apiKey: 'none',
   }).decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
-  middleware: decisionBatchingMiddleware(),
+  middleware: [
+    decisionBatchingMiddleware(),
+    decisionRateLimitMiddleware({ limiter: new SemaphoreSlim(8) }),
+  ],
 });
 
 const items = [
@@ -171,7 +177,7 @@ The notification accepts each article with a probability of 0.25 or more, becaus
 
 ## Notes
 
-- The scorer keeps up to 8 calls to the model in flight. With the batching middleware, the model gets one call for each article, with the questions of all the interests. Score new articles when they arrive, and keep the scores, if a page must not wait for the model.
+- The scorer sets no limit of its own; the rate-limit middleware keeps up to 8 calls to the model in flight. It sits after the batching middleware, so it counts the calls that reach the server, and the model gets one call for each article, with the questions of all the interests. Score new articles when they arrive, and keep the scores, if a page must not wait for the model.
 - The question is "Is the main subject of this article: <description>?", word for word as research round 13 measured it. Write the description as one sentence about the subject.
 - The model gave calibrated probabilities on the research slice, but the calibration changed with the answer key (research round 14). Choose the costs of a threshold for each action, and check them on your own feed.
 - A refused question fails `score` with the `Experimental_DecisionRefusalError` of the AI SDK. The scorer does not give a probability in its place.
