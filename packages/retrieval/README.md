@@ -1751,6 +1751,8 @@ class FusionRetriever<
   K extends string = string, // the names of the retrievers
   out I extends RankedPassage<P> = RankedPassage<P>, // the common item of the retrievers; items that differ in fields of their own take a type argument that names their union
 > implements Retriever<Q, P, Rescored<I>> {
+  // The options are the exported type FusionRetrieverOptions<Q, P, F, K, I>; a
+  // host names its lanes with FusionRetrieverOptions<…>['retrievers'].
   constructor(options: {
     readonly retrievers: Readonly<
       Record<
@@ -1848,7 +1850,7 @@ class PostprocessingRetriever<
 }
 // Each built-in keeps the kind it gets: postprocess<I extends RankedPassage>(…):
 // Promise<I[]>, ContextWindow<M> postprocess<I extends RankedPassage<StoredPassage<M>>>(…),
-// and Collapse<P, F> postprocess<I extends RankedPassage<P>>(…) of passages that have F.
+// and Collapse<P, F> postprocess<I extends RankedPassage<Holding<P, F>>>(…) of passages that have F.
 class MaximalMarginalRelevance implements Postprocessor<Passage> {
   constructor(options: {
     readonly model: EmbeddingModel; // the model of the passage vectors; it embeds the query
@@ -1937,10 +1939,11 @@ type InnerHitsOf<P, K> = // only under an InnerHits
   | { readonly innerHits: { readonly hits: readonly ScoredPassage<P>[]; readonly total: number } } // a size other than 0
   | { readonly innerHits: { readonly total: number } }; // size 0
 type ItemOf<P, G> = G extends Grouping ? Head<ScoredPassage<P>, keys of G> : ScoredPassage<P>;
+type Holding<P, F> = Omit<P, 'metadata'> & { readonly metadata: { readonly [key of F's 'metadata.<key>']?: unknown } }; // the passages that hold F (ADR 0033)
 class Collapse<
   P extends Passage = StoredPassage,
-  F extends keyof FilterFields<P> = keyof FilterFields<P>, // the field as written
-> {
+  F extends FieldOf<P> = FieldOf<P>, // the field as written: a stored field of P, or 'metadata.<key>' of its metadata
+> implements Postprocessor<P> {
   // Keeps the first size passages of each value, in the order of the list;
   // reads no score.
   constructor(options?: {
@@ -1948,10 +1951,10 @@ class Collapse<
     readonly size?: number; // 1
     readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse': the passages without a value are one group; 'expand': each is its own
   });
-  // Only passages that have F, of either kind.
-  postprocess<I extends RankedPassage<P>>(
-    passages: readonly I[] &
-      (F extends keyof FilterFields<I['passage']> ? unknown : never),
+  // Only passages that have F, of either kind: a constraint, so a composition
+  // generic over its passage type holds a Collapse (ADR 0033).
+  postprocess<I extends RankedPassage<Holding<P, F>>>(
+    passages: readonly I[],
   ): Promise<I[]>;
 }
 class LongContextReorder implements Postprocessor<Passage> {}
@@ -2298,7 +2301,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0012](./docs/adr/0012-the-package-is-zukhruf-retrieval-and-its-port-is-retriever-with-retrieve-after-go.md): the package is @zukhruf/retrieval, and its port is Retriever with retrieve, after Go.
 - [ADR 0013](./docs/adr/0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md): a query is a string or a query bundle, with a text for each kind of search (superseded in part by ADR 0015, ADR 0018, ADR 0020 and ADR 0021).
 - [ADR 0014](./docs/adr/0014-a-retrieve-call-answers-with-the-retrievers-that-answered-and-names-those-that-were-unavailable.md): a retrieve call answers with the retrievers that answered and names those that were unavailable (superseded in part by ADR 0020 and ADR 0029).
-- [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020, ADR 0021 and ADR 0031).
+- [ADR 0015](./docs/adr/0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md): a passage is typed by its metadata, and only a stored passage has source, seq, start and end (superseded in part by ADR 0020, ADR 0021, ADR 0031 and ADR 0033).
 - [ADR 0016](./docs/adr/0016-a-scored-passage-may-have-no-score-and-a-list-is-in-the-retrievers-order.md): a scored passage may have no score, and a list is in the retriever's order (superseded by ADR 0021).
 - [ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md): every async port takes an optional abort signal, and a composite rejects at once when it aborts (superseded in part by ADR 0021, ADR 0029 and ADR 0030).
 - [ADR 0018](./docs/adr/0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md): each keyword retriever matches in the strongest form of its engine (superseded in part by ADR 0027).
@@ -2316,6 +2319,7 @@ class SqlServerKeywordRetriever<
 - [ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md): a call settles only after the work it started has settled.
 - [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md): every passage carries the document it comes from, as its source.
 - [ADR 0032](./docs/adr/0032-the-sqlite-embedding-retriever-holds-a-vector-search-in-sql-or-in-memory.md): the SQLite embedding retriever holds a vector search, in SQL or in memory.
+- [ADR 0033](./docs/adr/0033-a-collapse-checks-its-field-by-a-constraint-of-postprocess-so-a-generic-composition-holds-one.md): a Collapse checks its field by a constraint of postprocess, so a generic composition holds one.
 
 ## Development
 
