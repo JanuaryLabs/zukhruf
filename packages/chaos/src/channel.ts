@@ -1,4 +1,8 @@
-/** What a channel carries: a chunk, or how its stream ended. */
+/**
+ * What a channel carries: a chunk, or how its stream ended. An `end` ends
+ * this stream only; a `close` ends it and then the connection (Toxiproxy's
+ * `stub.Close()`).
+ */
 export type Item =
   | {
       readonly kind: 'chunk';
@@ -7,6 +11,7 @@ export type Item =
       readonly taken: () => void;
     }
   | { readonly kind: 'end' }
+  | { readonly kind: 'close' }
   | { readonly kind: 'error'; readonly error: unknown };
 
 type Reader = (item: Item | undefined) => void;
@@ -15,26 +20,44 @@ type Reader = (item: Item | undefined) => void;
  * A queue between two stages of one stream. A send resolves when a reader
  * takes its chunk, so a stage that stops taking stops the stage before it,
  * and at last the read of the socket (Go's unbuffered channel, as Toxiproxy's
- * stubs). The end and the error stay in the queue when a reader sees them, so
- * a stage that its removal stops before it gave them on leaves them for the
- * stage after it.
+ * stubs). The end, the close and the error stay in the queue when a reader
+ * sees them, so a stage that its removal stops before it gave them on leaves
+ * them for the stage after it.
  */
 export class Channel {
   readonly #items: Item[] = [];
   readonly #readers: Reader[] = [];
 
+  /** Rejects once the stream has ended, as Toxiproxy's `stub.WriteOutput` fails with "output already closed". */
   send(chunk: Buffer): Promise<void> {
+    if (this.#ended)
+      return Promise.reject(new Error('the stream has ended or closed'));
     const { promise, resolve } = Promise.withResolvers<void>();
     this.#put({ kind: 'chunk', chunk, taken: resolve });
     return promise;
   }
 
+  /** `end`, `close` and `fail` end the stream once; a later one does nothing, as Toxiproxy's `stub.Close()` checks `Closed()`. */
   end(): void {
-    this.#put({ kind: 'end' });
+    if (!this.#ended) this.#put({ kind: 'end' });
+  }
+
+  close(): void {
+    if (!this.#ended) this.#put({ kind: 'close' });
   }
 
   fail(error: unknown): void {
-    this.#put({ kind: 'error', error });
+    if (!this.#ended) this.#put({ kind: 'error', error });
+  }
+
+  /** The stream ended with a close. */
+  get closed(): boolean {
+    return this.#items.some((item) => item.kind === 'close');
+  }
+
+  /** The end, the close and the error stay in the queue, so the queue tells whether the stream has ended. */
+  get #ended(): boolean {
+    return this.#items.some((item) => item.kind !== 'chunk');
   }
 
   /** The next item, or `undefined` when `signal` aborts first. */
@@ -69,7 +92,7 @@ export class Channel {
     if (reader !== undefined) reader(this.#taken(this.#items[0]!));
   }
 
-  /** Takes a chunk off the queue; leaves the end and the error. */
+  /** Takes a chunk off the queue; leaves the end, the close and the error. */
   #taken(item: Item): Item {
     if (item.kind === 'chunk') {
       this.#items.shift();

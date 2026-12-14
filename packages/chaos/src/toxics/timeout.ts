@@ -11,7 +11,8 @@ export interface TimeoutOptions {
  * Drops each chunk. After `timeout` ms with no chunk, it closes the
  * connection; each dropped chunk starts the wait again, as Toxiproxy's
  * `timeout` makes a new `time.After` for each chunk. An end or a close of a
- * peer still goes through.
+ * peer still goes through. Its close passes the later stages first, as
+ * Toxiproxy's `stub.Close()`: a later stage that holds the end holds it.
  */
 export class Timeout implements Toxic {
   readonly stream: Stream;

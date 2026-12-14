@@ -1,5 +1,5 @@
 import type { Socket } from 'node:net';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 
 import type { Clock } from '@zukhruf/async';
 
@@ -38,8 +38,11 @@ class Stage implements Outlet {
 
   /**
    * Resolves `true` when the stage stopped at its removal and the stream goes
-   * on without it. An end or an error that the toxic saw is still in the
-   * input then, so it goes on with the chunks that the toxic did not take.
+   * on without it. An end, a close or an error that the toxic saw is still in
+   * the input then, so it goes on with the chunks that the toxic did not take.
+   * A return sends a close on when the input closed, as each Toxiproxy toxic
+   * calls `stub.Close()` at a `nil` chunk, and an end otherwise; neither
+   * follows a close that the toxic made itself.
    */
   async run(toxic: Toxic, stub: ToxicStub): Promise<boolean> {
     try {
@@ -51,7 +54,8 @@ class Stage implements Outlet {
       }
     }
     if (this.signal.aborted) return true;
-    this.output.end();
+    if (this.input.closed) this.output.close();
+    else this.output.end();
     return false;
   }
 
@@ -63,7 +67,7 @@ class Stage implements Outlet {
         yield item.chunk;
         continue;
       }
-      if (item.kind === 'end') return;
+      if (item.kind === 'end' || item.kind === 'close') return;
       throw item.error;
     }
   }
@@ -103,8 +107,9 @@ export class ToxicLink {
     const stage = new Stage(key, this.#tail, this.#disposal);
     (this.#stages.at(-1) ?? this.#head).output = stage.input;
     this.#stages.push(stage);
-    const { clock, reset, close } = this.#sockets;
+    const { clock, reset } = this.#sockets;
     const write = (chunk: Buffer) => stage.output.send(chunk);
+    const close = () => stage.output.close();
     void stage
       .run(toxic, { clock, signal: stage.signal, write, reset, close })
       .then((removed) => {
@@ -124,7 +129,12 @@ export class ToxicLink {
     this.#stages.splice(index, 1);
   }
 
-  /** An error that reaches the end of the stages resets `to`, so its peer sees `ECONNRESET` as at the side that failed. */
+  /**
+   * An error that reaches the end of the stages resets `to`, so its peer sees
+   * `ECONNRESET` as at the side that failed. A close ends `to`, and once `to`
+   * has flushed what it was given, it destroys both sockets: Toxiproxy's
+   * `write`, whose `io.Copy` drains the output before `dest.Close()`.
+   */
   async *#flow(
     source: AsyncIterable<Buffer>,
     to: Socket,
@@ -137,6 +147,12 @@ export class ToxicLink {
         continue;
       }
       if (item.kind === 'end') return;
+      if (item.kind === 'close') {
+        void finished(to, { readable: false })
+          .catch(ignore)
+          .then(() => this.#sockets.close());
+        return;
+      }
       if (!to.destroyed) to.resetAndDestroy();
       throw item.error;
     }
@@ -152,5 +168,5 @@ export class ToxicLink {
   }
 }
 
-/** A failed pipeline has destroyed the socket that receives; the other stream ends by itself. */
+/** A failed pipeline, or a failed flush before a close, has destroyed the socket that receives; the other stream ends by itself. */
 function ignore(): void {}

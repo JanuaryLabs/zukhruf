@@ -14,12 +14,18 @@ export interface ToxicStub {
   readonly signal: AbortSignal;
   /**
    * Sends `chunk` to the other side. Resolves when the next stage, or the
-   * socket that receives, takes it. Toxiproxy's `stub.WriteOutput`.
+   * socket that receives, takes it; rejects after `close`. Toxiproxy's
+   * `stub.WriteOutput`.
    */
   write(chunk: Buffer): Promise<void>;
-  /** Ends both sockets with a TCP reset. */
+  /** Ends both sockets with a TCP reset, at once. */
   reset(): void;
-  /** Destroys both sockets. */
+  /**
+   * Closes the connection behind the chunks written: the close passes each
+   * later stage as an end does, and once it reaches the socket that receives
+   * and that socket has flushed them, both sockets are destroyed. A later
+   * stage that holds the end holds the close. Toxiproxy's `stub.Close()`.
+   */
   close(): void;
 }
 
@@ -29,10 +35,10 @@ export interface Toxic {
   /**
    * Reads the chunks of one stream of one connection, and writes with
    * `stub.write` the chunks that reach the other side: none, when the fault
-   * drops them. Toxiproxy's `Pipe(stub)`. Its return sends the end on; a
-   * `pipe` that never returns holds the end. A throw of `chunks` is an error
-   * of the socket that sends; a `pipe` that does not catch it ends the
-   * connection.
+   * drops them. Toxiproxy's `Pipe(stub)`. Its return sends the end on, or
+   * the close when that ended `chunks`; a `pipe` that never returns holds
+   * them. A throw of `chunks` is an error of the socket that sends; a `pipe`
+   * that does not catch it ends the connection.
    */
   pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void>;
 }

@@ -258,6 +258,43 @@ void test.each(
     }),
 );
 
+void test.each(
+  [
+    { after: 'no stage', latency: undefined },
+    { after: 'a Latency', latency: 50 },
+  ] as const,
+  ({ after, latency }) =>
+    test(`stub.close() after a write, with ${after} after it, delivers the bytes written and then ends both sockets`, async () => {
+      class WriteThenClose implements Toxic {
+        readonly stream = 'upstream';
+        async pipe(chunks: AsyncIterable<Buffer>, { write, close }: ToxicStub) {
+          for await (const chunk of chunks) {
+            await write(chunk);
+            close();
+            return;
+          }
+        }
+      }
+      await using hop = await proxied();
+      const { client, server } = await hop.connect();
+      const atClient = new Received(client);
+      const atServer = new Received(server);
+      using _close = hop.proxy.add(new WriteThenClose());
+      using _latency =
+        latency === undefined
+          ? undefined
+          : hop.proxy.add(new Latency({ stream: 'upstream', latency }));
+
+      client.write('last');
+
+      await eventually(
+        () => [atClient, atServer].every((at) => at.ended || at.closed),
+        'both peers see the end of the connection',
+      );
+      assert.equal(atServer.text, 'last');
+    }),
+);
+
 test('at the removal, the signal aborts and chunks ends: what pipe gives then goes on, then the chunks that it did not take, then later chunks with no change', async () => {
   const seen: string[] = [];
   /** Takes one chunk, holds it, and takes no more until its removal. */
