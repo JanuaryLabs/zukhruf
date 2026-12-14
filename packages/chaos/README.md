@@ -129,7 +129,7 @@ The package has no error class of its own.
 | elt `sql-server-request.test.ts`, `sql-server-source.test.ts`        | `StallAfter` on `downstream`, in place of `relay`                                                                                                                                          | backlog #6078                     |
 | elt `derived-outage.test.ts` (postgresql destination)                | `Proxy` with `ResetPeer` on `upstream`, a warehouse outage that resets each connection for a while                                                                                         | elt ADR 0043                      |
 | tokenshare `packages/cli/src/tokenshare.test.ts`                     | `Proxy` with `Timeout`, `ResetPeer` and `StallAfter` on the lenders' NATS link                                                                                                             | theagentlabdev/tokenshare 6ddc195 |
-| tokenshare lab `apps/lab/src/faults.ts`                              | `Proxy` with `Latency`, `Timeout`, `ResetPeer`, `LimitData` and `SlowClose` on the lenders' NATS link, and its own `ByteCount` written on the `Toxic` interface (`apps/lab/src/toxics.ts`) | zukhruf backlog #8211             |
+| tokenshare lab `apps/lab/src/faults.ts`                              | `Proxy` with `Latency`, `Timeout`, `ResetPeer`, `LimitData` and `SlowClose` on the lenders' NATS link, and its own `ByteCount` written on the `Toxic` interface (`apps/lab/src/toxics.ts`) | theagentlabdev/tokenshare 9e69e4d |
 
 ## The same concepts in other systems
 
