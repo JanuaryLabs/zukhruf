@@ -174,6 +174,7 @@ Probed on 2026-11-26.
 | offers-evals              | 3 test files: 8 `test.each` tables (3ade878)                                                                                                                                                    | #5729  |
 | factory                   | 1 test file: 2 loops became `test.each` (0ca7602)                                                                                                                                               | #5729  |
 | capricious                | 4 test files of `@capricious/cli`: 3 `test.each` tables, moved from retrieval-eval with the framework (capricious b2e6d2c)                                                                      | #7685  |
+| tokenshare                | 1 test file of `@tokenshare/cli`: 2 `test.each` tables (theagentlabdev/tokenshare 4b60742)                                                                                                      | none   |
 
 ## The same concepts in other systems
 
