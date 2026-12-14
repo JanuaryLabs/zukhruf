@@ -20,13 +20,14 @@ const run = async (source: string): Promise<unknown> => {
   return JSON.parse(consumer.stdout);
 };
 
-test('a consumer imports each subpath by its package name, and the package declares ai for /calls', async () => {
+test('a consumer imports each subpath by its package name, the package declares ai for /calls, and @opentelemetry/api is an optional peer for /opentelemetry', async () => {
   // Act
   const result = await run(`
     const root = await import('@zukhruf/model-middleware');
     const { SqliteModelCacheStore } = await import('@zukhruf/model-middleware/sqlite');
     const { SqlServerModelCacheStore } = await import('@zukhruf/model-middleware/sqlserver');
     const calls = await import('@zukhruf/model-middleware/calls');
+    const opentelemetry = await import('@zukhruf/model-middleware/opentelemetry');
     const { default: manifest } = await import('@zukhruf/model-middleware/package.json', { with: { type: 'json' } });
     const store = new root.MemoryModelCacheStore();
     console.log(JSON.stringify({
@@ -43,7 +44,10 @@ test('a consumer imports each subpath by its package name, and the package decla
       sqlite: typeof SqliteModelCacheStore,
       sqlserver: typeof SqlServerModelCacheStore,
       calls: Object.keys(calls).toSorted(),
+      opentelemetry: Object.keys(opentelemetry).toSorted(),
       dependencies: Object.keys(manifest.dependencies ?? {}),
+      peerDependencies: manifest.peerDependencies,
+      peerDependenciesMeta: manifest.peerDependenciesMeta,
     }));
   `);
 
@@ -87,6 +91,7 @@ test('a consumer imports each subpath by its package name, and the package decla
       'imageCoalescingMiddleware',
       'imageFallbackMiddleware',
       'imageRateLimitMiddleware',
+      'imageTelemetryMiddleware',
       'imageTimeoutMiddleware',
       'jsonInstructionMiddleware',
       'rateLimitMiddleware',
@@ -129,6 +134,7 @@ test('a consumer imports each subpath by its package name, and the package decla
     sqlite: 'function',
     sqlserver: 'function',
     calls: ['embedEach', 'rerankEach'],
+    opentelemetry: ['imageOpenTelemetryMiddleware'],
     dependencies: [
       '@ai-sdk/provider',
       '@ai-sdk/provider-utils',
@@ -139,6 +145,8 @@ test('a consumer imports each subpath by its package name, and the package decla
       'ai',
       'dataloader',
     ],
+    peerDependencies: { '@opentelemetry/api': '^1.9.0' },
+    peerDependenciesMeta: { '@opentelemetry/api': { optional: true } },
   });
 });
 
@@ -165,6 +173,15 @@ void test.each(
       found: 'ai',
       allowed: (specifier: string) =>
         specifier === 'ai' || specifier === '@ai-sdk/provider',
+    },
+    {
+      name: 'the built /opentelemetry subpath imports only @opentelemetry/api, @ai-sdk/provider for APICallError, the image metadata of the root and its own files at run time',
+      folder: ['opentelemetry'],
+      found: '@opentelemetry/api',
+      allowed: (specifier: string) =>
+        specifier === '@opentelemetry/api' ||
+        specifier === '@ai-sdk/provider' ||
+        specifier === '../image-telemetry.js',
     },
   ],
   ({ name, folder, found, allowed }) =>

@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, lets an equal call to a language, an image, a speech or a transcription model share the call in progress, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, lets an equal call to a language, an image, a speech or a transcription model share the call in progress, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It traces each call of an image model, which the AI SDK does not trace, through the host's telemetry integrations or as an OpenTelemetry span. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -707,6 +707,93 @@ await embedMany({ model, values: texts });
 - `doStream` rejects; it gives no stream with an `error` part. `streamText` gives the error as its `error` part all the same.
 - A fallback middleware can name it: a host whose primary model has no key wraps the unavailable model with `fallbackMiddleware({ models: [backup] })`, and each call goes to the backup.
 
+## Trace the calls of an image model
+
+The AI SDK sends telemetry for a text, an embedding, a speech or a transcription call, but none for `generateImage` ([vercel/ai #4704](https://github.com/vercel/ai/issues/4704)). Two middlewares fill that gap, as .NET has `LoggingImageGenerator` and `OpenTelemetryImageGenerator` beside each other ([ADR 0026](./docs/adr/0026-image-calls-are-traced-by-two-decorators-hooks-at-the-root-and-an-opentelemetry-span-at-a-subpath.md)).
+
+`imageTelemetryMiddleware` calls two image hooks, `onImageModelCallStart` before each model call and `onImageModelCallEnd` after its answer, and the AI SDK's own `onError` with `{ callId, error }` when the call fails. It calls them on the integrations that it gets, not on the ones of `registerTelemetry`. A host adds the two hooks to the integration that it already gives `generateText`, which ignores them. The middleware never calls an integration's `onStart` or `onEnd`: `onEnd` of `@ai-sdk/otel` throws on an image call, and its span never ends.
+
+```ts
+import {
+  type Telemetry,
+  generateImage,
+  generateText,
+  wrapImageModel,
+} from 'ai';
+
+import {
+  type ImageTelemetry,
+  imageTelemetryMiddleware,
+} from '@zukhruf/model-middleware';
+
+const integration: Telemetry & ImageTelemetry = {
+  onStart: (event) => log('call', event.operationId),
+  onImageModelCallStart: (event) =>
+    log('image call', event.modelId, event.size),
+  onImageModelCallEnd: (event) => log('images', event.images, event.usage),
+  onError: (event) => log('failed', event),
+};
+
+const model = wrapImageModel({
+  model: openai.image('gpt-image-1'),
+  middleware: imageTelemetryMiddleware({
+    integrations: integration,
+    functionId: 'avatars',
+  }),
+});
+
+await generateImage({ model, prompt: 'a red cat' });
+await generateText({
+  model: openai('gpt-5'),
+  prompt: 'name the cat',
+  telemetry: { integrations: integration },
+});
+```
+
+The events take the shape of the AI SDK's speech events: an image is its `byteLength` and its `mediaType`, never its bytes. The prompt, the input images and the provider metadata are passed unless `recordInputs` or `recordOutputs` is `false`, as the AI SDK's telemetry does: `recordInputs: false` blanks the prompt, the provider options and the input images, and either one drops the provider metadata and gives `onError` the error `AI SDK operation failed` in place of the model's own. `isEnabled: false` calls no hook. A hook that throws is ignored, and the hooks of all integrations run at once.
+
+`imageOpenTelemetryMiddleware` of `@zukhruf/model-middleware/opentelemetry` writes one `generate_content {model}` span of kind CLIENT for each model call, after the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai). It needs `@opentelemetry/api` `^1.9.0`, an optional peer that the root of the package never loads. The model call runs in the span's context, so the span of its HTTP request is a child of the image span, and the image span is a child of the active span. It reads no environment variable.
+
+```sh
+npm install @zukhruf/model-middleware ai @opentelemetry/api
+```
+
+```ts
+import { trace } from '@opentelemetry/api';
+import { generateImage, wrapImageModel } from 'ai';
+
+import { imageOpenTelemetryMiddleware } from '@zukhruf/model-middleware/opentelemetry';
+
+const model = wrapImageModel({
+  model: openai.image('gpt-image-1'),
+  // tracer: by default trace.getTracer('@zukhruf/model-middleware')
+  middleware: imageOpenTelemetryMiddleware({
+    tracer: trace.getTracer('avatars'),
+  }),
+});
+
+await generateImage({ model, prompt: 'a red cat' });
+```
+
+| Attribute                                                        | Value                                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `gen_ai.operation.name`                                          | `generate_content`: the conventions have no image operation, and .NET uses this one                                      |
+| `gen_ai.provider.name`                                           | the provider, named as `@ai-sdk/otel` names it: `openai.image` is `openai`                                               |
+| `gen_ai.request.model`, `gen_ai.response.model`                  | the model id of the call and of the answer                                                                               |
+| `gen_ai.output.type`                                             | `image`                                                                                                                  |
+| `gen_ai.request.choice.count`                                    | `n` of the call, when it is not 1                                                                                        |
+| `gen_ai.request.seed`                                            | `seed`, when the call has one                                                                                            |
+| `gen_ai.request.image.size`, `gen_ai.request.image.aspect_ratio` | `size` and `aspectRatio` of the call, as the AI SDK writes them; not in the conventions, named as .NET names its own     |
+| `gen_ai.response.image.count`                                    | the number of images                                                                                                     |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`        | when the provider reports them                                                                                           |
+| `gen_ai.input.messages`                                          | with `recordInputs: true` only: the prompt and the media types of the input images, as JSON                              |
+| `gen_ai.output.messages`                                         | with `recordOutputs: true` only: the media type and the size of each image, as JSON                                      |
+| `error.type`, `http.response.status_code`                        | on a failure: the error's `name`, and the status of an `APICallError`; the span has the status `ERROR` and the exception |
+
+The span records no prompt and no output by default, as the conventions ask, unlike `@ai-sdk/otel`. It writes no image bytes, and no metric or log event.
+
+Both middlewares see one model call. `generateImage` retries a failed call and splits `n` by `maxImagesPerCall` outside the model, so each attempt and each part has its own events and its own span. The first middleware of the array runs outermost, so a tracing middleware goes after a cache: with `middleware: [imageCacheMiddleware({ store }), imageTelemetryMiddleware({ integrations })]` only the calls that reach the model are traced, and a hit traces nothing.
+
 ## Call a model for each text
 
 A provider refuses a whole call with an HTTP 400 when one text of it is too long, empty or flagged, and `embedMany` then rejects every text of the call. `embedEach` of `@zukhruf/model-middleware/calls` gives one result for each text instead, in the order of the texts, as `Promise.allSettled` does: a text that the model refuses is `rejected` with its 400, and every other text is `fulfilled` with its vector. `rerankEach` does the same for the documents of a pointwise reranker ([ADR 0020](./docs/adr/0020-the-call-layer-gives-one-result-per-text-and-isolates-the-texts-a-model-refuses.md)).
@@ -1021,6 +1108,59 @@ function imageCoalescingMiddleware(): ImageModelV4Middleware;
 function speechCoalescingMiddleware(): SpeechModelMiddleware;
 function transcriptionCoalescingMiddleware(): TranscriptionModelMiddleware;
 
+// Image telemetry: the image hooks of the host's integrations, around each
+// image model call. Telemetry and TelemetryOptions are those of ai.
+type ImageTelemetry = Pick<Telemetry, 'onError'> & {
+  onImageModelCallStart?(
+    event: ImageModelCallStartEvent,
+  ): PromiseLike<void> | void;
+  onImageModelCallEnd?(event: ImageModelCallEndEvent): PromiseLike<void> | void;
+};
+type ImageModelCallStartEvent = {
+  readonly callId: string; // new for each model call
+  readonly operationId: 'ai.generateImage.doGenerate';
+  readonly provider: string;
+  readonly modelId: string;
+  readonly functionId: string | undefined;
+  readonly recordInputs: boolean;
+  readonly recordOutputs: boolean;
+  readonly prompt: string | undefined; // undefined without recordInputs
+  readonly n: number;
+  readonly size: `${number}x${number}` | undefined;
+  readonly aspectRatio: `${number}:${number}` | undefined;
+  readonly seed: number | undefined;
+  readonly files: readonly ImageModelCallFile[]; // empty without recordInputs
+  readonly mask: boolean;
+  readonly headers: Record<string, string | undefined> | undefined;
+  readonly providerOptions: SharedV4ProviderOptions; // {} without recordInputs
+};
+type ImageModelCallFile =
+  | { readonly type: 'file'; readonly mediaType: string }
+  | { readonly type: 'url'; readonly url: string };
+type ImageModelCallEndEvent = {
+  // callId to recordOutputs as in the start event
+  readonly images: readonly ImageMetadata[];
+  readonly usage: ImageModelV4Usage | undefined;
+  readonly warnings: SharedV4Warning[];
+  // undefined without recordInputs or recordOutputs
+  readonly providerMetadata: ImageModelV4ProviderMetadata | undefined;
+  readonly response: {
+    timestamp: Date;
+    modelId: string;
+    headers: Record<string, string> | undefined;
+  };
+};
+type ImageMetadata = {
+  readonly byteLength: number;
+  readonly mediaType: string;
+};
+function imageTelemetryMiddleware(
+  options: Pick<
+    TelemetryOptions,
+    'isEnabled' | 'recordInputs' | 'recordOutputs' | 'functionId'
+  > & { readonly integrations: ImageTelemetry | readonly ImageTelemetry[] },
+): ImageModelV4Middleware;
+
 // One key for each call; a byte input is keyed by its sha256.
 function decisionCacheMiddleware(options: {
   readonly store: ModelCacheStore;
@@ -1258,6 +1398,14 @@ class SqlServerModelCacheStore implements ModelCacheStore {
   }): Promise<SqlServerModelCacheStore>;
 }
 
+// @zukhruf/model-middleware/opentelemetry (needs @opentelemetry/api ^1.9.0)
+// One 'generate_content {model}' CLIENT span for each image model call.
+function imageOpenTelemetryMiddleware(options?: {
+  readonly tracer?: Tracer; // default trace.getTracer('@zukhruf/model-middleware')
+  readonly recordInputs?: boolean; // default false
+  readonly recordOutputs?: boolean; // default false
+}): ImageModelV4Middleware;
+
 // @zukhruf/model-middleware/calls
 type EmbedEachResult =
   | { readonly status: 'fulfilled'; readonly embedding: number[] }
@@ -1317,6 +1465,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0023](./docs/adr/0023-an-unavailable-model-rejects-every-call-before-any-request.md): an unavailable model rejects every call before any request.
 - [ADR 0024](./docs/adr/0024-an-error-translation-middleware-maps-a-rejection-and-an-error-part-of-a-language-call.md): an error-translation middleware maps a rejection and an error part of a language call.
 - [ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md): equal calls to a model share one call through single-flight's memory store.
+- [ADR 0026](./docs/adr/0026-image-calls-are-traced-by-two-decorators-hooks-at-the-root-and-an-opentelemetry-span-at-a-subpath.md): image calls are traced by two decorators, hooks at the root and an OpenTelemetry span at a subpath.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

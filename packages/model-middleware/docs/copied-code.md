@@ -63,3 +63,10 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: a text or a reasoning part starts empty with the provider metadata of its start, adds each delta, and takes the provider metadata of each later part that has one; a text takes the citations of its end; a tool call, a tool result that is not preliminary, a file, a source and a custom part go into the content as they come.
 - Differs: the copy reads the parts of the model (`delta`), not the parts of `streamText` (`text`); it rejects with the error of an `error` part and on a delta of a part that did not start, where `streamText` gives an error part to its reader; it also keeps a tool approval request and a reasoning file.
 - Rule: a fix of the step of `streamText` in `ai` goes into the copy. The copy goes when `ai` ships the fold (the inverse of `simulateStreamingMiddleware`).
+
+**`providerName`: the OpenTelemetry `gen_ai.provider.name` of an AI SDK provider id.**
+
+- Source: `mapProviderName` of `@ai-sdk/otel` 1.0.196, `dist/index.js:120-141`, which its spans use. `@ai-sdk/otel` does not export it.
+- Copy: `src/opentelemetry/image-open-telemetry.ts`, which `imageOpenTelemetryMiddleware` uses (docs/adr/0026).
+- Same: the prefix table and its matching, so an image span names the provider as the AI SDK's text spans do.
+- Rule: when `@ai-sdk/otel` maps a new provider or changes a name, update the copy. The copy goes when `@ai-sdk/otel` exports the map or traces `generateImage` itself (vercel/ai #4704).

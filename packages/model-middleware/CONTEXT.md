@@ -76,6 +76,10 @@ _Avoid_: Out of credits (a provider's 402, which its server answers; a spent bud
 A model of one kind that the host cannot build, such as one whose API key or server URL is missing, given where a model is expected: `unavailableLanguageModel` and its six siblings. Building it calls nothing; every call rejects before any request with a fresh error from the host's `error()`, which the AI SDK does not retry unless it is a retryable `APICallError`. A fallback middleware can name it. The Null Object pattern, whose behaviour is to fail.
 _Avoid_: Mock model (the `ai/test` classes, which answer and keep every call), stub, missing model (`NoSuchModelError` of a provider, thrown when a model id is resolved), disabled model
 
+**Image telemetry**:
+The record of each call of an image model, which the AI SDK does not trace: `imageTelemetryMiddleware` gives the host's integrations an `onImageModelCallStart` and an `onImageModelCallEnd` event, and `onError` on a failure; `imageOpenTelemetryMiddleware` of `/opentelemetry` writes one `generate_content {model}` span. Each attempt and each `maxImagesPerCall` part of `generateImage` is its own call. An image is its size and its media type, never its bytes. The `LoggingImageGenerator` and `OpenTelemetryImageGenerator` of .NET.
+_Avoid_: Image logging (the hooks log nothing themselves), generateImage telemetry (the operation of `generateImage`, retries included, which only the AI SDK can trace), image metrics (no metric is written)
+
 **Call layer**:
 The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
 _Avoid_: Middleware (for the call layer), wrapper, helper

@@ -42,6 +42,15 @@ export { generateFromStreamMiddleware } from './generate-from-stream.ts';
 export { defaultImageSettingsMiddleware } from './image.ts';
 export { imageCacheMiddleware } from './image-cache.ts';
 export {
+  type ImageMetadata,
+  type ImageModelCallEndEvent,
+  type ImageModelCallFile,
+  type ImageModelCallStartEvent,
+  type ImageTelemetry,
+  type ImageTelemetryOptions,
+  imageTelemetryMiddleware,
+} from './image-telemetry.ts';
+export {
   embeddingInstructionMiddleware,
   rerankingInstructionMiddleware,
 } from './instruction.ts';

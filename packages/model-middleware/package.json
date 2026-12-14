@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/model-middleware",
   "version": "0.8.70",
-  "description": "AI SDK middleware per model type: missing wraps (reranking, decision, extraction, speech, transcription), defaults, I/O shaping, timeouts, rate limits, budgets, fallbacks, null models, batching, coalescing and an exact cache in memory, SQLite, SQL Server.",
+  "description": "AI SDK model middleware: wraps (reranking, decision, extraction, speech, transcription), defaults, I/O shaping, timeouts, rate limits, budgets, fallbacks, null models, batching, coalescing, image tracing and an exact cache in memory, SQLite, SQL Server.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,6 +29,8 @@
     "rate-limiting",
     "usage-budget",
     "fallback",
+    "telemetry",
+    "opentelemetry",
     "dataloader",
     "sqlite",
     "sql-server"
@@ -47,6 +49,12 @@
       "types": "./dist/calls/index.d.ts",
       "import": "./dist/calls/index.js",
       "default": "./dist/calls/index.js"
+    },
+    "./opentelemetry": {
+      "@zukhruf/source": "./src/opentelemetry/index.ts",
+      "types": "./dist/opentelemetry/index.d.ts",
+      "import": "./dist/opentelemetry/index.js",
+      "default": "./dist/opentelemetry/index.js"
     },
     "./sqlite": {
       "@zukhruf/source": "./src/sqlite.ts",
@@ -80,7 +88,18 @@
     "ai": "^7.1.3",
     "dataloader": "^2.2.3"
   },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
