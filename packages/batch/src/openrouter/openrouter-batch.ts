@@ -24,7 +24,7 @@ import type { BatchApi } from '../provider-batch.ts';
 // another.
 export class OpenRouterBatch implements BatchApi {
   readonly specificationVersion = 'v4';
-  // BatchPrices prices a result under genai-prices' provider `openrouter`,
+  // ModelPrices prices a result under genai-prices' provider `openrouter`,
   // the part before the first `.`.
   readonly provider = 'openrouter.batch';
   readonly supportedUrls: Record<string, RegExp[]>;

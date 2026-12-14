@@ -16,7 +16,6 @@ import { type Clock, poll } from '@zukhruf/async';
 import { BatchDefaults } from './batch-defaults.ts';
 import { countedEstimate, freeEstimate } from './batch-estimates.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
-import { BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   Batch,
   BatchEstimate,
@@ -26,6 +25,7 @@ import type {
   ProviderOptions,
   TokenCounter,
 } from './batch.ts';
+import { ModelPrices, noUsage } from './model-prices.ts';
 
 // Sends the requests through the provider's batch API (Anthropic's Message
 // Batches, OpenAI's Batch API) at its batch price, waits until the batch
@@ -41,7 +41,7 @@ export class ProviderBatch implements Batch {
   readonly #provider: BatchApi;
   readonly #counter: TokenCounter | undefined;
   readonly #defaults: BatchDefaults;
-  readonly #prices = new BatchPrices({ processing: 'batch' });
+  readonly #prices = new ModelPrices({ processing: 'batch' });
   readonly #reference: string;
   readonly #interval: number;
   readonly #clock: Clock;

@@ -9,12 +9,12 @@ import {
   generateText,
 } from 'ai';
 
-import { type BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   BatchResult,
   LanguageModelProvider,
   ModelRequest,
 } from './batch.ts';
+import { type ModelPrices, noUsage } from './model-prices.ts';
 
 type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 
@@ -24,7 +24,7 @@ type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 // result; any other error, such as an UnknownPriceError, goes to the caller.
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
-  readonly #prices: BatchPrices;
+  readonly #prices: ModelPrices;
   readonly #request: ModelRequest;
   readonly #output: Output.Output<unknown>;
   readonly #signal: AbortSignal;
@@ -37,7 +37,7 @@ export class LocalCall {
     signal,
   }: {
     readonly provider: LanguageModelProvider;
-    readonly prices: BatchPrices;
+    readonly prices: ModelPrices;
     readonly request: ModelRequest;
     readonly output: Output.Output<unknown>;
     readonly signal: AbortSignal;

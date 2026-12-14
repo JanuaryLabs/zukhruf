@@ -8,7 +8,6 @@ import {
   countedEstimate,
   freeEstimate,
 } from './batch-estimates.ts';
-import { BatchPrices, noUsage } from './batch-prices.ts';
 import type {
   Batch,
   BatchEstimate,
@@ -20,6 +19,7 @@ import type {
   TokenCounter,
 } from './batch.ts';
 import { LocalCall } from './local-call.ts';
+import { ModelPrices, noUsage } from './model-prices.ts';
 
 // Sends each request as its own generateText call through the provider, at
 // most concurrency at once, for a provider that has no batch API
@@ -35,7 +35,7 @@ export class LocalBatch implements Batch {
   readonly #provider: LanguageModelProvider;
   readonly #counter: TokenCounter | undefined;
   readonly #defaults: BatchDefaults;
-  readonly #prices = new BatchPrices({});
+  readonly #prices = new ModelPrices({});
   readonly #concurrency: number;
 
   constructor({

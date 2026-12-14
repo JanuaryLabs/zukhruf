@@ -197,18 +197,18 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 
 ## Errors
 
-| Error                                                          | When                                                                                                                                                                                            | What the caller does                                     |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests, another output, or another batch `model` or `providerOptions`.                                                                   | Delete the file, or give another path.                   |
-| `UnknownPriceError`                                            | genai-prices has no price for a request's provider and model. `ProviderBatch` throws it before it starts the batch, and `LocalBatch` before the call of that request.                           | Send to a priced model, or move to a newer genai-prices. |
-| The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort. | Nothing, or send again.                                  |
-| Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                            | Fix the defect.                                          |
-| `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                      | Estimate again later.                                    |
-| `LoadAPIKeyError` from `AnthropicTokenCounter`                 | The counter has no `apiKey` and the environment has no `ANTHROPIC_API_KEY`. The estimate rejects before any call.                                                                               | Pass `apiKey`, or set `ANTHROPIC_API_KEY`.               |
-| `InvalidArgumentError` from `OpenRouterBatch`                  | The requests of a send go to more than one model. One OpenRouter batch holds one model. The send rejects, and no batch is created.                                                              | Send each model in its own batch.                        |
-| `Error` from `OpenRouterBatch`, "ended as failed"              | OpenRouter ended the batch as `failed`, `expired` or `cancelled` with no results, such as "Failed to submit batch to provider." The file at `reference` stays.                                  | Read the reason, delete the file, and send again.        |
-| `LoadAPIKeyError` from `OpenRouterBatch`                       | The batch has no `apiKey` and the environment has no `OPENROUTER_API_KEY`. The send rejects before any call.                                                                                    | Pass `apiKey`, or set `OPENROUTER_API_KEY`.              |
-| Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                    | As the AI SDK documents them.                            |
+| Error                                                          | When                                                                                                                                                                                                              | What the caller does                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests, another output, or another batch `model` or `providerOptions`.                                                                                     | Delete the file, or give another path.                   |
+| `UnknownPriceError`                                            | genai-prices has no price for a request's provider and model. `ProviderBatch` throws it before it starts the batch, `LocalBatch` before the call of that request, and `ModelPrices.cost` when it prices the call. | Send to a priced model, or move to a newer genai-prices. |
+| The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort.                   | Nothing, or send again.                                  |
+| Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                                              | Fix the defect.                                          |
+| `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                                        | Estimate again later.                                    |
+| `LoadAPIKeyError` from `AnthropicTokenCounter`                 | The counter has no `apiKey` and the environment has no `ANTHROPIC_API_KEY`. The estimate rejects before any call.                                                                                                 | Pass `apiKey`, or set `ANTHROPIC_API_KEY`.               |
+| `InvalidArgumentError` from `OpenRouterBatch`                  | The requests of a send go to more than one model. One OpenRouter batch holds one model. The send rejects, and no batch is created.                                                                                | Send each model in its own batch.                        |
+| `Error` from `OpenRouterBatch`, "ended as failed"              | OpenRouter ended the batch as `failed`, `expired` or `cancelled` with no results, such as "Failed to submit batch to provider." The file at `reference` stays.                                                    | Read the reason, delete the file, and send again.        |
+| `LoadAPIKeyError` from `OpenRouterBatch`                       | The batch has no `apiKey` and the environment has no `OPENROUTER_API_KEY`. The send rejects before any call.                                                                                                      | Pass `apiKey`, or set `OPENROUTER_API_KEY`.              |
+| Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                                      | As the AI SDK documents them.                            |
 
 ## What the package does not do
 
@@ -350,6 +350,21 @@ class OpenRouterBatch implements Extract<
       readonly allow_fallbacks?: boolean;
     };
   });
+}
+
+// The price both batches charge, from genai-prices, for a call in or out of a
+// batch: new ModelPrices({}) at the standard price, new ModelPrices({
+// processing: 'batch' }) at the batch price. provider is the AI SDK's
+// provider id; the part before the first '.' is genai-prices' provider id.
+// An embedding's tokens are input tokens. Throws UnknownPriceError for a
+// model genai-prices has no price for.
+class ModelPrices {
+  constructor(context: PriceContext); // genai-prices' PriceContext
+  cost(options: {
+    readonly provider: string;
+    readonly model: string;
+    readonly usage: LanguageModelUsage | EmbeddingModelUsage; // the AI SDK's
+  }): ModelPriceCalculationResult; // { input_price, output_price, total_price }
 }
 
 class BatchMismatchError extends Error {

@@ -1,13 +1,13 @@
 import type { ModelPriceCalculationResult } from '@pydantic/genai-prices';
 import type { LanguageModelUsage } from 'ai';
 
-import type { BatchPrices } from './batch-prices.ts';
 import type {
   BatchEstimate,
   BatchOptions,
   ModelRequest,
   TokenCounter,
 } from './batch.ts';
+import type { ModelPrices } from './model-prices.ts';
 
 // A filled request, and the provider id and model id that its price is
 // looked up under.
@@ -48,7 +48,7 @@ export async function countedEstimate({
   signal,
 }: {
   readonly counter: TokenCounter;
-  readonly prices: BatchPrices;
+  readonly prices: ModelPrices;
   readonly requests: number;
   readonly priced: readonly PricedRequest[];
   readonly output: BatchOptions['output'];
