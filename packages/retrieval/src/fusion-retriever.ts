@@ -121,6 +121,44 @@ type Answered<P extends Passage, I extends RankedPassage<P>, F> = {
 };
 
 /**
+ * The options of a FusionRetriever: its named retrievers, its fusion and its
+ * rank window. A composition that builds a FusionRetriever names its
+ * retrievers by `FusionRetrieverOptions<Q, P, F, K, I>['retrievers']`.
+ */
+export type FusionRetrieverOptions<
+  Q extends QueryType,
+  P extends Passage,
+  F,
+  K extends string,
+  I extends RankedPassage<P>,
+> = {
+  /**
+   * Each retriever by its name, the name that `failures` and the errors of
+   * the fusion give, with its weight. The lists fuse in the order of the
+   * record's keys.
+   */
+  // `NoInfer`: P and I come from the items that each retriever gives
+  // (Gives), and F from the fusion only. Gives comes first: after Weighted, a
+  // retriever made in place with a query type of its own, such as
+  // `new LiveRetriever(ids)`, took `never` from the `query: never` of Gives,
+  // and so did Q.
+  readonly retrievers: Readonly<
+    Record<K, { readonly retriever: Gives<P, I> }>
+  > &
+    Readonly<Record<K, Weighted<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> &
+    Names<K> &
+    Fuses<NoInfer<I>>;
+  /** `new RankFusion()` when absent: reciprocal rank fusion, k 60, ranks from 1. */
+  readonly fusion?: Fusion<RankedDoc & F>;
+  /**
+   * How many passages each retriever gives to the fusion: the `topK` of
+   * the call when absent. A positive integer, at least that `topK`, as
+   * Elasticsearch's `rank_window_size` is at least `size`.
+   */
+  readonly rankWindowSize?: number;
+};
+
+/**
  * Asks each named retriever for `rankWindowSize` passages, fuses the lists on
  * `Passage.id` and gives the best `topK` with their fused scores (ADR 0007).
  * Each fused item is the item of the first retriever, in the order of the
@@ -185,32 +223,7 @@ export class FusionRetriever<
   readonly #fusion: Fusion<RankedDoc & F>;
   readonly #window: RankWindow;
 
-  constructor(options: {
-    /**
-     * Each retriever by its name, the name that `failures` and the errors of
-     * the fusion give, with its weight. The lists fuse in the order of the
-     * record's keys.
-     */
-    // `NoInfer`: P and I come from the items that each retriever gives
-    // (Gives), and F from the fusion only. Gives comes first: after Weighted, a
-    // retriever made in place with a query type of its own, such as
-    // `new LiveRetriever(ids)`, took `never` from the `query: never` of Gives,
-    // and so did Q.
-    readonly retrievers: Readonly<
-      Record<K, { readonly retriever: Gives<P, I> }>
-    > &
-      Readonly<Record<K, Weighted<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> &
-      Names<K> &
-      Fuses<NoInfer<I>>;
-    /** `new RankFusion()` when absent: reciprocal rank fusion, k 60, ranks from 1. */
-    readonly fusion?: Fusion<RankedDoc & F>;
-    /**
-     * How many passages each retriever gives to the fusion: the `topK` of
-     * the call when absent. A positive integer, at least that `topK`, as
-     * Elasticsearch's `rank_window_size` is at least `size`.
-     */
-    readonly rankWindowSize?: number;
-  }) {
+  constructor(options: FusionRetrieverOptions<Q, P, F, K, I>) {
     const retrievers: Readonly<Record<string, Weighted<Q, P, I, F>>> =
       options.retrievers;
     const names = Object.keys(retrievers);

@@ -16,6 +16,7 @@ import {
   type Fragment,
   type Fusion,
   FusionRetriever,
+  type FusionRetrieverOptions,
   type Grouping,
   type GroupingSql,
   type GroupingSqlOf,
@@ -644,8 +645,7 @@ export const direct = new Collapse({ field: 'metadata.setid' }).postprocess(
 export const directLacking = new Collapse({
   field: 'metadata.nope',
 }).postprocess(scoredLabels); // TS2345
-// A Collapse declares no `implements`, so these prove it is a Postprocessor
-// of a typed and of a bag passage type.
+// A Collapse is a Postprocessor of a typed and of a bag passage type.
 export const typedPort: Postprocessor<StoredPassage<Label>> = new Collapse({
   field: 'metadata.year',
 });
@@ -658,6 +658,38 @@ export const bagPort: Postprocessor<StoredPassage> = new Collapse({
 export const livePort: Postprocessor<Passage<Label>> = new Collapse<
   Passage<Label>
 >({ field: 'metadata.year' });
+// A composition generic over its passage type holds a Collapse of a field of
+// its constraint, and names its retrievers by FusionRetrieverOptions (ADR 0033).
+type Cited = Passage<{ readonly doi?: string }>;
+export class CitedFusion<
+  Q extends QueryType,
+  P extends Cited,
+  F,
+  K extends string,
+  I extends RankedPassage<P>,
+> implements Retriever<Q, P, Rescored<I>> {
+  readonly #search: Retriever<Q, P, Rescored<I>>;
+  constructor(retrievers: FusionRetrieverOptions<Q, P, F, K, I>['retrievers']) {
+    this.#search = new PostprocessingRetriever({
+      retriever: new FusionRetriever<Q, P, F, K, I>({ retrievers }),
+      postprocessors: [
+        new Collapse<P, 'metadata.doi'>({
+          field: 'metadata.doi',
+          nullPolicy: 'expand',
+        }),
+      ],
+      rankWindowSize: 50,
+    });
+  }
+  retrieve(query: Q): Promise<RetrievalResult<P, Rescored<I>>> {
+    return this.#search.retrieve(query);
+  }
+}
+declare const cited: Retriever<string, Cited>;
+export const citedFusion: Retriever<string, Cited> = new CitedFusion({
+  first: { retriever: cited },
+  second: { retriever: cited, weight: 0.5 },
+});
 
 // Every async port takes `signal`, the name of the DOM, fetch, Node and
 // every other zukhruf package; the old `abortSignal` is gone, with no alias

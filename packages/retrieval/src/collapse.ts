@@ -1,9 +1,30 @@
-import type { FilterFields } from './filter.ts';
 import type { Passage, StoredPassage } from './passage.ts';
+import type { Postprocessor } from './postprocessor.ts';
 import type { RankedPassage } from './ranked-passage.ts';
 
-/** A passage field or `metadata.<key>` of the passage type, as in a filter. */
-type FieldOf<P extends Passage> = keyof FilterFields<P> & string;
+/**
+ * A passage field or `metadata.<key>` of the passage type: the keys of
+ * `FilterFields<P>`, written as a union so that TypeScript 7.0 reads a key of
+ * a generic `P` from its constraint, where it leaves the keys of the mapped
+ * type unresolved (ADR 0033).
+ */
+type FieldOf<P extends Passage> =
+  | (keyof P & ('source' | 'seq' | 'start' | 'end'))
+  | `metadata.${keyof P['metadata'] & string}`;
+
+/**
+ * The passages that `postprocess` takes: those of `P` whose metadata has the
+ * key of `F`. Each key is optional, so a key that the passages hold as
+ * optional passes, and a metadata type that has none of the keys fails, as
+ * TypeScript refuses an object with no property of a type whose properties
+ * are all optional. It is a constraint, not a conditional type, so it holds
+ * for passages of a type parameter too (ADR 0033).
+ */
+type Holding<P extends Passage, F extends string> = Omit<P, 'metadata'> & {
+  readonly metadata: {
+    readonly [K in F extends `metadata.${infer Key}` ? Key : never]?: unknown;
+  };
+};
 
 type Options<F extends string> = {
   /**
@@ -34,10 +55,10 @@ type Options<F extends string> = {
  * `metadata.<key>` of the passage type, as in a filter, so a field that the
  * passages lack does not compile: neither in the constructor with a type
  * argument `P`, nor in `postprocess`, which takes only passages that have the
- * field `F` (ADR 0015). The passages without a value for the field (absent
- * or null) are one group, as Elasticsearch and OpenSearch put a hit without
- * a value in the group null (their grouping collectors; their docs do not
- * say). With `nullPolicy: 'expand'` each is its own group, as Solr's
+ * field `F` (ADR 0015, ADR 0033). The passages without a value for the field
+ * (absent or null) are one group, as Elasticsearch and OpenSearch put a hit
+ * without a value in the group null (their grouping collectors; their docs
+ * do not say). With `nullPolicy: 'expand'` each is its own group, as Solr's
  * `nullPolicy=expand` and as Vespa keeps a hit without a value: a list fused
  * from sources where only some passages carry the field keeps every
  * passage without it (ADR 0025).
@@ -53,15 +74,14 @@ type Options<F extends string> = {
  * `oversample` does; for N groups of stored passages, collapse in the engine
  * retriever, which counts groups in its SQL (ADR 0028).
  *
- * A Collapse is a `Postprocessor<P>` for every passage type that has its
- * field, but it declares no `implements`: TypeScript defers the check of `F`
- * against the passages inside the class (type-tests/published-types.ts proves
- * the assignment).
+ * A Collapse is a `Postprocessor<P>`, also for a `P` that is a type
+ * parameter, so a composition generic over its passage type holds one
+ * (ADR 0033).
  */
 export class Collapse<
   P extends Passage = StoredPassage,
   F extends FieldOf<P> = FieldOf<P>,
-> {
+> implements Postprocessor<P> {
   readonly #field: string;
   readonly #size: number;
   readonly #expandNulls: boolean;
@@ -75,9 +95,8 @@ export class Collapse<
     this.#expandNulls = options?.nullPolicy === 'expand';
   }
 
-  async postprocess<I extends RankedPassage<P>>(
-    passages: readonly I[] &
-      (F extends FieldOf<I['passage']> ? unknown : never),
+  async postprocess<I extends RankedPassage<Holding<P, F>>>(
+    passages: readonly I[],
     _query?: string,
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<I[]> {

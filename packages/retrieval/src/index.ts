@@ -30,6 +30,7 @@ export type {
   ScoreScale,
 } from './grouping.ts';
 export { FusionRetriever } from './fusion-retriever.ts';
+export type { FusionRetrieverOptions } from './fusion-retriever.ts';
 export type { FusionInput, Fusion, RankedDoc, ScoreDoc } from './fusion.ts';
 export { HydeRetriever } from './hyde-retriever.ts';
 export type { ListScores } from './list-scores.ts';
