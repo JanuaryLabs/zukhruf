@@ -1,5 +1,7 @@
 # A TREC run is a Run, and the core's scorecard Run takes another name
 
+Superseded in part on 2026-12-14 (#8269) for the run with no query. `new Run(new Map(), { name })` is a run that answered no query, as pytrec_eval and trec_eval score an empty run and `RelevanceEvaluator` scores a judged query that a run lacks 0 ([ranking ADR 0016](./0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md), decision 3): a system that finds no document for any query has a run that scores 0, not an error. A TREC file of that run has no line and so no name, so the caller names the run it reads, as ranx's `Run.from_file(path, name=...)` does: `new TrecRun().parse(text, { name })`, and a line whose name is another is a `RangeError`. A `Run` can still be written to a TREC file and read back the same, given its name. The other refusals of the constructor stay.
+
 Superseded in part on 2026-12-11 (#7891) for the API shape: `Run.fromTrec` and `toTrec` become `new TrecRun().parse(text)` and `stringify(run)`. A TREC run is still a `Run` ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).

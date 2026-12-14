@@ -1,5 +1,7 @@
 # TREC files are read as trec_eval reads them
 
+Superseded in part on 2026-12-14 (#8269) for decision 6, the name of a run. The caller gives the name, `new TrecRun().parse(text, { name })`, as ranx's `Run.from_file(path, name=...)` does, since a run that answered no query is a file with no line and so no name. A line whose name is another is a `RangeError` that names both: such a file is inconsistent, and no name in it is the run's. Ezz chose this on 2026-12-14 ([ranking ADR 0009](./0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)).
+
 Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromTrec` and `Run.fromTrec` become the format objects `new TrecQrels().parse(text)` and `new TrecRun().parse(text)`, and `toTrec` becomes their `stringify`. How a TREC file is read stays as this record says ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).

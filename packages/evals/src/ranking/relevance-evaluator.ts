@@ -44,22 +44,10 @@ export class RelevanceEvaluator {
    */
   evaluate(run: Run): RunEvaluation {
     const { qrels, ignoreIdenticalIds } = this.#collection;
-    const scored = ignoreIdenticalIds ? withoutQueryIds(run) : run;
-    // A run whose every document was its query's own has no query left,
-    // which new Run refuses, so each judged query is answered with none, as
-    // RunSamples answers a query that a run lacks (pytrec_eval scores a query
-    // with no results 0, probed 2026-12-12).
-    const samples =
-      scored === undefined
-        ? qrels.queries.values().map((query) => ({
-            test: query,
-            scorecard: this.#scorer.score([], qrels.case(query)),
-          }))
-        : new RunSamples(scored, {
-            qrels,
-            scorer: this.#scorer,
-            queries: 'complete',
-          });
+    const samples = new RunSamples(
+      ignoreIdenticalIds ? withoutQueryIds(run) : run,
+      { qrels, scorer: this.#scorer, queries: 'complete' },
+    );
     const totals = new Totals();
     const scores = new Map<string, Map<string, number>>();
     for (const { test, scorecard } of samples) {
@@ -82,8 +70,8 @@ export class RelevanceEvaluator {
 // BEIR's EvaluateRetrieval.evaluate(ignore_identical_ids=True): the query's
 // own document leaves the run before any measure, so the next one moves up a
 // rank. A query left with no document leaves the run, and RunSamples answers
-// it with none; a run left with no query is undefined.
-function withoutQueryIds(run: Run): Run | undefined {
+// it with none.
+function withoutQueryIds(run: Run): Run {
   const queries = new Map(
     run.queries
       .values()
@@ -93,5 +81,5 @@ function withoutQueryIds(run: Run): Run | undefined {
       )
       .filter(([, documents]) => documents.length > 0),
   );
-  return queries.size === 0 ? undefined : new Run(queries, { name: run.name });
+  return new Run(queries, { name: run.name });
 }

@@ -34,9 +34,11 @@ test("pool gives, for each query, the union of each run's first depth documents:
   const runs = [
     new TrecRun().parse(
       'q1 Q0 a 1 3 one\nq1 Q0 x 2 2 one\nq1 Q0 c 3 1 one\nq2 Q0 y 1 1 one\n',
+      { name: 'one' },
     ),
     new TrecRun().parse(
       'q1 Q0 b 1 3 two\nq1 Q0 a 2 2 two\nq1 Q0 d 3 1 two\nq9 Q0 a 1 1 two\n',
+      { name: 'two' },
     ),
   ];
 
@@ -70,8 +72,10 @@ test('pool of topics with no judged qrels gives every pooled pair of each query 
     ignoreIdenticalIds: false,
   });
   const runs = [
-    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\nq2 Q0 c 1 1 one\n'),
-    new TrecRun().parse('q2 Q0 a 1 1 two\nq9 Q0 a 1 1 two\n'),
+    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\nq2 Q0 c 1 1 one\n', {
+      name: 'one',
+    }),
+    new TrecRun().parse('q2 Q0 a 1 1 two\nq9 Q0 a 1 1 two\n', { name: 'two' }),
   ];
 
   // Act
@@ -107,7 +111,9 @@ test('pool keeps the human grades of a test collection, and gives the same corpu
     queries: judged.queries,
     ignoreIdenticalIds: false,
   });
-  const run = new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\n');
+  const run = new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 b 2 1 one\n', {
+    name: 'one',
+  });
   const depthPool = new DepthPool({ depth: 2 });
 
   // Act
@@ -155,8 +161,10 @@ test('pool of topics with qrels keeps the grades of the queries that their qrels
     ignoreIdenticalIds: false,
   });
   const runs = [
-    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 x 2 1 one\nq2 Q0 a 1 1 one\n'),
-    new TrecRun().parse('q1 Q0 b 1 1 two\nq2 Q0 c 1 1 two\n'),
+    new TrecRun().parse('q1 Q0 a 1 2 one\nq1 Q0 x 2 1 one\nq2 Q0 a 1 1 one\n', {
+      name: 'one',
+    }),
+    new TrecRun().parse('q1 Q0 b 1 1 two\nq2 Q0 c 1 1 two\n', { name: 'two' }),
   ];
 
   // Act
@@ -190,8 +198,10 @@ test('pool of a test collection writes the same qrels file, byte for byte, as to
   const judged = collection('q1 0 a 2\nq1 0 b 0\nq2 0 c 1\n', false);
   const topics = new TopicsWithQrels(judged);
   const runs = [
-    new TrecRun().parse('q1 Q0 a 1 3 one\nq1 Q0 x 2 2 one\nq2 Q0 y 1 1 one\n'),
-    new TrecRun().parse('q1 Q0 b 1 3 two\nq2 Q0 c 1 1 two\n'),
+    new TrecRun().parse('q1 Q0 a 1 3 one\nq1 Q0 x 2 2 one\nq2 Q0 y 1 1 one\n', {
+      name: 'one',
+    }),
+    new TrecRun().parse('q1 Q0 b 1 3 two\nq2 Q0 c 1 1 two\n', { name: 'two' }),
   ];
   const depthPool = new DepthPool({ depth: 2 });
 
@@ -239,6 +249,7 @@ void test.each(
       const pool = new DepthPool({ depth: 2 }).pool(judged, [
         new TrecRun().parse(
           'q1 Q0 q1 1 3 one\nq1 Q0 a 2 2 one\nq1 Q0 b 3 1 one\n',
+          { name: 'one' },
         ),
       ]);
 
@@ -248,7 +259,7 @@ void test.each(
 
 test('pool refuses runs that repeat a name with a TypeError', () => {
   const judged = collection('q1 0 a 1\n', false);
-  const run = () => new TrecRun().parse('q1 Q0 a 1 1 same\n');
+  const run = () => new TrecRun().parse('q1 Q0 a 1 1 same\n', { name: 'same' });
 
   assert.throws(
     () => new DepthPool({ depth: 1 }).pool(judged, [run(), run()]),

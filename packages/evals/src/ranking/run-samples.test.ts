@@ -16,6 +16,7 @@ const qrels = () =>
 const run = () =>
   new TrecRun().parse(
     'q1 Q0 c 1 2 bm25\nq1 Q0 b 2 1 bm25\nq3 Q0 d 1 1 bm25\nq9 Q0 a 1 1 bm25\n',
+    { name: 'bm25' },
   );
 const scorer = () =>
   new ScorerSet(

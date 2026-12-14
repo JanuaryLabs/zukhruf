@@ -58,6 +58,7 @@ const runs = [
       'q2 Q0 c 1 8.8 bm25',
       'q2 Q0 e 2 5.2 bm25',
     ].join('\n'),
+    { name: 'bm25' },
   ),
   new TrecRun().parse(
     [
@@ -67,6 +68,7 @@ const runs = [
       'q2 Q0 d 1 0.77 dense',
       'q2 Q0 c 2 0.70 dense',
     ].join('\n'),
+    { name: 'dense' },
   ),
 ];
 

@@ -32,7 +32,7 @@ test('trecRun.stringify writes Q0 and the place from 1 in trec_eval order, and t
   );
 
   const text = new TrecRun().stringify(run);
-  const read = new TrecRun().parse(text);
+  const read = new TrecRun().parse(text, { name: 'bm25' });
 
   assert.equal(
     text,
@@ -44,16 +44,34 @@ test('trecRun.stringify writes Q0 and the place from 1 in trec_eval order, and t
     assert.deepEqual(read.ranked(query), run.ranked(query));
 });
 
-test('trecRun.parse drops the iteration and the rank, ignores the fields after the name, and keeps the name of the last line', () => {
+test('trecRun.parse drops the iteration and the rank, ignores the fields after the name, and gives the run the name it is given', () => {
   const run = new TrecRun().parse(
-    'q1 7 a 1 0.25 first\nq1 Q0 b 1 0.75 first trailing fields\nq2 x c 99 1 second\n',
+    'q1 7 a 1 0.25 bm25\nq1 Q0 b 1 0.75 bm25 trailing fields\nq2 x c 99 1 bm25\n',
+    { name: 'bm25' },
   );
 
   assert.deepEqual(run.ranked('q1'), [
     { id: 'b', score: 0.75 },
     { id: 'a', score: 0.25 },
   ]);
-  assert.equal(run.name, 'second');
+  assert.equal(run.name, 'bm25');
+});
+
+test('trecRun.stringify writes a run that answered no query as an empty file, and trecRun.parse reads it back to that run', () => {
+  const run = new Run(new Map(), { name: 'trigram' });
+
+  const text = new TrecRun().stringify(run);
+  const read = new TrecRun().parse(text, { name: 'trigram' });
+
+  assert.equal(text, '');
+  assert.equal(read.name, 'trigram');
+  assert.deepEqual([...read.queries], []);
+});
+
+test('trecRun.parse reads a file of comments and blank lines as a run that answered no query', () => {
+  const run = new TrecRun().parse('# nothing here\n\n', { name: 'trigram' });
+
+  assert.deepEqual([...run.queries], []);
 });
 
 void test.each(
@@ -91,15 +109,15 @@ void test.each(
       message: /not "0x10"/,
     },
     {
-      refusal: 'a file with no result line',
-      text: '# nothing here\n\n',
-      message: /The TREC run holds no result/,
+      refusal: 'a line that names another run',
+      text: 'q1 Q0 a 1 0.5 r\nq1 Q0 b 2 0.4 bm25\n',
+      message: /Line 2 of the TREC run names the run "bm25", not "r"/,
     },
   ],
   ({ refusal, text, message }) =>
     test(`trecRun.parse refuses ${refusal} with a RangeError`, () => {
       assert.throws(
-        () => new TrecRun().parse(text),
+        () => new TrecRun().parse(text, { name: 'r' }),
         (error) => error instanceof RangeError && message.test(error.message),
       );
     }),
@@ -107,12 +125,6 @@ void test.each(
 
 void test.each(
   [
-    {
-      refusal: 'a run with no query',
-      documents: new Map<string, readonly ScoredDocument[]>(),
-      name: 'r',
-      message: /A run holds one query or more/,
-    },
     {
       refusal: 'a query with no documents',
       documents: new Map([['q1', []]]),

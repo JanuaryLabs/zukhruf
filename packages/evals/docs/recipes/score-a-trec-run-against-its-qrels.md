@@ -8,7 +8,7 @@
 
 1. Build the `Qrels` (or read the qrels JSON that a judge wrote, `new JsonQrels().parse(text)`) and the `Run` of the system, with the score of each document.
 2. Write them with `new TrecQrels().stringify(qrels)` and `new TrecRun().stringify(run)`. The run is written in trec_eval's order, with the rank from 1.
-3. Read them back with `new TrecQrels().parse(text)` and `new TrecRun().parse(text)`, as trec_eval reads them.
+3. Read them back with `new TrecQrels().parse(text)` and `new TrecRun().parse(text, { name })`, as trec_eval reads them; the run file holds no line when the system found nothing, so the reader names the run.
 4. Score the run with `new RunSamples(run, { qrels, scorer, queries })` and give the samples to `RunLog`. Name the query set: `'intersection'` is trec_eval's default, `'complete'` is its `-c`.
 
 ## The program
@@ -96,6 +96,7 @@ const judged = new TrecQrels().parse(
 );
 const ranked = new TrecRun().parse(
   await readFile(join(folder, 'bm25.run'), 'utf8'),
+  { name: 'bm25' },
 );
 
 const mean = (scorer: Scorer<Ranking>) =>

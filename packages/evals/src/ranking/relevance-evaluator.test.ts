@@ -46,6 +46,7 @@ test("evaluate gives each judged query's value of each measure and their mean, a
   const evaluation = evaluator.evaluate(
     new TrecRun().parse(
       'q1 Q0 b 1 3 bm25\nq1 Q0 a 2 2 bm25\nq1 Q0 c 3 1 bm25\nq2 Q0 e 1 2 bm25\nq2 Q0 d 2 1 bm25\n',
+      { name: 'bm25' },
     ),
   );
 
@@ -91,6 +92,7 @@ test('evaluate scores a judged query that the run lacks 0, and counts it in the 
   const evaluation = evaluator.evaluate(
     new TrecRun().parse(
       'q1 Q0 b 1 3 bm25\nq1 Q0 a 2 2 bm25\nq1 Q0 c 3 1 bm25\nq2 Q0 e 1 2 bm25\nq2 Q0 d 2 1 bm25\n',
+      { name: 'bm25' },
     ),
   );
 
@@ -136,6 +138,7 @@ void test.each(
       const evaluation = evaluator.evaluate(
         new TrecRun().parse(
           'q1 Q0 q1 1 3 bm25\nq1 Q0 a 2 2 bm25\nq1 Q0 x 3 1 bm25\nq2 Q0 q2 1 2 bm25\nq2 Q0 b 2 1 bm25\n',
+          { name: 'bm25' },
         ),
       );
 
@@ -150,7 +153,9 @@ test('evaluate scores a measure of a judged query with no relevant document 0, a
   );
 
   const evaluation = evaluator.evaluate(
-    new TrecRun().parse('q1 Q0 a 1 1 bm25\nq2 Q0 b 1 1 bm25\n'),
+    new TrecRun().parse('q1 Q0 a 1 1 bm25\nq2 Q0 b 1 1 bm25\n', {
+      name: 'bm25',
+    }),
   );
 
   assert.deepEqual(
@@ -170,11 +175,42 @@ test("evaluate on a collection with ignoreIdenticalIds scores a run whose every 
   );
 
   const evaluation = evaluator.evaluate(
-    new TrecRun().parse('q1 Q0 q1 1 1 self\nq2 Q0 q2 1 1 self\n'),
+    new TrecRun().parse('q1 Q0 q1 1 1 self\nq2 Q0 q2 1 1 self\n', {
+      name: 'self',
+    }),
   );
 
   assert.deepEqual(evaluation, {
     run: 'self',
+    scores: new Map(
+      ['nDCG@3', 'MRR', 'P@2'].map((name) => [
+        name,
+        new Map([
+          ['q1', 0],
+          ['q2', 0],
+        ]),
+      ]),
+    ),
+    meanScores: new Map([
+      ['nDCG@3', 0],
+      ['MRR', 0],
+      ['P@2', 0],
+    ]),
+  });
+});
+
+test('evaluate scores a run that answered no query 0 on each judged query, as pytrec_eval scores an empty run', () => {
+  const evaluator = new RelevanceEvaluator(
+    collection('q1 0 a 1\nq2 0 b 1\n', false),
+    measures(),
+  );
+
+  const evaluation = evaluator.evaluate(
+    new TrecRun().parse('', { name: 'trigram' }),
+  );
+
+  assert.deepEqual(evaluation, {
+    run: 'trigram',
     scores: new Map(
       ['nDCG@3', 'MRR', 'P@2'].map((name) => [
         name,
@@ -210,7 +246,9 @@ test("the mean of evaluate is CPython's sum over the queries, and the all line o
       .join('');
 
   const evaluation = evaluator.evaluate(
-    new TrecRun().parse(lines('q1', 1) + lines('q2', 2) + lines('q3', 3)),
+    new TrecRun().parse(lines('q1', 1) + lines('q2', 2) + lines('q3', 3), {
+      name: 'run',
+    }),
   );
 
   assert.equal(evaluation.meanScores.get('P@10'), 0.19999999999999998);

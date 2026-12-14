@@ -3,7 +3,8 @@ import { holdsTrecSpace } from './trec-lines.ts';
 
 /**
  * One system's scored documents for each query, and the run's name (ranx
- * Run, trec_eval's run_id). Each query holds one document or more, each
+ * Run, trec_eval's run_id). A run may answer no query, as pytrec_eval and
+ * trec_eval score an empty run. Each query holds one document or more, each
  * document once, with a finite score, so a run can always be written to a
  * TREC file and read back the same.
  */
@@ -20,8 +21,6 @@ export class Run {
       throw new RangeError(
         `The name of a run is one word, as a TREC run line holds it, not ${JSON.stringify(name)}`,
       );
-    if (documents.size === 0)
-      throw new RangeError('A run holds one query or more, not none');
     const ranked = new Map<string, readonly ScoredDocument[]>();
     for (const [query, scored] of documents) {
       if (scored.length === 0)

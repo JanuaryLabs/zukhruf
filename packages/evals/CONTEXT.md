@@ -248,7 +248,7 @@ Query relevance judgments: for each query, the grade of each judged document, by
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
 
 **Run**:
-One system's scored documents for each query, and the run's name: trec_eval's run file and its `run_id`, ranx's `Run` and `Run.name`. `Run` gives each query's ranked list in trec_eval's order, and the format `TrecRun` reads and writes it as TREC run lines (ranking ADRs 0007 and 0009). The core's class of the scorecards of one model is `Experiment`.
+One system's scored documents for each query, and the run's name: trec_eval's run file and its `run_id`, ranx's `Run` and `Run.name`. `Run` gives each query's ranked list in trec_eval's order, and the format `TrecRun` reads and writes it as TREC run lines (ranking ADRs 0007 and 0009). A run may answer no query, as pytrec_eval and trec_eval score an empty run: its file has no line, so the reader names the run, as ranx's `Run.from_file(path, name=...)` does (#8269). The core's class of the scorecards of one model is `Experiment`.
 _Avoid_: rankings, results, submission
 
 **Scored document**:
@@ -281,7 +281,7 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat` (ranking ADR 0013); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat`, whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:

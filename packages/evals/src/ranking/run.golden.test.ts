@@ -74,7 +74,7 @@ void test.each(
   ],
   ({ path, reads }) =>
     test(`trecRun.parse reads ${path} to the documents, the order and the name that trec_eval reads`, () => {
-      const run = new TrecRun().parse(file(path));
+      const run = new TrecRun().parse(file(path), { name: 'last' });
 
       assert.deepEqual(
         Object.fromEntries(
@@ -96,7 +96,7 @@ void test.each(
 );
 
 test('trecRun.stringify writes a run that pytrec_eval and ranx read back to the same scores and name', () => {
-  const run = new TrecRun().parse(file('inputs/run.txt'));
+  const run = new TrecRun().parse(file('inputs/run.txt'), { name: 'last' });
 
   const text = new TrecRun().stringify(run);
 
@@ -150,7 +150,9 @@ void test.each(
   ({ queries, trecEval, printed }) =>
     test(`RunSamples with the query set '${queries}' scores each query and the mean of each measure as ${trecEval} does`, () => {
       const qrels = new TrecQrels().parse(file('inputs/sets/qrels.txt'));
-      const run = new TrecRun().parse(file('inputs/sets/run.txt'));
+      const run = new TrecRun().parse(file('inputs/sets/run.txt'), {
+        name: 'bm25',
+      });
 
       const log = new RunLog(
         { id: 'sets', label: run.name, createdAt: new Date(0) },
