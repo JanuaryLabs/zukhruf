@@ -1060,6 +1060,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `RunScorecards`                                                                                                 | ranx: `Run.scores`, metric → query → value, which `compare` tests                                                                                                                                                                                                                                                                                                        |
 | `TestCollection`                                                                                                | BEIR: `GenericDataLoader.load(split)`, and `GenericDataLoader(corpus_file=…, query_file=…, qrels_file=…).load_custom()` for files of other names (`data_loader.py:13-34`); ir_datasets: a dataset's `docs`, `queries` and `qrels`, and `create_dataset(docs_tsv, queries_tsv, qrels_trec)` for own files; `ignoreIdenticalIds`: BEIR's and MTEB's `ignore_identical_ids` |
 | `HfDatasetLayout`                                                                                               | Hugging Face datasets 5.2.0: the `configs` of a dataset card and `push_to_hub(repo, config_name)` (`utils/metadata.py:142-189`, `data_files.py:123-161`); MTEB: `RetrievalDatasetLoader(hf_repo, revision, split, config)`, its config names and `_get_split` (`mteb/abstasks/retrieval_dataset_loaders.py:123-211`)                                                     |
+| `QueryFormat`, `TextQuery`                                                                                      | ir_datasets: a dataset's `queries_cls()` names the record a query row reads into, and `JsonlQueries(query_cls, mapping)` maps a row's fields to it; BEIR's `GenericDataLoader` and MTEB read each query's `text` only, as `TextQuery` does                                                                                                                               |
 | `ScorerAssertion`: `weight`, `threshold`; the named score with the whole as its weight                          | promptfoo: the weight and threshold of an assertion; `namedScores` and `namedScoreWeights` of a GradingResult; DeepEval: a metric's `threshold`                                                                                                                                                                                                                          |
 | `BreakdownAssertion`: a named score for each group                                                              | Inspect AI: the `grouped` metric                                                                                                                                                                                                                                                                                                                                         |
 | `AssertionModule`: `file://<module>:<name>`                                                                     | promptfoo: a `javascript` assertion whose `value` is a file reference                                                                                                                                                                                                                                                                                                    |
@@ -1692,7 +1693,7 @@ export class TrecRun implements RunFormat {}
 /** Scores runs on one test collection (pytrec_eval RelevanceEvaluator): each judged query, 0 for one the run lacks (trec_eval -c); with ignoreIdenticalIds, the query's own document leaves the run first (BEIR). */
 export class RelevanceEvaluator {
   constructor(
-    collection: TestCollection,
+    collection: TestCollection<unknown>,
     measures: Readonly<Record<string, Scorer<Ranking>>>,
   );
   evaluate(run: Run): RunEvaluation;
@@ -1717,7 +1718,7 @@ export type Pair = { readonly query: string; readonly document: string };
 export class DepthPool {
   constructor(options: { readonly depth: number });
   /** Of TopicsWithQrels, a TestCollection among them, a pair that their qrels grade keeps its grade; every other pair, and each pair of plain Topics, gets -1; with ignoreIdenticalIds, the query's own document is not pooled. */
-  pool(topics: Topics, runs: readonly Run[]): Pool;
+  pool(topics: Topics<unknown>, runs: readonly Run[]): Pool;
 }
 /** The pairs of a pool as qrels: a grade below 0 is a pair to grade. */
 export class Pool {
@@ -1838,24 +1839,45 @@ export class RunSamples implements Iterable<
   );
 }
 /** The files of a test collection: read opens them together through a FileSystem of @zukhruf/fs; an error names the file. */
-export interface Layout {
-  read(fileSystem: FileSystem): Promise<SplitData>;
+export interface Layout<Q = string> {
+  read(fileSystem: FileSystem): Promise<SplitData<Q>>;
   /** The corpus and every query of a folder with no qrels yet; opens no qrels file. */
-  readTopics(fileSystem: FileSystem): Promise<TopicsData>;
-  write(collection: TestCollection, directory: string): Promise<void>;
+  readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
+  write(collection: TestCollection<Q>, directory: string): Promise<void>;
   toJSON(): { readonly format: string };
 }
+/** Reads a query from the fields of its row and writes it back (ir_datasets queries_cls()); a layout reads each query with it (ranking ADR 0019). */
+export interface QueryFormat<Q> {
+  parse(fields: Readonly<Record<string, unknown>>): Q;
+  stringify(query: Q): Readonly<Record<string, unknown>>;
+}
+/** A query as the string of its row's text field (BEIR, MTEB); the format of a layout given no queries. */
+export class TextQuery implements QueryFormat<string> {}
 /** corpus.jsonl, queries.jsonl and qrels/<split>.tsv (BEIR GenericDataLoader). */
-export class BeirLayout implements Layout {
+export class BeirLayout<Q = string> implements Layout<Q> {
+  constructor(options: {
+    readonly split: string;
+    readonly queries: QueryFormat<Q>;
+  });
+  /** Reads and writes each query as its text (TextQuery). */
   constructor(options: { readonly split: string });
   toJSON(): { readonly format: 'beir'; readonly split: string };
 }
 /** corpus.jsonl, queries.jsonl and qrels.json (ranx). */
-export class JsonQrelsLayout implements Layout {
+export class JsonQrelsLayout<Q = string> implements Layout<Q> {
+  constructor(options: { readonly queries: QueryFormat<Q> });
+  /** Reads and writes each query as its text (TextQuery). */
+  constructor();
   toJSON(): { readonly format: 'json' };
 }
 /** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names. */
-export class HfDatasetLayout implements Layout {
+export class HfDatasetLayout<Q = string> implements Layout<Q> {
+  constructor(options: {
+    readonly subset?: string;
+    readonly split: string;
+    readonly queries: QueryFormat<Q>;
+  });
+  /** Reads and writes each query as its text (TextQuery). */
   constructor(options: { readonly subset?: string; readonly split: string });
   toJSON(): {
     readonly format: 'hf';
@@ -1864,31 +1886,31 @@ export class HfDatasetLayout implements Layout {
   };
 }
 /** The corpus and the queries of a collection, as a layout reads them from a folder with no qrels yet (ir_datasets msmarco-passage/eval). */
-export type TopicsData = {
+export type TopicsData<Q = string> = {
   readonly corpus: ReadonlyMap<
     string,
     { readonly title: string | undefined; readonly text: string }
   >;
-  readonly queries: ReadonlyMap<string, string>;
+  readonly queries: ReadonlyMap<string, Q>;
 };
 /** The corpus, the queries and the qrels of one split, as a layout reads them (MTEB RetrievalSplitData). */
-export type SplitData = TopicsData & { readonly qrels: Qrels };
+export type SplitData<Q = string> = TopicsData<Q> & { readonly qrels: Qrels };
 /** The corpus and the queries of a collection with no grades yet (TREC's topics). */
-export class Topics {
+export class Topics<Q = string> {
   constructor(
-    parts: TopicsData & {
+    parts: TopicsData<Q> & {
       /** BEIR's and MTEB's ignore_identical_ids */
       readonly ignoreIdenticalIds: boolean;
     },
   );
-  readonly corpus: TopicsData['corpus'];
-  readonly queries: TopicsData['queries'];
+  readonly corpus: TopicsData<Q>['corpus'];
+  readonly queries: TopicsData<Q>['queries'];
   readonly ignoreIdenticalIds: boolean;
 }
 /** Topics and the qrels made so far, for one query or more (ir_datasets msmarco-passage/dev). */
-export class TopicsWithQrels extends Topics {
+export class TopicsWithQrels<Q = string> extends Topics<Q> {
   constructor(
-    parts: SplitData & {
+    parts: SplitData<Q> & {
       /** BEIR's and MTEB's ignore_identical_ids */
       readonly ignoreIdenticalIds: boolean;
     },
@@ -1896,9 +1918,9 @@ export class TopicsWithQrels extends Topics {
   readonly qrels: Qrels;
 }
 /** The parts of a retrieval eval that agree (BEIR GenericDataLoader): topics whose every query is judged. */
-export class TestCollection extends TopicsWithQrels {
+export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
   constructor(
-    parts: SplitData & {
+    parts: SplitData<Q> & {
       /** BEIR's and MTEB's ignore_identical_ids */
       readonly ignoreIdenticalIds: boolean;
     },
@@ -2039,7 +2061,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Ranking ADR 0005: a binary measure reads its relevance level, and nDCG reads the grade](docs/adr/ranking/0005-a-binary-measure-reads-its-relevance-level-and-ndcg-reads-the-grade.md)
 - [Ranking ADR 0006: test-collection files live in ./ranking, the subpath of the ranked-list answer](docs/adr/ranking/0006-test-collection-files-live-in-ranking-the-subpath-of-the-ranked-list-answer.md)
 - [Ranking ADR 0007: TREC files are read as trec_eval reads them](docs/adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md) (superseded in part by ranking ADR 0013)
-- [Ranking ADR 0008: a BEIR folder is read as BEIR's GenericDataLoader reads it](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md) (superseded in part by ranking ADR 0013)
+- [Ranking ADR 0008: a BEIR folder is read as BEIR's GenericDataLoader reads it](docs/adr/ranking/0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md) (superseded in part by ranking ADR 0013, and its rule 2 in part by ranking ADR 0019)
 - [Ranking ADR 0009: a TREC run is a Run, and the core's scorecard Run takes another name](docs/adr/ranking/0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md) (superseded in part by ranking ADR 0013)
 - [Ranking ADR 0010: qrels on disk are ranx's qrels JSON](docs/adr/ranking/0010-qrels-on-disk-are-ranxs-qrels-json.md) (superseded in part by ranking ADR 0013)
 - [Ranking ADR 0011: the samples of a run take a scorer and name trec_eval's query set](docs/adr/ranking/0011-the-samples-of-a-run-take-a-scorer-and-name-trec-evals-query-set.md)
@@ -2050,3 +2072,4 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Ranking ADR 0015: a Hugging Face dataset layout reads a subset and split by MTEB's config names, and writes as push_to_hub does](docs/adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)
 - [Ranking ADR 0017: runs compare from their per-query scores, and the verdicts are a JSON format, as ranx's compare and Report.save do](docs/adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)
 - [Ranking ADR 0018: topics are the corpus and the queries with no grades yet, and a depth pool pools from them, as trectools does](docs/adr/ranking/0018-topics-are-the-corpus-and-the-queries-with-no-grades-yet-and-a-depth-pool-pools-from-them-as-trectools-does.md)
+- [Ranking ADR 0019: a query is a string or a host's record, and a query format reads and writes its row](docs/adr/ranking/0019-a-query-is-a-string-or-a-hosts-record-and-a-query-format-reads-and-writes-its-row.md)
