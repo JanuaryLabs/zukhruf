@@ -7,7 +7,7 @@
 ## The steps
 
 1. Keep the model as it is for the documents.
-2. Wrap the same model for the queries with `wrapEmbeddingModel` of `ai`, with a `transformParams` that puts the instruction before each value.
+2. Wrap the same model for the queries with `wrapEmbeddingModel` of `ai` and `embeddingInstructionMiddleware` of `@zukhruf/model-middleware`, which puts the instruction before each value.
 3. Give the wrapped model to the embedding retriever.
 
 ## The program
@@ -20,6 +20,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { embeddingInstructionMiddleware } from '@zukhruf/model-middleware';
 import {
   SqliteEmbeddingRetriever,
   SqliteExactSearch,
@@ -91,13 +92,7 @@ const instruction =
   'Instruct: Given a question, retrieve passages that answer it\nQuery:';
 const queryModel = wrapEmbeddingModel({
   model,
-  middleware: {
-    specificationVersion: 'v4',
-    transformParams: async ({ params }) => ({
-      ...params,
-      values: params.values.map((value) => `${instruction}${value}`),
-    }),
-  },
+  middleware: embeddingInstructionMiddleware({ instruction }),
 });
 const retriever = new SqliteEmbeddingRetriever({
   search: new SqliteExactSearch(

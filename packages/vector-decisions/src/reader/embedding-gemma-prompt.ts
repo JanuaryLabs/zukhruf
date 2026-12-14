@@ -1,5 +1,7 @@
 import type { EmbeddingModelMiddleware } from 'ai';
 
+import { embeddingInstructionMiddleware } from '@zukhruf/model-middleware';
+
 // The task prompts of EmbeddingGemma 2 that Venn accepts (venn/reader.py
 // PROMPTS), as the config_sentence_transformers.json of the model writes
 // them. venn-1 reads vectors of the Classification prompt.
@@ -16,12 +18,5 @@ export type ReaderPrompt = keyof typeof PROMPTS;
 export function embeddingGemmaPrompt(
   prompt: ReaderPrompt,
 ): EmbeddingModelMiddleware {
-  const prefix = PROMPTS[prompt];
-  return {
-    specificationVersion: 'v4',
-    transformParams: async ({ params }) => ({
-      ...params,
-      values: params.values.map((value) => `${prefix}${value}`),
-    }),
-  };
+  return embeddingInstructionMiddleware({ instruction: PROMPTS[prompt] });
 }
