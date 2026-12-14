@@ -1,5 +1,7 @@
 # A decision scorer keeps eight calls in flight, and a coalescing model asks about one article once
 
+Renamed on 2026-12-14 (#8256): the middleware is now `decisionBatchingMiddleware`, and its window runs on npm `dataloader`, with the behavior below unchanged ([model-middleware ADR 0016](../../../../model-middleware/docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)).
+
 Superseded in part on 2026-12-14 (#8205) for the coalescing decision model. The class became `decisionCoalescingMiddleware`, which a host applies with `wrapDecisionModel` of `@zukhruf/model-middleware`, with the behavior below unchanged ([model-middleware ADR 0013](../../../../model-middleware/docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)). The limit of eight calls stays.
 
 Superseded in part on 2026-12-13 (#8012) for the coalescing decision model. `CoalescingDecisionModel` moved to `@zukhruf/model-middleware`, with the behavior below unchanged; it is typed on `Experimental_DecisionModelV4` of `@ai-sdk/provider`, and its tests call `experimental_decide` in place of `DecisionScorer` ([model-middleware ADR 0012](../../../../model-middleware/docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)). The text below keeps the names of its day.

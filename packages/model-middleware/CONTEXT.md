@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request coalescing in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request batching in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -76,9 +76,9 @@ _Avoid_: Vector (for any value), blob, payload
 A reranker that scores each (query, document) pair alone, as a cross-encoder does, so the score of a document does not depend on the other documents of the call. Only a pointwise reranker can be wrapped with the rerank cache. A listwise reranker, which orders the whole list, cannot.
 _Avoid_: Cross-encoder (for every pointwise model), stateless reranker
 
-**Request coalescing**:
-The pattern of Facebook's DataLoader: the calls that reach a model in one turn of the event loop, about the same input, go to the model as one call. `decisionCoalescingMiddleware` does it for a decision model.
-_Avoid_: Batching (a batch API sends many calls at a lower price later), deduplication, cache
+**Request batching**:
+The pattern of Facebook's DataLoader, in its own word: the calls that reach a model in one turn of the event loop, about the same input, go to the model as one call, and each caller gets its own answers. A caller that aborts leaves its batch. `decisionBatchingMiddleware` does it for a decision model, on npm `dataloader`.
+_Avoid_: Request coalescing (the callers of the same key joined to one shared outcome, as `@zukhruf/single-flight` uses it), batch API (a provider API that runs many calls later at a lower price, as `@zukhruf/batch` uses it), deduplication, cache
 
 **Queryable**:
 What the SQL Server store sends its SQL through: `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, such as a `SqlServerDataSource`. The package imports no driver. `query(sql, parameters, options?)` resolves to the rows of one statement. The store gives the signal of a call to each query. The host applies the declaration of `@zukhruf/schema-drift` through a queryable that also has `transaction` (`src/sqlserver.ts`).

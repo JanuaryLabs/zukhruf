@@ -10,11 +10,11 @@ import {
 } from 'ai';
 import { Experimental_DecisionMockModelV4 } from 'ai/test';
 
-import { decisionCoalescingMiddleware, wrapDecisionModel } from './index.ts';
+import { decisionBatchingMiddleware, wrapDecisionModel } from './index.ts';
 
-// A decision model wrapped with a coalescing middleware of its own.
-const coalesce = (model: DecisionModel) =>
-  wrapDecisionModel({ model, middleware: decisionCoalescingMiddleware() });
+// A decision model wrapped with a batching middleware of its own.
+const batch = (model: DecisionModel) =>
+  wrapDecisionModel({ model, middleware: decisionBatchingMiddleware() });
 
 // A signal that no test aborts.
 const running = new AbortController().signal;
@@ -161,7 +161,7 @@ function ask(
   );
 }
 
-describe('decisionCoalescingMiddleware', () => {
+describe('decisionBatchingMiddleware', () => {
   test('two interests that ask about one stream together ask the inner model once for each article, with both questions, and each gets the answers it gets without the decorator', async () => {
     const direct: Call[] = [];
     const expected = await score(model(PROBABILITIES, direct), [
@@ -169,9 +169,9 @@ describe('decisionCoalescingMiddleware', () => {
       SECURITY,
     ]);
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
 
-    const probabilities = await score(coalescing, [CHIPS, SECURITY]);
+    const probabilities = await score(batching, [CHIPS, SECURITY]);
 
     assert.deepEqual(probabilities, expected);
     assert.equal(direct.length, 8);
@@ -187,15 +187,15 @@ describe('decisionCoalescingMiddleware', () => {
   test('a lone interest gets the answers it gets without the decorator, and a lone call reaches the inner model unchanged, with its own signal', async () => {
     const expected = await score(model(PROBABILITIES, []), [CHIPS]);
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
     const own = new AbortController().signal;
     const questions = {
       relevant: { type: 'boolean' as const, instructions: question(CHIPS) },
     };
 
-    const probabilities = await score(coalescing, [CHIPS]);
+    const probabilities = await score(batching, [CHIPS]);
     await experimental_decide({
-      model: coalescing,
+      model: batching,
       abortSignal: own,
       state: 'Nvidia shows its next AI accelerator',
       questions,
@@ -211,7 +211,7 @@ describe('decisionCoalescingMiddleware', () => {
 
   test('two calls whose provider options list the same keys in another order ask the inner model once (#8207)', async () => {
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
 
     await Promise.all(
       [
@@ -219,7 +219,7 @@ describe('decisionCoalescingMiddleware', () => {
         { test: { seed: 7, temperature: 0 } },
       ].map((providerOptions, n) =>
         experimental_decide({
-          model: coalescing,
+          model: batching,
           abortSignal: running,
           state: 'Nvidia shows its next AI accelerator',
           providerOptions,
@@ -247,7 +247,7 @@ describe('decisionCoalescingMiddleware', () => {
         ]),
       ],
     ]);
-    const coalescing = coalesce(model(probabilities, calls));
+    const batching = batch(model(probabilities, calls));
     const questions = {
       relevant: { type: 'boolean' as const, instructions: question(CHIPS) },
     };
@@ -266,7 +266,7 @@ describe('decisionCoalescingMiddleware', () => {
     await Promise.all([
       ...pairs.flat().map((options) =>
         experimental_decide({
-          model: coalescing,
+          model: batching,
           state: text,
           questions,
           ...options,
@@ -274,7 +274,7 @@ describe('decisionCoalescingMiddleware', () => {
       ),
       ...[1, 2].map(() =>
         experimental_decide({
-          model: coalescing,
+          model: batching,
           state: { title: 'Nvidia' },
           questions,
         }),
@@ -289,11 +289,11 @@ describe('decisionCoalescingMiddleware', () => {
   // that drops it.
   test('a caller that aborts before the window closes leaves the other caller alone: it reaches the inner model unchanged, with its own signal', async () => {
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
     const stop = new AbortController();
     const reason = new Error('The page is gone.');
     const own = new AbortController().signal;
-    const decisions = ask(coalescing, [stop.signal, own]);
+    const decisions = ask(batching, [stop.signal, own]);
     // This macrotask runs before the window closes: the calls reached the
     // model in microtasks, and the window was scheduled after this one.
     setImmediate(() => stop.abort(reason));
@@ -313,10 +313,10 @@ describe('decisionCoalescingMiddleware', () => {
   // that drops it.
   test('when every caller aborts before the window closes, the inner model gets no call', async () => {
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
     const stop = new AbortController();
     const reason = new Error('The reader stops.');
-    const decisions = ask(coalescing, [stop.signal, stop.signal]);
+    const decisions = ask(batching, [stop.signal, stop.signal]);
     setImmediate(() => stop.abort(reason));
 
     const settled = await Promise.allSettled(decisions);
@@ -335,7 +335,7 @@ describe('decisionCoalescingMiddleware', () => {
     const reason = new Error('The page is gone.');
     const settled: string[] = [];
     // Holds the merged call until after the stop.
-    const coalescing = coalesce(
+    const batching = batch(
       model(PROBABILITIES, calls, async () => {
         setTimeout(() => stop.abort(reason), 10);
         await new Promise((resolve) => setTimeout(resolve, 30));
@@ -344,7 +344,7 @@ describe('decisionCoalescingMiddleware', () => {
     );
 
     const [stopped, kept] = await Promise.allSettled(
-      ask(coalescing, [stop.signal, running]).map((decision, n) =>
+      ask(batching, [stop.signal, running]).map((decision, n) =>
         decision.finally(() => settled.push(`caller ${n} settles`)),
       ),
     );
@@ -371,7 +371,7 @@ describe('decisionCoalescingMiddleware', () => {
     const seen: boolean[] = [];
     // Holds the merged call until its signal aborts. The second caller
     // aborts first, then the first caller.
-    const coalescing = coalesce(
+    const batching = batch(
       model(PROBABILITIES, calls, (abortSignal) => {
         setTimeout(() => {
           second.abort(reason);
@@ -389,7 +389,7 @@ describe('decisionCoalescingMiddleware', () => {
     );
 
     const settled = await Promise.allSettled(
-      ask(coalescing, [first.signal, second.signal]),
+      ask(batching, [first.signal, second.signal]),
     );
 
     assert.deepEqual(settled, [
@@ -403,9 +403,9 @@ describe('decisionCoalescingMiddleware', () => {
 
   test('the usage of a merged call goes to its first caller only, so a sum over the callers is the usage of the inner model', async () => {
     const calls: Call[] = [];
-    const coalescing = coalesce(model(PROBABILITIES, calls));
+    const batching = batch(model(PROBABILITIES, calls));
 
-    const results = await Promise.all(ask(coalescing, [running, running]));
+    const results = await Promise.all(ask(batching, [running, running]));
 
     assert.equal(calls.length, 1);
     assert.deepEqual(
@@ -426,15 +426,13 @@ describe('decisionCoalescingMiddleware', () => {
   test('an inner model that fails rejects every caller of the merged call with its error', async () => {
     const failure = new Error('The decision server is down.');
     const calls: Call[] = [];
-    const coalescing = coalesce(
+    const batching = batch(
       model(PROBABILITIES, calls, async () => {
         throw failure;
       }),
     );
 
-    const settled = await Promise.allSettled(
-      ask(coalescing, [running, running]),
-    );
+    const settled = await Promise.allSettled(ask(batching, [running, running]));
 
     assert.equal(calls.length, 1);
     assert.deepEqual(settled, [
@@ -460,12 +458,12 @@ describe('decisionCoalescingMiddleware', () => {
         ]),
       ],
     ]);
-    const coalescing = coalesce(model(probabilities, calls));
+    const batching = batch(model(probabilities, calls));
     const [expected] = await score(model(PROBABILITIES, []), [CHIPS]);
 
     const [chips, security] = await Promise.allSettled([
-      score(coalescing, [CHIPS]),
-      score(coalescing, [SECURITY]),
+      score(batching, [CHIPS]),
+      score(batching, [SECURITY]),
     ]);
 
     assert.equal(security?.status, 'rejected');
@@ -478,7 +476,7 @@ describe('decisionCoalescingMiddleware', () => {
   });
 
   test('one middleware over two models never merges a call to one model with a call to the other', async () => {
-    const middleware = decisionCoalescingMiddleware();
+    const middleware = decisionBatchingMiddleware();
     const chips: Call[] = [];
     const security: Call[] = [];
     const decide = async (calls: Call[], description: string) => {
@@ -508,5 +506,100 @@ describe('decisionCoalescingMiddleware', () => {
       ),
       [[['relevant']], [['relevant']]],
     );
+  });
+
+  test('two texts of one window go to the inner model as two merged calls, and the callers of the fast one settle before the slow one answers', async () => {
+    const settled: string[] = [];
+    const slow = 'TSMC makes 2 nm chips in Arizona';
+    const fast = 'Nvidia shows its next AI accelerator';
+    const calls: Call[] = [];
+    const batching = batch(
+      model(PROBABILITIES, calls, async () => {
+        if (calls.length > 1) return;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        settled.push('the inner model answers about the slow text');
+      }),
+    );
+    const decide = (text: string, description: string) =>
+      experimental_decide({
+        model: batching,
+        abortSignal: running,
+        state: text,
+        questions: {
+          relevant: { type: 'boolean', instructions: question(description) },
+        },
+      }).then(({ answers }) => {
+        settled.push(`a caller about ${text} settles`);
+        return answers.relevant.probability;
+      });
+
+    const probabilities = await Promise.all([
+      decide(slow, CHIPS),
+      decide(slow, SECURITY),
+      decide(fast, CHIPS),
+      decide(fast, SECURITY),
+    ]);
+
+    assert.deepEqual(probabilities, [0.92, 0.2, 0.9, 0.2]);
+    assert.deepEqual(
+      calls.map(({ texts, questions }) => [texts, Object.keys(questions)]),
+      [
+        [[slow], ['0.relevant', '1.relevant']],
+        [[fast], ['0.relevant', '1.relevant']],
+      ],
+    );
+    assert.deepEqual(settled, [
+      `a caller about ${fast} settles`,
+      `a caller about ${fast} settles`,
+      'the inner model answers about the slow text',
+      `a caller about ${slow} settles`,
+      `a caller about ${slow} settles`,
+    ]);
+  });
+
+  // A caller that the failure does not reach would wait for ever: the timeout
+  // fails it fast.
+  test('an inner model that fails with a value that is not an Error rejects each caller of the merged call, and a lone caller, with that value', async () => {
+    const failure = { code: 'DOWN', message: 'The decision server is down.' };
+    const calls: Call[] = [];
+    const batching = batch(
+      model(PROBABILITIES, calls, () =>
+        // A provider can reject with any value.
+        Promise.reject(failure),
+      ),
+    );
+
+    const merged = await Promise.allSettled(ask(batching, [running, running]));
+    const lone = await Promise.allSettled([
+      experimental_decide({
+        model: batching,
+        abortSignal: running,
+        state: 'Nvidia shows its next AI accelerator',
+        questions: {
+          relevant: { type: 'boolean', instructions: question(CHIPS) },
+        },
+      }),
+    ]);
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(merged, [
+      { status: 'rejected', reason: failure },
+      { status: 'rejected', reason: failure },
+    ]);
+    assert.deepEqual(lone, [{ status: 'rejected', reason: failure }]);
+  });
+
+  test('a merged call that answered no longer follows its callers: when they all abort later, its signal stays live', async () => {
+    const calls: Call[] = [];
+    const batching = batch(model(PROBABILITIES, calls));
+    const first = new AbortController();
+    const second = new AbortController();
+
+    await Promise.all(ask(batching, [first.signal, second.signal]));
+    first.abort(new Error('The reader stops.'));
+    second.abort(new Error('The reader stops.'));
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.abortSignal?.aborted, false);
   });
 });

@@ -46,7 +46,7 @@ test('a consumer imports each subpath by its package name, and the package has n
     root: [
       'MemoryModelCacheStore',
       'cacheMiddleware',
-      'decisionCoalescingMiddleware',
+      'decisionBatchingMiddleware',
       'decisionTimeoutMiddleware',
       'decisionTruncationMiddleware',
       'defaultDecisionSettingsMiddleware',
@@ -88,11 +88,12 @@ test('a consumer imports each subpath by its package name, and the package has n
       '@zukhruf/async',
       '@zukhruf/schema-drift',
       '@zukhruf/sql',
+      'dataloader',
     ],
   });
 });
 
-test('the built package imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time', async () => {
+test('the built package imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time', async () => {
   // Arrange
   const dist = join(import.meta.dirname, '..', 'dist');
   const files = (await readdir(dist)).filter((file) => file.endsWith('.js'));
@@ -117,6 +118,7 @@ test('the built package imports only node built-ins, @ai-sdk/provider for APICal
         specifier !== '@ai-sdk/provider' &&
         specifier !== '@ai-sdk/provider-utils' &&
         specifier !== '@zukhruf/async' &&
+        specifier !== 'dataloader' &&
         !specifier.startsWith('@zukhruf/schema-drift/') &&
         !specifier.startsWith('@zukhruf/sql/'),
     ),

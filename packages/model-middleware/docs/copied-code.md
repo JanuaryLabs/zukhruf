@@ -8,7 +8,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `src/sqlite.test.ts` and `src/sqlserver.test.ts`.
 - Same: the code. A text that the test names no vector for throws.
-- Not counted: `model` in `src/embedding.test.ts` also takes a provider and a model id, and reports a usage; `reranker` in `src/reranking.test.ts` is a reranking model, and `model` in `src/decision-coalescing.test.ts` is a decision model.
+- Not counted: `model` in `src/embedding.test.ts` also takes a provider and a model id, and reports a usage; `reranker` in `src/reranking.test.ts` is a reranking model, and `model` in `src/decision-batching.test.ts` is a decision model.
 
 **The test "the store gets the abort signal of the call on its get and its set": a store that records the signal of each get and set over a `MemoryModelCacheStore`.**
 
@@ -25,7 +25,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 **`canonicalJson`: the JSON Canonicalization Scheme (object keys sorted by their UTF-16 code units at every depth, strings and numbers as `JSON.stringify` writes them).**
 
-- Places: `src/key.ts` (the cache key and the coalescing key, #8207) and `packages/vector-decisions/src/service/canonical-json.ts` (the question handles, #4387).
+- Places: `src/key.ts` (the cache key and the batching key, #8207) and `packages/vector-decisions/src/service/canonical-json.ts` (the question handles, #4387).
 - Same: the sort and the output for JSON values; a lone surrogate keeps the escape of `JSON.stringify` in both, which RFC 8785 refuses and the npm package `canonicalize` 5.1.0 throws on (probed 2026-12-14).
 - Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON); `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
 - Rule: a fix in one copy goes into the other, and the commit names both files (#4387).

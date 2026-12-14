@@ -3,7 +3,7 @@ export {
   defaultDecisionSettingsMiddleware,
   wrapDecisionModel,
 } from './decision.ts';
-export { decisionCoalescingMiddleware } from './decision-coalescing.ts';
+export { decisionBatchingMiddleware } from './decision-batching.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export {
   type ExtractionModelMiddleware,

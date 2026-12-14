@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -91,21 +91,21 @@ const { text } = await generateText({ model, prompt });
 
 The middleware keeps each generate answer and each finished stream. A stream that the store answers replays the parts of the first stream. `onHit` gets each answer that the store gave, once for each call. The key holds every call param but the abort signal and the headers, so an upgrade of `ai`, which changes its `user-agent` header, keeps the entries ([ADR 0011](./docs/adr/0011-the-language-model-cache-keys-the-params-without-the-signal-and-the-headers-and-keeps-only-a-finished-stream.md)).
 
-## Coalesce the calls of a decision model
+## Batch the calls of a decision model
 
 ```ts
 import {
-  decisionCoalescingMiddleware,
+  decisionBatchingMiddleware,
   wrapDecisionModel,
 } from '@zukhruf/model-middleware';
 
 const model = wrapDecisionModel({
   model: typesafe.decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
-  middleware: decisionCoalescingMiddleware(),
+  middleware: decisionBatchingMiddleware(),
 });
 ```
 
-The calls that reach the middleware before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions. Each caller gets only its own answers. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage. Calls to two models never merge, even when one middleware wraps both. The coalescing came here from `@zukhruf/relevance-filtering`, whose `DecisionScorer` it serves ([ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)), and became a middleware on 2026-12-14 ([ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)).
+The calls that reach the middleware before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions. Each caller gets only its own answers. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage. Calls to two models never merge, even when one middleware wraps both, and the calls about one text settle on their own time, never waiting for the call about another text. The batching came here from `@zukhruf/relevance-filtering`, whose `DecisionScorer` it serves ([ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)), became a middleware on 2026-12-14 ([ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)), and keeps its window in npm `dataloader` since 2026-12-14, under its new name `decisionBatchingMiddleware` ([ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)).
 
 ## Wrap a decision, extraction, speech or transcription model
 
@@ -426,7 +426,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `Error` of a check                               | `embeddingValidationMiddleware` or `rerankingValidationMiddleware` found a number or a score that is not finite, two widths, a width that is not the call's `dimensions`, or a document ranked twice. `embeddingNormalizationMiddleware` got a vector of zeros. `rerankingRequestSplitMiddleware` got an index that is not a document of its call. `generateFromStreamMiddleware` read a stream that ended without a `finish` part, or a delta of a part that did not start.         |
 | The error of an `error` part                     | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                                      |
 | `APICallError` of `@ai-sdk/provider`, status 408 | A timeout middleware: the attempt gave no answer within its `milliseconds`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. With `maxRetries: 0` the call rejects with the 408 itself; after the last of more attempts it rejects with `RetryError` of `ai`, whose `errors` hold each 408. The message names the kind, the model id and the milliseconds; `url` is empty and `requestBodyValues` are the call options without the signal and the headers. |
-| The errors of `decisionCoalescingMiddleware`     | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                                       |
+| The errors of `decisionBatchingMiddleware`       | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                                                                                                                       |
 
 ## What the package does not do
 
@@ -443,7 +443,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `@zukhruf/embeddings`                                                       | `Collection` wraps its model with `embeddingCacheMiddleware` over a `SqliteModelCacheStore` of the table `model_cache`.                                                                                                                                                                                                                                                                                                              | #3134, #8012 |
 | `@zukhruf/vector-decisions`                                                 | The reader wraps its model with the `Classification` prompt, the embedding cache and Venn's unit vectors.                                                                                                                                                                                                                                                                                                                            | #4375, #8012 |
 | agent-backlog `apps/eval` (retrieval-eval `apps/agent-backlog` until #8172) | `collection-index.ts` keeps vectors in one `model_cache` table; `similar-reranked*.ts` wrap OpenRouter's `mongodb/rerank-3-lite` with `wrapRerankingModel` and `rerankingCacheMiddleware`, so a re-run reads the first scores and is byte-identical (bb068ab).; `src/build/synthetic-queries.ts` wraps an OpenRouter chat model (zero data retention) with `cacheMiddleware` over the same table, so each generation is kept (#8214) | #8124        |
-| context-compiler `apps/what-is-going-on`                                    | `src/decisions.ts` wraps d1 with `wrapDecisionModel` and `decisionCoalescingMiddleware`, so the questions about one article in one turn of the event loop go to d1 as one call (context-compiler db0c424).                                                                                                                                                                                                                           | #8140        |
+| context-compiler `apps/what-is-going-on`                                    | `src/decisions.ts` wraps d1 with `wrapDecisionModel` and `decisionCoalescingMiddleware`, the name before #8256, so the questions about one article in one turn of the event loop go to d1 as one call (context-compiler db0c424); it moves to `decisionBatchingMiddleware` after the release.                                                                                                                                        | #8140        |
 
 ## The same concepts in other systems
 
@@ -454,8 +454,10 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `cacheMiddleware`              | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
 | the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
 | `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
-| `decisionCoalescingMiddleware` | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
+| `decisionBatchingMiddleware`   | none; request batching is Facebook's DataLoader                                         | none                                                                     | none                          |
 | `generateFromStreamMiddleware` | none                                                                                    | `generate_from_stream` (`langchain_core/language_models/chat_models.py`) | none                          |
+
+`decisionBatchingMiddleware` is request batching, the primary feature of Facebook's DataLoader: "DataLoader will coalesce all individual loads which occur within a single frame of execution (a single tick of the event loop) and then call your batch function with all requested keys" (graphql/dataloader, which the middleware runs on). Netflix Hystrix calls it request collapsing ("automated batching through request collapsing"), and java-dataloader, GreenDonut (.NET) and graph-gophers/dataloader (Go) batch the same way. None of them lets one caller leave a batch on its own signal: Java and JavaScript have no cancellation, and .NET and Go cancel the whole batch with the token of its first caller. The middleware adds that rule ([ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)). `@zukhruf/single-flight` is another concept: it joins the callers of the same key to one shared outcome while a flight runs, across processes. A batch sends the different questions of many callers in one call, and each caller gets its own answers.
 
 ## API
 
@@ -553,7 +555,7 @@ function wrapDecisionModel(options: {
   readonly modelId?: string;
   readonly providerId?: string;
 }): Experimental_DecisionModelV4;
-function decisionCoalescingMiddleware(): DecisionModelMiddleware;
+function decisionBatchingMiddleware(): DecisionModelMiddleware;
 
 // Each takes the call options of its model type, without the input and the signal.
 function defaultDecisionSettingsMiddleware(options: {
@@ -678,9 +680,10 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md): the rerank cache keeps one score for each query and document, and serves pointwise rerankers only.
 - [ADR 0011](./docs/adr/0011-the-language-model-cache-keys-the-params-without-the-signal-and-the-headers-and-keeps-only-a-finished-stream.md): the language-model cache keys the params without the signal and the headers, and keeps only a finished stream.
 - [ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md): the coalescing decision model moves here from relevance-filtering (superseded by ADR 0013).
-- [ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md): the package wraps the models that the AI SDK cannot wrap, and gives each model type its default settings.
+- [ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md): the package wraps the models that the AI SDK cannot wrap, and gives each model type its default settings (superseded in part by ADR 0016).
 - [ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md): input and output shaping are middlewares of one call, and `embedMany` splits an embedding request itself.
 - [ADR 0015](./docs/adr/0015-a-timeout-middleware-bounds-one-attempt-and-rejects-with-a-retryable-408.md): a timeout middleware bounds one attempt, and rejects with a retryable 408.
+- [ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md): a batching middleware keeps its window in `dataloader`, and lets each caller leave on its own signal.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
