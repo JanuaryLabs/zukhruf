@@ -10,6 +10,13 @@ export {
   transcriptionBudgetMiddleware,
 } from './budget.ts';
 export {
+  CoalescingWarning,
+  coalescingMiddleware,
+  imageCoalescingMiddleware,
+  speechCoalescingMiddleware,
+  transcriptionCoalescingMiddleware,
+} from './coalescing.ts';
+export {
   type DecisionModelMiddleware,
   defaultDecisionSettingsMiddleware,
   wrapDecisionModel,

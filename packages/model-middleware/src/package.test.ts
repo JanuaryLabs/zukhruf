@@ -51,10 +51,12 @@ test('a consumer imports each subpath by its package name, and the package decla
   assert.deepEqual(result, {
     root: [
       'BudgetExceededError',
+      'CoalescingWarning',
       'MemoryModelCacheStore',
       'UsageBudget',
       'budgetMiddleware',
       'cacheMiddleware',
+      'coalescingMiddleware',
       'decisionBatchingMiddleware',
       'decisionBudgetMiddleware',
       'decisionCacheMiddleware',
@@ -82,6 +84,7 @@ test('a consumer imports each subpath by its package name, and the package decla
       'generateFromStreamMiddleware',
       'imageBudgetMiddleware',
       'imageCacheMiddleware',
+      'imageCoalescingMiddleware',
       'imageFallbackMiddleware',
       'imageRateLimitMiddleware',
       'imageTimeoutMiddleware',
@@ -98,12 +101,14 @@ test('a consumer imports each subpath by its package name, and the package decla
       'rerankingValidationMiddleware',
       'speechBudgetMiddleware',
       'speechCacheMiddleware',
+      'speechCoalescingMiddleware',
       'speechFallbackMiddleware',
       'speechRateLimitMiddleware',
       'speechTimeoutMiddleware',
       'timeoutMiddleware',
       'transcriptionBudgetMiddleware',
       'transcriptionCacheMiddleware',
+      'transcriptionCoalescingMiddleware',
       'transcriptionFallbackMiddleware',
       'transcriptionRateLimitMiddleware',
       'transcriptionTimeoutMiddleware',
@@ -129,6 +134,7 @@ test('a consumer imports each subpath by its package name, and the package decla
       '@ai-sdk/provider-utils',
       '@zukhruf/async',
       '@zukhruf/schema-drift',
+      '@zukhruf/single-flight',
       '@zukhruf/sql',
       'ai',
       'dataloader',
@@ -139,7 +145,7 @@ test('a consumer imports each subpath by its package name, and the package decla
 void test.each(
   [
     {
-      name: 'the built root and store subpaths import only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time',
+      name: 'the built root and store subpaths import only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, @zukhruf/single-flight and its /memory, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time',
       folder: [],
       found: 'node:crypto',
       allowed: (specifier: string) =>
@@ -147,6 +153,8 @@ void test.each(
         specifier === '@ai-sdk/provider' ||
         specifier === '@ai-sdk/provider-utils' ||
         specifier === '@zukhruf/async' ||
+        specifier === '@zukhruf/single-flight' ||
+        specifier === '@zukhruf/single-flight/memory' ||
         specifier === 'dataloader' ||
         specifier.startsWith('@zukhruf/schema-drift/') ||
         specifier.startsWith('@zukhruf/sql/'),

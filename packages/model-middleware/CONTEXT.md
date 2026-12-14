@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, request coalescing in front of a language, an image, a speech and a transcription model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -119,6 +119,10 @@ _Avoid_: Cross-encoder (for every pointwise model), stateless reranker
 **Request batching**:
 The pattern of Facebook's DataLoader, in its own word: the calls that reach a model in one turn of the event loop with equal options go to the model as one call, and each caller gets its own answers. A caller that aborts leaves its batch. Three kinds do it, on npm `dataloader`: `decisionBatchingMiddleware` merges the questions about one text, `embeddingBatchingMiddleware` the values, within the limits of the model, and `rerankingBatchingMiddleware` the documents for one query, for a pointwise reranker only.
 _Avoid_: Request coalescing (the callers of the same key joined to one shared outcome, as `@zukhruf/single-flight` uses it), batch API (a provider API that runs many calls later at a lower price, as `@zukhruf/batch` uses it), deduplication, cache
+
+**Request coalescing**:
+An equal call that comes while a call of the same model runs shares that call and gets its outcome: the result or the error of the first caller, as `singleflight.Group` of Go's x/sync, on the `MemoryStore` of `@zukhruf/single-flight`. Calls are equal when their key is. Four kinds do it: `coalescingMiddleware` for a language model, a stream too, and `imageCoalescingMiddleware`, `speechCoalescingMiddleware` and `transcriptionCoalescingMiddleware`. A caller that aborts leaves alone, and the call runs on. Only the first caller reports the usage.
+_Avoid_: Request batching (the different inputs of the calls of one window merged into one call), deduplication, cache (a cache answers a later call; coalescing joins a call in progress)
 
 **Queryable**:
 What the SQL Server store sends its SQL through: `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, such as a `SqlServerDataSource`. The package imports no driver. `query(sql, parameters, options?)` resolves to the rows of one statement. The store gives the signal of a call to each query. The host applies the declaration of `@zukhruf/schema-drift` through a queryable that also has `transaction` (`src/sqlserver.ts`).

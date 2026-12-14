@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, lets an equal call to a language, an image, a speech or a transcription model share the call in progress, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -197,6 +197,62 @@ const rankings = await Promise.all(
 ```
 
 The merged call has no `topN`, so the model scores every document, and each caller cuts its own ranking to its own `topN`. A caller's ranking keeps the order of the merged ranking, which a reranking model sorts by descending score. Wrap a pointwise reranker only, such as a cross-encoder, which scores each document against the query alone. A listwise reranker scores a document against the others of its call, so its scores would change with the documents of the other callers ([ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md)).
+
+## Share an equal call in progress
+
+A coalescing middleware lets an equal call that comes while a call of the same model runs share that call: the model answers once, and every caller gets the answer. Two requests that render one summary at the same time, or the parallel tools of an agent that ask the same question, then cost one call. This is request coalescing, as `singleflight.Group` of Go's x/sync does it, on the `MemoryStore` of `@zukhruf/single-flight`, in one process ([ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md)).
+
+| Middleware                          | Wrap                      | A joiner's usage                                                 |
+| ----------------------------------- | ------------------------- | ---------------------------------------------------------------- |
+| `coalescingMiddleware`              | `wrapLanguageModel` of ai | zero tokens, in its result or in the `finish` part of its stream |
+| `imageCoalescingMiddleware`         | `wrapImageModel` of ai    | zero tokens, when the result has a usage                         |
+| `speechCoalescingMiddleware`        | `wrapSpeechModel`         | none                                                             |
+| `transcriptionCoalescingMiddleware` | `wrapTranscriptionModel`  | none                                                             |
+
+```ts
+import { generateText, wrapLanguageModel } from 'ai';
+
+import {
+  cacheMiddleware,
+  coalescingMiddleware,
+} from '@zukhruf/model-middleware';
+
+const model = wrapLanguageModel({
+  model: openai('gpt-5-mini'),
+  middleware: [cacheMiddleware({ store }), coalescingMiddleware()],
+});
+
+const [first, second] = await Promise.all([
+  generateText({ model, prompt }),
+  generateText({ model, prompt }),
+]);
+// One request to OpenAI; both callers get its text.
+```
+
+```ts
+import { transcribe } from 'ai';
+
+import {
+  transcriptionCoalescingMiddleware,
+  wrapTranscriptionModel,
+} from '@zukhruf/model-middleware';
+
+const model = wrapTranscriptionModel({
+  model: openai.transcription('whisper-1'),
+  middleware: transcriptionCoalescingMiddleware(),
+});
+```
+
+The rules of all four:
+
+- Two calls share a call when their key is equal: the key of the caches, the call params without the abort signal and the headers, with a byte input by the sha256 of its bytes. The shared call goes to the model with the first caller's params and headers, and with no signal.
+- A call that comes after the model gave its result, or its stream, makes a new call.
+- A caller that aborts rejects at once with its reason and leaves alone. The call runs on for the others, and to its end when every caller has left.
+- A failed call rejects each caller with the first caller's own error object, so a retry or a fallback around the coalescing reads it as it is.
+- Only the first caller reports the usage, so a sum over the callers is the usage of the model. A joiner gets the first caller's result with its own usage; its other fields are the first caller's own objects, which a caller must not change.
+- Each caller of a stream reads the whole stream from its first part, also when it starts to read after another caller read parts. The model's stream is teed for each caller, so a slow reader does not hold the others back; the model's stream stops when every caller has cancelled its own. A caller's signal ends only its own stream.
+- Calls to two models never share a call, even when one middleware wraps both.
+- A cache goes before the coalescing, so a hit calls nothing and only the misses share a call. A budget goes after it, next to the model, so it counts the one call that reaches the provider.
 
 ## Wrap a decision, extraction, speech or transcription model
 
@@ -554,7 +610,7 @@ try {
 - A reranking, speech or transcription model counts calls only. With a `maxTokens`, it is refused once the other models of the budget spent the tokens; on its own, a `maxTokens` never refuses it.
 - Each retry of the AI SDK is a call through the middleware, so it counts. The AI SDK retries only an `APICallError` whose `isRetryable` is true, so it does not retry `BudgetExceededError`: a call refused at its first attempt rejects with the error itself (`streamText` gives it as an `error` part). When the retry of a failure is refused, the call rejects with `RetryError` of `ai`, whose `lastError` is the `BudgetExceededError`.
 - `calls`, `tokens`, `remainingCalls` and `remainingTokens` give the budget's state; a limit the budget was not given has `Infinity` remaining. A budget has no reset: a new run takes a new budget, and a thread's budget is one the host keeps across its runs.
-- Put the budget middleware last, next to the model, so it counts the calls that reach the provider: a cache before it answers a hit without a call, and a batching middleware before it merges its callers into one call.
+- Put the budget middleware last, next to the model, so it counts the calls that reach the provider: a cache before it answers a hit without a call, a batching middleware before it merges its callers into one call, and a coalescing middleware before it lets equal callers share one call.
 - The budget counts calls and tokens, not money: a price needs a price table, which is the host's. A host that caps money reads `tokens` with its own prices.
 
 ## Fall back to another model
@@ -811,7 +867,9 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `APICallError` of `@ai-sdk/provider`, status 408 | A timeout middleware: the attempt gave no answer within its `milliseconds`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. With `maxRetries: 0` the call rejects with the 408 itself; after the last of more attempts it rejects with `RetryError` of `ai`, whose `errors` hold each 408. The message names the kind, the model id and the milliseconds; `url` is empty and `requestBodyValues` are the call options without the signal and the headers. |
 | `APICallError` of `@ai-sdk/provider`, status 503 | A fallback middleware: every model cools down after its failures, so no model was called. `isRetryable` is true, and `responseHeaders` has `retry-after-ms`, the time until the first model may be tried again; the AI SDK waits that long before a retry when it is under 60 s. The message names the kind and the models; `url` is empty and `requestBodyValues` are the call options without the signal and the headers.                                                          |
 | `BudgetExceededError`                            | A budget middleware: the `UsageBudget` of the call reached its `maxCalls` or its `maxTokens`, so the call never reached its model. `budget` is that budget, and the message names the limit and the count. The AI SDK does not retry it; when it refuses a retry, the call rejects with `RetryError` of `ai`, whose `lastError` it is.                                                                                                                                               |
+| `CoalescingWarning`                              | A warning (`process.emitWarning`), not a rejection: every caller of a shared stream of a coalescing middleware left, and the cancel of the model's stream failed. Its `code` is `ZUKHRUF_MODEL_MIDDLEWARE_STREAM_CANCEL_FAILED`, its `detail` names the model, and its `cause` is the failure. No caller sees it, since every caller already left.                                                                                                                                   |
 | `RangeError`                                     | `new UsageBudget` got a `maxCalls` or a `maxTokens` that is not an integer of 0 or more.                                                                                                                                                                                                                                                                                                                                                                                             |
+| The errors of a coalescing middleware            | Each caller of a failed shared call rejects with the first caller's own error. A caller that aborts rejects with its signal's reason; the stream of a stream caller errors with it.                                                                                                                                                                                                                                                                                                  |
 | The errors of a batching middleware              | Each caller of a failed merged call rejects with its error; for an embedding call split in several, the first failure of them. A refusal of a decision question fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                                                             |
 
 ## What the package does not do
@@ -820,7 +878,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 - **It does not expire or evict an entry.** A host that needs it deletes rows or writes its own store ([ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md)).
 - **It does not cache a listwise reranker.** Its score of a document depends on the other documents, so a key for each document gives wrong scores ([ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md)).
 - **It does not see a call that reads the state of a server**, such as an OpenAI call with `previousResponseId`. A host does not wrap such a model.
-- **It does not join two equal misses that run at the same time.** Both call the model, and the first write wins. A batching middleware after the cache sends the misses of one window in one call, but each caller's input is still in it.
+- **It does not share a call across processes.** A coalescing middleware after the cache joins the equal misses of one process; two processes that miss the same key both call the model, and the first write wins ([ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md)).
 - **It does not fall back from an embedding or a reranking model.** Another embedding model gives vectors of another space, and another reranker scores on another scale, which do not compare with the first model's in one index or one ranking ([ADR 0018](./docs/adr/0018-a-fallback-middleware-tries-the-next-model-when-an-attempt-fails-before-it-answers.md)).
 - **It does not cap money.** A usage budget counts calls and tokens; a price needs a price table, which is the host's ([ADR 0019](./docs/adr/0019-a-usage-budget-refuses-a-call-once-it-is-spent-and-charges-each-call-after-it.md)).
 - **It does not count tokens for a rate limit.** A rate-limit middleware counts requests; a count of tokens needs the model's tokenizer ([ADR 0017](./docs/adr/0017-a-rate-limit-middleware-takes-any-rate-limiter-and-holds-its-permit-for-one-attempt.md)).
@@ -836,19 +894,20 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## The same concepts in other systems
 
-| This package                                                                               | .NET `Microsoft.Extensions.AI`                                                                            | LangChain.js                                                                                   | LiteLLM                                               |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `embeddingCacheMiddleware`                                                                 | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator`                   | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })`                       | `Cache`, one key each input                           |
-| `rerankingCacheMiddleware`                                                                 | none                                                                                                      | none                                                                                           | `Cache`, one key each request                         |
-| `cacheMiddleware`                                                                          | `CachingChatClient`, `DistributedCachingChatClient`                                                       | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string                          | `Cache`                                               |
-| `transcriptionCacheMiddleware`                                                             | none                                                                                                      | none                                                                                           | `Cache`, call type `transcription`                    |
-| the key and its format                                                                     | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                                          | `namespace + sha256(text)`                                                                     | a hash of the call                                    |
-| `ModelCacheStore`                                                                          | `IDistributedCache` (`byte[]` per key)                                                                    | `ByteStore` (`mget`, `mset`)                                                                   | a cache backend                                       |
-| `decisionBatchingMiddleware`, `embeddingBatchingMiddleware`, `rerankingBatchingMiddleware` | none; request batching is Facebook's DataLoader                                                           | none                                                                                           | none                                                  |
-| `generateFromStreamMiddleware`                                                             | none                                                                                                      | `generate_from_stream` (`langchain_core/language_models/chat_models.py`)                       | none                                                  |
-| `fallbackMiddleware`                                                                       | `OrderedFailoverChatClient` (`Microsoft.Extensions.AI` `ChatRouting`)                                     | `withFallbacks`; `modelFallbackMiddleware` of `langchain/agents`                               | `fallbacks`, with `allowed_fails` and `cooldown_time` |
-| `rateLimitMiddleware`                                                                      | `RateLimitingChatClient` over a `RateLimiter` of `System.Threading.RateLimiting` (the `IChatClient` docs) | `maxConcurrency` of `AsyncCaller`; Python's `InMemoryRateLimiter` (a token bucket of requests) | `max_parallel_requests`, `rpm`                        |
-| `embedEach`, `rerankEach`                                                                  | `GenerateAsync`, `GenerateVectorAsync` (extension methods of `IEmbeddingGenerator`)                       | none                                                                                           | none                                                  |
+| This package                                                                                                           | .NET `Microsoft.Extensions.AI`                                                                            | LangChain.js                                                                                   | LiteLLM                                               |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `embeddingCacheMiddleware`                                                                                             | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator`                   | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })`                       | `Cache`, one key each input                           |
+| `rerankingCacheMiddleware`                                                                                             | none                                                                                                      | none                                                                                           | `Cache`, one key each request                         |
+| `cacheMiddleware`                                                                                                      | `CachingChatClient`, `DistributedCachingChatClient`                                                       | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string                          | `Cache`                                               |
+| `transcriptionCacheMiddleware`                                                                                         | none                                                                                                      | none                                                                                           | `Cache`, call type `transcription`                    |
+| the key and its format                                                                                                 | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                                          | `namespace + sha256(text)`                                                                     | a hash of the call                                    |
+| `ModelCacheStore`                                                                                                      | `IDistributedCache` (`byte[]` per key)                                                                    | `ByteStore` (`mget`, `mset`)                                                                   | a cache backend                                       |
+| `decisionBatchingMiddleware`, `embeddingBatchingMiddleware`, `rerankingBatchingMiddleware`                             | none; request batching is Facebook's DataLoader                                                           | none                                                                                           | none                                                  |
+| `coalescingMiddleware`, `imageCoalescingMiddleware`, `speechCoalescingMiddleware`, `transcriptionCoalescingMiddleware` | none; `CachingChatClient` declines it on purpose                                                          | none                                                                                           | none                                                  |
+| `generateFromStreamMiddleware`                                                                                         | none                                                                                                      | `generate_from_stream` (`langchain_core/language_models/chat_models.py`)                       | none                                                  |
+| `fallbackMiddleware`                                                                                                   | `OrderedFailoverChatClient` (`Microsoft.Extensions.AI` `ChatRouting`)                                     | `withFallbacks`; `modelFallbackMiddleware` of `langchain/agents`                               | `fallbacks`, with `allowed_fails` and `cooldown_time` |
+| `rateLimitMiddleware`                                                                                                  | `RateLimitingChatClient` over a `RateLimiter` of `System.Threading.RateLimiting` (the `IChatClient` docs) | `maxConcurrency` of `AsyncCaller`; Python's `InMemoryRateLimiter` (a token bucket of requests) | `max_parallel_requests`, `rpm`                        |
+| `embedEach`, `rerankEach`                                                                                              | `GenerateAsync`, `GenerateVectorAsync` (extension methods of `IEmbeddingGenerator`)                       | none                                                                                           | none                                                  |
 
 The three batching middlewares are request batching, the primary feature of Facebook's DataLoader: "DataLoader will coalesce all individual loads which occur within a single frame of execution (a single tick of the event loop) and then call your batch function with all requested keys" (graphql/dataloader, which the middleware runs on). Netflix Hystrix calls it request collapsing ("automated batching through request collapsing"), and java-dataloader, GreenDonut (.NET) and graph-gophers/dataloader (Go) batch the same way. None of them lets one caller leave a batch on its own signal: Java and JavaScript have no cancellation, and .NET and Go cancel the whole batch with the token of its first caller. The middleware adds that rule ([ADR 0016](./docs/adr/0016-a-batching-middleware-keeps-its-window-in-dataloader-and-lets-each-caller-leave-on-its-own-signal.md)). `@zukhruf/single-flight` is another concept: it joins the callers of the same key to one shared outcome while a flight runs, across processes. A batch sends the different questions of many callers in one call, and each caller gets its own answers.
 
@@ -955,6 +1014,12 @@ function decisionBatchingMiddleware(): DecisionModelMiddleware;
 function embeddingBatchingMiddleware(): EmbeddingModelV4Middleware;
 // For pointwise rerankers only.
 function rerankingBatchingMiddleware(): RerankingModelMiddleware;
+
+// Request coalescing: an equal call in progress is shared.
+function coalescingMiddleware(): LanguageModelV4Middleware;
+function imageCoalescingMiddleware(): ImageModelV4Middleware;
+function speechCoalescingMiddleware(): SpeechModelMiddleware;
+function transcriptionCoalescingMiddleware(): TranscriptionModelMiddleware;
 
 // One key for each call; a byte input is keyed by its sha256.
 function decisionCacheMiddleware(options: {
@@ -1251,6 +1316,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0022](./docs/adr/0022-the-embedding-and-reranking-models-batch-the-calls-of-one-window-into-one-model-call.md): the embedding and the reranking models batch the calls of one window into one model call.
 - [ADR 0023](./docs/adr/0023-an-unavailable-model-rejects-every-call-before-any-request.md): an unavailable model rejects every call before any request.
 - [ADR 0024](./docs/adr/0024-an-error-translation-middleware-maps-a-rejection-and-an-error-part-of-a-language-call.md): an error-translation middleware maps a rejection and an error part of a language call.
+- [ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md): equal calls to a model share one call through single-flight's memory store.
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package
