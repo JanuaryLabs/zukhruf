@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, request coalescing in front of a language, an image, a speech and a transcription model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, request coalescing in front of a language, an image, a speech and a transcription model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, the middlewares that shape the input and the output of one call, attempt timeouts, rate limits, a usage budget that a run shares, fallback to the next model, the host's own error for an error of a language call, a retry of an empty response, image tracing, a model that the host cannot build, and a call layer that gives one result for each text. The words below have one meaning each in its documents.
 
 ## Language
 
