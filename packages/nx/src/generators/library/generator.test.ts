@@ -128,6 +128,45 @@ test('on a NodeNext base, as in zukhruf and elt, the library tsconfig adds no co
   );
 });
 
+test('the library lints its source with the root config and Modern Node, which the root applies to config files only', async () => {
+  const tree = workspace();
+
+  await libraryGenerator(tree, options);
+
+  assert.match(
+    tree.read('eslint.config.mjs', 'utf-8') ?? '',
+    /export const modernNodeRecommended/,
+  );
+  assert.equal(
+    tree.read('packages/signals/eslint.config.mjs', 'utf-8'),
+    `import baseConfig, { modernNodeRecommended } from '../../eslint.config.mjs';
+
+export default [...baseConfig, ...modernNodeRecommended];
+`,
+  );
+});
+
+test('a library deeper in the tree imports the root config from its own offset', async () => {
+  const tree = workspace();
+
+  await libraryGenerator(tree, { ...options, directory: 'libs/core/signals' });
+
+  assert.match(
+    tree.read('libs/core/signals/eslint.config.mjs', 'utf-8') ?? '',
+    /from '\.\.\/\.\.\/\.\.\/eslint\.config\.mjs'/,
+  );
+});
+
+test('the folder of a package on paper keeps its eslint.config.mjs', async () => {
+  const tree = workspace();
+  const own = "export default [{ ignores: ['fixtures/**'] }];\n";
+  tree.write('packages/signals/eslint.config.mjs', own);
+
+  await libraryGenerator(tree, options);
+
+  assert.equal(tree.read('packages/signals/eslint.config.mjs', 'utf-8'), own);
+});
+
 test('a private library is private and has no publishConfig', async () => {
   const tree = workspace();
 

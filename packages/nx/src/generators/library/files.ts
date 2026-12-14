@@ -51,6 +51,20 @@ export function overridesOf(base: CompilerOptions): CompilerOptions {
   return overrides;
 }
 
+/**
+ * The library's own lint config. The root config of `init` applies Modern Node
+ * to config files only, because a browser bundle must stay out of it, and
+ * each project that runs on Node spreads `modernNodeRecommended` itself, as
+ * node-app and prisma do. A library runs on Node (ADR 0028). The
+ * add-library-eslint-config migration writes the same file.
+ */
+export function eslintConfig(rootOffset: string): string {
+  return `import baseConfig, { modernNodeRecommended } from '${rootOffset}eslint.config.mjs';
+
+export default [...baseConfig, ...modernNodeRecommended];
+`;
+}
+
 export function rootTsconfig(rootOffset: string) {
   return {
     extends: `${rootOffset}tsconfig.base.json`,

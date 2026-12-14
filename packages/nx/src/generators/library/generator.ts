@@ -18,6 +18,7 @@ import {
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
+  eslintConfig,
   libraryTsconfig,
   overridesOf,
   rootTsconfig,
@@ -171,6 +172,9 @@ export default async function libraryGenerator(
   });
   if (!tree.exists(`${projectRoot}/src/index.ts`)) {
     tree.write(`${projectRoot}/src/index.ts`, 'export {};\n');
+  }
+  if (!tree.exists(`${projectRoot}/eslint.config.mjs`)) {
+    tree.write(`${projectRoot}/eslint.config.mjs`, eslintConfig(rootOffset));
   }
 
   updateJson(tree, 'tsconfig.json', (tsconfig: Tsconfig) => {
