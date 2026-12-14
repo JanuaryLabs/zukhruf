@@ -523,6 +523,37 @@ A measure with `relevanceLevel` reads a grade of that level or more as relevant,
 
 `RankedMatches`, `NormalizedDcg`, `AveragePrecision`, `ReciprocalRank` and `HitRate` take `judgedOnly: true`. The measure then scores the condensed list: the list without its unjudged documents, in the same order, against the same qrels, as trec_eval's `-J` and ir_measures' `judged_only` do. R and the ideal of nDCG stay those of the qrels. Give a measure twice, with and without `judgedOnly`, to see how much the unjudged documents cost a run. trec_eval warns that numbers made with `-J` are easy to take for ordinary ones, so give them their own labels, such as `nDCG'@10`.
 
+### A measure of your own
+
+A measure is a `Scorer<Ranking>`. `Ranking` gives what each measure of `./ranking` reads: `ids`, the document id at each place from the best (`ids[i]` has `grades[i]`); `grades`, the grade at each place, undefined for a document that the qrels do not hold; `ideal`, the positive grades of the qrels from the highest; `qrels`, the judged documents of the query and their grades, also those that the list does not hold; `relevant(level)` and `nonrelevant(level)`; and `judgedOnly()`, the condensed list, whose `ids` and `grades` stay aligned. A measure that reads a fact of a document beside its grade reads it from the id, as ir_measures' custom measures read `doc_id` and TREC Fair Ranking's per-group measures read a table of document groups. This one counts the places in the first k whose grade is at least a level and whose id starts with a source:
+
+```ts
+import { Ratio, type Scorer } from '@zukhruf/evals';
+import type { Ranking } from '@zukhruf/evals/ranking';
+
+class UsefulFrom implements Scorer<Ranking> {
+  readonly higherIsBetter = true;
+  readonly #options: { k: number; level: number; source: string };
+
+  constructor(options: { k: number; level: number; source: string }) {
+    this.#options = options;
+  }
+
+  score(ranking: Ranking): Ratio {
+    const { k, level, source } = this.#options;
+    const count = ranking.ids
+      .slice(0, k)
+      .filter(
+        (id, place) =>
+          id.startsWith(source) && (ranking.grades[place] ?? -1) >= level,
+      ).length;
+    return new Ratio(count, k);
+  }
+}
+```
+
+`new UsefulFrom({ k: 4, level: 2, source: 'pubmed:' })` gives `Ratio(1, 4)` for the list `pubmed:1` (grade 2), `wiki:1` (2), `pubmed:2` (1), `pubmed:4` (not judged): one place of the first four is a PubMed passage of grade 2 or more.
+
 ### For a whole run
 
 Every leader takes the mean over the queries: trec_eval, pytrec_eval, ranx and ir_measures. Give each measure to `SampleAveraged`, so its ratio is its value over 1. `Totals`, the column of promptfoo, `Bootstrap` and `PairedComparison` then read the mean over the queries.
@@ -1537,15 +1568,19 @@ export class QrelsVarsCase implements CaseReader<QrelsCase> {}
 /** One ranked list against the qrels of its query. A negative grade is pooled but unjudged. */
 export class Ranking {
   constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>);
+  /** The document id at each rank, from the best: ids[i] has grades[i]. */
+  readonly ids: readonly string[];
   /** The grade at each rank: undefined for a document that the qrels do not hold. */
   readonly grades: readonly (number | undefined)[];
   /** The positive grades of the qrels, from the highest: nDCG's ideal, at every level. */
   readonly ideal: readonly number[];
+  /** The judged documents of the query and their grades, also those that the list does not hold. */
+  readonly qrels: ReadonlyMap<string, number>;
   /** The documents of the qrels with a grade of level or more: trec_eval's num_rel at -l level. */
   relevant(level: number): number;
   /** The documents of the qrels with a grade from 0 to level - 1: bpref's N. */
   nonrelevant(level: number): number;
-  /** The condensed list: the documents of grade 0 or more, in their order, against the same qrels (trec_eval's -J). */
+  /** The condensed list: the documents of grade 0 or more, in their order, against the same qrels (trec_eval's -J); its ids stay aligned with its grades. */
   judgedOnly(): Ranking;
 }
 /** Reads a list of ids, a list of { id, score } (trec_eval's order), or the JSON text of one. */

@@ -1,19 +1,21 @@
-// One ranked list compared with the qrels of its query: the grade of the
-// document at each rank, the relevant and the judged nonrelevant documents of
-// the qrels at a relevance level, and the ideal grades, the positive grades of
-// the qrels from the highest. As trec_eval reads the qrels (form_res_rels.c),
-// a document that the qrels do not hold is not in the pool (its grade is
-// undefined), and a negative grade is in the pool but unjudged; a grade of 0
-// is judged nonrelevant, and a grade at or above the level of a measure is
-// relevant (trec_eval's -l, 1 unless the measure says another). Most measures
-// read every document below the level as nonrelevant; nDCG reads the grade.
-// A list holds each id once, as trec_eval refuses a document twice in one
-// query.
+// One ranked list compared with the qrels of its query: the id and the grade
+// of the document at each rank (ids[i] has grades[i]), the qrels, the relevant
+// and the judged nonrelevant documents of the qrels at a relevance level, and
+// the ideal grades, the positive grades of the qrels from the highest. As
+// trec_eval reads the qrels (form_res_rels.c), a document that the qrels do
+// not hold is not in the pool (its grade is undefined), and a negative grade
+// is in the pool but unjudged; a grade of 0 is judged nonrelevant, and a grade
+// at or above the level of a measure is relevant (trec_eval's -l, 1 unless the
+// measure says another). Most measures read every document below the level as
+// nonrelevant; nDCG reads the grade. A measure of a host reads the ids for a
+// fact of a document beside its grade, such as the source of a passage, as
+// ir_measures' custom measures read doc_id. A list holds each id once, as
+// trec_eval refuses a document twice in one query.
 export class Ranking {
+  readonly ids: readonly string[];
   readonly grades: readonly (number | undefined)[];
   readonly ideal: readonly number[];
-  readonly #ids: readonly string[];
-  readonly #qrels: ReadonlyMap<string, number>;
+  readonly qrels: ReadonlyMap<string, number>;
 
   constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>) {
     const seen = new Set<string>();
@@ -23,8 +25,8 @@ export class Ranking {
       throw new RangeError(
         `A ranked list holds each document once. Twice: ${[...twice].join(', ')}`,
       );
-    this.#ids = ids;
-    this.#qrels = qrels;
+    this.ids = ids;
+    this.qrels = qrels;
     this.grades = ids.map((id) => qrels.get(id));
     this.ideal = [...qrels.values()]
       .filter((grade) => grade > 0)
@@ -34,13 +36,13 @@ export class Ranking {
   // The documents of the qrels with a grade of level or more: trec_eval's
   // num_rel at -l level.
   relevant(level: number): number {
-    return [...this.#qrels.values()].filter((grade) => isRelevant(grade, level))
+    return [...this.qrels.values()].filter((grade) => isRelevant(grade, level))
       .length;
   }
 
   // The documents of the qrels with a grade from 0 to level - 1: bpref's N.
   nonrelevant(level: number): number {
-    return [...this.#qrels.values()].filter(
+    return [...this.qrels.values()].filter(
       (grade) => isJudged(grade) && !isRelevant(grade, level),
     ).length;
   }
@@ -49,8 +51,8 @@ export class Ranking {
   // against the same qrels, as trec_eval's -J gives every measure.
   judgedOnly(): Ranking {
     return new Ranking(
-      this.#ids.filter((id) => isJudged(this.#qrels.get(id))),
-      this.#qrels,
+      this.ids.filter((id) => isJudged(this.qrels.get(id))),
+      this.qrels,
     );
   }
 }
