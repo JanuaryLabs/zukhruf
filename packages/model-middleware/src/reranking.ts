@@ -6,7 +6,9 @@ import type {
 
 import { decodeFloat64, encodeFloat64 } from './float64.ts';
 import { cacheKey, undecodable } from './key.ts';
+import { mergeObjects } from './merge-objects.ts';
 import { type ModelCacheStore, storeOptions } from './store.ts';
+import { type WrapOptions, wrapModel } from './wrap.ts';
 
 /**
  * A middleware of a reranking model, member for member as
@@ -37,44 +39,40 @@ export type RerankingModelMiddleware = {
  * SDK wraps an embedding model: the first middleware transforms the params
  * first, and the last one sits next to the model.
  */
-export function wrapRerankingModel({
-  model,
-  middleware,
-  modelId,
-  providerId,
+export function wrapRerankingModel(
+  options: WrapOptions<RerankingModelV4, RerankingModelMiddleware>,
+): RerankingModelV4 {
+  return wrapModel(options, (inner, { transformParams, wrapRerank }, name) => ({
+    ...name,
+    async doRerank(params) {
+      const transformed =
+        transformParams === undefined
+          ? params
+          : await transformParams({ params, model: inner });
+      const doRerank = () => inner.doRerank(transformed);
+      return wrapRerank === undefined
+        ? await doRerank()
+        : await wrapRerank({ doRerank, params: transformed, model: inner });
+    },
+  }));
+}
+
+/**
+ * Gives each call the settings that it does not set, as
+ * `defaultEmbeddingSettingsMiddleware` of the AI SDK does for an embedding
+ * model.
+ */
+export function defaultRerankingSettingsMiddleware({
+  settings,
 }: {
-  readonly model: RerankingModelV4;
-  readonly middleware:
-    RerankingModelMiddleware | readonly RerankingModelMiddleware[];
-  readonly modelId?: string;
-  readonly providerId?: string;
-}): RerankingModelV4 {
-  return [middleware]
-    .flat()
-    .toReversed()
-    .reduce<RerankingModelV4>(
-      (
-        inner,
-        { transformParams, wrapRerank, overrideProvider, overrideModelId },
-      ) => ({
-        specificationVersion: 'v4',
-        provider:
-          providerId ?? overrideProvider?.({ model: inner }) ?? inner.provider,
-        modelId:
-          modelId ?? overrideModelId?.({ model: inner }) ?? inner.modelId,
-        async doRerank(params) {
-          const transformed =
-            transformParams === undefined
-              ? params
-              : await transformParams({ params, model: inner });
-          const doRerank = () => inner.doRerank(transformed);
-          return wrapRerank === undefined
-            ? await doRerank()
-            : await wrapRerank({ doRerank, params: transformed, model: inner });
-        },
-      }),
-      model,
-    );
+  readonly settings: Partial<
+    Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>
+  >;
+}): RerankingModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
 }
 
 // The value is the score as one float64, little-endian (docs/adr/0004).

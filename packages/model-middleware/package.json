@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/model-middleware",
   "version": "0.8.70",
-  "description": "AI SDK middleware for embedding, reranking, language and decision models: a cache in memory, SQLite or SQL Server that calls the model only for new input and gives back exactly what it gave, and request coalescing. After .NET Microsoft.Extensions.AI.",
+  "description": "AI SDK middleware for every model type: wraps the AI SDK lacks (reranking, decision, extraction, speech, transcription), default settings, an exact cache in memory, SQLite or SQL Server, and request coalescing.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -20,6 +20,10 @@
     "reranking",
     "language-model",
     "decision-model",
+    "extraction-model",
+    "speech-model",
+    "transcription-model",
+    "default-settings",
     "request-coalescing",
     "sqlite",
     "sql-server"

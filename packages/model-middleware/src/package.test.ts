@@ -44,12 +44,22 @@ test('a consumer imports each subpath by its package name, and the package has n
   // Assert
   assert.deepEqual(result, {
     root: [
-      'CoalescingDecisionModel',
       'MemoryModelCacheStore',
       'cacheMiddleware',
+      'decisionCoalescingMiddleware',
+      'defaultDecisionSettingsMiddleware',
+      'defaultExtractionSettingsMiddleware',
+      'defaultImageSettingsMiddleware',
+      'defaultRerankingSettingsMiddleware',
+      'defaultSpeechSettingsMiddleware',
+      'defaultTranscriptionSettingsMiddleware',
       'embeddingCacheMiddleware',
       'rerankingCacheMiddleware',
+      'wrapDecisionModel',
+      'wrapExtractionModel',
       'wrapRerankingModel',
+      'wrapSpeechModel',
+      'wrapTranscriptionModel',
     ],
     middlewares: ['v4', 'v4', 'v4'],
     sqlite: 'function',

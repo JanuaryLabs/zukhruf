@@ -1,16 +1,24 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, and request coalescing in front of a decision model. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of an embedding, a reranking or a language model, so that an input that the model answered before costs no model call, request coalescing in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, and the default settings of each model type. The words below have one meaning each in its documents.
 
 ## Language
 
 **Model**:
-The AI SDK model that a middleware wraps: an embedding, a reranking, a language or a decision model. Its provider and its model id name it.
+The AI SDK model that a middleware wraps: a language, an embedding, a reranking, a decision, an extraction, an image, a speech or a transcription model. Its provider and its model id name it.
 _Avoid_: Embedder, generator, client, LLM
 
 **Middleware**:
-The object that a wrap function of the AI SDK takes: `wrapEmbeddingModel`, `wrapLanguageModel`, or `wrapRerankingModel` of this package. It can transform the params of a call and wrap the call.
+The object that a wrap takes. It can transform the params of a call, wrap the call, and override the provider and the model id of the wrapped model.
 _Avoid_: Decorator (for a middleware), plugin, interceptor
+
+**Wrap**:
+The function that applies middleware to a model and gives a model of the same type: `wrapLanguageModel`, `wrapEmbeddingModel` and `wrapImageModel` of the AI SDK, and `wrapRerankingModel`, `wrapDecisionModel`, `wrapExtractionModel`, `wrapSpeechModel` and `wrapTranscriptionModel` of this package for the model types that the AI SDK cannot wrap. The first middleware transforms the params first, and the last one sits next to the model.
+_Avoid_: Decorate, compose, pipeline
+
+**Default settings**:
+The settings of a call that a middleware gives each call that does not set them: `defaultSettingsMiddleware` and `defaultEmbeddingSettingsMiddleware` of the AI SDK, and the six `default…SettingsMiddleware` of this package for the other model types. A setting of the call wins; objects such as the provider options merge at every depth, as `mergeObjects` of `ai` merges them.
+_Avoid_: Defaults (for the middleware), config, presets
 
 **Key**:
 The sha256 of the canonical JSON (RFC 8785) of the array of the kind, the format, the provider, the model id and the input of one entry. Another kind, model, option or input gives another key; the same options in another key order give the same key. The headers and the abort signal of a call are not in it.
@@ -45,7 +53,7 @@ A reranker that scores each (query, document) pair alone, as a cross-encoder doe
 _Avoid_: Cross-encoder (for every pointwise model), stateless reranker
 
 **Request coalescing**:
-The pattern of Facebook's DataLoader: the calls that reach a model in one turn of the event loop, about the same input, go to the model as one call. `CoalescingDecisionModel` does it for a decision model.
+The pattern of Facebook's DataLoader: the calls that reach a model in one turn of the event loop, about the same input, go to the model as one call. `decisionCoalescingMiddleware` does it for a decision model.
 _Avoid_: Batching (a batch API sends many calls at a lower price later), deduplication, cache
 
 **Queryable**:

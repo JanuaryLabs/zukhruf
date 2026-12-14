@@ -1,6 +1,6 @@
 # The package holds every decorator of an AI SDK model, and is `@zukhruf/model-middleware`
 
-Status: Accepted 2026-12-13 (backlog #8012).
+Status: Accepted 2026-12-13 (backlog #8012). Widened on 2026-12-14 (backlog #8205, Ezz): the package holds every domain-free decorator of an AI SDK model, placed by fit and not by a count of copies, for every model type: language, embedding, reranking, decision, extraction, image, speech and transcription. It gives a wrap and a middleware type to each model type that the AI SDK cannot wrap, and default settings to each model type that the AI SDK gives none ([ADR 0013](./0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)). `CoalescingDecisionModel` below is now `decisionCoalescingMiddleware`; the root still has no runtime dependency on `ai`.
 
 Decision-makers: Ezz chose the cut (cut C of the research on the model packages) and the name on 2026-12-13, and gave his go on the API paper of #8012 the same day. It widens the ruling of #5415. The zukhruf session that built #8012 chose the file layout and the tests.
 

@@ -8,7 +8,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `src/sqlite.test.ts` and `src/sqlserver.test.ts`.
 - Same: the code. A text that the test names no vector for throws.
-- Not counted: `model` in `src/embedding.test.ts` also takes a provider and a model id, and reports a usage; `reranker` in `src/reranking.test.ts` is a reranking model, and `model` in `src/coalescing-decision-model.test.ts` is a decision model.
+- Not counted: `model` in `src/embedding.test.ts` also takes a provider and a model id, and reports a usage; `reranker` in `src/reranking.test.ts` is a reranking model, and `model` in `src/decision-coalescing.test.ts` is a decision model.
 
 **The test "the store gets the abort signal of the call on its get and its set": a store that records the signal of each get and set over a `MemoryModelCacheStore`.**
 
@@ -29,3 +29,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the sort and the output for JSON values; a lone surrogate keeps the escape of `JSON.stringify` in both, which RFC 8785 refuses and the npm package `canonicalize` 5.1.0 throws on (probed 2026-12-14).
 - Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON); `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
 - Rule: a fix in one copy goes into the other, and the commit names both files (#4387).
+
+## Code copied from the AI SDK
+
+**`mergeObjects`: the merge of the settings of a call over its defaults.**
+
+- Source: `mergeObjects` of `ai` 7.1.5, `src/util/merge-objects.ts:14-84` (`dist/default-stop-condition-YABckTKR.js:1011`; the same code in 7.1.3). `ai` exports it only through `ai/internal`.
+- Copy: `src/merge-objects.ts`, which the six `default…SettingsMiddleware` use (docs/adr/0013).
+- Same: the rules. A value of the call wins, an undefined one keeps the default, two plain objects merge at every depth, an array, a `Date`, a `RegExp` or a `null` is replaced whole, and `__proto__`, `constructor` and `prototype` of the call are skipped. A probe on 2026-12-14 gave equal results, prototypes and key orders for twelve inputs.
+- Differs: the copy takes two objects, never `undefined`, because each middleware has its settings and each call its params. It starts from the spread of both and corrects each key, so it needs no type assertion, which the lint of the repository refuses.
+- Rule: a fix of `mergeObjects` in `ai` goes into the copy. The copy goes when `ai` ships default settings for each model type, or exports the merge from its root.

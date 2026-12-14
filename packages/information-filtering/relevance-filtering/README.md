@@ -16,26 +16,30 @@ This project is an experiment. The package does not start a model, a server or a
 
 ```sh
 npm install @zukhruf/relevance-filtering ai
-# with a decision model, also the coalescing decision model
+# with a decision model, also its coalescing middleware
 npm install @zukhruf/model-middleware
 ```
 
 ### With a decision model
 
-Give the scorer an AI SDK decision model, for example Liquid AI's d1-2B on a llama.cpp server through `@ai-sdk/typesafe-ai`, and the description of the interest. Wrap the model once in a `CoalescingDecisionModel` of [`@zukhruf/model-middleware`](../../model-middleware/README.md), and score the interests together with `Promise.all`. Then the model gets one call for each article with the questions of all the interests.
+Give the scorer an AI SDK decision model, for example Liquid AI's d1-2B on a llama.cpp server through `@ai-sdk/typesafe-ai`, and the description of the interest. Wrap the model once with `wrapDecisionModel` and `decisionCoalescingMiddleware` of [`@zukhruf/model-middleware`](../../model-middleware/README.md), and score the interests together with `Promise.all`. Then the model gets one call for each article with the questions of all the interests.
 
 ```ts
 import { createTypeSafeAi } from '@ai-sdk/typesafe-ai';
 
-import { CoalescingDecisionModel } from '@zukhruf/model-middleware';
+import {
+  decisionCoalescingMiddleware,
+  wrapDecisionModel,
+} from '@zukhruf/model-middleware';
 import { DecisionScorer, UtilityThreshold } from '@zukhruf/relevance-filtering';
 
-const model = new CoalescingDecisionModel(
-  createTypeSafeAi({
+const model = wrapDecisionModel({
+  model: createTypeSafeAi({
     baseURL: 'http://127.0.0.1:9931/v1',
     apiKey: 'none',
   }).decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
-);
+  middleware: decisionCoalescingMiddleware(),
+});
 const descriptions = [
   'Cybersecurity: attacks, breaches and the tools that stop them.',
   'New computer chips and AI hardware, and how chips are made and supplied.',
@@ -126,8 +130,8 @@ Each scorer scores a stream for the one interest that it was made for.
 ## Ask a decision model about each article
 
 - `new DecisionScorer({ model, description })` takes an AI SDK decision model and the description. For each article, it asks the model "Is the main subject of this article: <description>?" about `text`. It keeps up to 8 calls in flight, two times the 4 slots that a llama.cpp server makes by default ([ADR 0008](./docs/adr/0008-a-decision-scorer-keeps-eight-calls-in-flight-and-a-coalescing-model-asks-one-article-once.md)). It gives the signal to each call, so a stop aborts the calls that run, and no question starts after the stop. When a call fails, the scorer aborts the other calls. After a stop or a failure, the score rejects only once every call it started has settled, as `ErrGroup` of `@zukhruf/async` runs them. The ranking does not depend on the order in which the answers arrive.
-- `new CoalescingDecisionModel(model)` of [`@zukhruf/model-middleware`](../../model-middleware/README.md) wraps an AI SDK decision model, and is a decision model too. It moved there from this package on 2026-12-13, with its behavior unchanged ([its ADR 0012](../../model-middleware/docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)). The calls that reach it before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions (request coalescing, as in DataLoader). Each caller gets only its own answers. Wrap the model once, make one `DecisionScorer` for each interest with it, and score the interests with `Promise.all`. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage.
-- The decision scorer calls the model once for each article of the stream. With a `CoalescingDecisionModel`, the scorers of all interests that score together share one call for each article. The host decides when to score and if it keeps the scores.
+- `wrapDecisionModel({ model, middleware: decisionCoalescingMiddleware() })` of [`@zukhruf/model-middleware`](../../model-middleware/README.md) wraps an AI SDK decision model, and gives a decision model. The coalescing moved there from this package on 2026-12-13, and became a middleware on 2026-12-14, with its behavior unchanged ([its ADR 0013](../../model-middleware/docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)). The calls that reach it before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions (request coalescing, as in DataLoader). Each caller gets only its own answers. Wrap the model once, make one `DecisionScorer` for each interest with it, and score the interests with `Promise.all`. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage.
+- The decision scorer calls the model once for each article of the stream. With the coalescing middleware, the scorers of all interests that score together share one call for each article. The host decides when to score and if it keeps the scores.
 
 ## Teach the similarity scorer with answers
 
@@ -219,9 +223,9 @@ The AI SDK retries an `APICallError` that is retryable, and gives a `RetryError`
 
 ## Who uses it
 
-| Consumer                                    | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Record        |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `apps/what-is-going-on` of context-compiler | `src/decisions.ts` wraps d1-2B (`LiquidAI/d1-2B-GGUF:Q8_0`, `src/decision-model.ts`) once in a `CoalescingDecisionModel` of `@zukhruf/model-middleware`, behind a table that keeps each answer by article text and question. `score` makes a `new DecisionScorer({ model, description })` for each interest, and `src/ranking.ts` ranks the interests with `Promise.all`. When the model does not answer (`APICallError`, `RetryError` or `Experimental_DecisionRefusalError`), the interest shows no ranking. It replaced the `SimilarityScorer` of 541b325 and the interest's keywords (9f40fce). | backlog #3430 |
+| Consumer                                    | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Record        |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `apps/what-is-going-on` of context-compiler | `src/decisions.ts` wraps d1-2B (`LiquidAI/d1-2B-GGUF:Q8_0`, `src/decision-model.ts`) once in the coalescing decision model of `@zukhruf/model-middleware` (it moves to `decisionCoalescingMiddleware` when it takes the release that removed the class), behind a table that keeps each answer by article text and question. `score` makes a `new DecisionScorer({ model, description })` for each interest, and `src/ranking.ts` ranks the interests with `Promise.all`. When the model does not answer (`APICallError`, `RetryError` or `Experimental_DecisionRefusalError`), the interest shows no ranking. It replaced the `SimilarityScorer` of 541b325 and the interest's keywords (9f40fce). | backlog #3430 |
 
 ## API
 

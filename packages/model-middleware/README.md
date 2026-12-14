@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding model, a reranking model and a language model. The package also coalesces the calls of a decision model that ask about the same text, wraps the model types that the AI SDK cannot wrap, and gives each model type its default settings.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -100,14 +100,86 @@ The middleware keeps each generate answer and each finished stream. A stream tha
 ## Coalesce the calls of a decision model
 
 ```ts
-import { CoalescingDecisionModel } from '@zukhruf/model-middleware';
+import {
+  decisionCoalescingMiddleware,
+  wrapDecisionModel,
+} from '@zukhruf/model-middleware';
 
-const model = new CoalescingDecisionModel(
-  typesafe.decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
-);
+const model = wrapDecisionModel({
+  model: typesafe.decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
+  middleware: decisionCoalescingMiddleware(),
+});
 ```
 
-The calls that reach the model before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions. Each caller gets only its own answers. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage. The class came here from `@zukhruf/relevance-filtering`, whose `DecisionScorer` it serves ([ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)).
+The calls that reach the middleware before the next macrotask, about the same text and with equal options, go to the wrapped model as one call with all their questions. Each caller gets only its own answers. A call that is alone, has a state with a part that is not text, or has other options goes to the wrapped model without a change. A caller that aborts rejects at once; the merged call aborts only when all its callers abort. An error of the wrapped model rejects each caller of that call, and a refused question fails only its caller. Only the first caller of a merged call gets the usage, so a sum over the callers is the real usage. Calls to two models never merge, even when one middleware wraps both. The coalescing came here from `@zukhruf/relevance-filtering`, whose `DecisionScorer` it serves ([ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md)), and became a middleware on 2026-12-14 ([ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)).
+
+## Wrap a decision, extraction, speech or transcription model
+
+The AI SDK wraps a language, an embedding and an image model. For the other model types, this package gives the wrap and the middleware type, with the members of the AI SDK's: `specificationVersion`, `overrideProvider`, `overrideModelId`, `transformParams` and the wrap of the call ([ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)).
+
+| Model type    | Wrap                     | Middleware type                | Wrap of the call |
+| ------------- | ------------------------ | ------------------------------ | ---------------- |
+| reranking     | `wrapRerankingModel`     | `RerankingModelMiddleware`     | `wrapRerank`     |
+| decision      | `wrapDecisionModel`      | `DecisionModelMiddleware`      | `wrapDecide`     |
+| extraction    | `wrapExtractionModel`    | `ExtractionModelMiddleware`    | `wrapExtract`    |
+| speech        | `wrapSpeechModel`        | `SpeechModelMiddleware`        | `wrapGenerate`   |
+| transcription | `wrapTranscriptionModel` | `TranscriptionModelMiddleware` | `wrapGenerate`   |
+
+```ts
+import { generateSpeech } from 'ai';
+
+import { wrapSpeechModel } from '@zukhruf/model-middleware';
+
+const model = wrapSpeechModel({
+  model: openai.speech('gpt-4o-mini-tts'),
+  middleware: {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => ({ ...params, speed: 1.2 }),
+  },
+});
+
+const { audio } = await generateSpeech({ model, text });
+```
+
+Each wrap works as `wrapEmbeddingModel` of the AI SDK: the first middleware transforms the params first, the last one sits next to the model, and `modelId` and `providerId` win over the overrides of the middleware. A wrapped decision or extraction model supports the question or field types of its model.
+
+A transcription middleware sees `doGenerate` only. When a middleware transforms the params or wraps the call, its wrapped model has no `doGenerateFromUrl`, so `transcribe` downloads the audio of a URL and calls `doGenerate`, and no `doStream`, so `streamTranscription` refuses the model. A middleware that only names the model keeps both.
+
+Each of these wraps goes when the AI SDK ships its own.
+
+## Give a model its default settings
+
+The AI SDK gives default settings to a language model (`defaultSettingsMiddleware`) and an embedding model (`defaultEmbeddingSettingsMiddleware`). This package gives them to the other model types, with the same merge ([ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md)):
+
+| Middleware                               | For                      | Settings                                                                                   |
+| ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------ |
+| `defaultRerankingSettingsMiddleware`     | `wrapRerankingModel`     | `topN`, `headers`, `providerOptions`                                                       |
+| `defaultDecisionSettingsMiddleware`      | `wrapDecisionModel`      | `maxOutputTokens`, `reasoning`, `headers`, `providerOptions`                               |
+| `defaultExtractionSettingsMiddleware`    | `wrapExtractionModel`    | `referenceDate`, `maxOutputTokens`, `reasoning`, `headers`, `providerOptions`              |
+| `defaultImageSettingsMiddleware`         | `wrapImageModel` of `ai` | `size`, `aspectRatio`, `seed`, `headers`, `providerOptions`                                |
+| `defaultSpeechSettingsMiddleware`        | `wrapSpeechModel`        | `voice`, `outputFormat`, `instructions`, `speed`, `language`, `headers`, `providerOptions` |
+| `defaultTranscriptionSettingsMiddleware` | `wrapTranscriptionModel` | `timestampGranularities`, `headers`, `providerOptions`                                     |
+
+```ts
+import { experimental_decide } from 'ai';
+
+import {
+  defaultDecisionSettingsMiddleware,
+  wrapDecisionModel,
+} from '@zukhruf/model-middleware';
+
+const model = wrapDecisionModel({
+  model: typesafe.decisionModel('LiquidAI/d1-2B-GGUF:Q8_0'),
+  middleware: defaultDecisionSettingsMiddleware({
+    settings: {
+      maxOutputTokens: 16,
+      providerOptions: { typesafe: { seed: 7 } },
+    },
+  }),
+});
+```
+
+A setting of the call wins over its default. A setting that the call leaves out, or gives as `undefined`, takes its default. Two objects, such as the provider options, merge at every depth. An array, a `Date`, a `RegExp` or a `null` of the call replaces the default whole. These are the rules of `mergeObjects` of `ai` 7.1.5, which the package copies, because `ai` exports it only through `ai/internal`. The image settings leave out `n`: `generateImage` gives every call its own.
 
 ## Keep the cache in SQL Server
 
@@ -219,7 +291,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `SchemaDriftError` of `@zukhruf/schema-drift` | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                    |
 | `TypeError`                                   | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                        |
 | `Error`                                       | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store. |
-| The errors of the coalescing decision model   | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                |
+| The errors of `decisionCoalescingMiddleware`  | Each caller of a failed merged call rejects with its error. A refusal fails only the caller of its question, with `Experimental_DecisionRefusalError` of `ai`.                                                                                                                                                                                |
 
 ## What the package does not do
 
@@ -239,14 +311,14 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## The same concepts in other systems
 
-| This package               | .NET `Microsoft.Extensions.AI`                                                          | LangChain.js                                                             | LiteLLM                       |
-| -------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
-| `embeddingCacheMiddleware` | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator` | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })` | `Cache`, one key each input   |
-| `rerankingCacheMiddleware` | none                                                                                    | none                                                                     | `Cache`, one key each request |
-| `cacheMiddleware`          | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
-| the key and its format     | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
-| `ModelCacheStore`          | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
-| `CoalescingDecisionModel`  | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
+| This package                   | .NET `Microsoft.Extensions.AI`                                                          | LangChain.js                                                             | LiteLLM                       |
+| ------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
+| `embeddingCacheMiddleware`     | `CachingEmbeddingGenerator<TInput, TEmbedding>`, `DistributedCachingEmbeddingGenerator` | `CacheBackedEmbeddings.fromBytesStore(underlying, store, { namespace })` | `Cache`, one key each input   |
+| `rerankingCacheMiddleware`     | none                                                                                    | none                                                                     | `Cache`, one key each request |
+| `cacheMiddleware`              | `CachingChatClient`, `DistributedCachingChatClient`                                     | the cache of an LLM (`InMemoryCache`), keyed by prompt and LLM string    | `Cache`                       |
+| the key and its format         | `GetCacheKey(ReadOnlySpan<object?> values)` with `_cacheVersion`                        | `namespace + sha256(text)`                                               | a hash of the call            |
+| `ModelCacheStore`              | `IDistributedCache` (`byte[]` per key)                                                  | `ByteStore` (`mget`, `mset`)                                             | a cache backend               |
+| `decisionCoalescingMiddleware` | none; request coalescing is Facebook's DataLoader                                       | none                                                                     | none                          |
 
 ## API
 
@@ -308,9 +380,61 @@ function cacheMiddleware(options: {
   readonly onHit?: (hit: LanguageModelCacheHit) => void; // once for each call that the store answers
 }): LanguageModelV4Middleware;
 
-class CoalescingDecisionModel implements Experimental_DecisionModelV4 {
-  constructor(inner: Experimental_DecisionModelV4);
-}
+function defaultRerankingSettingsMiddleware(options: {
+  readonly settings: Partial<
+    Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>
+  >;
+}): RerankingModelMiddleware;
+
+// The same shape for each model type: DecisionModelMiddleware with wrapDecide,
+// ExtractionModelMiddleware with wrapExtract, SpeechModelMiddleware and
+// TranscriptionModelMiddleware with wrapGenerate.
+type DecisionModelMiddleware = {
+  readonly specificationVersion: 'v4';
+  overrideProvider?: (options: {
+    model: Experimental_DecisionModelV4;
+  }) => string;
+  overrideModelId?: (options: {
+    model: Experimental_DecisionModelV4;
+  }) => string;
+  transformParams?: (options: {
+    params: Experimental_DecisionModelV4CallOptions;
+    model: Experimental_DecisionModelV4;
+  }) => PromiseLike<Experimental_DecisionModelV4CallOptions>;
+  wrapDecide?: (options: {
+    doDecide: () => PromiseLike<Experimental_DecisionModelV4Result>;
+    params: Experimental_DecisionModelV4CallOptions;
+    model: Experimental_DecisionModelV4;
+  }) => PromiseLike<Experimental_DecisionModelV4Result>;
+};
+// The same options for wrapExtractionModel, wrapSpeechModel and
+// wrapTranscriptionModel, over their model and middleware types.
+function wrapDecisionModel(options: {
+  readonly model: Experimental_DecisionModelV4;
+  readonly middleware:
+    DecisionModelMiddleware | readonly DecisionModelMiddleware[];
+  readonly modelId?: string;
+  readonly providerId?: string;
+}): Experimental_DecisionModelV4;
+function decisionCoalescingMiddleware(): DecisionModelMiddleware;
+
+// Each takes the call options of its model type, without the input and the signal.
+function defaultDecisionSettingsMiddleware(options: {
+  readonly settings: Partial<
+    Pick<
+      Experimental_DecisionModelV4CallOptions,
+      'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'
+    >
+  >;
+}): DecisionModelMiddleware;
+function defaultExtractionSettingsMiddleware(
+  options,
+): ExtractionModelMiddleware;
+function defaultImageSettingsMiddleware(options): ImageModelV4Middleware;
+function defaultSpeechSettingsMiddleware(options): SpeechModelMiddleware;
+function defaultTranscriptionSettingsMiddleware(
+  options,
+): TranscriptionModelMiddleware;
 
 // @zukhruf/model-middleware/sqlite
 class SqliteModelCacheStore implements ModelCacheStore {
@@ -353,8 +477,9 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0009](./docs/adr/0009-a-reranking-model-is-wrapped-with-wrap-reranking-model-whose-middleware-has-the-members-of-the-embedding-middleware.md): a reranking model is wrapped with `wrapRerankingModel`, whose middleware has the members of the embedding middleware.
 - [ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md): the rerank cache keeps one score for each query and document, and serves pointwise rerankers only.
 - [ADR 0011](./docs/adr/0011-the-language-model-cache-keys-the-params-without-the-signal-and-the-headers-and-keeps-only-a-finished-stream.md): the language-model cache keys the params without the signal and the headers, and keeps only a finished stream.
-- [ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md): `CoalescingDecisionModel` moves here from relevance-filtering.
-- [Copied code](./docs/copied-code.md): the test helpers that another place also has.
+- [ADR 0012](./docs/adr/0012-coalescing-decision-model-moves-here-from-relevance-filtering.md): the coalescing decision model moves here from relevance-filtering (superseded by ADR 0013).
+- [ADR 0013](./docs/adr/0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md): the package wraps the models that the AI SDK cannot wrap, and gives each model type its default settings.
+- [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge copied from the AI SDK.
 
 ## Why not an npm package
 

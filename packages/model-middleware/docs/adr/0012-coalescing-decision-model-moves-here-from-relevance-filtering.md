@@ -1,6 +1,6 @@
 # `CoalescingDecisionModel` moves here from relevance-filtering
 
-Status: Accepted 2026-12-13 (backlog #8012).
+Status: Accepted 2026-12-13 (backlog #8012). Superseded on 2026-12-14 by [ADR 0013](./0013-the-package-wraps-the-models-that-the-ai-sdk-cannot-wrap-and-gives-each-model-type-its-default-settings.md) (backlog #8205): Ezz gave his go to make the class `decisionCoalescingMiddleware`, which a host applies with `wrapDecisionModel`. The behavior below stays; the class is gone, with no alias. The text below keeps the names of its day.
 
 Decision-makers: Ezz gave his go on the API paper of #8012 on 2026-12-13, with its section "Decided here without a question": the decorator stays a class, not a `wrapDecisionModel` middleware. The zukhruf session that built #8012 moved the code and rewrote its tests.
 

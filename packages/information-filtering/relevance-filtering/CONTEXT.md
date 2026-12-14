@@ -25,7 +25,7 @@ A model that answers a typed question about a text with a calibrated probability
 _Avoid_: LLM, judge, classifier
 
 **Coalescing decision model**:
-A decision model that wraps another decision model. The calls that reach it in one turn of the event loop, about the same text, go to the wrapped model as one call with all their questions, and each caller gets its own answers. The scorers of several interests then share one call for each article. The standard term is request coalescing (Facebook's DataLoader). It is `CoalescingDecisionModel` of `@zukhruf/model-middleware`.
+A decision model wrapped with `decisionCoalescingMiddleware` of `@zukhruf/model-middleware`, through its `wrapDecisionModel`. The calls that reach it in one turn of the event loop, about the same text, go to the wrapped model as one call with all their questions, and each caller gets its own answers. The scorers of several interests then share one call for each article. The standard term is request coalescing (Facebook's DataLoader).
 _Avoid_: Batcher, router, cache
 
 **Description vector**:

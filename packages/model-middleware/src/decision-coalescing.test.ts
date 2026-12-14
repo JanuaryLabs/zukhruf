@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import type { Experimental_DecisionModelV4 as DecisionModel } from '@ai-sdk/provider';
 import {
   type Experimental_DecisionModel,
   type Experimental_DecisionQuestion,
   Experimental_DecisionRefusalError,
   experimental_decide,
 } from 'ai';
+import { Experimental_DecisionMockModelV4 } from 'ai/test';
 
-import { CoalescingDecisionModel } from './index.ts';
+import { decisionCoalescingMiddleware, wrapDecisionModel } from './index.ts';
 
-// The decision model of the provider interface, which the decorator wraps.
-type DecisionModel = ConstructorParameters<typeof CoalescingDecisionModel>[0];
+// A decision model wrapped with a coalescing middleware of its own.
+const coalesce = (model: DecisionModel) =>
+  wrapDecisionModel({ model, middleware: decisionCoalescingMiddleware() });
 
 // A signal that no test aborts.
 const running = new AbortController().signal;
@@ -24,9 +27,8 @@ type Call = {
   readonly maxOutputTokens: number | undefined;
 };
 
-// No decision model can run in a test, and ai/test has no mock decision
-// model. This stand-in is a decision model of the provider interface, under
-// the real experimental_decide. It answers
+// No decision model can run in a test. This stand-in is the mock decision
+// model of ai/test, under the real experimental_decide. It answers
 // each boolean question of a call from the probability that the test gives
 // for the instructions and the text, so a question under a wrong id, or about
 // another text, fails. It records each call. A test can hold a call, or fail
@@ -38,8 +40,7 @@ function model(
     abortSignal: AbortSignal | undefined,
   ) => Promise<void> = async () => {},
 ): DecisionModel {
-  return {
-    specificationVersion: 'v4',
+  return new Experimental_DecisionMockModelV4({
     provider: 'test',
     modelId: 'decision-stand-in',
     supportedQuestionTypes: ['boolean'],
@@ -71,7 +72,7 @@ function model(
         warnings: [],
       };
     },
-  };
+  });
 }
 
 // The texts of the articles of one stream.
@@ -160,7 +161,7 @@ function ask(
   );
 }
 
-describe('CoalescingDecisionModel', () => {
+describe('decisionCoalescingMiddleware', () => {
   test('two interests that ask about one stream together ask the inner model once for each article, with both questions, and each gets the answers it gets without the decorator', async () => {
     const direct: Call[] = [];
     const expected = await score(model(PROBABILITIES, direct), [
@@ -168,7 +169,7 @@ describe('CoalescingDecisionModel', () => {
       SECURITY,
     ]);
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
 
     const probabilities = await score(coalescing, [CHIPS, SECURITY]);
 
@@ -186,7 +187,7 @@ describe('CoalescingDecisionModel', () => {
   test('a lone interest gets the answers it gets without the decorator, and a lone call reaches the inner model unchanged, with its own signal', async () => {
     const expected = await score(model(PROBABILITIES, []), [CHIPS]);
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
     const own = new AbortController().signal;
     const questions = {
       relevant: { type: 'boolean' as const, instructions: question(CHIPS) },
@@ -210,7 +211,7 @@ describe('CoalescingDecisionModel', () => {
 
   test('two calls whose provider options list the same keys in another order ask the inner model once (#8207)', async () => {
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
 
     await Promise.all(
       [
@@ -246,7 +247,7 @@ describe('CoalescingDecisionModel', () => {
         ]),
       ],
     ]);
-    const coalescing = new CoalescingDecisionModel(model(probabilities, calls));
+    const coalescing = coalesce(model(probabilities, calls));
     const questions = {
       relevant: { type: 'boolean' as const, instructions: question(CHIPS) },
     };
@@ -288,7 +289,7 @@ describe('CoalescingDecisionModel', () => {
   // that drops it.
   test('a caller that aborts before the window closes leaves the other caller alone: it reaches the inner model unchanged, with its own signal', async () => {
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
     const stop = new AbortController();
     const reason = new Error('The page is gone.');
     const own = new AbortController().signal;
@@ -312,7 +313,7 @@ describe('CoalescingDecisionModel', () => {
   // that drops it.
   test('when every caller aborts before the window closes, the inner model gets no call', async () => {
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
     const stop = new AbortController();
     const reason = new Error('The reader stops.');
     const decisions = ask(coalescing, [stop.signal, stop.signal]);
@@ -334,7 +335,7 @@ describe('CoalescingDecisionModel', () => {
     const reason = new Error('The page is gone.');
     const settled: string[] = [];
     // Holds the merged call until after the stop.
-    const coalescing = new CoalescingDecisionModel(
+    const coalescing = coalesce(
       model(PROBABILITIES, calls, async () => {
         setTimeout(() => stop.abort(reason), 10);
         await new Promise((resolve) => setTimeout(resolve, 30));
@@ -370,7 +371,7 @@ describe('CoalescingDecisionModel', () => {
     const seen: boolean[] = [];
     // Holds the merged call until its signal aborts. The second caller
     // aborts first, then the first caller.
-    const coalescing = new CoalescingDecisionModel(
+    const coalescing = coalesce(
       model(PROBABILITIES, calls, (abortSignal) => {
         setTimeout(() => {
           second.abort(reason);
@@ -402,7 +403,7 @@ describe('CoalescingDecisionModel', () => {
 
   test('the usage of a merged call goes to its first caller only, so a sum over the callers is the usage of the inner model', async () => {
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(model(PROBABILITIES, calls));
+    const coalescing = coalesce(model(PROBABILITIES, calls));
 
     const results = await Promise.all(ask(coalescing, [running, running]));
 
@@ -425,7 +426,7 @@ describe('CoalescingDecisionModel', () => {
   test('an inner model that fails rejects every caller of the merged call with its error', async () => {
     const failure = new Error('The decision server is down.');
     const calls: Call[] = [];
-    const coalescing = new CoalescingDecisionModel(
+    const coalescing = coalesce(
       model(PROBABILITIES, calls, async () => {
         throw failure;
       }),
@@ -459,7 +460,7 @@ describe('CoalescingDecisionModel', () => {
         ]),
       ],
     ]);
-    const coalescing = new CoalescingDecisionModel(model(probabilities, calls));
+    const coalescing = coalesce(model(probabilities, calls));
     const [expected] = await score(model(PROBABILITIES, []), [CHIPS]);
 
     const [chips, security] = await Promise.allSettled([
@@ -474,5 +475,38 @@ describe('CoalescingDecisionModel', () => {
     );
     assert.deepEqual(chips?.status === 'fulfilled' && chips.value, [expected]);
     assert.equal(calls.length, 4);
+  });
+
+  test('one middleware over two models never merges a call to one model with a call to the other', async () => {
+    const middleware = decisionCoalescingMiddleware();
+    const chips: Call[] = [];
+    const security: Call[] = [];
+    const decide = async (calls: Call[], description: string) => {
+      const { answers } = await experimental_decide({
+        model: wrapDecisionModel({
+          model: model(PROBABILITIES, calls),
+          middleware,
+        }),
+        abortSignal: running,
+        state: 'Nvidia shows its next AI accelerator',
+        questions: {
+          relevant: { type: 'boolean', instructions: question(description) },
+        },
+      });
+      return answers.relevant.probability;
+    };
+
+    const probabilities = await Promise.all([
+      decide(chips, CHIPS),
+      decide(security, SECURITY),
+    ]);
+
+    assert.deepEqual(probabilities, [0.9, 0.2]);
+    assert.deepEqual(
+      [chips, security].map((calls) =>
+        calls.map(({ questions }) => Object.keys(questions)),
+      ),
+      [[['relevant']], [['relevant']]],
+    );
   });
 });
