@@ -1,5 +1,7 @@
 # The toxics are Latency, Timeout, ResetPeer and Slicer after Toxiproxy, and StallAfter and Vanish are our own
 
+Amended on 2026-12-14 (#8211), Ezz's go: `slow_close` is now in the package as `SlowClose`, after Toxiproxy's [slow_close.go](https://github.com/Shopify/toxiproxy/blob/main/toxics/slow_close.go). Each chunk passes at once, and the end of its stream reaches the other side `delay` ms later. An error of the read waits too, since Toxiproxy closes its input for an end and for a read error alike. This replaces, for `slow_close`, the sentence below that no consumer needs it: the tokenshare lab wrote its own on the `Toxic` interface.
+
 Amended on 2026-12-13 (#8095), Ezz's decision: the package uses Toxiproxy's vocabulary wherever it fits.
 
 - `Slicer`'s `delay` is a whole number of microseconds, as Toxiproxy's `slicer` `delay` is. It refuses any other number with a `RangeError`, as it does for its sizes. This replaces the 2026-12-10 sentence below on milliseconds. A shared name with another unit misled readers: a `delay: 1000` copied from Toxiproxy ran 1000 times slower.

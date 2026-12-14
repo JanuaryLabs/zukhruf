@@ -2,7 +2,7 @@
 
 > **In build (backlog #6078).** The API on paper was approved on 2026-11-28, and it is built as the paper shows, with `ToxicStub.signal` added on 2026-11-28 (named `Link` until 2026-12-13) ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)); testing's database tests, mutex's fault hops and elt's two SQL Server tests moved onto it (#6078). Each decision is an accepted ADR, and each detail that the review decided is in [Decided in the review](#decided-in-the-review).
 
-Put faults between a client of a test and a real server. A `Proxy` forwards each connection to its upstream, the real server. A `Server` of `@zukhruf/net` serves it on a free port, and the client connects to that port in place of the server's. `proxy.add(toxic)` puts a fault on one stream of each connection, also of each connection that is open: a latency, a partition, a reset, a stall after a count of bytes, a side that vanishes. The model is [Toxiproxy](https://github.com/Shopify/toxiproxy), in the process of the test ([ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md)).
+Put faults between a client of a test and a real server. A `Proxy` forwards each connection to its upstream, the real server. A `Server` of `@zukhruf/net` serves it on a free port, and the client connects to that port in place of the server's. `proxy.add(toxic)` puts a fault on one stream of each connection, also of each connection that is open: a latency, a partition, a reset, a stall after a count of bytes, a close held for a delay, a side that vanishes. The model is [Toxiproxy](https://github.com/Shopify/toxiproxy), in the process of the test ([ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md)).
 
 It is a tool package: only tests and tools import it.
 
@@ -65,11 +65,12 @@ Declare the proxy before the serving. `await using` then closes the serving firs
 | No answer, then a close                 | `new Timeout({ stream, timeout })`: chunks drop, and the connection closes after `timeout` ms.                                    |
 | A reset                                 | `new ResetPeer({ stream, timeout })`: at the first chunk, after `timeout` ms, a TCP reset.                                        |
 | Small reads                             | `new Slicer({ stream, averageSize, sizeVariation, delay })`: pieces of about `averageSize` bytes, `delay` microseconds apart.     |
+| A close that comes late                 | `new SlowClose({ stream, delay })`: chunks pass, and the end arrives `delay` ms late.                                             |
 | A stall in the middle of an answer      | `new StallAfter({ stream: 'downstream', bytes })`: after `bytes` bytes, it holds all; `reached` settles then.                     |
 | A machine that is gone                  | `new Vanish({ stream })` on both streams: no byte, no end and no reset reaches the other side; another error ends the connection. |
 | A server that accepts and never answers | Not a toxic: `new Server(() => {}).serve(new TcpEndpoint())` of `@zukhruf/net`.                                                   |
 
-`Latency`, `Timeout`, `ResetPeer` and `Slicer` are Toxiproxy's toxics `latency`, `timeout`, `reset_peer` and `slicer`. `StallAfter` and `Vanish` are our own: Toxiproxy's `limit_data` closes the connection, and its README lists no toxic that holds the close of a side ([ADR 0005](./docs/adr/0005-the-toxics-are-latency-timeout-reset-peer-and-slicer-after-toxiproxy-and-stall-after-and-vanish-are-our-own.md)).
+`Latency`, `Timeout`, `ResetPeer`, `Slicer` and `SlowClose` are Toxiproxy's toxics `latency`, `timeout`, `reset_peer`, `slicer` and `slow_close`. `StallAfter` and `Vanish` are our own: Toxiproxy's `limit_data` closes the connection, and only a `timeout` of 0 and then a `slow_close` hold the close of a side, for the delay of the `slow_close` ([ADR 0005](./docs/adr/0005-the-toxics-are-latency-timeout-reset-peer-and-slicer-after-toxiproxy-and-stall-after-and-vanish-are-our-own.md)).
 
 ## Write a toxic
 
@@ -114,7 +115,7 @@ The package has no error class of its own.
 - **HTTP faults** (a status, a body, a header). The faults are in the bytes. An HTTP fault is a handler of `@zukhruf/net/http`.
 - **Random faults.** No toxic has a toxicity or a jitter now: a fault happens each time, so a test is stable.
 - **A proxy in another process, with an HTTP API.** That is Toxiproxy.
-- **Later, on the map:** `limit_data`, `bandwidth`, `slow_close`, `jitter`, an upstream on a pipe (testing's `EngineProxy`).
+- **Later, on the map:** `limit_data`, `bandwidth`, `jitter`, an upstream on a pipe (testing's `EngineProxy`).
 
 ## Who uses it
 
@@ -213,6 +214,11 @@ export class Slicer implements Toxic {
     /** Whole microseconds between two pieces, as Toxiproxy's `delay`. */
     readonly delay: number;
   });
+}
+
+export class SlowClose implements Toxic {
+  /** delay: milliseconds from the end of the stream to its close. */
+  constructor(options: { readonly stream: Stream; readonly delay: number });
 }
 
 export class StallAfter implements Toxic {
