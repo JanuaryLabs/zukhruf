@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, and the middlewares that shape the input and the output of one call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -109,7 +109,7 @@ A reranker that scores each (query, document) pair alone, as a cross-encoder doe
 _Avoid_: Cross-encoder (for every pointwise model), stateless reranker
 
 **Request batching**:
-The pattern of Facebook's DataLoader, in its own word: the calls that reach a model in one turn of the event loop, about the same input, go to the model as one call, and each caller gets its own answers. A caller that aborts leaves its batch. `decisionBatchingMiddleware` does it for a decision model, on npm `dataloader`.
+The pattern of Facebook's DataLoader, in its own word: the calls that reach a model in one turn of the event loop with equal options go to the model as one call, and each caller gets its own answers. A caller that aborts leaves its batch. Three kinds do it, on npm `dataloader`: `decisionBatchingMiddleware` merges the questions about one text, `embeddingBatchingMiddleware` the values, within the limits of the model, and `rerankingBatchingMiddleware` the documents for one query, for a pointwise reranker only.
 _Avoid_: Request coalescing (the callers of the same key joined to one shared outcome, as `@zukhruf/single-flight` uses it), batch API (a provider API that runs many calls later at a lower price, as `@zukhruf/batch` uses it), deduplication, cache
 
 **Queryable**:

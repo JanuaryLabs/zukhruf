@@ -17,6 +17,7 @@ export {
 export { decisionBatchingMiddleware } from './decision-batching.ts';
 export { decisionCacheMiddleware } from './decision-cache.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
+export { embeddingBatchingMiddleware } from './embedding-batching.ts';
 export {
   decisionFallbackMiddleware,
   fallbackMiddleware,
@@ -52,6 +53,7 @@ export {
   transcriptionRateLimitMiddleware,
 } from './rate-limit.ts';
 export { rerankingRequestSplitMiddleware } from './request-split.ts';
+export { rerankingBatchingMiddleware } from './reranking-batching.ts';
 export {
   type RerankingModelMiddleware,
   defaultRerankingSettingsMiddleware,

@@ -47,6 +47,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the rule. The inputs stay in order, an input that would take a group past the count (`maxDocumentsPerCall`, as `maxEmbeddingsPerCall`) or over the budget starts the next group, so an input over the budget goes alone. A limit that is not set has no bound (`Infinity`), as `embedMany` passes it.
 - Differs: the copy groups rerank documents, counts an object document by the bytes of its JSON, and starts the bytes of each group at the bytes of the query, which every call sends. Its type asks for at least one of the two limits. It does not throw on a limit of 0 or less, which gives each document its own call.
 - Rule: a fix of `splitByEmbeddingLimits` in `ai` goes into the copy. The copy goes when `ai` splits a rerank call itself (vercel/ai #17811).
+- Second copy: `src/embedding-batching.ts` (`groups`), which `embeddingBatchingMiddleware` uses to keep a merged call within the model's `maxEmbeddingsPerCall` and byte budget (docs/adr/0022). It groups text values, with no query. Rule: mirror every fix in both copies and name both files in the commit (strike 2, backlog #8291).
+
+**The per-provider merge of the provider metadata of several calls.**
+
+- Source: `embedMany` of `ai`, `dist/index.js:9836-9840` of 7.1.3, which merges the `providerMetadata` of its calls provider by provider.
+- Copies: `src/request-split.ts` (`rerankingRequestSplitMiddleware`) and `src/embedding-batching.ts` (`embeddingBatchingMiddleware`).
+- Same: for each provider, the later call's keys spread over the earlier ones.
+- Rule: mirror every fix in both copies and name both files in the commit (strike 2, backlog #8291).
 
 **`fold`: the content of a generate result from the parts of a stream.**
 
