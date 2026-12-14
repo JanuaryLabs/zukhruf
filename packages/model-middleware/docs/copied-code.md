@@ -20,3 +20,12 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/store.test.ts` (`MemoryModelCacheStore`) and `src/sqlite.test.ts` (`SqliteModelCacheStore`).
 - Same: the act and the assertions. The SQLite copy first applies the declaration of its table.
 - Not counted: `src/sqlserver.test.ts` gives the signal to a driver port and checks that the query gets it, as a SQL Server store hands the signal to its driver.
+
+## RFC 8785 canonical JSON in two packages
+
+**`canonicalJson`: the JSON Canonicalization Scheme (object keys sorted by their UTF-16 code units at every depth, strings and numbers as `JSON.stringify` writes them).**
+
+- Places: `src/key.ts` (the cache key and the coalescing key, #8207) and `packages/vector-decisions/src/service/canonical-json.ts` (the question handles, #4387).
+- Same: the sort and the output for JSON values; a lone surrogate keeps the escape of `JSON.stringify` in both, which RFC 8785 refuses and the npm package `canonicalize` 5.1.0 throws on (probed 2026-12-14).
+- Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON); `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
+- Rule: a fix in one copy goes into the other, and the commit names both files (#4387).
