@@ -28,6 +28,18 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./memory": {
+      "@zukhruf/source": "./src/memory/index.ts",
+      "types": "./dist/memory/index.d.ts",
+      "import": "./dist/memory/index.js",
+      "default": "./dist/memory/index.js"
+    },
+    "./socket": {
+      "@zukhruf/source": "./src/socket/index.ts",
+      "types": "./dist/socket/index.d.ts",
+      "import": "./dist/socket/index.js",
+      "default": "./dist/socket/index.js"
     }
   },
   "files": [

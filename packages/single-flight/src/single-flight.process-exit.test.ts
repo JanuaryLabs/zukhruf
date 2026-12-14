@@ -11,9 +11,11 @@ import { NodeCommand } from '@zukhruf/process';
 import { flightElection } from './connection/flight-election.ts';
 import { SingleFlight } from './index.ts';
 import { isRecord } from './shared/is-record.ts';
+import { SocketStore } from './socket/index.ts';
 import { directorySocket } from './testing/directory-socket.ts';
 
 const indexUrl = new URL('./index.ts', import.meta.url);
+const socketUrl = new URL('./socket/index.ts', import.meta.url);
 
 /**
  * A process that runs `steps` with one `SingleFlight` on `directory`. It
@@ -24,11 +26,13 @@ function followerProcess(directory: string, steps: string) {
   return new NodeCommand(
     `
       import { SingleFlight } from ${JSON.stringify(indexUrl.href)};
-      const flights = new SingleFlight({
-        clock: globalThis,
-        directory: ${JSON.stringify(directory)},
-        codec: { encode: (value) => value, decode: (text) => text },
-      });
+      import { SocketStore } from ${JSON.stringify(socketUrl.href)};
+      const flights = new SingleFlight(
+        new SocketStore(${JSON.stringify(directory)}, {
+          clock: globalThis,
+          codec: { encode: (value) => value, decode: (text) => text },
+        }),
+      );
       ${steps}
     `,
     { name: 'follower', env: process.env, clock: globalThis },
@@ -37,11 +41,11 @@ function followerProcess(directory: string, steps: string) {
 
 /** This process coordinates the single flights on `directory`: its first run wins the term. The run leads `key` until the test lands it. */
 async function coordinatorLeading(directory: string, key: string) {
-  const coordinator = new SingleFlight<string>({
+  const store = new SocketStore<string>(directory, {
     clock: globalThis,
-    directory,
     codec: { encode: (value) => value, decode: (text) => text },
   });
+  const coordinator = new SingleFlight(store);
   const leading = Promise.withResolvers<void>();
   const landing = Promise.withResolvers<string>();
   const led = coordinator.run(key, async () => {
@@ -54,7 +58,7 @@ async function coordinatorLeading(directory: string, key: string) {
       landing.resolve(value);
       await led;
     },
-    [Symbol.asyncDispose]: () => coordinator[Symbol.asyncDispose](),
+    [Symbol.asyncDispose]: () => store[Symbol.asyncDispose](),
   };
 }
 

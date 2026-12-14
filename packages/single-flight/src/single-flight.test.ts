@@ -14,15 +14,16 @@ import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Mutex } from '@zukhruf/mutex';
-import { SocketStore } from '@zukhruf/mutex/socket';
+import { SocketStore as MutexSocketStore } from '@zukhruf/mutex/socket';
 import { waitFor } from '@zukhruf/testing/async';
 
+import { SingleFlight } from './index.ts';
 import {
   type Codec,
   FlightFailedError,
   NetworkDirectoryError,
-  SingleFlight,
-} from './index.ts';
+  SocketStore,
+} from './socket/index.ts';
 import { directorySocket } from './testing/directory-socket.ts';
 
 const realStatfs = fsPromises.statfs;
@@ -91,16 +92,16 @@ describe('A single flight when the work fails', () => {
   test('the leader rejects with its own error, and every joiner, also one of the leader instance, with FlightFailedError that describes it', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -144,16 +145,16 @@ describe('A single flight when the work fails', () => {
   test('a thrown value that is not an error reaches a joiner as its text', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -185,16 +186,16 @@ describe('A single flight when the work fails', () => {
       },
       decode: (text) => text,
     };
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: failing,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: failing,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -223,21 +224,21 @@ describe('A single flight when the work fails', () => {
         throw new SyntaxError('This text cannot be decoded');
       },
     };
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using decoding = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using decodingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using refusing = new SingleFlight({
+    const decoding = new SingleFlight(decodingStore);
+    await using refusingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: failing,
     });
+    const refusing = new SingleFlight(refusingStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -277,16 +278,16 @@ describe('A single flight when the leader cannot decode', () => {
         throw new SyntaxError('This text cannot be decoded');
       },
     };
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: refusing,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -310,16 +311,16 @@ describe('A single flight when a caller cancels', () => {
   test('a joiner that cancels rejects with its reason, and the leader and the other joiners still get the value', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
@@ -357,16 +358,16 @@ describe('A single flight when a caller cancels', () => {
   test("a leader's caller that cancels rejects with its reason, and the work runs on and lands for the joiners", async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const cancel = new AbortController();
     const leader = settle(
@@ -395,11 +396,11 @@ describe('A single flight when a caller cancels', () => {
   test('a caller whose signal aborted already neither leads nor joins', async () => {
     // Arrange: a flight is in progress for one key, and none for another.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
     const flight = controlledWork<string>();
     const leader = settle(flights.run('sync', flight.work));
     await flight.started;
@@ -437,16 +438,16 @@ describe('A single flight shares the run in progress', () => {
   test('concurrent callers of one key share one run: the others get its value as joiners, and each hears onJoin once', async (t) => {
     // Arrange: two callers of one instance, and one of another instance on the same directory.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using first = new SingleFlight({
+    await using firstStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using second = new SingleFlight({
+    const first = new SingleFlight(firstStore);
+    await using secondStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const second = new SingleFlight(secondStore);
     const flight = controlledWork<string>();
     let joins = 0;
     const bothJoined = new Latch();
@@ -484,11 +485,11 @@ describe('A single flight shares the run in progress', () => {
   test('a call after a flight ended runs the work again, also after a flight that failed', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
     let runs = 0;
 
     // Act
@@ -520,11 +521,11 @@ describe('A single flight shares the run in progress', () => {
     // so a run that waited on it, for example to poll for the key that the
     // run before it held, would never end.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: createClock(),
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
     await flights.run('warm-up', async () => 'ready');
     const runs = 20;
 
@@ -545,16 +546,16 @@ describe('A single flight shares the run in progress', () => {
     // Arrange
     await using one = await new TemporaryFiles().directory('flights-');
     await using another = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(one.path, {
       clock: globalThis,
-      directory: one.path,
       codec: asText,
     });
-    await using elsewhere = new SingleFlight({
+    const flights = new SingleFlight(store);
+    await using elsewhereStore = new SocketStore(another.path, {
       clock: globalThis,
-      directory: another.path,
       codec: asText,
     });
+    const elsewhere = new SingleFlight(elsewhereStore);
     const sync = controlledWork<string>();
     const report = controlledWork<string>();
     const remote = controlledWork<string>();
@@ -583,30 +584,33 @@ describe('A single flight shares the run in progress', () => {
   test('a caller in a worker thread joins the flight that the main thread leads', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
     const flight = controlledWork<string>();
     const leader = settle(flights.run('sync', flight.work));
     await flight.started;
     const index = new URL('./index.ts', import.meta.url);
+    const socket = new URL('./socket/index.ts', import.meta.url);
     const worker = new Worker(
       new URL(
         `data:text/javascript,${encodeURIComponent(`
           import { parentPort } from 'node:worker_threads';
           import { SingleFlight } from ${JSON.stringify(index.href)};
-          const flights = new SingleFlight({ clock: globalThis,
-            directory: ${JSON.stringify(directory.path)},
+          import { SocketStore } from ${JSON.stringify(socket.href)};
+          const store = new SocketStore(${JSON.stringify(directory.path)}, {
+            clock: globalThis,
             codec: { encode: (value) => value, decode: (text) => text },
           });
+          const flights = new SingleFlight(store);
           const result = await flights.run(
             'sync',
             async () => 'the worker ran the work',
             { onJoin: () => parentPort.postMessage({ type: 'joined' }) },
           );
-          await flights[Symbol.asyncDispose]();
+          await store[Symbol.asyncDispose]();
           parentPort.postMessage({ type: 'value', ...result });
         `)}`,
       ),
@@ -654,16 +658,16 @@ describe('A single flight gives the leader what the joiners get', () => {
         return { at: new Date(parsed.at) };
       },
     };
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: dated,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: dated,
     });
+    const other = new SingleFlight(otherStore);
     const at = new Date('2026-10-09T12:00:00.000Z');
     const flight = controlledWork<Report>();
     const original: Report = { at, draft: undefined };
@@ -693,11 +697,11 @@ describe('A single flight gives the leader what the joiners get', () => {
   test("each flight's lease token carries the coordinator's epoch in its high 32 bits, and grows from flight to flight", async () => {
     // Arrange: a new directory, so the coordinator's term is the first.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
 
     // Act
     const tokens: bigint[] = [];
@@ -722,11 +726,11 @@ describe('A single flight in its directory', () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
     // The clock never moves, so a call that waited on it would never end.
-    await using flights = new SingleFlight({
+    await using store = new SocketStore(directory.path, {
       clock: createClock(),
-      directory: directory.path,
       codec: asText,
     });
+    const flights = new SingleFlight(store);
 
     // Act
     const result = await flights.run('sync', async () => 'done');
@@ -748,11 +752,11 @@ describe('A single flight in its directory', () => {
     await earlier.resign();
     {
       // The second term disposes as soon as it serves, with a run of its own.
-      await using second = new SingleFlight({
+      await using secondStore = new SocketStore(directory.path, {
         clock: globalThis,
-        directory: directory.path,
         codec: asText,
       });
+      const second = new SingleFlight(secondStore);
       void settle(second.run('sync', async () => 'second'));
       await waitFor(
         () =>
@@ -765,11 +769,11 @@ describe('A single flight in its directory', () => {
     }
     // The clock never moves, so a call that waited on it, as for a grace
     // window after an unclean shutdown (#2549), would never end.
-    await using next = new SingleFlight({
+    await using nextStore = new SocketStore(directory.path, {
       clock: createClock(),
-      directory: directory.path,
       codec: asText,
     });
+    const next = new SingleFlight(nextStore);
 
     // Act
     const result = await next.run('sync', async () => 'done');
@@ -790,16 +794,16 @@ describe('A single flight in its directory', () => {
       scratch.path,
       'x'.repeat(200 - scratch.path.length - 1),
     );
-    await using leader = new SingleFlight({
+    await using leaderStore = new SocketStore(directory, {
       clock: globalThis,
-      directory,
       codec: asText,
     });
-    await using joiner = new SingleFlight({
+    const leader = new SingleFlight(leaderStore);
+    await using joinerStore = new SocketStore(directory, {
       clock: globalThis,
-      directory,
       codec: asText,
     });
+    const joiner = new SingleFlight(joinerStore);
     const sync = controlledWork<string>();
 
     // Act
@@ -836,16 +840,16 @@ describe('A single flight in its directory', () => {
       const link = join(scratch.path, 'link');
       await fsPromises.mkdir(directory);
       await fsPromises.symlink(directory, link);
-      await using leader = new SingleFlight({
+      await using leaderStore = new SocketStore(directory, {
         clock: globalThis,
-        directory,
         codec: asText,
       });
-      await using viaLink = new SingleFlight({
+      const leader = new SingleFlight(leaderStore);
+      await using viaLinkStore = new SocketStore(link, {
         clock: globalThis,
-        directory: link,
         codec: asText,
       });
+      const viaLink = new SingleFlight(viaLinkStore);
       const sync = controlledWork<string>();
 
       // Act
@@ -870,15 +874,15 @@ describe('A single flight in its directory', () => {
   test('a single flight and a socket lock store of @zukhruf/mutex share a directory without meeting', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('flights-');
+    await using locks = new MutexSocketStore(directory.path, {
+      clock: globalThis,
+    });
     await using store = new SocketStore(directory.path, {
       clock: globalThis,
-    });
-    await using flights = new SingleFlight({
-      clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    const mutex = new Mutex(store);
+    const flights = new SingleFlight(store);
+    const mutex = new Mutex(locks);
 
     // Act
     const locked = await settle(mutex.acquire('sync', async () => 'locked'));
@@ -910,15 +914,15 @@ describe('A single flight in its directory', () => {
           ? Object.assign(stats, { type: 0x6969n })
           : stats;
       };
-      await using flights = onStatfs(
+      await using store = onStatfs(
         nfs,
         () =>
-          new SingleFlight({
+          new SocketStore(directory.path, {
             clock: globalThis,
-            directory: directory.path,
             codec: asText,
           }),
       );
+      const flights = new SingleFlight(store);
 
       // Act
       const result = await onStatfs(nfs, () =>
@@ -939,19 +943,19 @@ describe('A single flight when it is disposed', () => {
   test('a leader that disposes as soon as its call returns still hands the value to its joiners', async () => {
     // Arrange: the leader's instance is the coordinator too, so disposing it also ends the term.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using leading = new SingleFlight({
+    await using leadingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
-    await using other = new SingleFlight({
+    const leading = new SingleFlight(leadingStore);
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     const flight = controlledWork<string>();
     const leader = leading.run('sync', flight.work).then(async (result) => {
-      await leading[Symbol.asyncDispose]();
+      await leadingStore[Symbol.asyncDispose]();
       return result;
     });
     await flight.started;
@@ -974,21 +978,21 @@ describe('A single flight when it is disposed', () => {
   test('a disposed single flight refuses calls, and the other instances elect a new coordinator and go on', async () => {
     // Arrange: the first instance to call is the coordinator.
     await using directory = await new TemporaryFiles().directory('flights-');
-    await using coordinating = new SingleFlight({
+    await using coordinatingStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const coordinating = new SingleFlight(coordinatingStore);
     await coordinating.run('warm-up', async () => 'warm');
-    await using other = new SingleFlight({
+    await using otherStore = new SocketStore(directory.path, {
       clock: globalThis,
-      directory: directory.path,
       codec: asText,
     });
+    const other = new SingleFlight(otherStore);
     await other.run('warm-up', async () => 'warm');
 
     // Act
-    await coordinating[Symbol.asyncDispose]();
+    await coordinatingStore[Symbol.asyncDispose]();
     const refused = await settle(coordinating.run('sync', async () => 'never'));
     const carriedOn = await settle(other.run('sync', async () => 'carried on'));
 

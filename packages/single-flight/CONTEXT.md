@@ -1,17 +1,21 @@
 # Single flight
 
-Callers of one key share the flight in progress. A caller that comes while a flight runs does not start a second flight. It joins the flight and gets its outcome. All the processes that use one directory share their flights. One of these processes is the coordinator, and each call goes through it. Lease has the meaning that [the lease glossary](../lease/CONTEXT.md) gives it. Fencing token has the meaning that [the fencing glossary](../fencing/CONTEXT.md) gives it.
+Callers of one key share the flight in progress. A caller that comes while a flight runs does not start a second flight. It joins the flight and gets its outcome. A flight store decides where the callers of a key meet: in one store object of one process, or in all the processes that use one directory. In the directory, one of these processes is the coordinator, and each call goes through it. Lease has the meaning that [the lease glossary](../lease/CONTEXT.md) gives it. Fencing token has the meaning that [the fencing glossary](../fencing/CONTEXT.md) gives it.
 
 ## Language
 
 ### Flights
 
+**Flight store**:
+Where the callers of a key meet. `MemoryStore` keeps the flights of one store object in one process. `SocketStore` keeps the flights of all the processes that use one directory, through the coordinator. Only the single flight calls a store.
+_Avoid_: Backend, provider, group
+
 **Flight**:
-One run of the work for a key. A key has at most one flight in progress in a directory.
+One run of the work for a key. A key has at most one flight in progress in a flight store.
 _Avoid_: Job, request, call
 
 **Leader**:
-The caller whose call runs the work of the flight. Its process can be any process of the directory. The leader is not the coordinator.
+The caller whose call runs the work of the flight. In a `SocketStore`, its process can be any process of the directory, and the leader is not the coordinator.
 _Avoid_: Owner, primary
 
 **Key lock**:
@@ -27,7 +31,7 @@ A caller that joined a flight. The coordinator told it which flight it joined, a
 _Avoid_: Follower, waiter
 
 **Landing**:
-The leader ends its flight with a value or an error. The coordinator pushes that outcome to each joiner.
+The leader ends its flight with a value or an error. The store gives that outcome to each joiner: a `MemoryStore` gives the leader's own value or error, and the coordinator of a `SocketStore` pushes it as text.
 _Avoid_: Release, commit
 
 **Outcome**:
@@ -35,11 +39,11 @@ How a flight ended: landed with a value, landed with an error, or interrupted.
 _Avoid_: Result, response
 
 **Interrupted**:
-The outcome of a flight that ended without a landing: the process of its leader stopped, its leader disposed its single flight, or its leader lost the lease of the flight. A joiner of an interrupted flight never runs the work again.
+The outcome of a `SocketStore` flight that ended without a landing: the process of its leader stopped, its leader disposed its store, or its leader lost the lease of the flight. A joiner of an interrupted flight never runs the work again.
 _Avoid_: Aborted, crashed
 
 **Codec**:
-The pair `encode` and `decode`. It turns the value of a flight into text and back. The value goes to the joiners as that text.
+The pair `encode` and `decode` of a `SocketStore`. It turns the value of a flight into text and back. The value goes to the joiners as that text. A `MemoryStore` has none.
 _Avoid_: Serializer, parse
 
 **Cancel**:
@@ -49,7 +53,7 @@ _Avoid_: Abort (the signal aborts; the caller cancels), give up
 ### The coordinator
 
 **Directory**:
-The local folder where the processes that share flights meet. All the processes that use one directory are one group. A key is shared only in its group.
+The local folder where the processes that share the flights of a `SocketStore` meet. All the processes that use one directory are one group. A key is shared only in its group.
 _Avoid_: Records, lock directory
 
 **Coordinator**:
@@ -57,7 +61,7 @@ The process of a directory that won the election. It answers each call: lead or 
 _Avoid_: Leader (a leader runs a flight), server, master
 
 **Term**:
-The time that one coordinator holds its election. A term ends when the process of the coordinator stops or disposes its single flight. A term also ends when its epoch has no lease tokens left: the coordinator steps down, and the next term mints with epoch + 1. A process ends the process of a coordinator that sends no heartbeat for longer than its `leaseDuration`, for example a frozen coordinator, and that ends its term too. A term can also be lost while the coordinator still runs, when the election takes it away. Then the coordinator stops serving at once, and the other processes elect a new coordinator. The election of a single flight never takes a term from a coordinator that runs.
+The time that one coordinator holds its election. A term ends when the process of the coordinator stops or disposes its `SocketStore`. A term also ends when its epoch has no lease tokens left: the coordinator steps down, and the next term mints with epoch + 1. A process ends the process of a coordinator that sends no heartbeat for longer than its `leaseDuration`, for example a frozen coordinator, and that ends its term too. A term can also be lost while the coordinator still runs, when the election takes it away. Then the coordinator stops serving at once, and the other processes elect a new coordinator. The election of a single flight never takes a term from a coordinator that runs.
 _Avoid_: Session, lease
 
 **Epoch**:

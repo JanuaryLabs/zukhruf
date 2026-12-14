@@ -12,6 +12,7 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { LeaseLostError, SingleFlight } from '../index.ts';
 import { KeyLocks } from '../key-lock/key-locks.ts';
+import { SocketStore } from '../socket/index.ts';
 import { directorySocket } from '../testing/directory-socket.ts';
 import { FlightServer } from './flight-server.ts';
 
@@ -128,11 +129,11 @@ describe('Flight server', () => {
         { locks: new KeyLocks(directory.path, 10, globalThis) },
       );
       try {
-        await using flights = new SingleFlight({
+        await using store = new SocketStore(directory.path, {
           clock: globalThis,
-          directory: directory.path,
           codec: asText,
         });
+        const flights = new SingleFlight(store);
         await flights.run('warm-up', async () => 'warm');
 
         // Act

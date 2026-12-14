@@ -1,6 +1,6 @@
 # @zukhruf/single-flight
 
-Callers of one key share the flight in progress, in one process and across all the processes that use one directory. A caller that comes while a flight runs does not start a second flight and does not fail with a "busy" error. It joins the flight and gets its outcome. This pattern is also known as single-flight or request coalescing, as in Go's `golang.org/x/sync/singleflight`.
+Callers of one key share the flight in progress, in one process or across all the processes that use one directory. A caller that comes while a flight runs does not start a second flight and does not fail with a "busy" error. It joins the flight and gets its outcome. This pattern is also known as single-flight or request coalescing, as in Go's `golang.org/x/sync/singleflight`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -22,19 +22,12 @@ A user runs `sync`. A second `sync` starts while the first one runs. The mutex o
 The user wanted a sync to happen. Thus the second `sync` must tell the user that a sync runs, wait for it, and report its outcome. That is a join:
 
 ```ts
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { SingleFlight } from '@zukhruf/single-flight';
+import { MemoryStore } from '@zukhruf/single-flight/memory';
 
-const directory = await mkdtemp(join(tmpdir(), 'reports-'));
-const flights = new SingleFlight<string>({
-  clock: globalThis,
-  directory,
-  codec: { encode: (report) => report, decode: (text) => text },
-});
+const flights = new SingleFlight<string>(new MemoryStore());
 let builds = 0;
 
 async function buildReport() {
@@ -49,8 +42,6 @@ const calls = [1, 2, 3].map(() =>
   }),
 );
 console.log(await Promise.all(calls), { builds });
-await flights[Symbol.asyncDispose]();
-await rm(directory, { recursive: true, force: true });
 ```
 
 Output:
@@ -67,11 +58,29 @@ A report is being built. Waiting for it…
 
 The first caller is the leader: its call runs the work of the flight. The other two callers join it. `onJoin` runs once for each joiner, before it waits. A call after the flight ended starts a new flight: a flight is not a cache. To keep a value after its flight, see the mutex recipe [Compute a value once and share it](../mutex/docs/recipes/compute-once-and-share-it.md).
 
+## Select a flight store
+
+A `SingleFlight` takes a flight store, as a `Mutex` of `@zukhruf/mutex` takes a lock store. The store decides where the callers of a key meet. [ADR 0013](./docs/adr/0013-a-single-flight-takes-a-flight-store.md) tells why.
+
+| Store            | Import                          | Callers that share a flight                        | A joiner gets                                                   | Needs                                   |
+| ---------------- | ------------------------------- | -------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------- |
+| `MemoryStore<T>` | `@zukhruf/single-flight/memory` | The callers of one store object, in one process    | The leader's own value object, or the leader's own error object | Nothing                                 |
+| `SocketStore<T>` | `@zukhruf/single-flight/socket` | Every process on one host that names the directory | `decode(encode(value))`, or `FlightFailedError`                 | A local directory, a `codec`, a `clock` |
+
+If you are not sure, use `MemoryStore` for one process, and `SocketStore` for several processes or worker threads on one host.
+
+The root `@zukhruf/single-flight` gives only the core: `SingleFlight`, the store interface `FlightStore` and its types, and `LeaseLostError`. Each store's path gives the store and the errors only it throws, so `/memory` loads no election, pipe or socket client.
+
+- **`MemoryStore`** is Go's `singleflight.Group`. It has no options and nothing to dispose. A joiner gets the object that the work returned, not a copy, so do not change it. A joiner of a flight whose work threw rejects with the work's own error. The work's lease is never lost: in one process, no other leader can take the flight.
+- **`SocketStore`** shares flights across the processes of one directory. It takes the directory, a `codec` and a `clock`, and you dispose it: `await using store = new SocketStore(directory, { codec, clock: globalThis })`. The rest of this page, from [The directory](#the-directory) to [When a process stops](#when-a-process-stops), tells how it works.
+
+`SingleFlight` owns nothing and has no dispose. A host that builds a `SocketStore` disposes the store.
+
 ## The directory
 
-The directory is the local folder where the processes that share flights meet. Each process that uses a `SingleFlight` keeps three files and a folder there: `flight.lock`, `flight.lock.leader`, `flight.epoch` and `execution-locks/`. A `SingleFlight` makes the directory when you create it. The coordinator listens on a socket outside the directory: `/tmp/zukhruf-single-flight-<uid>/<hash>` on macOS and Linux, and the named pipe `\\.\pipe\zukhruf-single-flight-<hash>` on Windows. The hash is the first 32 hex digits of the SHA-256 of the real path of the directory, so each path to the directory names one group, also a path through a symlink, or in another case on a file system that ignores case ([ADR 0012](./docs/adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)). The leader writes its process id and the address of its pipe to `flight.lock.leader`. A term of a single flight resigns with no `clean` option, so it writes no `flight.lock.clean` (8aa4c656). The election of [`@zukhruf/election`](../election/README.md) claims `flight.lock` with a file lock, and records the epoch of the last term in `flight.epoch`. The folder `execution-locks/` has one file for each key that ever led: the key lock of that key, named by the SHA-256 of the key. The process that runs the work of a key holds a file lock on that file (see [When a process stops](#when-a-process-stops)). The files stay after the flights, so do not remove them while a process uses the directory. The journal of the claim is in memory, so a coordinator that stops leaves no `flight.lock-journal` file. All the processes that name the same directory are one group, and the callers of one key share a flight in that group only.
+The directory is the local folder where the processes that share flights meet. Each process that uses a `SocketStore` keeps three files and a folder there: `flight.lock`, `flight.lock.leader`, `flight.epoch` and `execution-locks/`. A `SocketStore` makes the directory when you create it. The coordinator listens on a socket outside the directory: `/tmp/zukhruf-single-flight-<uid>/<hash>` on macOS and Linux, and the named pipe `\\.\pipe\zukhruf-single-flight-<hash>` on Windows. The hash is the first 32 hex digits of the SHA-256 of the real path of the directory, so each path to the directory names one group, also a path through a symlink, or in another case on a file system that ignores case ([ADR 0012](./docs/adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)). The leader writes its process id and the address of its pipe to `flight.lock.leader`. A term of a single flight resigns with no `clean` option, so it writes no `flight.lock.clean` (8aa4c656). The election of [`@zukhruf/election`](../election/README.md) claims `flight.lock` with a file lock, and records the epoch of the last term in `flight.epoch`. The folder `execution-locks/` has one file for each key that ever led: the key lock of that key, named by the SHA-256 of the key. The process that runs the work of a key holds a file lock on that file (see [When a process stops](#when-a-process-stops)). The files stay after the flights, so do not remove them while a process uses the directory. The journal of the claim is in memory, so a coordinator that stops leaves no `flight.lock-journal` file. All the processes that name the same directory are one group, and the callers of one key share a flight in that group only.
 
-Each `SingleFlight` also takes a `clock`: the clock of the waits of the group, for example the wait for a key lock. Give `globalThis` in production. A test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../async/README.md#run-a-wait-on-a-clock)).
+Each `SocketStore` also takes a `clock`: the clock of the waits of the group, for example the wait for a key lock. Give `globalThis` in production. A test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../async/README.md#run-a-wait-on-a-clock)).
 
 There is no default directory. One default would put each application on the host into one group, and unrelated applications that use the same key would join each other's flights. Give each group its own directory, for example a folder of your application's data.
 
@@ -85,32 +94,37 @@ There is no default directory. One default would put each application on the hos
 
 `flights.run(key, work, { onJoin, signal })` resolves with `{ value, joined }`. `joined` is `false` for the leader and `true` for each joiner.
 
-All the processes of the directory take part in one election. The winner is the coordinator. Each call asks the coordinator, in one step, to lead a new flight of the key or to join the flight in progress. When the work of the leader ends, the coordinator pushes the outcome to each joiner. Callers in the same process go through the coordinator too, also in worker threads. [ADR 0003](./docs/adr/0003-a-caller-leads-or-joins-in-one-request-to-an-elected-coordinator.md) tells why.
+Each call asks the store, in one step, to lead a new flight of the key or to join the flight in progress. When the work of the leader ends, the store gives the outcome to each joiner.
+
+In a `SocketStore`, all the processes of the directory take part in one election. The winner is the coordinator. Each call asks the coordinator, and the coordinator pushes the outcome to each joiner. Callers in the same process go through the coordinator too, also in worker threads. [ADR 0003](./docs/adr/0003-a-caller-leads-or-joins-in-one-request-to-an-elected-coordinator.md) tells why.
 
 The work gets the lease of the flight:
 
-- `token`: a `FencingToken`. Its high 32 bits are the epoch of the coordinator's term, so a newer term always gives higher tokens.
-- `signal`: it aborts with `LeaseLostError` when the flight is no longer the leader's, so its outcome reaches no joiner. The `subject` of the error is the key. This occurs when a new coordinator refuses the reassert of the leader, because it knows a newer flight of the key, or when this process cannot connect to a coordinator again.
+- `token`: a `FencingToken`. A `MemoryStore` counts its tokens from 1. In a `SocketStore`, the high 32 bits are the epoch of the coordinator's term, so a newer term always gives higher tokens.
+- `signal`: it aborts with `LeaseLostError` when the flight is no longer the leader's, so its outcome reaches no joiner. The `subject` of the error is the key. A `MemoryStore` lease never aborts. In a `SocketStore`, this occurs when a new coordinator refuses the reassert of the leader, because it knows a newer flight of the key, or when this process cannot connect to a coordinator again.
 
-| Option          | What it does                                                                                                                                                                                  |
+`new SocketStore(directory, options)`:
+
+| Argument        | What it does                                                                                                                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `directory`     | The local folder where the processes of one group meet. See [The directory](#the-directory).                                                                                                  |
 | `codec`         | Turns the value of a flight into text for the joiners, and back. See [The codec](#the-codec).                                                                                                 |
 | `clock`         | The clock of each wait of the group: `globalThis` in production, a fake clock in a test. It is required. See [The directory](#the-directory).                                                 |
 | `leaseDuration` | The longest silence, in milliseconds, that the other processes accept from this process while it is the coordinator. See [When a process stops](#when-a-process-stops). The default is 15000. |
 
-`flights[Symbol.asyncDispose]()` waits until each landing of this process reached a coordinator, and then it disconnects. When this process is the coordinator, the other processes elect a new one. The work of a flight that this process leads continues, and this process keeps the key lock of that key until the work ends.
+`store[Symbol.asyncDispose]()` waits until each landing of this process reached a coordinator, and then it disconnects. When this process is the coordinator, the other processes elect a new one. The work of a flight that this process leads continues, and this process keeps the key lock of that key until the work ends.
 
 ## The codec
 
-The value of a flight goes to the joiners as text. The codec has two functions: `encode` turns a value into text, and `decode` turns the text back into a value. The coordinator only carries the text. Thus the format is yours: JSON, or a format that keeps what JSON drops, such as `undefined` and `Map`. The leader gets `decode(encode(value))` too, so each caller gets the value in the same shape.
+Only a `SocketStore` takes a codec: in one process, a `MemoryStore` gives the value itself. The value of a `SocketStore` flight goes to the joiners as text. The codec has two functions: `encode` turns a value into text, and `decode` turns the text back into a value. The coordinator only carries the text. Thus the format is yours: JSON, or a format that keeps what JSON drops, such as `undefined` and `Map`. The leader gets `decode(encode(value))` too, so each caller gets the value in the same shape.
 
 ```ts
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type Codec, SingleFlight } from '@zukhruf/single-flight';
+import { SingleFlight } from '@zukhruf/single-flight';
+import { type Codec, SocketStore } from '@zukhruf/single-flight/socket';
 
 interface Sync {
   at: Date;
@@ -126,17 +140,14 @@ const syncs: Codec<Sync> = {
 };
 
 const directory = await mkdtemp(join(tmpdir(), 'syncs-'));
-const flights = new SingleFlight({
-  clock: globalThis,
-  directory,
-  codec: syncs,
-});
+const store = new SocketStore(directory, { clock: globalThis, codec: syncs });
+const flights = new SingleFlight(store); // Sync, from the codec
 const { value } = await flights.run('sync', async () => ({
   at: new Date('2026-10-09T12:00:00Z'),
   files: 42,
 }));
 console.log(value.at instanceof Date, value.files);
-await flights[Symbol.asyncDispose]();
+await store[Symbol.asyncDispose]();
 await rm(directory, { recursive: true, force: true });
 ```
 
@@ -150,14 +161,16 @@ A codec that cannot encode the value fails the flight for all callers. A codec t
 
 ## Cancel a wait
 
-Give a signal to stop the wait of one caller: `flights.run(key, work, { signal: AbortSignal.timeout(30_000) })`. The call rejects with the reason of the signal. The flight continues for the other callers. When the caller of the leader cancels, the work continues and lands for the joiners. A call whose signal aborted before the call rejects at once: it never leads and never joins. [ADR 0004](./docs/adr/0004-a-cancel-withdraws-only-its-caller.md) tells why.
+Give a signal to stop the wait of one caller: `flights.run(key, work, { signal: AbortSignal.timeout(30_000) })`. The call rejects with the reason of the signal. The flight continues for the other callers. When the caller of the leader cancels, the work continues and lands for the joiners. The work continues also when every caller of its flight has left, in both stores: a later call of the key joins it. A call whose signal aborted before the call rejects at once: it never leads and never joins. [ADR 0004](./docs/adr/0004-a-cancel-withdraws-only-its-caller.md) tells why.
 
 ## When a process stops
 
-A leader keeps its flight while its process lives. Before its work starts, the leader takes a kernel lock on its key, the key lock. It frees the key lock only when its work settled and its flight needs nothing more from it: the coordinator acknowledged its landing, its lease was lost, or its `SingleFlight` closed. The kernel keeps the key lock while the process lives, also while the process is frozen, and it frees the key lock when the process dies. Thus no other process starts the work of the key beside it. [ADR 0010](./docs/adr/0010-a-leader-holds-a-kernel-lock-on-its-key-until-its-outcome-is-handed-over.md) tells why.
+This section is about the `SocketStore`. The callers of a `MemoryStore` are in one process, so they stop with it.
+
+A leader keeps its flight while its process lives. Before its work starts, the leader takes a kernel lock on its key, the key lock. It frees the key lock only when its work settled and its flight needs nothing more from it: the coordinator acknowledged its landing, its lease was lost, or its `SocketStore` closed. The kernel keeps the key lock while the process lives, also while the process is frozen, and it frees the key lock when the process dies. Thus no other process starts the work of the key beside it. [ADR 0010](./docs/adr/0010-a-leader-holds-a-kernel-lock-on-its-key-until-its-outcome-is-handed-over.md) tells why.
 
 - **The process of a leader stops.** The coordinator tells each joiner that the flight is interrupted, and each joiner rejects with `FlightInterruptedError` at once. No joiner runs the work again. The kernel frees the key lock, and the next call of the key leads a new flight.
-- **A leader disposes its `SingleFlight` while its work runs.** The coordinator interrupts the flight, because a disposed leader cannot send its outcome. Each joiner rejects with `FlightInterruptedError`. The work continues, and the leader keeps the key lock until the work ends. A call of the key in another process waits until then, and then it leads a new flight.
+- **A leader disposes its `SocketStore` while its work runs.** The coordinator interrupts the flight, because a disposed leader cannot send its outcome. Each joiner rejects with `FlightInterruptedError`. The work continues, and the leader keeps the key lock until the work ends. A call of the key in another process waits until then, and then it leads a new flight.
 - **The coordinator stops or disposes.** The other processes elect a new coordinator, and it answers at once:
   - Each leader reasserts its flight, and sends its landing again when it has one.
   - Each joiner rejoins its flight by the flight's token, and it gets the outcome of that flight.
@@ -175,7 +188,20 @@ A call that was on its way to a coordinator that stopped joined nothing. It goes
 - A call of a key waits with no limit while a process that lives holds the key lock, for example a frozen leader, or a leader whose work does not end. To set a limit, give a `signal`. A call of another key does not wait for it.
 - A leader frees the key lock only when it reads the acknowledgment of its landing. A new call of the same key in the process of the leader waits in that process until the key lock frees, and then goes to the coordinator. Thus two flights of one key in one process follow each other with no wait. A call of the key from another process that comes before the key lock frees waits for one more check of the key lock, about 10 ms.
 
-## Move a program from 0.3.x to this version
+## Move a program from 0.8.70 to this version
+
+`SingleFlight` takes a store instead of its options (backlog #8285):
+
+| 0.8.70                                                                   | This version                                                                                                                                                    |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `await using flights = new SingleFlight<T>({ directory, codec, clock })` | `await using store = new SocketStore<T>(directory, { codec, clock });` `const flights = new SingleFlight(store);`                                               |
+| `flights[Symbol.asyncDispose]()`                                         | `store[Symbol.asyncDispose]()`: `SingleFlight` has no dispose                                                                                                   |
+| `import { FlightFailedError, … } from '@zukhruf/single-flight'`          | `FlightFailedError`, `FlightInterruptedError`, `ProtocolVersionError`, `NetworkDirectoryError`, `Codec` and `Failure` come from `@zukhruf/single-flight/socket` |
+| `SingleFlightOptions`                                                    | `SocketStoreOptions`, without the directory                                                                                                                     |
+
+`run` and its result are unchanged. A program in one process can use `new SingleFlight<T>(new MemoryStore())` instead, with no directory and no codec.
+
+## Move a program from 0.3.x to 0.8.70
 
 Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 
@@ -191,43 +217,36 @@ Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 
 | Error                                    | When                                                                                                                                                                                                                       |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The original error of the work           | The caller is the leader, and its work threw.                                                                                                                                                                              |
-| `FlightFailedError`                      | The caller is a joiner, and the work of its leader threw, or `encode` threw in the leader.                                                                                                                                 |
-| `FlightInterruptedError`                 | The caller is a joiner, and its flight is interrupted: the leader's process stopped, or the leader lost the lease.                                                                                                         |
+| The original error of the work           | The caller is the leader, and its work threw. In a `MemoryStore`, also a joiner whose leader's work threw: the same error object.                                                                                          |
+| `FlightFailedError`                      | `SocketStore`: the caller is a joiner, and the work of its leader threw, or `encode` threw in the leader.                                                                                                                  |
+| `FlightInterruptedError`                 | `SocketStore`: the caller is a joiner, and its flight is interrupted: the leader's process stopped, or the leader lost the lease.                                                                                          |
 | `LeaseLostError`                         | The caller is the leader, and it lost the lease: the call rejects with the reason of the lease's signal. When its work then threw, the call rejects with a new `LeaseLostError`, and its `cause` is the error of the work. |
 | The error of `encode`                    | The caller is the leader, and `encode` threw.                                                                                                                                                                              |
 | The error of `decode`                    | The caller's own `decode` threw. Only that caller rejects.                                                                                                                                                                 |
-| `ProtocolVersionError`                   | Each caller: the coordinator speaks another protocol version.                                                                                                                                                              |
-| `NetworkDirectoryError`                  | Each caller: the directory is on a network file system.                                                                                                                                                                    |
-| `Error('This single flight is closed.')` | Each caller: the `SingleFlight` is disposed.                                                                                                                                                                               |
+| `ProtocolVersionError`                   | `SocketStore`, each caller: the coordinator speaks another protocol version.                                                                                                                                               |
+| `NetworkDirectoryError`                  | `SocketStore`, each caller: the directory is on a network file system.                                                                                                                                                     |
+| `Error('This single flight is closed.')` | `SocketStore`, each caller: the store is disposed.                                                                                                                                                                         |
 
-A joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. `FlightFailedError` has the `key` and the `failure`: the `name`, the `message` and the `code` of the error. A thrown value that is not an error keeps only its text.
+In a `SocketStore`, a joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. `FlightFailedError` has the `key` and the `failure`: the `name`, the `message` and the `code` of the error. A thrown value that is not an error keeps only its text.
 
 `LeaseLostError` is the class of [`@zukhruf/lease`](../lease/README.md). This package exports it too, because the call of a leader rejects with it.
 
 ## Who uses it
 
-| Consumer                       | How                                                                                                                                                                                                                                                                                                                                                                                                                              | Record                   |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| context-compiler `apps/cli`    | `new SingleFlight<readonly SyncLine[]>({ directory: this.root, codec: { encode: JSON.stringify, decode: JSON.parse }, clock: globalThis })` in `src/imports.ts`. A `sync` runs the pass of each import in the flight whose key is the folder of the import. A second `sync` joins it and shows the lines of the joined pass. It replaced the busy outcome of the pass lock of `SQLitePasses`, which made a second `sync` exit 1. | context-compiler d40b2e2 |
-| context-compiler `apps/server` | `SingleFlight<void>` with `codec: { encode: () => '', decode: () => undefined }` in `src/plugin.ts`, with the folder of the import as the key. A second chat server joins the pass in progress instead of skipping it. To remove a stale import, it leads the flight of the folder, and a call that joins gives up the wait at once (`onJoin` aborts its `signal`).                                                              | context-compiler d40b2e2 |
-| elt `apps/web`                 | `SingleFlight<void>` in `src/flights.ts`, in the folder `flights` of the app's data. `POST /sync` runs the flight `'sync'` and `POST /clear` runs the flight `'clear'`. It replaced the `exclusive()` check that refused a second Sync or Clear with 409.                                                                                                                                                                        | elt 27845820             |
+Each consumer below uses a `SocketStore`, because its callers are in several processes. Each moves from the options object of 0.8.70 to `new SingleFlight(new SocketStore(…))` after this release (backlog #8285).
+
+| Consumer                             | How                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Record                   |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| context-compiler `apps/cli`          | A `SocketStore<readonly SyncLine[]>` on the import root, with `codec: { encode: JSON.stringify, decode: JSON.parse }`, in `src/imports.ts`. A `sync` runs the pass of each import in the flight whose key is the folder of the import. A second `sync` joins it and shows the lines of the joined pass. To remove a stale import, it leads the flight of the folder, and a call that joins gives up the wait at once (`onJoin` aborts its `signal`). | context-compiler d40b2e2 |
+| elt `apps/web`                       | A `SocketStore<void>` in `src/flights.ts`, in the folder `flights` of the app's data. `POST /sync` runs the flight `'sync'` and `POST /clear` runs the flight `'clear'`. It replaced the `exclusive()` check that refused a second Sync or Clear with 409.                                                                                                                                                                                           | elt 27845820             |
+| agent-plugin `skills/memory-curator` | A `SocketStore<Refresh>` in the folder `flights` beside the memory index, in `memory/retrieval/memory-index.ts`. The key is the path of the index. A process that asks while another refreshes the same index gets that refresh's outcome.                                                                                                                                                                                                           | agent-plugin 16ce672     |
+
+The first consumer of a `MemoryStore` is planned: the coalescing middlewares of `@zukhruf/model-middleware` (backlog #8205 W4).
 
 ## API
 
 ```ts
-interface Codec<T> {
-  encode(value: T): string;
-  decode(text: string): T;
-}
-
-interface SingleFlightOptions<T> {
-  directory: string; // a local folder; no default
-  codec: Codec<T>;
-  clock: Clock; // @zukhruf/async: globalThis in production, a fake clock in a test
-  leaseDuration?: number; // default: 15000
-}
-
+// @zukhruf/single-flight
 interface RunOptions {
   onJoin?: (() => void) | undefined; // once, when this caller joins
   signal?: AbortSignal | undefined; // cancels the wait of this caller only
@@ -238,13 +257,48 @@ interface FlightValue<T> {
   readonly joined: boolean; // false for the leader, true for each joiner
 }
 
-class SingleFlight<T> implements AsyncDisposable {
-  constructor(options: SingleFlightOptions<T>);
+class SingleFlight<T> {
+  constructor(store: FlightStore<T>);
   run(
     key: string,
     work: (lease: FencedLease) => Promise<T>, // FencedLease of @zukhruf/fencing
     options?: RunOptions,
   ): Promise<FlightValue<T>>;
+}
+
+// The store SPI: only SingleFlight calls a store.
+interface FlightStore<T> {
+  join(key: string, options: RunOptions): Promise<Joined<T>>; // lead or join, in one step
+}
+
+type Joined<T> = { readonly led: FlightLead<T> } | { readonly value: T };
+
+interface FlightLead<T> extends FencedLease, Disposable {
+  land(value: T): T; // ends the flight with value, and gives the leader's own value
+  fail(error: unknown): void; // ends the flight with the work's error
+}
+
+export { LeaseLostError } from '@zukhruf/lease';
+
+// @zukhruf/single-flight/memory
+class MemoryStore<T> implements FlightStore<T> {
+  constructor();
+}
+
+// @zukhruf/single-flight/socket
+interface Codec<T> {
+  encode(value: T): string;
+  decode(text: string): T;
+}
+
+interface SocketStoreOptions<T> {
+  codec: Codec<T>;
+  clock: Clock; // @zukhruf/async: globalThis in production, a fake clock in a test
+  leaseDuration?: number; // default: 15000
+}
+
+class SocketStore<T> implements FlightStore<T>, AsyncDisposable {
+  constructor(directory: string, options: SocketStoreOptions<T>); // a local folder; no default
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -273,7 +327,6 @@ class ProtocolVersionError extends Error {
 }
 
 export { NetworkDirectoryError } from '@zukhruf/fs';
-export { LeaseLostError } from '@zukhruf/lease';
 ```
 
 ## Documentation
@@ -294,6 +347,7 @@ export { LeaseLostError } from '@zukhruf/lease';
 - [ADR 0010](./docs/adr/0010-a-leader-holds-a-kernel-lock-on-its-key-until-its-outcome-is-handed-over.md): a leader holds a kernel lock on its key until its outcome is handed over.
 - [ADR 0011](./docs/adr/0011-a-follower-observes-the-coordinator-so-a-frozen-coordinator-is-ended.md): a follower observes the coordinator, so a frozen coordinator is ended.
 - [ADR 0012](./docs/adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md): the socket of a directory is a plain pipe named by a hash of the folder.
+- [ADR 0013](./docs/adr/0013-a-single-flight-takes-a-flight-store.md): a single flight takes a flight store.
 - Superseded: [ADR 0001](./docs/adr/0001-a-joiner-follows-its-flight-record-without-acquiring-the-key.md), [ADR 0002](./docs/adr/0002-a-flight-that-all-callers-left-is-abandoned.md) and [ADR 0009](./docs/adr/0009-the-next-coordinator-skips-the-grace-window-after-a-clean-shutdown.md).
 
 **Copied code**: [Code copied from the mutex](./docs/copied-from-mutex.md): each copied file, what changed, and why; the rules that the single flight shares with the mutex; and the code that is in two places inside the single flight.
@@ -309,12 +363,15 @@ npx nx run single-flight:typecheck   # formats, lints, then type checks
 npx nx run single-flight:build       # compiles src/ to dist/
 ```
 
-The tests run from `src/`, not from `dist/`. The tests across processes start the script of `src/testing/caller.ts` in child processes.
+The tests run from `src/`, not from `dist/`. The tests across processes start the script of `src/testing/caller.ts` in child processes. `src/import-paths.test.ts` reads `dist/`, so it needs the build that the test target runs first.
 
 ```
 src/
-  single-flight.ts      SingleFlight: each call goes to the coordinator
-  codec.ts              the Codec interface
+  single-flight.ts      SingleFlight: each call leads or joins through its store
+  flight-store.ts       the store SPI: FlightStore, FlightLead, Joined
+  memory/               MemoryStore: the flights of one store object
+  socket/               SocketStore: each call goes to the coordinator of the directory
+  codec.ts              the Codec interface of the SocketStore
   errors.ts             FlightFailedError, FlightInterruptedError
   client/               the requests of one process: runs, leads, landings
   coordinator/          the coordinator of one term: flights, sessions, parked runs, its server

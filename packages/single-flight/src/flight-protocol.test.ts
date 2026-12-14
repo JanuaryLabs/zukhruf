@@ -17,7 +17,8 @@ import { NodeCommand } from '@zukhruf/process';
 import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { ProtocolVersionError, SingleFlight } from './index.ts';
+import { SingleFlight } from './index.ts';
+import { ProtocolVersionError, SocketStore } from './socket/index.ts';
 import { directorySocket } from './testing/directory-socket.ts';
 
 // Processes of different versions of this package meet on the wire, so these
@@ -37,13 +38,16 @@ const asText = {
 
 /** A coordinator of this source, serving `directory`. */
 async function coordinatorOf(directory: string) {
-  const flights = new SingleFlight({
+  const store = new SocketStore(directory, {
     clock: globalThis,
-    directory,
     codec: asText,
   });
+  const flights = new SingleFlight(store);
   await flights.run('warm-up', async () => 'warm');
-  return flights;
+  return {
+    run: (...args: Parameters<typeof flights.run>) => flights.run(...args),
+    [Symbol.asyncDispose]: () => store[Symbol.asyncDispose](),
+  };
 }
 
 /** A process of another version on the socket of `directory`: it sends lines and keeps every byte it gets back. */
@@ -185,11 +189,11 @@ describe('The wire of a single flight', () => {
               );
             });
         }).serve(directorySocket(directory.path));
-        await using flights = new SingleFlight({
+        await using store = new SocketStore(directory.path, {
           clock: globalThis,
-          directory: directory.path,
           codec: asText,
         });
+        const flights = new SingleFlight(store);
 
         // Act
         const result = await flights
@@ -225,11 +229,11 @@ describe('The wire of a single flight', () => {
       });
       claim.exec('BEGIN EXCLUSIVE');
       try {
-        await using flights = new SingleFlight({
+        await using store = new SocketStore(directory.path, {
           clock: globalThis,
-          directory: directory.path,
           codec: asText,
         });
+        const flights = new SingleFlight(store);
         let runs = 0;
         const work = async () => {
           runs++;
@@ -304,11 +308,11 @@ describe('The wire of a single flight', () => {
       // Arrange: the last coordinator in this directory, of a published version, recorded term 41, which reads differently in hex.
       await using directory = await new TemporaryFiles().directory('flights-');
       await writeFile(join(directory.path, 'flight.epoch'), '41');
-      await using flights = new SingleFlight({
+      await using store = new SocketStore(directory.path, {
         clock: globalThis,
-        directory: directory.path,
         codec: asText,
       });
+      const flights = new SingleFlight(store);
       const tokens: bigint[] = [];
 
       // Act
@@ -427,11 +431,11 @@ describe('The wire of a single flight', () => {
       // Arrange: the last coordinator, of a published version, recorded term 41.
       await using directory = await new TemporaryFiles().directory('flights-');
       await writeFile(join(directory.path, 'flight.epoch'), '41');
-      await using flights = new SingleFlight({
+      await using store = new SocketStore(directory.path, {
         clock: globalThis,
-        directory: directory.path,
         codec: asText,
       });
+      const flights = new SingleFlight(store);
       // This run starts the coordinator.
       const warmUp = settle(flights.run('warm-up', async () => 'warm'));
       await waitFor(
@@ -994,12 +998,14 @@ describe('The wire of a single flight on Windows', () => {
       `
         import { connect } from 'node:net';
         import { SingleFlight } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+        import { SocketStore } from ${JSON.stringify(new URL('./socket/index.ts', import.meta.url).href)};
         process.chdir(${JSON.stringify(scratch.path)});
-        const flights = new SingleFlight({
-          clock: globalThis,
-          directory: ${JSON.stringify(directory)},
-          codec: { encode: (value) => value, decode: (text) => text },
-        });
+        const flights = new SingleFlight(
+          new SocketStore(${JSON.stringify(directory)}, {
+            clock: globalThis,
+            codec: { encode: (value) => value, decode: (text) => text },
+          }),
+        );
         await flights.run('warm-up', async () => 'warm');
         const peer = connect(${JSON.stringify(pipe)});
         let received = '';

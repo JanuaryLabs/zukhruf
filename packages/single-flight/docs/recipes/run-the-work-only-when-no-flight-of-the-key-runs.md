@@ -2,7 +2,7 @@
 
 **Use case.** A tool removes an import that the user no longer selects. A pass of that import can run in another process at the same time, and the pass writes to the import. The removal must not run beside the pass. It must not wait for the pass either, because the pass removes the import itself when it ends. The removal runs only when no flight of the key is in progress. The server plugin and the CLI of context-compiler remove their stale imports this way.
 
-**What you need.** A `SingleFlight` in each process, with the same directory, a codec and a clock. A flight with no value takes the codec `{ encode: () => '', decode: () => undefined }`. The clock is required: give `globalThis`.
+**What you need.** A `SingleFlight` over a `SocketStore` in each process, with the same directory, a codec and a clock. A flight with no value takes the codec `{ encode: () => '', decode: () => undefined }`. The clock is required: give `globalThis`.
 
 ## The steps
 
@@ -24,11 +24,11 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { SingleFlight } from '@zukhruf/single-flight';
+import { SocketStore } from '@zukhruf/single-flight/socket';
 
 // A flight with no value: the codec sends empty text.
-function flightsOf(directory: string) {
-  return new SingleFlight<void>({
-    directory,
+function storeOf(directory: string) {
+  return new SocketStore<void>(directory, {
     codec: { encode: () => '', decode: () => undefined },
     clock: globalThis,
   });
@@ -58,8 +58,8 @@ const {
 
 if (role === 'pass') {
   // The pass of the import runs until the parent tells it to end.
-  await using flights = flightsOf(shared!);
-  await flights.run('import-a', async () => {
+  await using store = storeOf(shared!);
+  await new SingleFlight(store).run('import-a', async () => {
     process.send!('started');
     await once(process, 'message');
   });
@@ -67,7 +67,8 @@ if (role === 'pass') {
 } else {
   const directory = await mkdtemp(join(tmpdir(), 'remove-when-idle-'));
   {
-    await using flights = flightsOf(directory);
+    await using store = storeOf(directory);
+    const flights = new SingleFlight(store);
     const pass = fork(import.meta.filename, ['pass', directory]);
     const exited = once(pass, 'exit');
     await once(pass, 'message');
@@ -108,5 +109,5 @@ A cancel stops the wait of its caller only. The call rejects with the reason of 
 - **Use one `SingleFlight` and one key for the pass and for the removal.** The removal skips only a flight of its own key in its own directory.
 - **A flight is not a lock.** The removal cancels only when a flight is in progress. A pass that starts after the removal ended runs as usual.
 - **The pass joins the removal.** When a pass of the key comes while the removal runs, it joins the removal and gets its value. In the codec of a flight with no value, that value is `undefined`. When the pass and the removal have one `SingleFlight<T>` with a value, the removal returns a value of type `T` for those joiners. The CLI of context-compiler returns an empty list of sync lines.
-- **A call just after the leader's call returned can still join that flight.** The leader's call returns when its work settled, and its landing can still be on its way to the coordinator. A call of another process in that time joins the flight, and the removal skips. In the program, the parent waits until the child process exits, and the child disposes its `SingleFlight` first. Disposing waits until the outcome of a flight that this process led reached the coordinator ([Join a run that is still in flight](./join-a-run-in-flight.md)).
+- **A call just after the leader's call returned can still join that flight.** The leader's call returns when its work settled, and its landing can still be on its way to the coordinator. A call of another process in that time joins the flight, and the removal skips. In the program, the parent waits until the child process exits, and the child disposes its `SocketStore` first. Disposing waits until the outcome of a flight that this process led reached the coordinator ([Join a run that is still in flight](./join-a-run-in-flight.md)).
 - **When the work of the removal fails**, the call of the leader rejects with the error of the work, because `joined.signal` did not abort. See [Errors](../../README.md#errors).

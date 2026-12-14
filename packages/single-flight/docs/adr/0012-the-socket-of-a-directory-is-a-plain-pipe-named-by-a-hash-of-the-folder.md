@@ -8,7 +8,7 @@ Decision-makers: Ezz gave the go to break the wire ("break things. it is fine").
 
 ## Decision
 
-The constructor of `SingleFlight` makes the directory with `mkdirSync(directory, { recursive: true })`. The endpoint of the flight server is then:
+The constructor of `SingleFlight` (since [ADR 0013](./0013-a-single-flight-takes-a-flight-store.md), of `SocketStore`) makes the directory with `mkdirSync(directory, { recursive: true })`. The endpoint of the flight server is then:
 
 ```ts
 new PipeEndpoint(hash('sha256', realpathSync.native(directory)).slice(0, 32), {

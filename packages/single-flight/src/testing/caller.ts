@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 
 const indexUrl = new URL('../index.ts', import.meta.url);
+const socketUrl = new URL('../socket/index.ts', import.meta.url);
 
 /**
  * The codec of a caller process:
@@ -31,7 +32,7 @@ export function journalOf(directory: string) {
  *   an error, or `throw-reason`, which throws the reason of the lease's signal.
  *   A lost lease reports `lost`. `onJoin` reports `joined`.
  * - `{ type: 'cancel', call }` aborts that call's signal.
- * - `{ type: 'dispose' }` disposes the single flight and reports `disposed`.
+ * - `{ type: 'dispose' }` disposes the store and reports `disposed`.
  * Each call ends with `value` (with `joined`, the value's keys, and which of
  * them hold a Date) or `error` (with the error's class name, message,
  * `failure`, `subject`, and the message and code of its `cause`).
@@ -43,6 +44,7 @@ export function callerSource(
   return `
     import { appendFileSync } from 'node:fs';
     import { SingleFlight } from ${JSON.stringify(indexUrl.href)};
+    import { SocketStore } from ${JSON.stringify(socketUrl.href)};
 
     const name = process.argv[1];
     const isoDate = /^\\d{4}-\\d{2}-\\d{2}T/;
@@ -62,11 +64,12 @@ export function callerSource(
         decode: () => { throw new SyntaxError('This text cannot be decoded'); },
       },
     };
-    const flights = new SingleFlight({ clock: globalThis,
-      directory: ${JSON.stringify(directory)},
+    const store = new SocketStore(${JSON.stringify(directory)}, {
+      clock: globalThis,
       codec: codecs[${JSON.stringify(codec)}],
       leaseDuration: ${JSON.stringify(leaseDuration)},
     });
+    const flights = new SingleFlight(store);
     const finishes = new Map();
     const cancels = new Map();
 
@@ -75,7 +78,7 @@ export function callerSource(
       if (['finish', 'fail', 'throw', 'throw-reason'].includes(order.type)) finishes.get(order.call)?.(order);
       if (order.type === 'cancel') cancels.get(order.call)?.abort(new Error('cancelled by ' + name));
       if (order.type === 'dispose') {
-        void flights[Symbol.asyncDispose]().then(() => process.send({ type: 'disposed' }));
+        void store[Symbol.asyncDispose]().then(() => process.send({ type: 'disposed' }));
       }
     });
 

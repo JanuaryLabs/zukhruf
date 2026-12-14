@@ -1,5 +1,7 @@
 # A caller leads or joins in one request to an elected coordinator, which pushes the outcome
 
+> Partly superseded by [ADR 0013](./0013-a-single-flight-takes-a-flight-store.md): a single flight takes a flight store, so one process has its own store, `MemoryStore`. This decision is now the design of `SocketStore`.
+
 The first design had two classes. `SingleFlight` shared a flight in one process. `SharedFlight` shared it across processes: the holder of a key of the mutex was the leader, it wrote a flight record, and a joiner in another process read that record again and again until the record had an outcome ([ADR 0001](./0001-a-joiner-follows-its-flight-record-without-acquiring-the-key.md)). That design had three problems. A joiner made two contacts that were not one step: the lock, and then the records. Each gap between them needed its own fix. The records kept outcomes for a keep window, and a joiner that came later lost its outcome. A joiner learned the outcome only at its next read. Thus each process that uses a directory now takes part in one election, as in the socket lock store of `@zukhruf/mutex`. The winner is the coordinator. Each call sends one request to the coordinator. The coordinator answers in one step: the caller leads a new flight, or it joins the flight in progress. When the leader lands its flight, the coordinator pushes the outcome to each joiner. One class does this for all callers: in one process, in many processes, and in worker threads.
 
 ## Considered Options

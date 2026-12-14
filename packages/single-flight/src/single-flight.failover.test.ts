@@ -15,6 +15,7 @@ import { NodeCommand, type NodeProcess } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { SingleFlight } from './index.ts';
+import { SocketStore } from './socket/index.ts';
 import {
   type CallerOptions,
   callerSource,
@@ -460,9 +461,8 @@ describe('A single flight across processes when the coordinator disposes', () =>
       // Arrange: this process coordinates and leads, and the joiner's process will not read for a while.
       await using directory = await new TemporaryFiles().directory('flights-');
       await using _successor = succeedLastLeader(directory.path);
-      await using flights = new SingleFlight({
+      await using store = new SocketStore(directory.path, {
         clock: globalThis,
-        directory: directory.path,
         codec: {
           encode: (value: string) => JSON.stringify(value),
           decode: (text) => {
@@ -472,6 +472,7 @@ describe('A single flight across processes when the coordinator disposes', () =>
           },
         },
       });
+      const flights = new SingleFlight(store);
       await flights.run('warm-up', async () => 'warm');
       const started = Promise.withResolvers<void>();
       const ending = Promise.withResolvers<string>();
@@ -496,7 +497,7 @@ describe('A single flight across processes when the coordinator disposes', () =>
       try {
         ending.resolve(report);
         await leading;
-        disposing = flights[Symbol.asyncDispose]();
+        disposing = store[Symbol.asyncDispose]();
         // The server removes its socket file in the step that closes it and ends each connection.
         await waitFor(
           () =>
@@ -1412,11 +1413,11 @@ describe('A single flight across processes when the coordinator freezes', () => 
         `The coordinator must win the term.\n${coordinator.process.stderrTail()}`,
       );
       coordinator.process.signal('SIGSTOP');
-      await using flights = new SingleFlight<string>({
+      await using store = new SocketStore<string>(directory.path, {
         clock: globalThis,
-        directory: directory.path,
         codec: { encode: (value) => value, decode: (text) => text },
       });
+      const flights = new SingleFlight(store);
 
       // Act
       const result = await flights.run('sync', async () => 'ran', {

@@ -2,11 +2,11 @@
 
 **Use case.** A command-line tool has a `sync` command. A sync takes a long time. A user starts `sync` in two terminals, or cron starts it while the user runs it. A second sync must not run, and a "busy" error does not help the user. The second `sync` must tell the user that a sync runs, wait for it, and report its outcome.
 
-**What you need.** A `SingleFlight` in each process, with the same directory, a codec for the value and a clock. The directory is a local folder of your tool, for example its data folder. The clock is required: give `globalThis`.
+**What you need.** A `SingleFlight` over a `SocketStore` in each process, with the same directory, a codec for the value and a clock. The directory is a local folder of your tool, for example its data folder. The clock is required: give `globalThis`.
 
 ## The steps
 
-1. Create a `SingleFlight` with the directory, the codec and the clock.
+1. Create a `SocketStore` with the directory, the codec and the clock, and a `SingleFlight` over it.
 2. Call `flights.run('sync', sync, { onJoin })`. The first caller is the leader: its process runs the sync.
 3. Each other caller joins the flight. Its `onJoin` tells the user that a sync runs. Then it waits for the outcome of the flight.
 4. Each caller gets `{ value, joined }`. The value is the same for all callers of the flight.
@@ -25,17 +25,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { SingleFlight } from '@zukhruf/single-flight';
+import { SocketStore } from '@zukhruf/single-flight/socket';
 
 const {
   positionals: [role, shared],
 } = parseArgs({ allowPositionals: true });
 
 if (role === 'sync') {
-  const flights = new SingleFlight<string>({
-    directory: join(shared!, 'flights'),
+  const store = new SocketStore<string>(join(shared!, 'flights'), {
     codec: { encode: (summary) => summary, decode: (text) => text },
     clock: globalThis,
   });
+  const flights = new SingleFlight(store);
 
   async function sync() {
     await appendFile(join(shared!, 'syncs.log'), `${process.pid}\n`);
@@ -50,7 +51,7 @@ if (role === 'sync') {
     join(shared!, 'outcomes.log'),
     `${joined ? 'joined' : 'ran'}: ${value}\n`,
   );
-  await flights[Symbol.asyncDispose]();
+  await store[Symbol.asyncDispose]();
 } else {
   const directory = await mkdtemp(join(tmpdir(), 'join-a-sync-'));
   const exits = [1, 2, 3].map(() =>
@@ -95,4 +96,4 @@ The value goes to the joiners as text. Each copy, also the leader, gets `decode`
 - **When the sync fails**, the leader rejects with the original error. A joiner rejects with `FlightFailedError`, which has the `name`, the `message` and the `code` of the error.
 - **When the process of the leader stops during the sync**, each joiner rejects with `FlightInterruptedError`, and no joiner runs the sync again. The next `sync` runs a new sync.
 - **When the coordinator stops during the sync**, the other copies elect a new coordinator. The leader reasserts its flight, and the joiners get the outcome of the sync. See [When a process stops](../../README.md#when-a-process-stops).
-- **Dispose the `SingleFlight` before the process ends.** Disposing waits until the outcome of a sync that this process led reached the coordinator.
+- **Dispose the `SocketStore` before the process ends.** Disposing waits until the outcome of a sync that this process led reached the coordinator.
