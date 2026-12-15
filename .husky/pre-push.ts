@@ -8,5 +8,5 @@ import { Build, MergeUpstream, prePush } from '@zukhruf/git-hooks';
 
 await prePush([
   new MergeUpstream(),
-  new Build({ targets: ['lint', 'typecheck', 'build'] }),
+  new Build({ targets: ['lint', 'typecheck', 'build', 'api-report'] }),
 ]);
