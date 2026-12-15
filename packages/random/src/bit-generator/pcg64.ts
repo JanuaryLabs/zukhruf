@@ -40,6 +40,12 @@ export class PCG64 implements BitGenerator {
     return Number(next & MASK32);
   }
 
+  // pcg64_next64: a new 64-bit output. It does not take the buffered half, so
+  // the next 32-bit call still takes it.
+  nextUint64(): bigint {
+    return this.#next64();
+  }
+
   // pcg64_double: uint64_to_double of a new 64-bit output. It does not take
   // the buffered half, so the next 32-bit call still takes it.
   nextDouble(): number {

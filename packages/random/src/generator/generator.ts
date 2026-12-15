@@ -1,5 +1,5 @@
 import type { BitGenerator } from '../bit-generator/bit-generator.ts';
-import { boundedLemire } from './bounded-lemire.ts';
+import { boundedLemire32, boundedLemire64 } from './bounded-lemire.ts';
 import { randomInterval } from './random-interval.ts';
 
 // The options of Generator.choice. Without replace, it chooses with
@@ -16,23 +16,29 @@ export class Generator {
   }
 
   // integers(low, high, size): size integers in [low, high), for a range
-  // high - low from 1 to 2^32. NumPy draws 64 bits above 2^32, a path this
-  // port does not prove. A size of 0 draws nothing and checks no bounds, as
-  // _rand_int64 returns before its checks.
+  // high - low from 1 to 2^53, the largest range whose integers a number
+  // holds exactly. NumPy draws int64 ranges above 2^53 too. A size of 0 draws
+  // nothing and checks no bounds, as _rand_int64 returns before its checks.
   integers(low: number, high: number, size: number): number[] {
     if (size === 0) return [];
-    const range = high - low;
-    // format_bounds_error: NumPy names high alone when low is 0.
-    if (!(range > 0))
-      throw new RangeError(low === 0 ? 'high <= 0' : 'low >= high');
-    if (range > 2 ** 32)
+    if (!Number.isFinite(low) || !Number.isFinite(high))
       throw new RangeError(
-        `This port draws ranges of at most 2^32, not ${range}`,
+        `integers takes finite bounds, not ${low} and ${high}`,
       );
-    return Array.from(
-      { length: size },
-      () => low + this.#boundedUint64(range - 1),
-    );
+    // NumPy casts float bounds to int64, which truncates toward zero.
+    const from = Math.trunc(low);
+    const to = Math.trunc(high);
+    // In bigint: high - low in numbers rounds the range 2^53 + 1 to 2^53.
+    const range = BigInt(to) - BigInt(from);
+    // format_bounds_error: NumPy names high alone when low is 0.
+    if (range <= 0n)
+      throw new RangeError(from === 0 ? 'high <= 0' : 'low >= high');
+    if (range > 2n ** 53n)
+      throw new RangeError(
+        `This port draws ranges of at most 2^53, not ${range}`,
+      );
+    const rng = Number(range - 1n);
+    return Array.from({ length: size }, () => from + this.#boundedUint64(rng));
   }
 
   // random(size): size floats of 53 bits in [0, 1), each the next_double of
@@ -101,6 +107,10 @@ export class Generator {
       throw new RangeError(
         'Cannot take a larger sample than population when replace is False',
       );
+    if (popSize > 2 ** 53)
+      throw new RangeError(
+        `This port draws ranges of at most 2^53, not ${popSize}`,
+      );
     if (popSize > 10_000 && size > Math.floor(popSize / 50))
       throw new RangeError(
         "This port chooses without replacement by Floyd's algorithm only",
@@ -126,9 +136,12 @@ export class Generator {
     }
   }
 
-  // random_bounded_uint64(off=0, rng) for rng below 2^32: no draw for rng 0,
-  // else Lemire's method.
+  // random_bounded_uint64(off=0, rng) without the mask: no draw for rng 0,
+  // Lemire's method on 32-bit draws up to 2^32 - 1, on 64-bit draws above.
   #boundedUint64(rng: number): number {
-    return rng === 0 ? 0 : boundedLemire(this.#bits, rng);
+    if (rng === 0) return 0;
+    return rng <= 0xffff_ffff
+      ? boundedLemire32(this.#bits, rng)
+      : boundedLemire64(this.#bits, rng);
   }
 }

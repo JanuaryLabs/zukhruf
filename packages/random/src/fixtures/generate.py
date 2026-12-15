@@ -291,6 +291,33 @@ generator_cases = [
         ["choice_n_no_replace", 10, 10], ["choice_n_no_replace", 10, 3], ["choice_n_no_replace", 1, 1],
         ["choice_n_no_replace", 7, 0], ["choice", 6, 2],
     ]),
+    generator_case("ranges above 2^32 draw 64 bits by Lemire's method, up to 2^53", "pcg64", 42, [
+        ["integers", 0, 2**32 + 1, 4], ["integers", -3, 2**33, 4], ["integers", 0, 2**53 - 1, 3],
+        ["integers", 0, 2**53, 3], ["integers", -(2**52), 2**52, 3],
+    ]),
+    generator_case("seed 2^70 + 3: ranges above 2^32 from a bigint seed", "pcg64", 2**70 + 3, [
+        ["integers", 0, 2**32 + 1, 4], ["integers", 0, 2**53, 4],
+    ]),
+    generator_case("a 64-bit draw takes a new output and leaves the buffered half to the next 32-bit draw", "pcg64", 7, [
+        ["integers", 0, 10, 1], ["integers", 0, 2**40, 2], ["integers", 0, 10, 1], ["integers", 0, 2**40, 1],
+        ["integers", 0, 10, 2],
+    ]),
+    # The range ceil(2^64 / 2049) rejects about one 64-bit draw in 2049. Seed
+    # 3552 is the first seed from 0 whose first four outputs hold one it
+    # rejects.
+    generator_case("a 64-bit draw that Lemire's method rejects draws again", "pcg64", 3552, [
+        ["integers", 0, -(-(2**64) // 2049), 3],
+    ]),
+    generator_case("a Generator over the legacy MT19937 draws 64 bits from two words, the high word first", "mt19937_legacy", 42, [
+        ["integers", 0, 2**40, 3], ["integers", 0, 10, 2], ["integers", 0, 2**53, 2],
+    ]),
+    generator_case("choices of more than 2^32 items draw 64 bits, with and without replacement", "pcg64", 11, [
+        ["choice", 2**32 + 1, 4], ["choice", 2**53, 3], ["choice_n_no_replace", 2**40, 5],
+        ["choice_n_no_replace", 2**53, 3],
+    ]),
+    generator_case("float bounds truncate toward zero, as NumPy casts them to int64", "pcg64", 5, [
+        ["integers", 0.5, 1.5, 3], ["integers", -2.7, 3.9, 6], ["integers", 0, 2**32 + 0.5, 2],
+    ]),
 ]
 
 refusals = [

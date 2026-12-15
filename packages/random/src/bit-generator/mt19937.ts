@@ -41,6 +41,14 @@ export class MT19937 implements BitGenerator {
     return y >>> 0;
   }
 
+  // mt19937_next64: two words, the first the high half. C leaves the order of
+  // the two calls in `next() << 32 | next()` open; NumPy's build takes the
+  // high word first, and the golden fixture proves it.
+  nextUint64(): bigint {
+    const high = BigInt(this.nextUint32());
+    return (high << 32n) | BigInt(this.nextUint32());
+  }
+
   // mt19937_next_double: a float of 53 bits in [0, 1) from two words.
   nextDouble(): number {
     const a = this.nextUint32() >>> 5;

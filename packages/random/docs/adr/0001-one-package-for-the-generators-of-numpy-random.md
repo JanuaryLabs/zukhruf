@@ -82,3 +82,7 @@ The package is private, and a workspace reaches it through its path, as `@zukhru
 - A new distribution or bit generator comes with its first user, and with a golden case from NumPy.
 - The build adds this exception to the list of rule 2 in workspace ADR 0001.
 - When the package must be used outside these repositories, publish it with the publish set of backlog #3865, and delete the exception.
+
+## Status 2026-12-15
+
+`integers` with a range above 2^32 no longer throws (backlog #8473). Generator draws ranges up to 2^53 with NumPy's 64-bit Lemire path (`bounded_lemire_uint64`, through the new `BitGenerator.nextUint64`), and the golden fixture holds NumPy 2.5.4's draws for them. A range above 2^53, the largest whose integers a number holds exactly, throws a `RangeError` that names 2^53. Float bounds truncate toward zero, as NumPy casts them to int64, and a NaN or infinite bound throws. `RandomState.randint` keeps the 2^32 limit. The first host is `@littlebit/search-space`, whose `sample` draws an `int` range such as a seed of 0 to 2^32.
