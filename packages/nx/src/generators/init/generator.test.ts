@@ -99,10 +99,10 @@ test('a fresh workspace gets each root file of the standard', async () => {
     /^strict-allow-scripts=true$/m,
   );
   assert.equal(tree.read('.nvmrc', 'utf-8'), 'lts/*\n');
-  assert.equal(
-    readJson(tree, 'tsconfig.base.json').compilerOptions.moduleResolution,
-    'Bundler',
-  );
+  const { compilerOptions } = readJson(tree, 'tsconfig.base.json');
+  assert.equal(compilerOptions.moduleResolution, 'Bundler');
+  assert.equal(compilerOptions.noUnusedLocals, true);
+  assert.equal(compilerOptions.noUnusedParameters, true);
   assert.equal(tree.read('CLAUDE.md', 'utf-8'), '@AGENTS.md\n');
   const nxJson = readJson(tree, 'nx.json');
   assert.equal(nxJson.analytics, false);

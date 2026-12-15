@@ -658,7 +658,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
 // The owner in the test process, with real worker processes on the real
 // clock, and a Pool that sends the jobs.
 describe('PoolWorkers lends its workers', { concurrency: true }, () => {
-  test('an on-demand owner starts no worker until a job needs one, then reuses it', async (t) => {
+  test('an on-demand owner starts no worker until a job needs one, then reuses it', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const created: EchoWorker[] = [];
@@ -786,11 +786,11 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     assert.equal(created.length, 4);
   });
 
-  test('a worker that fails to start fails the job waiting for it, and the next job starts another', async (t) => {
+  test('a worker that fails to start fails the job waiting for it, and the next job starts another', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const created: EchoWorker[] = [];
-    await using workers = lending(store, {
+    await using _workers = lending(store, {
       size: new Fixed(1),
       startup: new OnDemand(),
       eviction: new NoEviction(),
@@ -841,7 +841,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       }),
   );
 
-  test('an owner keeps alive a worker it stops running while the sizing keeps it, and closes it once the sizing does not', async (t) => {
+  test('an owner keeps alive a worker it stops running while the sizing keeps it, and closes it once the sizing does not', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const created: EchoWorker[] = [];
@@ -1701,7 +1701,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await using _children = await clock.attach({
       idle: () => workersIdle(created),
     });
-    await using owner = lendingOn(clock, store, {
+    await using _owner = lendingOn(clock, store, {
       size: new Fixed(1),
       startup: new OnDemand(),
       eviction: new NoEviction(),
@@ -2544,7 +2544,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     assert.equal(created.length, 2);
   });
 
-  test('the owner aborts the signal of an idle wait when a job takes the worker, starts a new wait when the job ends, and aborts it at the disposal', async (t) => {
+  test('the owner aborts the signal of an idle wait when a job takes the worker, starts a new wait when the job ends, and aborts it at the disposal', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const signals: AbortSignal[] = [];
@@ -2685,11 +2685,11 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       },
     );
 
-    await t.test('a slot whose worker ended', async (st) => {
+    await t.test('a slot whose worker ended', async () => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       const created: EchoWorker[] = [];
-      await using owner = lending(store, {
+      await using _owner = lending(store, {
         size: new Fixed(2),
         startup: new OnDemand(),
         eviction: new NoEviction(),
@@ -3330,7 +3330,7 @@ describe('PoolWorkers when its campaign fails', () => {
     process.on('warning', onWarning);
     using listening = new DisposableStack();
     listening.defer(() => process.off('warning', onWarning));
-    await using host = hostOf(
+    await using _host = hostOf(
       clock,
       join(folder.path, 'store.sqlite'),
       echoOf(1),
@@ -3529,7 +3529,7 @@ describe('PoolWorkers in a folder on a network file system', () => {
               ? false
               : 'Only Linux statfs reports a stable file system type',
         },
-        async (t) => {
+        async () => {
           // Arrange: statfs reports NFS for the folder, as the kernel does
           // for a mount. The store's own folder does not exist yet.
           await using folder = await new TemporaryFiles().directory('pool-');

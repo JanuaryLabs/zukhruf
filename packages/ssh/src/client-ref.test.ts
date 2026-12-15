@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { chmod, unlink, writeFile } from 'node:fs/promises';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -552,7 +550,7 @@ test(
       flags: ['-F', file],
       environment: { PATH, HOME: directory.path },
     });
-    await using master = await config.share({ clock: globalThis });
+    await using _master = await config.share({ clock: globalThis });
     await using target = await new Server(() => undefined).serve(
       new TcpEndpoint(),
     );

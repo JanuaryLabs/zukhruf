@@ -17,6 +17,12 @@ A node-app and a db package each type-check a config file outside `src` with a `
 **`src/migrations/update-0-8-402/add-merge-upstream-to-pre-push.ts` → `src/migrations/update-0-8-487/add-preset-hook-steps.ts`.**
 Both find the named import of `@zukhruf/git-hooks` in a `.husky/*.ts`, read the steps of its `prePush([...])` (or `commitMsg([...])`) call (`prePushSteps` → `callSteps`), check the call by its specifier (`isPrePush` → `isCall`), and insert a name into that import (`importEdit` → `importEdits`, which takes several names). The second generalises the call to `commitMsg` and inserts after a given step. A third migration that adds a hook step extracts these into one module of `src/migrations` (backlog #8073).
 
+## A compiler option set in the root tsconfig.base.json (migration)
+
+**`src/migrations/update-0-8-382/use-erasable-syntax-only.ts` and its test → `src/migrations/update-0-8-543/use-no-unused-flags.ts` and its test.**
+Both run only where init ran and the file exists, log and leave a `tsconfig.base.json` that Nx cannot parse, keep and log a `false` value, and write a missing flag into the text with jsonc-parser's `modify` and `applyEdits`, before the keys that are there, so the file keeps its comments and formatting. The second sets two flags and still adds a missing one when the other is `false`. A third migration that sets a `tsconfig.base.json` compiler option extracts them into one module of `src/migrations` (backlog #8460).
+The unparsable-file test and the comment test are copied too: `src/migrations/update-0-8-382/use-erasable-syntax-only.test.ts` → `src/migrations/update-0-8-543/use-no-unused-flags.test.ts`.
+
 ## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`pinsOf`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.

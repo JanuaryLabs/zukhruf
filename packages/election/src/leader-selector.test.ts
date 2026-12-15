@@ -400,7 +400,7 @@ describe('A task that resolves', () => {
     const epochs: bigint[] = [];
 
     // Act
-    await using selector = LeaderSelector.start(
+    await using _selector = LeaderSelector.start(
       election,
       {
         takeLeadership: async (term, signal) => {
@@ -656,7 +656,7 @@ describe('A campaign that fails', () => {
           tries: [first!, second!, 1n, third!, 2n],
         });
         const epochs: bigint[] = [];
-        await using selector = LeaderSelector.start(
+        await using _selector = LeaderSelector.start(
           election,
           {
             takeLeadership: async (term, signal) => {
@@ -788,7 +788,7 @@ describe('A campaign that fails', () => {
         const file = join(directory.path, 'not-a-directory');
         await writeFile(file, '');
         const epochs: bigint[] = [];
-        await using selector = LeaderSelector.start(
+        await using _selector = LeaderSelector.start(
           writerElection(join(file, 'writer')),
           {
             takeLeadership: async (term, signal) => {
@@ -842,7 +842,7 @@ describe('A lost term', () => {
     });
     const epochs: bigint[] = [];
     const signals: AbortSignal[] = [];
-    await using selector = LeaderSelector.start(
+    await using _selector = LeaderSelector.start(
       election,
       {
         takeLeadership: async (term, signal) => {
@@ -909,7 +909,7 @@ describe('A lost term', () => {
           lose: loss.signal,
         });
         let rounds = 0;
-        await using selector = LeaderSelector.start(
+        await using _selector = LeaderSelector.start(
           election,
           {
             takeLeadership: async (_term, signal) => {

@@ -36,7 +36,7 @@ export default defineConfig({
 });
 ```
 
-Put framework configs (for example [`@zukhruf/eslint/react`](#react)) **before** the zukhruf configs. The package's own checks survive any order. But `base` also changes some third-party rules, for example it turns `@typescript-eslint/no-unused-vars` off, and a preset that comes later sets them again.
+Put framework configs (for example [`@zukhruf/eslint/react`](#react)) **before** the zukhruf configs. The package's own checks survive any order. But `base` also changes some third-party rules, for example it turns `@typescript-eslint/no-unused-vars` off, and a preset that comes later sets them again. That rule is off because TypeScript's `noUnusedLocals` and `noUnusedParameters` report unused code, which `@zukhruf/nx`'s `init` and its migration `use-no-unused-flags` set. After that migration, a repo's typecheck fails on each unused import, local and parameter, and on each unread `using` or `await using` binding (TypeScript 7 reports these): give a required parameter or a disposal binding a leading `_`, and delete the rest.
 
 ## Configs
 

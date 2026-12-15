@@ -23,7 +23,7 @@ test('a repo that ran init before the option gets the tsconfig.base.json that in
     return tsconfig;
   });
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.deepEqual(
     readJson(tree, 'tsconfig.base.json'),
@@ -36,9 +36,41 @@ test('a true that is there stays and the file is not rewritten', async () => {
   const text = '{ "compilerOptions": { "erasableSyntaxOnly": true } }\n';
   tree.write('tsconfig.base.json', text);
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.equal(tree.read('tsconfig.base.json', 'utf8'), text);
+});
+
+test('a tsconfig.base.json with comments and trailing commas keeps them and gains the flag', async () => {
+  const tree = await initializedTree();
+  tree.write(
+    'tsconfig.base.json',
+    [
+      '{',
+      '  // The options of every project.',
+      '  "compilerOptions": {',
+      '    /* The checks. */ "strict": true, // and no more',
+      '  },',
+      '}',
+      '',
+    ].join('\n'),
+  );
+
+  useErasableSyntaxOnly(tree);
+
+  assert.equal(
+    tree.read('tsconfig.base.json', 'utf8'),
+    [
+      '{',
+      '  // The options of every project.',
+      '  "compilerOptions": {',
+      '    "erasableSyntaxOnly": true,',
+      '    /* The checks. */ "strict": true, // and no more',
+      '  },',
+      '}',
+      '',
+    ].join('\n'),
+  );
 });
 
 test('a false that is there stays and is logged', async (t) => {
@@ -48,11 +80,11 @@ test('a false that is there stays and is logged', async (t) => {
     return tsconfig;
   });
   // The tests of this file run at once and share logger: the mock starts
-  // after the last await of the arrange step, and the migration logs before
-  // its first await.
+  // after the last await of the arrange step, and the migration does not
+  // await.
   const warn = t.mock.method(logger, 'warn', () => {});
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.equal(
     readJson(tree, 'tsconfig.base.json').compilerOptions.erasableSyntaxOnly,
@@ -82,7 +114,7 @@ test('a repo whose nx.json init did not write gets no change', async () => {
   });
   const before = changes(tree);
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.deepEqual(changes(tree), before);
 });
@@ -92,7 +124,7 @@ test('a repo that ran init and has no tsconfig.base.json gets none, and nothing 
   tree.delete('tsconfig.base.json');
   const warn = t.mock.method(logger, 'warn', () => {});
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.equal(tree.exists('tsconfig.base.json'), false);
   assert.equal(warn.mock.callCount(), 0);
@@ -104,7 +136,7 @@ test('a tsconfig.base.json that Nx cannot parse is left as it is and logged, and
   tree.write('tsconfig.base.json', broken);
   const warn = t.mock.method(logger, 'warn', () => {});
 
-  await useErasableSyntaxOnly(tree);
+  useErasableSyntaxOnly(tree);
 
   assert.equal(tree.read('tsconfig.base.json', 'utf8'), broken);
   assert.equal(warn.mock.callCount(), 1);

@@ -91,6 +91,8 @@ export const tsconfigBase = {
     noImplicitOverride: true,
     noImplicitReturns: true,
     noUncheckedIndexedAccess: true,
+    noUnusedLocals: true,
+    noUnusedParameters: true,
     skipLibCheck: true,
     strict: true,
     target: 'ESNext',

@@ -92,7 +92,7 @@
     },
     "use-erasable-syntax-only": {
       "version": "0.8.382",
-      "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"erasableSyntaxOnly\": true in its compilerOptions, as the tsconfig.base.json of init does now: Node's type stripping cannot erase enums, namespaces and parameter properties, and the compiler then refuses them, so the lint rule zukhruf/no-enum can go; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, and a tsconfig.base.json that Nx cannot parse is logged and left.",
+      "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"erasableSyntaxOnly\": true in its compilerOptions, as the tsconfig.base.json of init does now: Node's type stripping cannot erase enums, namespaces and parameter properties, and the compiler then refuses them, so the lint rule zukhruf/no-enum can go; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, a tsconfig.base.json that Nx cannot parse is logged and left, and the comments and formatting of the file stay.",
       "implementation": "./dist/migrations/update-0-8-382/use-erasable-syntax-only.js"
     },
     "use-package-json-repository-rules": {
@@ -134,6 +134,11 @@
       "version": "0.8.539",
       "description": "The backend image builds with the workspace root as its context and copies all of it into the build stage, so dokploy's .dockerignore now leaves out the OpenTofu state, its plaintext backups and lock info, tfvars and the saved plan beside the provider caches (#5965): in a repo whose infra project has the compose.dokploy.yml that dokploy writes, the root .dockerignore gets **/*.tfstate, **/*.tfstate.*, **/*.tfvars, **/*.tfvars.json and **/tfplan, and **/.terraform for a repo set up before dokploy wrote it, each only when missing; infra/ itself stays in the context, and a repo without that file stays as it is.",
       "implementation": "./dist/migrations/update-0-8-539/add-opentofu-dockerignore.js"
+    },
+    "use-no-unused-flags": {
+      "version": "0.8.543",
+      "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"noUnusedLocals\": true and \"noUnusedParameters\": true in its compilerOptions, as the tsconfig.base.json of init does now: the compiler reports unused locals and parameters, and the lint rule @typescript-eslint/no-unused-vars stays off; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, a tsconfig.base.json that Nx cannot parse is logged and left, and the comments and formatting of the file stay. After it, the repo's typecheck fails on each unused import, local and parameter, and on each unread `using` or `await using` binding (TypeScript 7 reports these): give a required parameter or a disposal binding a leading `_`, and delete the rest.",
+      "implementation": "./dist/migrations/update-0-8-543/use-no-unused-flags.js"
     }
   },
   "packageJsonUpdates": {
