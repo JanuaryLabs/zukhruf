@@ -73,3 +73,10 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Same: 11 tests, `a`, `b` and 9 tests of no whole, so that the permutation test draws; and a `PairedComparison` whose `stream` gives every verdict one scripted index function, which tells the bootstrap's calls (`n` = 11) from the permutation test's (`n` = 2) and keeps its counts across the verdicts (#8224). For the i-th verdict, the first `extreme[i]` bootstrap resamples are `[a, a, c, …, k]` and the others `[a, b, c, …, k]`, and the first `extreme[i]` permutation resamples swap no pair and the others swap every pair, so its p is 2 · (`extreme[i]` + 1) / (resamples + 1), at most 1. An untested verdict draws no swap, and the next verdict starts its swaps from 0.
 - Changed: the many-to-one copy takes the number of resamples and counts the indices drawn; the verdicts copy fixes 999 resamples.
 - A fix to one copy is made in both. A third place moves it into `src/testing/`.
+
+**The per-query scores of a scripted run (test code).**
+
+- Places: `src/ranking/decide-runs.test.ts` and `src/ranking/json-decision.test.ts` (capricious #8014 step D2, evals ADR 0020).
+- Same: `runScores(run, queries, measures)`, a `RunScores` whose scores give each measure `value(at)` for the queries `q1`…`qN`.
+- Changed: the json-decision copy fixes 30 queries; the decide-runs copy takes the number of queries.
+- A fix to one copy is made in both. A third place moves it into `src/testing/`.
