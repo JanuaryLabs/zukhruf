@@ -1,4 +1,4 @@
-import { TESTS } from '../files.ts';
+import { CONFIG_FILES, TESTS } from '../files.ts';
 
 export interface DependencyPolicyOptions {
   ignoredFiles?: string[];
@@ -15,7 +15,7 @@ const NEVER_SHIPPED = [
   ...TESTS.map((glob) => `{projectRoot}/${glob}`),
   '{projectRoot}/**/{tests,test,e2e,__tests__,__mocks__}/**',
   '{projectRoot}/**/test-setup.{ts,tsx,mts,cts}',
-  '{projectRoot}/*.config.{js,cjs,mjs,ts,mts,cts}',
+  ...CONFIG_FILES.map((glob) => `{projectRoot}/${glob}`),
   // A build script at the root writes what ships and is not part of it, as a
   // config is; a build.ts under src/ (git-hooks' Build step) ships.
   '{projectRoot}/build.{js,cjs,mjs,ts,mts,cts}',

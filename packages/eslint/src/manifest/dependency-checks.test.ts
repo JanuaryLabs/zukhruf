@@ -1272,6 +1272,48 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
+  void test.each(['vite.config.ts', 'frontend/vite.config.mts'], (config) =>
+    test(`the imports of a build config at ${config} are not dependencies of the package`, async () => {
+      // Arrange: greet lists left-pad only in devDependencies, and only its config imports it.
+      await using workspace = await fixtureWorkspace({
+        ...workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          greetDependencies: {},
+          greetManifest: { devDependencies: { 'left-pad': '1.3.0' } },
+          greetSource: { 'index.ts': `export const greet = () => 'hi';\n` },
+        }),
+        [`libs/greet/${config}`]: `import leftPad from 'left-pad';\nexport default { base: leftPad('/', 2) };\n`,
+      });
+      await buildProjectGraph(workspace.root);
+
+      // Act
+      const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+      // Assert
+      assert.deepEqual(findings, []);
+    }),
+  );
+
+  test('a package declares in its dependencies what its shipped source imports, though its devDependencies list it', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+        greetManifest: { devDependencies: { 'left-pad': '1.3.0' } },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
   // greet ships index.ts; its src/testing folder imports left-pad, which greet
   // lists only in devDependencies.
   const greetWithTestSupport = {
