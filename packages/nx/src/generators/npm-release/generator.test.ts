@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 
-import {
-  type NxJsonConfiguration,
-  logger,
-  readJson,
-  updateJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration, readJson, updateJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import npmReleaseGenerator from './generator.ts';
 
 test('a first run writes the release and CI workflows, the zizmor config, and nx.json extending the release config', async () => {
@@ -134,16 +130,14 @@ void test.each(
     }),
 );
 
-test('a CI workflow that is there gets a warning that names tested-tags', async (t) => {
-  const warn = t.mock.method(logger, 'warn', () => {});
+test('a CI workflow that is there gets a warning that names tested-tags', async () => {
   const tree = await initializedTree();
   tree.write('.github/workflows/ci.yml', 'name: CI\n');
 
-  await npmReleaseGenerator(tree);
+  const logs = await captureLogs(() => npmReleaseGenerator(tree));
 
-  // The tests of a file run at the same time, so another test can warn too.
   assert.ok(
-    warn.mock.calls.some(({ arguments: [message] }) =>
+    logs.warn.some(([message]) =>
       /\.github\/workflows\/ci\.yml[\s\S]*tested-tags: ''/.test(
         String(message),
       ),

@@ -4,13 +4,13 @@ import { test } from 'node:test';
 
 import {
   type NxJsonConfiguration,
-  logger,
   readJson,
   readJsonFile,
   updateJson,
 } from '@nx/devkit';
 
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import useNoUnusedFlags from './use-no-unused-flags.ts';
 
 test('a repo that ran init before the flags gets the tsconfig.base.json that init writes now', async () => {
@@ -74,26 +74,22 @@ test('a tsconfig.base.json with comments and trailing commas keeps them and gain
   );
 });
 
-test('a false that is there stays and is logged, and the other flag is added', async (t) => {
+test('a false that is there stays and is logged, and the other flag is added', async () => {
   const tree = await initializedTree();
   updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
     tsconfig.compilerOptions.noUnusedParameters = false;
     delete tsconfig.compilerOptions.noUnusedLocals;
     return tsconfig;
   });
-  // The tests of this file run at once and share logger: the mock starts
-  // after the last await of the arrange step, and the migration does not
-  // await.
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  useNoUnusedFlags(tree);
+  const logs = await captureLogs(() => useNoUnusedFlags(tree));
 
   const { compilerOptions } = readJson(tree, 'tsconfig.base.json');
   assert.equal(compilerOptions.noUnusedParameters, false);
   assert.equal(compilerOptions.noUnusedLocals, true);
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(logs.warn.length, 1);
   assert.match(
-    String(warn.mock.calls[0]?.arguments[0]),
+    String(logs.warn[0]?.[0]),
     /tsconfig\.base\.json sets "noUnusedParameters": false/,
   );
 });
@@ -121,29 +117,27 @@ test('a repo whose nx.json init did not write gets no change', async () => {
   assert.deepEqual(changes(tree), before);
 });
 
-test('a repo that ran init and has no tsconfig.base.json gets none, and nothing is logged', async (t) => {
+test('a repo that ran init and has no tsconfig.base.json gets none, and nothing is logged', async () => {
   const tree = await initializedTree();
   tree.delete('tsconfig.base.json');
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  useNoUnusedFlags(tree);
+  const logs = await captureLogs(() => useNoUnusedFlags(tree));
 
   assert.equal(tree.exists('tsconfig.base.json'), false);
-  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(logs.warn.length, 0);
 });
 
-test('a tsconfig.base.json that Nx cannot parse is left as it is and logged, and the migration does not throw', async (t) => {
+test('a tsconfig.base.json that Nx cannot parse is left as it is and logged, and the migration does not throw', async () => {
   const tree = await initializedTree();
   const broken = '{ "compilerOptions": { "strict": true \n';
   tree.write('tsconfig.base.json', broken);
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  useNoUnusedFlags(tree);
+  const logs = await captureLogs(() => useNoUnusedFlags(tree));
 
   assert.equal(tree.read('tsconfig.base.json', 'utf8'), broken);
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(logs.warn.length, 1);
   assert.match(
-    String(warn.mock.calls[0]?.arguments[0]),
+    String(logs.warn[0]?.[0]),
     /tsconfig\.base\.json is not JSON that Nx reads/,
   );
 });

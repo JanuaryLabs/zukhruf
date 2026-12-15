@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, logger, readJson, updateJson } from '@nx/devkit';
+import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import typeCheckConfigFiles from './type-check-config-files.ts';
 
 interface Tsconfig {
@@ -120,34 +121,32 @@ function snapshot(tree: Tree): Record<string, unknown> {
   );
 }
 
-function warnings(calls: { arguments: unknown[] }[]): string[] {
-  return calls.map(({ arguments: [line] }) => String(line));
+function warnings(calls: unknown[][]): string[] {
+  return calls.map(([line]) => String(line));
 }
 
-test('a repo from 0.8.115 gets the tsconfigs and eslint configs that init, node-app and prisma write now, and nothing is logged', async (t) => {
+test('a repo from 0.8.115 gets the tsconfigs and eslint configs that init, node-app and prisma write now, and nothing is logged', async () => {
   const today = await workspace();
   const tree = await oldWorkspace();
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.deepEqual(snapshot(tree), snapshot(today));
-  assert.deepEqual(warnings(warn.mock.calls), []);
+  assert.deepEqual(warnings(logs.warn), []);
 });
 
-test('a second run writes and logs nothing', async (t) => {
+test('a second run writes and logs nothing', async () => {
   const tree = await oldWorkspace();
   await typeCheckConfigFiles(tree);
   const first = changes(tree);
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.deepEqual(changes(tree), first);
-  assert.deepEqual(warnings(warn.mock.calls), []);
+  assert.deepEqual(warnings(logs.warn), []);
 });
 
-test('a hand-written allowDefaultProject block stays, the files it names get no tsconfig, and one log names its file and the fix', async (t) => {
+test('a hand-written allowDefaultProject block stays, the files it names get no tsconfig, and one log names its file and the fix', async () => {
   const tree = await oldWorkspace();
   const before = changes(tree);
   // whatisgoingon's root block, which names each depth by hand.
@@ -169,9 +168,8 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
   const root = tree.read('eslint.config.mjs', 'utf8') ?? '';
   tree.write('eslint.config.mjs', root.replace(rootBlock, handBlock));
   const handRoot = tree.read('eslint.config.mjs', 'utf8');
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.equal(tree.read('eslint.config.mjs', 'utf8'), handRoot);
   assert.equal(tree.exists('apps/backend/tsconfig.scripts.json'), false);
@@ -192,7 +190,7 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
     tree.read('packages/db/eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  const logged = warnings(warn.mock.calls);
+  const logged = warnings(logs.warn);
   assert.equal(logged.length, 3, logged.join('\n'));
   const [hand, backend, hooks] = [
     logged.find((line) =>
@@ -211,7 +209,7 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
   assert.match(hooks ?? '', /with '\.husky\/\*\.ts'/);
 });
 
-test('a hand-written block that names no file this change covers stays and is logged, and the change goes ahead', async (t) => {
+test('a hand-written block that names no file this change covers stays and is logged, and the change goes ahead', async () => {
   const tree = await oldWorkspace();
   const handBlock = `  {
     files: ['**/*.ts'],
@@ -229,19 +227,18 @@ test('a hand-written block that names no file this change covers stays and is lo
     text.replace(projectBlock('apps/backend', 'sdk-it.config.ts'), handBlock),
   );
   const hand = tree.read(path, 'utf8');
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.equal(tree.read(path, 'utf8'), hand);
   assert.ok(tree.exists('apps/backend/tsconfig.scripts.json'));
-  const logged = warnings(warn.mock.calls);
+  const logged = warnings(logs.warn);
   assert.equal(logged.length, 1, logged.join('\n'));
   assert.match(logged[0] ?? '', /apps\/backend\/eslint\.config\.mjs:\d+/);
   assert.match(logged[0] ?? '', /'apps\/backend\/scripts\/\*\.ts'/);
 });
 
-test('a .husky/project.json of another name stays, and the root block goes because its tsconfig covers the hooks', async (t) => {
+test('a .husky/project.json of another name stays, and the root block goes because its tsconfig covers the hooks', async () => {
   const tree = await oldWorkspace();
   // Meddit's hooks project, made by hand before init wrote one.
   const project = { name: '@acme/hooks', projectType: 'application' };
@@ -251,9 +248,8 @@ test('a .husky/project.json of another name stays, and the root block goes becau
   }));
   tree.write('.husky/project.json', JSON.stringify(project));
   tree.write('.husky/tsconfig.json', JSON.stringify({ include: ['*.ts'] }));
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.deepEqual(readJson(tree, '.husky/project.json'), project);
   assert.deepEqual(readJson(tree, '.husky/tsconfig.json'), {
@@ -263,27 +259,26 @@ test('a .husky/project.json of another name stays, and the root block goes becau
     tree.read('eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  assert.deepEqual(warnings(warn.mock.calls), []);
+  assert.deepEqual(warnings(logs.warn), []);
 });
 
-test('the root block and the hooks stay while a root *.config.ts has no tsconfig, and one log names the file and both edits', async (t) => {
+test('the root block and the hooks stay while a root *.config.ts has no tsconfig, and one log names the file and both edits', async () => {
   const tree = await oldWorkspace();
   tree.write('vitest.config.ts', 'export default {};\n');
   const root = tree.read('eslint.config.mjs', 'utf8');
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.equal(tree.read('eslint.config.mjs', 'utf8'), root);
   assert.equal(tree.exists('.husky/project.json'), false);
   assert.equal(tree.exists('.husky/tsconfig.json'), false);
-  const logged = warnings(warn.mock.calls);
+  const logged = warnings(logs.warn);
   assert.equal(logged.length, 1, logged.join('\n'));
   assert.match(logged[0] ?? '', /vitest\.config\.ts/);
   assert.match(logged[0] ?? '', /\.husky\/project\.json/);
 });
 
-test('a tsconfig.scripts.json written by hand stays, and the block of its project goes because it covers the file', async (t) => {
+test('a tsconfig.scripts.json written by hand stays, and the block of its project goes because it covers the file', async () => {
   const tree = await oldWorkspace();
   // Meddit's db package type-checks its scripts beside prisma.config.ts.
   const scripts = { include: ['prisma.config.ts', 'scripts/**/*.ts'] };
@@ -295,9 +290,8 @@ test('a tsconfig.scripts.json written by hand stays, and the block of its projec
       { path: './tsconfig.scripts.json' },
     ],
   }));
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await typeCheckConfigFiles(tree);
+  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
 
   assert.deepEqual(
     readJson(tree, 'packages/db/tsconfig.scripts.json'),
@@ -307,7 +301,7 @@ test('a tsconfig.scripts.json written by hand stays, and the block of its projec
     tree.read('packages/db/eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  assert.deepEqual(warnings(warn.mock.calls), []);
+  assert.deepEqual(warnings(logs.warn), []);
 });
 
 test('a .husky/tsconfig.json with no project.json stays, and the hooks get the project.json init writes', async () => {

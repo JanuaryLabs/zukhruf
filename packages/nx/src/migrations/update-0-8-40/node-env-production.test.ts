@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, logger, readJson, updateJson } from '@nx/devkit';
+import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import nodeEnvProduction from './node-env-production.ts';
 
 interface Target {
@@ -181,19 +182,16 @@ test('a backend serve with a NODE_ENV of its own other than the old development 
   assert.equal(env(tree, 'apps/backend/package.json', 'serve'), 'staging');
 });
 
-test('each NODE_ENV read in source is logged with its file and line, and a write is not', async (t) => {
+test('each NODE_ENV read in source is logged with its file and line, and a write is not', async () => {
   const tree = await oldWorkspace();
   tree.write(
     'apps/backend/src/flags.ts',
     "export const debug = process.env.NODE_ENV !== 'production';\nprocess.env.NODE_ENV = 'production';\n",
   );
-  const warn = t.mock.method(logger, 'warn', () => {});
 
-  await nodeEnvProduction(tree);
+  const logs = await captureLogs(() => nodeEnvProduction(tree));
 
-  const logged = warn.mock.calls
-    .map((call) => String(call.arguments[0]))
-    .join('\n');
+  const logged = logs.warn.map(([message]) => String(message)).join('\n');
   assert.match(logged, /^apps\/backend\/src\/flags\.ts:1$/m);
   assert.doesNotMatch(logged, /^apps\/backend\/src\/flags\.ts:2$/m);
   assert.equal(

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, logger, readJson, updateJson } from '@nx/devkit';
+import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import moveZukhrufPinsInProjectManifests from './move-zukhruf-pins-in-project-manifests.ts';
 
 const rootPath = 'package.json';
@@ -52,11 +53,10 @@ async function migratedWorkspace(): Promise<Tree> {
   return tree;
 }
 
-test('each @zukhruf pin of a project moves to the release nx migrate wrote in the root, in the style of its pin', async (t) => {
+test('each @zukhruf pin of a project moves to the release nx migrate wrote in the root, in the style of its pin', async () => {
   const tree = await migratedWorkspace();
-  const info = t.mock.method(logger, 'info', () => {});
 
-  await moveZukhrufPinsInProjectManifests(tree);
+  const logs = await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
 
   const web = readJson<Manifest>(tree, webPath);
   const backend = readJson<Manifest>(tree, backendPath);
@@ -78,20 +78,17 @@ test('each @zukhruf pin of a project moves to the release nx migrate wrote in th
       backend: [target, `^${target}`, target],
     },
   );
-  assert.deepEqual(
-    info.mock.calls.map((call) => String(call.arguments[0])).toSorted(),
-    [
-      `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/async 0.8.74 -> ${target} (#5688)`,
-      `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/authentication ^0.8.61 -> ^${target} (#5688)`,
-      `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/testing 0.8.96 -> ${target} (#5688)`,
-      `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/authentication 0.8.61 -> ${target} (#5688)`,
-      `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/shadcn 0.8.61 -> ${target} (#5688)`,
-      `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/ui 0.8.61 -> ${target} (#5688)`,
-    ],
-  );
+  assert.deepEqual(logs.info.map(([message]) => String(message)).toSorted(), [
+    `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/async 0.8.74 -> ${target} (#5688)`,
+    `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/authentication ^0.8.61 -> ^${target} (#5688)`,
+    `move-zukhruf-pins-in-project-manifests: ${backendPath} @zukhruf/testing 0.8.96 -> ${target} (#5688)`,
+    `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/authentication 0.8.61 -> ${target} (#5688)`,
+    `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/shadcn 0.8.61 -> ${target} (#5688)`,
+    `move-zukhruf-pins-in-project-manifests: ${webPath} @zukhruf/ui 0.8.61 -> ${target} (#5688)`,
+  ]);
 });
 
-test('a package outside the packageGroup, and a pin that names no version, keep their pins', async (t) => {
+test('a package outside the packageGroup, and a pin that names no version, keep their pins', async () => {
   const tree = await migratedWorkspace();
   updateJson(tree, webPath, (manifest: Manifest) => {
     manifest.dependencies['@zukhruf/unpublished'] = '0.8.61';
@@ -99,9 +96,8 @@ test('a package outside the packageGroup, and a pin that names no version, keep 
     return manifest;
   });
   const before = readJson<Manifest>(tree, webPath);
-  t.mock.method(logger, 'info', () => {});
 
-  await moveZukhrufPinsInProjectManifests(tree);
+  await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
 
   const after = readJson<Manifest>(tree, webPath);
   const untouched = (manifest: Manifest) =>
@@ -121,40 +117,37 @@ test('a package outside the packageGroup, and a pin that names no version, keep 
   assert.deepEqual(after.devDependencies, before.devDependencies);
 });
 
-test('a second run writes and logs nothing', async (t) => {
+test('a second run writes and logs nothing', async () => {
   const tree = await migratedWorkspace();
-  const info = t.mock.method(logger, 'info', () => {});
-  await moveZukhrufPinsInProjectManifests(tree);
+  await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
   const first = new Map(changes(tree));
-  info.mock.resetCalls();
 
-  await moveZukhrufPinsInProjectManifests(tree);
+  const logs = await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
 
   assert.deepEqual(new Map(changes(tree)), first);
-  assert.deepEqual(info.mock.calls, []);
+  assert.deepEqual(logs.info, []);
 });
 
-test('with @zukhruf/nx at no one version in the root, no project pin moves and the log says why', async (t) => {
+test('with @zukhruf/nx at no one version in the root, no project pin moves and the log says why', async () => {
   const tree = await migratedWorkspace();
   updateJson(tree, rootPath, (manifest: Manifest) => {
     manifest.devDependencies['@zukhruf/nx'] = 'latest';
     return manifest;
   });
   const before = readJson<Manifest>(tree, webPath);
-  const info = t.mock.method(logger, 'info', () => {});
 
-  await moveZukhrufPinsInProjectManifests(tree);
+  const logs = await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
 
   assert.deepEqual(readJson<Manifest>(tree, webPath), before);
   assert.deepEqual(
-    info.mock.calls.map((call) => String(call.arguments[0])),
+    logs.info.map(([message]) => String(message)),
     [
       'move-zukhruf-pins-in-project-manifests: package.json pins @zukhruf/nx at latest, not at one version, so no project pin moves (#5688)',
     ],
   );
 });
 
-test('a peer range is left as it is, and logged when it excludes the release', async (t) => {
+test('a peer range is left as it is, and logged when it excludes the release', async () => {
   const tree = await migratedWorkspace();
   updateJson(tree, backendPath, (manifest: Manifest) => {
     manifest.peerDependencies = {
@@ -163,17 +156,16 @@ test('a peer range is left as it is, and logged when it excludes the release', a
     };
     return manifest;
   });
-  const info = t.mock.method(logger, 'info', () => {});
 
-  await moveZukhrufPinsInProjectManifests(tree);
+  const logs = await captureLogs(() => moveZukhrufPinsInProjectManifests(tree));
 
   assert.deepEqual(readJson<Manifest>(tree, backendPath).peerDependencies, {
     '@zukhruf/async': '^0.8.70',
     '@zukhruf/testing': '0.8.96',
   });
   assert.deepEqual(
-    info.mock.calls
-      .map((call) => String(call.arguments[0]))
+    logs.info
+      .map(([message]) => String(message))
       .filter((line) => line.includes('peerDependencies')),
     [
       `move-zukhruf-pins-in-project-manifests: ${backendPath} peerDependencies @zukhruf/testing 0.8.96 excludes ${target}: widen it by hand (#5688)`,
