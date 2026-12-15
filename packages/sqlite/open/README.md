@@ -250,10 +250,11 @@ const SQLITE_CONSTRAINT_UNIQUE = 2067;
 - [0007 A write-ahead log syncs at checkpoints](./docs/adr/0007-a-write-ahead-log-syncs-at-checkpoints.md)
 - [0008 A missing file and a denied file are two classes](./docs/adr/0008-a-missing-file-and-a-denied-file-are-two-classes.md)
 - [0009 The WAL step tries again on SQLITE_BUSY until the busy timeout](./docs/adr/0009-the-wal-step-tries-again-on-sqlite-busy-until-the-busy-timeout.md)
+- [0010 Two builds of one persist_wal.c give the same bytes](./docs/adr/0010-two-builds-of-one-persist-wal-c-give-the-same-bytes.md)
 
 ## Development
 
-This package is part of the [zukhruf](../../../README.md) workspace. Run the commands from the workspace root. The `native` target needs `zig` 0.16.
+This package is part of the [zukhruf](../../../README.md) workspace. Run the commands from the workspace root. The `native` target needs `zig` 0.17.1. Two builds of one `persist_wal.c` with one zig give the same bytes, so a release with an unchanged C source ships the same libraries.
 
 ```sh
 npm install
