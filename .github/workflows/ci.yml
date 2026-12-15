@@ -8,6 +8,11 @@ on:
   # A run started by hand is a full run (docs/adr/0015): every project, not
   # what changed, and no result from the Nx cache, so each test runs.
   workflow_dispatch:
+  # The same full run once a week (#6687): a test of a database with a floating
+  # image tag (mysql:lts, mariadb:lts, postgres:18-alpine) runs again after the
+  # tag moves, which a cached pass keyed by the test's files would hide.
+  schedule:
+    - cron: '43 4 * * 1'
 
 # CI reports on main and gates nothing: release.yml releases each push without
 # waiting for it (docs/adr/0007). On main a push never cancels the run in
@@ -23,7 +28,7 @@ on:
 # group of its own, so it never replaces or waits for a run of a push, nor
 # another full run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -46,8 +51,8 @@ permissions:
 # NX_SKIP_NX_CACHE only when it is 'true' (nx 24.0.6 command-line-utils.js).
 env:
   NX_PARALLEL: 100%
-  SELECTION: ${{ github.event_name == 'workflow_dispatch' && 'run-many' || 'affected' }}
-  NX_SKIP_NX_CACHE: ${{ github.event_name == 'workflow_dispatch' }}
+  SELECTION: ${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) && 'run-many' || 'affected' }}
+  NX_SKIP_NX_CACHE: ${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) }}
 
 jobs:
   ci:

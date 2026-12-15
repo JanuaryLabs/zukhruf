@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11.
 
+Amended on 2026-12-15 (#6687, Ezz chose a weekly run): `ci.yml` also runs this full run on a schedule, each Monday at 04:43 UTC. Nx keys a cached test by its files, so a test of a database whose image tag floats (`mysql:lts`, `mariadb:lts`, `postgres:18-alpine`) would replay an old pass after the tag moves to a new server version; the weekly run tests that version. A scheduled run, like a run by hand, writes nothing to the shared cache.
+
 Decision-makers: Ezz, who ruled on 2026-12-11 that the production go of `@zukhruf/sql` needs five full CI runs in a row that pass, each of which tests every project and not only what changed, with the open CI flakes fixed.
 
 A CI run on a push tests only what changed. `.github/workflows/ci.yml` runs `nx affected` from the last green run of `main` ([ADR 0007](./0007-release-does-not-wait-for-ci.md)), and Nx replays the result of a task whose inputs it has seen before from the shared cache ([ADR 0014](./0014-ci-reads-and-writes-the-shared-self-hosted-nx-cache-and-only-main-writes.md)). So a push run says that the change is green. It cannot say that the whole suite passes again and again: a flaky test of a project that no push changes never runs, and a test that passed once comes back from the cache. A run of every project, with no result from the cache, is the evidence that Ezz's gate asks for, five times in a row.
