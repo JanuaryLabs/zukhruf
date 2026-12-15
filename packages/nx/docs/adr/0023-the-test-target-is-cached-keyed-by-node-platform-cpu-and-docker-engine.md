@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #6677).
 
+Amended on 2026-12-15 (#6687, Ezz chose weekly): the bound for a floating image tag that moves while the project's files stay is a full CI run each Monday at 04:43 UTC, with every project and no cached result ([root ADR 0015](../../../../docs/adr/0015-a-ci-run-started-by-hand-tests-every-project-with-no-cached-result.md)). A moved tag is tested within a week. The SQL Server image no longer floats: it is pinned by digest (testing ADR 0051).
+
 Changed in part on 2026-12-03 (#7054): in a workspace that holds the runner as its own source, as zukhruf holds this package, the key also holds the files of the runner: `run`, `concurrent-tests`, `concurrent-node-test` and `test-file`, as `{workspaceRoot}/…` file inputs. No project of a test depends on them, so before this an edit of the runner, such as 54d56c96 or 4a7a22db, replayed the cached results of every other test target. In `node_modules` the lockfile keys them already, and Nx hashes no file outside the workspace, so the plugin adds them only inside the workspace.
 
 Changed in part on 2026-12-03: the runner loads the workspace packages that its package needs at run time by their source, `@zukhruf/process` and through it `@zukhruf/async`, and the projects of 11 test targets depend on neither, so an edit of `packages/process/src/command.ts` replayed their cached results. The key now also holds each workspace package reached through the `dependencies` of the runner's `package.json`, transitively, as a `{workspaceRoot}/<package>/**/*` input with a negative input that leaves out its test files. A dependency that resolves into `node_modules` is keyed by the lockfile already and is left out.
