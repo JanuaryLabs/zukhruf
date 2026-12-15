@@ -262,28 +262,6 @@ export default defineConfig(
       ],
     },
   },
-  // @zukhruf/fs depends on async and sqlite-open, so the tests of these two
-  // packages cannot import TemporaryFiles: that import would make a cycle in
-  // the build (docs/adr/0001). sqlite-open keeps a copy of the temporary
-  // directory (packages/sqlite/open/docs/copied-code.md). The tests of fs
-  // import @zukhruf/parameterized-test, so its own tests use node:fs's
-  // mkdtempDisposable (its ADR 0001).
-  {
-    files: [
-      'packages/async/**',
-      'packages/sqlite/open/**',
-      'packages/parameterized-test/**',
-    ],
-    rules: { 'zukhruf/no-raw-temp-directory': 'off' },
-  },
-  // The SQL Server fixture of @zukhruf/testing reaches its server through
-  // mssql, not through @zukhruf/sql: sql's tests use the fixture, so an import
-  // of sql would make the build cycle sql -> testing -> sql (docs/adr/0001;
-  // testing ADR 0038 keeps its own Postgres lock for the same reason).
-  {
-    files: ['packages/testing/src/databases/**'],
-    rules: { 'zukhruf/no-mssql': 'off' },
-  },
   // mutex's SQL Server lease session wraps a tedious Connection by design
   // (mutex ADR 0035). An exception until #8447 (ADR 0021).
   {

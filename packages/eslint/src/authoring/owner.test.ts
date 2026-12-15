@@ -7,7 +7,10 @@ import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noTedious from '../imports/no-tedious.ts';
 import island from '../island/plugin.ts';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { typedRuleTester } from '../testing/rule-tester.ts';
+import {
+  typedRuleTester,
+  typescriptRuleTester,
+} from '../testing/rule-tester.ts';
 
 const ddl = `export const make = 'CREATE TABLE jobs (id INTEGER PRIMARY KEY)';`;
 
@@ -117,6 +120,119 @@ describe('a rule is silent in what owns the remedy it sends code to', () => {
             filename: workspace.path(file),
             errors: 1,
           })),
+        });
+      }),
+  );
+});
+
+const sqlServer = `import sql from 'mssql';\nimport { Connection } from 'tedious';\nexport { sql, Connection };`;
+
+// A package that the owner depends on can never import the remedy: the import
+// would close a cycle in the build. Each test starts a workspace of its own.
+describe('a rule is silent in each package that its owner depends on', () => {
+  void test.each(
+    [
+      {
+        label: 'no-raw-temp-directory below @zukhruf/fs',
+        rule: noRawTempDirectory,
+        owner: '@zukhruf/fs',
+        code: `import { mkdtemp } from 'node:fs/promises';\nexport const make = () => mkdtemp('/tmp/x-');`,
+      },
+      {
+        label: 'no-mssql below @zukhruf/sql',
+        rule: noMssql,
+        owner: '@zukhruf/sql',
+        code: sqlServer,
+      },
+      {
+        label: 'no-tedious below @zukhruf/sql',
+        rule: noTedious,
+        owner: '@zukhruf/sql',
+        code: sqlServer,
+      },
+    ],
+    ({ label, rule, owner, code }) =>
+      test(`${label}, through a dependency of a dependency, and reports a package that depends on the owner`, async () => {
+        // Arrange: the owner reaches @acme/deeper through @acme/below, and
+        // @acme/above depends on the owner.
+        await using workspace = await fixtureWorkspace({
+          'nx.json': '{}',
+          'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+          'packages/owner/package.json': JSON.stringify({
+            name: owner,
+            devDependencies: { '@acme/below': '*' },
+          }),
+          'packages/below/package.json': JSON.stringify({
+            name: '@acme/below',
+            dependencies: { '@acme/deeper': '*' },
+          }),
+          'packages/deeper/package.json': JSON.stringify({
+            name: '@acme/deeper',
+          }),
+          'packages/above/package.json': JSON.stringify({
+            name: '@acme/above',
+            dependencies: { [owner]: '*' },
+          }),
+        });
+
+        // Act and Assert
+        typescriptRuleTester().run(label, rule, {
+          valid: [
+            { code, filename: workspace.path('packages/below/src/index.ts') },
+            {
+              code,
+              filename: workspace.path('packages/deeper/src/index.test.ts'),
+            },
+          ],
+          invalid: [
+            {
+              code,
+              filename: workspace.path('packages/above/src/index.ts'),
+              errors: 1,
+            },
+          ],
+        });
+      }),
+  );
+
+  void test.each(
+    [
+      { field: 'dependencies' },
+      { field: 'devDependencies' },
+      { field: 'peerDependencies' },
+      { field: 'optionalDependencies' },
+    ],
+    ({ field }) =>
+      test(`no-mssql is silent in a package that @zukhruf/sql names in its ${field}, as Nx draws an edge from each`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          'nx.json': '{}',
+          'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+          'packages/sql/package.json': JSON.stringify({
+            name: '@zukhruf/sql',
+            [field]: { '@acme/below': '*' },
+          }),
+          'packages/below/package.json': JSON.stringify({
+            name: '@acme/below',
+          }),
+          'packages/other/package.json': JSON.stringify({
+            name: '@acme/other',
+          }),
+        });
+        const code = `import sql from 'mssql';\nexport { sql };`;
+
+        // Act and Assert
+        typescriptRuleTester().run(field, noMssql, {
+          valid: [
+            { code, filename: workspace.path('packages/below/src/index.ts') },
+          ],
+          invalid: [
+            {
+              code,
+              filename: workspace.path('packages/other/src/index.ts'),
+              errors: 1,
+            },
+          ],
         });
       }),
   );

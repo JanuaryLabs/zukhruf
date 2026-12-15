@@ -7,7 +7,7 @@ import {
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
-import { outsideModule } from '../authoring/owner.ts';
+import { outsideDependencies, outsideModule } from '../authoring/owner.ts';
 import { scopedRule } from '../authoring/scoped-rule.ts';
 
 type Module = 'fs' | 'fs/promises' | 'os' | 'path' | 'crypto';
@@ -279,7 +279,13 @@ const rule: Rule.RuleModule = {
 
 // TemporaryFiles of @zukhruf/fs is the one place that makes a temporary
 // directory with node:fs.
+const outsideTemporaryFiles = outsideModule(
+  '@zukhruf/fs',
+  'src/temporary-files.ts',
+);
+const outsideFsDependencies = outsideDependencies('@zukhruf/fs');
+
 export default scopedRule(
   rule,
-  outsideModule('@zukhruf/fs', 'src/temporary-files.ts'),
+  (context) => outsideTemporaryFiles(context) && outsideFsDependencies(context),
 );

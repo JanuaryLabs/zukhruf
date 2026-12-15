@@ -1,8 +1,10 @@
-import { relative, sep } from 'node:path';
+import { dirname, relative, sep } from 'node:path';
 
 import type { Rule } from 'eslint';
 
 import { projectOf } from '../workspace/project-manifest.ts';
+import { workspaceDependencies } from '../workspace/workspace-packages.ts';
+import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
 // The owner of a rule implements what the rule sends code to: a ban of mssql
 // is silent in @zukhruf/sql, which wraps mssql. A package is named by the
@@ -33,5 +35,27 @@ export function outsideModule(
     if (project?.name !== name) return true;
     const path = relative(project.root, context.physicalFilename);
     return path.split(sep).join('/') !== module;
+  };
+}
+
+/**
+ * Whether the linted file lies outside each workspace package that the owner
+ * `name` depends on, transitively, as Nx's project graph reads the manifests.
+ * Such a package can never import the owner's remedy: the import would close
+ * a cycle in the build, from a shipped file and from a test alike, as
+ * @zukhruf/async cannot import TemporaryFiles of @zukhruf/fs, which depends
+ * on it.
+ */
+export function outsideDependencies(
+  name: string,
+): (context: Rule.RuleContext) => boolean {
+  return (context) => {
+    const linted = projectOf(context.physicalFilename)?.name;
+    const root = workspaceRootOf(dirname(context.physicalFilename));
+    return (
+      linted === undefined ||
+      root === undefined ||
+      !workspaceDependencies(root, name).has(linted)
+    );
   };
 }

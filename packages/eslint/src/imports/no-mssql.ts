@@ -1,6 +1,9 @@
 import { importBanRule } from '../authoring/import-ban.ts';
-import { outsidePackages } from '../authoring/owner.ts';
+import { outsideDependencies, outsidePackages } from '../authoring/owner.ts';
 import { scopedRule } from '../authoring/scoped-rule.ts';
+
+const outsideSql = outsidePackages(['@zukhruf/sql']);
+const outsideSqlDependencies = outsideDependencies('@zukhruf/sql');
 
 export default scopedRule(
   importBanRule({
@@ -10,5 +13,5 @@ export default scopedRule(
     message:
       'Reach SQL Server through `SqlServerDataSource` of @zukhruf/sql/sqlserver. A client written over mssql again owns its own sessions, signals, timeouts and error classes.',
   }),
-  outsidePackages(['@zukhruf/sql']),
+  (context) => outsideSql(context) && outsideSqlDependencies(context),
 );
