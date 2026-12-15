@@ -2,6 +2,7 @@ import eslintReact from '@eslint-react/eslint-plugin';
 import jsxA11y from 'eslint-plugin-jsx-a11y-x';
 import reactHooks from 'eslint-plugin-react-hooks';
 import youMightNotNeedAnEffect from 'eslint-plugin-react-you-might-not-need-an-effect';
+import { defineConfig } from 'eslint/config';
 
 import { TYPESCRIPT } from './files.ts';
 
@@ -41,9 +42,21 @@ const KIT_CONTROLS = [
 // parser services that zukhruf/base/typed gives to TYPESCRIPT only, and they
 // throw on any other file, for example a package.json under
 // jsonc-eslint-parser.
-export default [
-  jsxA11y.configs.recommended,
+export default defineConfig(
   {
+    name: 'zukhruf/react/recommended',
+    files: TYPESCRIPT,
+    extends: [
+      jsxA11y.configs.recommended,
+      reactHooks.configs.flat.recommended,
+      eslintReact.configs['recommended-type-checked'],
+      eslintReact.configs['disable-conflict-eslint-plugin-react-hooks'],
+      youMightNotNeedAnEffect.configs.strict,
+    ],
+  },
+  {
+    name: 'zukhruf/react/recommended-changes',
+    files: TYPESCRIPT,
     rules: {
       // Severity and `assert` match `recommended`. `depth` 4 reaches the text of
       // shadcn's choice card (label > Field > FieldContent > FieldTitle > text),
@@ -54,8 +67,4 @@ export default [
       ],
     },
   },
-  reactHooks.configs.flat.recommended,
-  eslintReact.configs['recommended-type-checked'],
-  eslintReact.configs['disable-conflict-eslint-plugin-react-hooks'],
-  youMightNotNeedAnEffect.configs.strict,
-].map((config) => ({ ...config, files: TYPESCRIPT }));
+);

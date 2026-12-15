@@ -6,7 +6,9 @@ import type { Linter } from 'eslint';
 import hermes from '../hermes/plugin.ts';
 import island from '../island/plugin.ts';
 import manifest from '../manifest/plugin.ts';
+import modernNode from '../modern-node/plugin.ts';
 import zukhruf from '../plugin.ts';
+import react from '../react.ts';
 import shadcnStrict from '../react/strict.ts';
 import tailwind from '../tailwind.ts';
 
@@ -19,7 +21,13 @@ const REPO_OWNED = [
   '@typescript-eslint/no-restricted-imports',
 ];
 
-const plugins = { zukhruf, island, manifest, hermes };
+const plugins = {
+  zukhruf,
+  island,
+  manifest,
+  hermes,
+  'modern-node': modernNode,
+};
 
 function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
   return Object.entries(plugin.configs).flatMap(([name, configs]) =>
@@ -29,12 +37,31 @@ function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
 
 // A subpath config ships too: `@zukhruf/eslint/shadcn-strict` and
 // `@zukhruf/eslint/tailwind` turn on rules of the plugin that no config of the
-// plugin turns on.
+// plugin turns on, and `@zukhruf/eslint/react` turns on community rules.
 const shipped = [
   ...Object.values(plugins).flatMap(configsOf),
+  ...react.map((config) => ({ name: 'react', config })),
   ...shadcnStrict.map((config) => ({ name: 'shadcn-strict', config })),
   ...tailwind.map((config) => ({ name: 'tailwind', config })),
 ];
+
+// ADR 0021: the check finds a preset's blocks in a host's config by a segment
+// of the block's name, between `>`, that starts with a namespace of the package.
+test('every shipped block has a name with a segment that a namespace of the package starts', () => {
+  const offenders = shipped
+    .filter(
+      ({ config }) =>
+        !String(config.name)
+          .split('>')
+          .some((segment) =>
+            Object.keys(plugins).some((namespace) =>
+              segment.trim().startsWith(`${namespace}/`),
+            ),
+          ),
+    )
+    .map(({ name, config }) => `${name}: ${String(config.name)}`);
+  assert.deepEqual(offenders, []);
+});
 
 test('no shipped config sets a rule that a repo owns', () => {
   const offenders = shipped.flatMap(({ name, config }) =>
