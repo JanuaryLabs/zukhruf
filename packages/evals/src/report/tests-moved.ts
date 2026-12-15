@@ -8,9 +8,10 @@ import {
   type Weighted,
   count,
 } from '../index.ts';
+import { signed } from '../presentation/number-formats.ts';
 import { pairTests } from '../scoring/experiment.ts';
 import type { TestEpochs } from '../scoring/test-epochs.ts';
-import { fixed, plain, signed } from './data-tables.ts';
+import { fixed, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 // A test with a value of one score in both runs, and its move: change −

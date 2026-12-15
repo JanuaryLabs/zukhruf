@@ -3,11 +3,11 @@ import {
   type Ends,
   type Experiment,
   type Mark,
-  type SimultaneousInterval,
   type TestedVerdict,
   type Tone,
   count,
 } from '../index.ts';
+import { signed } from '../presentation/number-formats.ts';
 import type { Numbers } from './part.ts';
 
 // A cell of text with no tone, as most cells of a table are.
@@ -35,20 +35,6 @@ export const tones: Readonly<Record<Tone, string>> = {
 // A number that a value does not have shows as a dash.
 export const fixed = (value: number) =>
   Number.isNaN(value) ? '—' : value.toFixed(3);
-
-// A share to one decimal, such as 5.2%; a level of 0.95 - 0.05, which is
-// 0.8999999999999999, reads 90%.
-export const { format: percent } = new Intl.NumberFormat('en', {
-  style: 'percent',
-  maximumFractionDigits: 1,
-});
-
-// A difference with its sign, such as +0.030 or -0.019; 0 has none.
-export const { format: signed } = new Intl.NumberFormat('en', {
-  signDisplay: 'exceptZero',
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
 
 // The resamples that an interval comes from, when some had no value (#6267),
 // such as " from 1,271 of 2,000 resamples"; an interval of all of them, or no
@@ -88,16 +74,6 @@ export const verdictCells: Readonly<
 export const difference = ({
   difference: { observed, low, high },
 }: TestedVerdict) => `${signed(observed)} [${signed(low)}, ${signed(high)}]`;
-
-// The simultaneous interval of a verdict in its family (ADR 0019), such as
-// [+0.001, +0.049] at 97.5%, or [0, ∞) when its local level is 0.
-export const simultaneous = (interval: SimultaneousInterval) => {
-  if (interval.bounds === 'low') return '[0, ∞)';
-  if (interval.bounds === 'high') return '(−∞, 0]';
-  if (interval.bounds === 'none') return '(−∞, ∞)';
-  const { low, high, level } = interval;
-  return `[${signed(low)}, ${signed(high)}] at ${percent(level)}`;
-};
 
 // The total of a score on a run; a total of no whole has no value, where
 // Ratio.value would show SOB's 0 (#6267).

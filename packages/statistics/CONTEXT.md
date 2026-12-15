@@ -41,6 +41,10 @@ The statistic of each resample of a permutation test that has one: the values th
 **Two-sided p-value**:
 Two times the smaller of the two one-sided p-values, at most 1, as scipy gives it. A one-sided p-value is the share of the null distribution at or below (or at or above) the observed statistic; a drawn test counts the observed statistic as one more resample, so p is never 0.
 
+**Smallest attainable p-value**:
+The smallest two-sided p-value a permutation test could give for its data, whatever the arrangement of each pair. An exact test gives it to the most extreme value of its null distribution, which every arrangement shares: 2 / 2^n when no value ties the extreme. A drawn test gives it to an observed value beyond every drawn one: 2 / (resamples + 1). A test whose smallest p is above a level can never reject at that level. `PairedPermutation`'s `smallestP` (ADR 0006).
+_Avoid_: minimum p (say smallest attainable p-value), p floor
+
 **Quantile**:
 A number `q` from 0 to 1 that says where to read sorted values: 0 is the lowest value, 1 is the highest value. `numpy.quantile` requires `q` from 0 to 1.
 

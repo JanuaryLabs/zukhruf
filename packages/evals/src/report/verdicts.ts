@@ -10,14 +10,14 @@ import {
   type UntestedScore,
   type Weighted,
   count,
+  simultaneousNotation,
 } from '../index.ts';
+import { signed } from '../presentation/number-formats.ts';
 import {
   difference,
   fixed,
   kept,
   plain,
-  signed,
-  simultaneous,
   total,
   verdictCells,
 } from './data-tables.ts';
@@ -40,7 +40,7 @@ const scores = (size: number) =>
 // such as +0.024, simultaneous [+0.001, +0.049] at 97.5%: the interval that
 // agrees with the verdict of the family (ADR 0019).
 const differenceIn = (entry: AdjustedVerdict) =>
-  `${signed(entry.verdict.difference.observed)}, simultaneous ${simultaneous(entry.simultaneous)}`;
+  `${signed(entry.verdict.difference.observed)}, simultaneous ${simultaneousNotation(entry.simultaneous)}`;
 
 const ledOf = (
   { primary, family }: ChangeVerdicts,
@@ -117,7 +117,7 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
               plain(`${difference(entry.verdict)}${kept(entry.verdict)}`),
               plain(fixed(entry.verdict.p)),
               plain(fixed(entry.adjusted)),
-              plain(simultaneous(entry.simultaneous)),
+              plain(simultaneousNotation(entry.simultaneous)),
             ]
           : [plain('—'), plain('—'), plain('—'), plain('—')]),
         verdictCells[entry.result],

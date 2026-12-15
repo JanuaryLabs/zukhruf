@@ -1,6 +1,12 @@
 type PairedPermutationResult = {
   readonly statistic: number;
   readonly p: number;
+  // The smallest p this test could give for these pairs, whatever their
+  // arrangement. Exact: the p of the most extreme value of the null
+  // distribution, which every arrangement of the pairs shares, so ties at the
+  // extreme (a pair of equal values) raise it above 2 / 2^n. Drawn: the p of
+  // an observed value beyond every drawn value, 2 / (kept + 1), capped at 1.
+  readonly smallestP: number;
   readonly nullDistribution: readonly number[];
 };
 
@@ -84,16 +90,25 @@ export class PairedPermutation {
     // drawn, and the null distribution holds values within 100 eps of the
     // observed one that are equal to it in exact arithmetic.
     const adjustment = exact ? 0 : 1;
-    const gamma = Math.abs(Number.EPSILON * 100 * observed);
     const share = (extreme: (value: number) => boolean) =>
       (nullDistribution.filter(extreme).length + adjustment) /
       (nullDistribution.length + adjustment);
-    const less = share((value) => value <= observed + gamma);
-    const greater = share((value) => value >= observed - gamma);
-    const p = Number.isNaN(observed)
-      ? Number.NaN
-      : Math.min(Math.min(less, greater) * 2, 1);
-    return { statistic: observed, p, nullDistribution };
+    const twoSidedP = (value: number) => {
+      const gamma = Math.abs(Number.EPSILON * 100 * value);
+      const less = share((other) => other <= value + gamma);
+      const greater = share((other) => other >= value - gamma);
+      return Number.isNaN(value)
+        ? Number.NaN
+        : Math.min(Math.min(less, greater) * 2, 1);
+    };
+    return {
+      statistic: observed,
+      p: twoSidedP(observed),
+      smallestP: exact
+        ? smallestExactP(nullDistribution, twoSidedP)
+        : Math.min(2 / (nullDistribution.length + 1), 1),
+      nullDistribution,
+    };
   }
 
   *#randomPatterns(n: number): Generator<readonly boolean[]> {
@@ -107,6 +122,27 @@ export class PairedPermutation {
       throw new RangeError(`A random index is from 0 to 1, not ${index}`);
     return index === 1;
   }
+}
+
+// Swapping the pairs of an arrangement maps the 2^n patterns onto themselves,
+// so every arrangement of the pairs has this null distribution, and its
+// observed value is one of the values in it. p falls as the observed value
+// moves out, so the smallest p is at the highest or the lowest value. A NaN
+// value is never an extreme; with no other value the smallest p is NaN.
+function smallestExactP(
+  nullDistribution: readonly number[],
+  twoSidedP: (value: number) => number,
+): number {
+  const numbers = nullDistribution.filter((value) => !Number.isNaN(value));
+  const [first] = numbers;
+  if (first === undefined) return Number.NaN;
+  let highest = first;
+  let lowest = first;
+  for (const value of numbers) {
+    if (value > highest) highest = value;
+    if (value < lowest) lowest = value;
+  }
+  return Math.min(twoSidedP(highest), twoSidedP(lowest));
 }
 
 // Every swap pattern of n pairs, the last pair changing fastest, from no swap

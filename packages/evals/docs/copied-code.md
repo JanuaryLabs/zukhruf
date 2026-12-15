@@ -38,6 +38,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`.
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
+**The confusion matrix of two lists of labels with the labels of the caller (source code).**
+
+- Places: `src/classification/class-counts.ts` (`ClassCounts`, its `#pairs` and `confusionMatrix()`) and `src/classification/confusion-matrix.ts` (`ConfusionMatrix`) here (source), and `CohenKappa.of` of `@zukhruf/statistics` `src/agreement/cohen-kappa.ts` (copy, zukhruf #7182, backlog #8384), recorded there in `packages/statistics/docs/copied-code.md`.
+- Same: `confusion_matrix(y_true, y_pred, labels=labels)` of scikit-learn: a row for each label of the first list and a column for each label of the second, in the order of the labels, and the count of each pair of labels.
+- Changed: this package adds the weight of each answer into a map of maps, row by row, has no matrix for answers with a set of classes (multilabel), and leaves out a pair with a label outside its class set, as scikit-learn does. The copy keeps a flat array of whole counts and throws a `RangeError` for a label outside `labels` (statistics ADR 0008). This package depends on `@zukhruf/statistics`, so the copy cannot import this matrix.
+- A fix to one copy is made in both, and the commit names both files. A third place moves the confusion matrix into `@zukhruf/statistics`, designed from scikit-learn's `confusion_matrix`, and this package and `CohenKappa` import it.
+
 ## Copies in test files
 
 **A sample of a structured answer against its case (test data).**

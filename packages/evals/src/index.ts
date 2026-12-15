@@ -85,6 +85,7 @@ export {
   ValuePairs,
 } from './presentation/primitives.ts';
 export { count } from './presentation/count.ts';
+export { simultaneousNotation } from './presentation/simultaneous-notation.ts';
 export type { Scorer } from './scorers/scorer.ts';
 export type { Matches } from './scorers/matches.ts';
 export { Precision } from './scorers/precision.ts';

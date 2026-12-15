@@ -7,13 +7,13 @@ import {
   Table,
   type Weighted,
   count,
+  simultaneousNotation,
 } from '../index.ts';
 import {
   difference,
   fixed,
   kept,
   plain,
-  simultaneous,
   total,
   verdictCells,
 } from './data-tables.ts';
@@ -131,7 +131,7 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
             plain(`${difference(entry.verdict)}${kept(entry.verdict)}`),
             plain(fixed(entry.verdict.p)),
             plain(fixed(entry.adjusted)),
-            plain(simultaneous(entry.simultaneous)),
+            plain(simultaneousNotation(entry.simultaneous)),
           ]
         : [plain('—'), plain('—'), plain('—'), plain('—')]),
       verdictCells[entry.result],

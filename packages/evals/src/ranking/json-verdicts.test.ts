@@ -18,6 +18,7 @@ const tested = {
   result: 'better',
   difference: new DifferenceInterval(0.01, 0.2, 0.1),
   p: 0.01,
+  smallestP: 0.002,
   resamples: 100,
   nResamples: 100,
 } as const;
@@ -353,6 +354,36 @@ void test.each(
       }),
       message:
         '$.verdicts[0].primary.simultaneous of the verdicts JSON is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again',
+    },
+    {
+      refusal:
+        'a tested verdict with no smallestP, as a file written before verdicts had one',
+      text: onePair({
+        verdict: { ...tested, smallestP: undefined },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is missing: the file was written before a verdict carried its smallest p; compare the runs again',
+    },
+    ...[0, -0.5, 1.5].map((smallestP) => ({
+      refusal: `a tested verdict whose smallestP is ${smallestP}, outside (0, 1]`,
+      text: onePair({
+        verdict: { ...tested, p: 1, smallestP },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message: `$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is a p above 0 and at most 1, not ${smallestP}`,
+    })),
+    {
+      refusal: 'a tested verdict whose smallestP is above its p',
+      text: onePair({
+        verdict: { ...tested, smallestP: 0.02 },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is a number at most p (0.01), not 0.02',
     },
     {
       refusal: 'an inconclusive pair whose interval has no high',

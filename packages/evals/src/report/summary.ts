@@ -16,7 +16,8 @@ import {
   type Weighted,
   count,
 } from '../index.ts';
-import { fixed, kept, percent, plain, withEnds } from './data-tables.ts';
+import { percent } from '../presentation/number-formats.ts';
+import { fixed, kept, plain, withEnds } from './data-tables.ts';
 import { type Numbers, barSlice, measure } from './part.ts';
 
 // A bar names a slice and one of its keys when it holds on those samples

@@ -8,7 +8,8 @@ import {
   type Weighted,
   count,
 } from '../index.ts';
-import { percent, plain, withKept } from './data-tables.ts';
+import { percent } from '../presentation/number-formats.ts';
+import { plain, withKept } from './data-tables.ts';
 import { measure } from './part.ts';
 import type { Score } from './summary.ts';
 

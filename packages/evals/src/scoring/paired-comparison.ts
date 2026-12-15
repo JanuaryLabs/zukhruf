@@ -39,6 +39,10 @@ export type TestedVerdict = Counts & {
   // The two-sided paired-permutation p of scipy's permutation_test, with no
   // correction. It is never 0.
   readonly p: number;
+  // The smallest p that test could give for these tests, whatever their
+  // differences (PairedPermutation's smallestP), at most p. When it is above
+  // a hypothesis's level the test cannot reject it: a host says so.
+  readonly smallestP: number;
   // The bootstrap resamples that the interval comes from: those where both
   // experiments have a value, of the nResamples drawn.
   readonly resamples: number;
@@ -278,6 +282,7 @@ export class PairedComparison {
           observed,
         ),
         p: permutation.p,
+        smallestP: permutation.smallestP,
         resamples: distribution.length,
         nResamples,
       },

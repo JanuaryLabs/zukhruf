@@ -216,6 +216,7 @@ function counts(
 function tested(value: unknown, at: string): TestedVerdict {
   const verdict = object(value, at);
   const difference = object(verdict.difference, `${at}.difference`);
+  const p = number(verdict.p, `${at}.p`);
   return {
     ...counts(verdict, at),
     result: oneOf(verdict.result, `${at}.result`, [
@@ -228,10 +229,24 @@ function tested(value: unknown, at: string): TestedVerdict {
       number(difference.high, `${at}.difference.high`),
       number(difference.observed, `${at}.difference.observed`),
     ),
-    p: number(verdict.p, `${at}.p`),
+    p,
+    smallestP: smallestP(verdict.smallestP, `${at}.smallestP`, p),
     resamples: number(verdict.resamples, `${at}.resamples`),
     nResamples: number(verdict.nResamples, `${at}.nResamples`),
   };
+}
+
+// The smallest p of a tested verdict: above 0, at most 1 and at most its p.
+function smallestP(value: unknown, at: string, p: number): number {
+  if (value === undefined)
+    throw new SyntaxError(
+      `${at} of the verdicts JSON is missing: the file was written before a verdict carried its smallest p; compare the runs again`,
+    );
+  const read = number(value, at);
+  if (!(read > 0 && read <= 1))
+    throw refused(at, 'a p above 0 and at most 1', read);
+  if (!(read <= p)) throw refused(at, `a number at most p (${p})`, read);
+  return read;
 }
 
 // A score's verdict: untested by its result, else tested with its adjusted p

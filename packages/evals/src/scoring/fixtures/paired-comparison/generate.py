@@ -34,6 +34,8 @@
 #   added to each count and to the divisor, since the resamples are drawn, a
 #   tolerance gamma = |100 eps * observed|, and 2 times the smaller side,
 #   capped at 1;
+# - smallestP: the p of an observed statistic beyond every kept one, 2 / (kept
+#   + 1), capped at 1, as PairedPermutation gives it for drawn resamples;
 # - the result: inconclusive when p is above 0.05, else better or worse by the
 #   sign of the observed statistic in the direction of the name (#6367);
 # - the counts by the sign of (change value - baseline value), with the
@@ -129,6 +131,7 @@ def verdict(case, baseline_adds, change_adds, name, higher_is_better, seed):
             "result": "inconclusive" if p > 0.05 else "better" if observed * direction > 0 else "worse",
             "difference": {"observed": observed, "low": low, "high": high},
             "p": p,
+            "smallestP": min(2 / (len(null) + 1), 1.0),
             "resamples": len(distribution),
             "nResamples": N_RESAMPLES,
             "improvements": sum(1 for sign in signs if sign > 0),

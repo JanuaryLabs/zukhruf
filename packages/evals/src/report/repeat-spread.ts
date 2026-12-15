@@ -8,7 +8,8 @@ import {
   type Weighted,
   count,
 } from '../index.ts';
-import { fixed, percent, plain } from './data-tables.ts';
+import { percent } from '../presentation/number-formats.ts';
+import { fixed, plain } from './data-tables.ts';
 import type { Score } from './summary.ts';
 
 // The spread of one test on one score: the value of each of its epochs, in

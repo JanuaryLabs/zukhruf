@@ -7,8 +7,9 @@ import {
   Table,
   type Weighted,
 } from '../index.ts';
+import { percent, signed } from '../presentation/number-formats.ts';
 import { experimentTests, pairTests, testUnit } from '../scoring/experiment.ts';
-import { fixed, percent, plain, signed } from './data-tables.ts';
+import { fixed, plain } from './data-tables.ts';
 import { barSlice } from './part.ts';
 import type { Score, Slice } from './summary.ts';
 

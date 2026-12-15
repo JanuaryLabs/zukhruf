@@ -439,6 +439,40 @@ test("a verdict's p is the p of PairedPermutation on the units of the two experi
   assert.equal(verdict.p, permutation.p);
 });
 
+test("a verdict's smallestP is the smallestP of PairedPermutation: with every swap pattern of 3 tests, the p of the most extreme arrangement, 2 / 2^3", () => {
+  // 2^3 swap patterns are at most the 8 resamples, so the test is exact.
+  const comparison = new PairedComparison({
+    nResamples: 8,
+    stream: () => () => 0,
+    interval: percentile,
+  });
+  const experiment = (values: readonly number[]) => {
+    const built = new Experiment();
+    for (const [at, value] of values.entries())
+      built.add(
+        `q${at}`,
+        { ratios: new Map([['ndcg', new Ratio(value, 1)]]) },
+        1,
+      );
+    return built;
+  };
+
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: experiment([0.5, 0.1, 0.9]) },
+    { id: 'change', experiment: experiment([0.2, 0.6, 0.3]) },
+    'ndcg',
+    { higherIsBetter: true },
+  );
+
+  // The differences -0.3, 0.5 and -0.6 reach -0.4 or below in 3 of the 8
+  // patterns, so p is 2 × 3 / 8; only ±1.4 reaches the extreme.
+  assert.ok(verdict.result !== 'untested');
+  assert.deepEqual(
+    { p: verdict.p, smallestP: verdict.smallestP },
+    { p: 0.75, smallestP: 2 / 2 ** 3 },
+  );
+});
+
 test('a verdict asks stream for the stream of the ids of its two experiments and its name, so an earlier verdict moves no later one', () => {
   const { experiments } = seededExperiments();
   const asked: unknown[] = [];

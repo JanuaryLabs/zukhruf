@@ -16,6 +16,7 @@
    "expected": {
     "statistic": 0.25000000000000006,
     "p": 0.5,
+    "smallestP": 0.5,
     "nullDistribution": [
      0.25000000000000006,
      0.050000000000000044,
@@ -43,6 +44,7 @@
    "expected": {
     "statistic": 0.14249999999999996,
     "p": 0.25,
+    "smallestP": 0.125,
     "nullDistribution": [
      0.14249999999999996,
      -0.032500000000000084,
@@ -80,6 +82,7 @@
    "expected": {
     "statistic": 0.0,
     "p": 1.0,
+    "smallestP": 1.0,
     "nullDistribution": [
      0.0,
      0.0,
@@ -115,6 +118,7 @@
    "expected": {
     "statistic": 0.65,
     "p": 0.03125,
+    "smallestP": 0.03125,
     "nullDistribution": [
      0.65,
      0.48333333333333334,
@@ -202,6 +206,7 @@
    "expected": {
     "statistic": -0.05000000000000002,
     "p": 0.75,
+    "smallestP": 0.25,
     "nullDistribution": [
      -0.05000000000000002,
      -0.1,
@@ -243,6 +248,7 @@
    "expected": {
     "statistic": 0.7,
     "p": 0.6875,
+    "smallestP": 0.0625,
     "nullDistribution": [
      0.7,
      0.4782608695652174,
@@ -310,6 +316,7 @@
    "expected": {
     "statistic": 0.07199999999999995,
     "p": 0.056640625,
+    "smallestP": 0.001953125,
     "nullDistribution": [
      0.07199999999999995,
      0.04600000000000004,
@@ -1335,6 +1342,36 @@
      -0.04400000000000004,
      -0.04600000000000004,
      -0.07199999999999995
+    ]
+   }
+  },
+  {
+   "case": "the smallest p at the lowest value",
+   "statistic": "max(x) - min(y)",
+   "nResamples": 9999,
+   "x": [
+    1.0,
+    1.0,
+    3.0
+   ],
+   "y": [
+    2.0,
+    2.0,
+    0.0
+   ],
+   "expected": {
+    "statistic": 3.0,
+    "p": 1.0,
+    "smallestP": 0.25,
+    "nullDistribution": [
+     3.0,
+     -1.0,
+     3.0,
+     1.0,
+     3.0,
+     1.0,
+     3.0,
+     1.0
     ]
    }
   }
