@@ -20,7 +20,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts`, `AllPairsVerdicts` and `RiskAwareDecision`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts`, `AllPairsVerdicts`, `RiskAwareDecision` and `byName`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
 
@@ -537,6 +537,21 @@ export class RiskAwareDecision {
     change: IdentifiedExperiment;
   }): Decision;
 }
+```
+
+## Look a measure up by its name
+
+A verdict, a decision and a scorecard name each measure, and a host that holds only the name, such as a row of a page or a column of a table, reads its direction from the list of measures. `byName` gives that list as a `ReadonlyMap` by name, the lookup that `compareRuns`, `decideRuns` and `RelevanceEvaluator` read their measures with. A list that names one measure twice is a `RangeError` that names it.
+
+```ts
+import { type Score, byName } from '@zukhruf/evals';
+
+const measures: readonly Score[] = [
+  { name: 'recall', higherIsBetter: true },
+  { name: 'brier', higherIsBetter: false },
+];
+
+byName(measures).get('brier')?.higherIsBetter; // false
 ```
 
 ## Compare structured values
@@ -1179,7 +1194,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TypeError`           | `DepthPool.pool` gets runs that share a name; the message names each repeated name.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `TypeError`           | `Pool.select` gets a pair that is not in the pool; the message names the query and the document.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `SyntaxError`         | `HfDatasetLayout` reads a `README.md` with no YAML front matter between two `---` lines, or front matter that is not YAML.                                                                                                                                                                                                                                                                                                                                                                           |
-| `RangeError`          | `new RiskAwareDecision` or `decideRuns` gets a rule or a list of measures that names a measure twice, or a margin that is not a finite number above 0; `decide` reads a relative margin of a measure whose baseline mean is not above 0, or gets two experiments with one id (`decideRuns` with a baseline and a change that name one run); `new RelevanceEvaluator` or `compareRuns` gets a list of measures that names one twice.                                                                  |
+| `RangeError`          | `new RiskAwareDecision` or `decideRuns` gets a rule or a list of measures that names a measure twice, or a margin that is not a finite number above 0; `decide` reads a relative margin of a measure whose baseline mean is not above 0, or gets two experiments with one id (`decideRuns` with a baseline and a change that name one run); `new RelevanceEvaluator`, `compareRuns` or `byName` gets a list of measures that names one twice.                                                        |
 | `TypeError`           | `new RiskAwareDecision` or `decideRuns` gets no score that names a measure of the rule; `decideRuns` gets no scores of its baseline or change, a run that lacks a measure of the rule, or runs over other queries.                                                                                                                                                                                                                                                                                   |
 | `SyntaxError`         | `JsonDecision.parse` reads another shape, or a file whose rule, bounds, statuses or decision contradict each other; the message names the JSON path.                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -1474,6 +1489,10 @@ export class Bootstrap {
   /** From the resamples whose tests have a whole, with their count; undefined when none has one. */
   interval(experiment: Experiment, name: string): BootstrapInterval | undefined;
 }
+/** The measures of a list by their names, such as the Scores of a comparison or the Measures of ./ranking; a list that names one measure twice is a RangeError that names it. */
+export function byName<S extends { readonly name: string }>(
+  scores: readonly S[],
+): ReadonlyMap<string, S>;
 /** MTEB's nAUC of the metric of each instance against its confidence, in the same order; NaN when the oracle curve is flat (ranking ADR 0003). */
 export function nauc(
   confidence: readonly number[],

@@ -46,6 +46,7 @@ export {
   type SecondaryVerdict,
   type UntestedScore,
 } from './scoring/many-to-one-verdicts.ts';
+export { byName } from './scoring/by-name.ts';
 export {
   AllPairsVerdicts,
   type PairVerdict,

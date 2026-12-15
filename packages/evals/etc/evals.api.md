@@ -84,6 +84,11 @@ export class Bootstrap {
     get level(): number;
 }
 
+// @public
+export function byName<S extends {
+    readonly name: string;
+}>(scores: readonly S[]): ReadonlyMap<string, S>;
+
 // @public (undocumented)
 export type Call = {
     readonly replayed: false;
