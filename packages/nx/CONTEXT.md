@@ -1,6 +1,6 @@
 # Nx
 
-This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target. The `opentofu` area gives the OpenTofu targets to each project with environments. The `api-report` area gives each published package with a types export two targets: one that checks its committed API reports with API Extractor, and one that writes them. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app, and the `npm-release` generator writes the CI and the npm release of a library repo. An Nx migration brings a later change of that output to a repo that ran a generator before.
+This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target, and gives each linted project an overrides check that the lint target depends on. The `opentofu` area gives the OpenTofu targets to each project with environments. The `api-report` area gives each published package with a types export two targets: one that checks its committed API reports with API Extractor, and one that writes them. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app, and the `npm-release` generator writes the CI and the npm release of a library repo. An Nx migration brings a later change of that output to a repo that ran a generator before.
 
 ## Language
 
@@ -61,8 +61,12 @@ The file `etc/<unscoped name>[.<subpath>].api.md` that API Extractor writes for 
 _Avoid_: API snapshot, d.ts diff
 
 **Lint target**:
-The target `lint` that `@nx/eslint/plugin` gives. Its name is the `targetName` of the `@nx/eslint/plugin` entry, and `lint` when the entry has none. It runs `eslint .` in the project root, and Nx caches it. The `lint` area does not make it and does not change its command. It adds only inputs.
+The target `lint` that `@nx/eslint/plugin` gives. Its name is the `targetName` of the `@nx/eslint/plugin` entry, and `lint` when the entry has none. It runs `eslint .` in the project root, and Nx caches it. The `lint` area does not make it and does not change its command. It adds inputs, and a `dependsOn` on the overrides check.
 _Avoid_: Lint check, eslint target
+
+**Overrides check**:
+The target `lint:overrides` that the `lint` area gives each root that `@nx/eslint/plugin` lints. It runs the bin `zukhruf-eslint-overrides --project {projectName}` of `@zukhruf/eslint`, which fails when an ESLint config makes a preset rule weaker for a file of the project; a block named `generated/<tool>` is a declared exception ([ADR 0021 of @zukhruf/eslint](../eslint/docs/adr/0021-a-host-config-cannot-weaken-a-preset-rule.md)). Nx caches it with the final inputs of the lint target.
+_Avoid_: weakening check, overrides lint
 
 **Lint inputs**:
 The `inputs` of the lint target. `@nx/eslint/plugin` gives the files and the ESLint configs. The `lint` area adds the lint packages. A lint input that is missing gives a cached pass that is stale.

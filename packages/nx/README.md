@@ -19,7 +19,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 | release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                            |
 | test defaults    | `@zukhruf/nx/test.json`    | This README (#8509)                                                                                                                                                                            |
 
-The lint rules stay in `@zukhruf/eslint`. The `lint` area gives only the inputs of the `lint` target (#3335).
+The lint rules stay in `@zukhruf/eslint`. The `lint` area gives the inputs of the `lint` target (#3335), and a `lint:overrides` target that `lint` depends on (#7445).
 
 ## monorepo standard
 
