@@ -21,7 +21,7 @@ What a step gives: pass, skip, or fail. A fail stops the commit or the push and 
 _Avoid_: Result, status
 
 **Staged commit**:
-The content that the next commit holds: the index that git gives the hook. `Commit` is its type in the code. Its tree is the staged tree, which `git write-tree` writes from a private copy of that index: `git write-tree` takes the lock of the index, and fails while another process holds it. When the index changes while the hook runs, and no step staged the change, the commit stops.
+The content that the next commit holds: the index that git gives the hook. `StagedCommit` is its type in the code, which a pre-commit and a commit-msg step read; `Commit` extends it with `generate`, for a pre-commit step only. Its tree is the staged tree, which `git write-tree` writes from a private copy of that index: `git write-tree` takes the lock of the index, and fails while another process holds it. In the pre-commit hook, when the index changes while the hook runs, and no step staged the change, the commit stops.
 _Avoid_: Index (the word is correct, but it has other meanings), cache
 
 **Partial commit**:
@@ -105,5 +105,5 @@ A key of `allowScripts` in the root `package.json` that names a package with an 
 _Avoid_: Approval (`false` is a decision too), allowlist
 
 **State folder**:
-The folder `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). Both hooks keep the installs and the nx cache there. The pre-push hook holds `build.lock` there from its first snapshot to its end. A hook holds `installs.lock` while it installs or prunes. `Build` and `AffectedTests` hold the lock of their nx cache while nx runs: `nx.lock` in the pre-push hook and `nx-pre-commit.lock` in the pre-commit hook. The folder is outside the working tree, and linked worktrees use the same one.
+The folder `git-hooks` in the common git folder of the repo (`git rev-parse --git-common-dir`). The pre-commit, commit-msg and pre-push hooks keep the installs and the nx cache there. The pre-push hook holds `build.lock` there from its first snapshot to its end. A hook holds `installs.lock` while it installs or prunes. `Build` and `AffectedTests` hold the lock of their nx cache while nx runs: `nx.lock` in the pre-push hook and `nx-pre-commit.lock` in the pre-commit and commit-msg hooks, which share that cache. The folder is outside the working tree, and linked worktrees use the same one.
 _Avoid_: Cache folder (it holds more than the nx cache), `.nx`
