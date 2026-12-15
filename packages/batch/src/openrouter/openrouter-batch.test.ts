@@ -219,6 +219,53 @@ describe('OpenRouterBatch', () => {
     await assert.rejects(access(reference), { code: 'ENOENT' });
   });
 
+  test("a request whose body carries OpenRouter's provider routing, which the Batch API ignores, rejects the send with its id, and no batch is created", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    await using server = await openRouter((route) =>
+      route === 'POST /api/v1/batches' ? created() : undefined,
+    );
+    const reference = join(directory.path, 'job.batch.json');
+    const providerBatch = new ProviderBatch({
+      provider: new OpenRouterBatch({
+        apiKey: 'test-key',
+        baseURL: server.baseURL,
+      }),
+      model,
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      providerBatch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          {
+            id: 'q2',
+            type: 'text',
+            prompt: 'grade q2',
+            providerOptions: { openrouter: { provider: { zdr: true } } },
+          },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(
+      sent,
+      (error: unknown) =>
+        error instanceof InvalidArgumentError &&
+        error.parameter === 'requests' &&
+        error.value === 'q2',
+    );
+    assert.deepEqual(server.routes, []);
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
   test("a row with an error and a row whose response is not 2xx come back as failed results with OpenRouter's message, beside a succeeded one", async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');

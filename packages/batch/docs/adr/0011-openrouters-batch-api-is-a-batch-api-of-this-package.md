@@ -1,6 +1,6 @@
 # OpenRouter's Batch API is a batch API of this package
 
-Changed on 2026-12-15 (#8232, 9fd83767) for the routing decision below: `provider` is `{ only?, allow_fallbacks? }`, with `only` optional, as OpenRouter's Batch API takes it. The batch rejects every other sync routing preference, `zdr` and `data_collection` included (OpenRouter's batch quickstart, "Choose a provider"), so a batch gets zero data retention from the account's privacy settings or from an API key whose guardrail enforces it, not from routing. The rest of the decision stands.
+Changed on 2026-12-15 (#8232, 9fd83767) for the routing decision below: `provider` is `{ only?, allow_fallbacks? }`, with `only` optional, as OpenRouter's Batch API takes it. The batch rejects every other sync routing preference, `zdr` and `data_collection` included (OpenRouter's batch quickstart, "Choose a provider"), so a batch gets zero data retention from the account's privacy settings or from an API key whose guardrail enforces it, not from routing. Since #8510, `doStartBatch` refuses, with `InvalidArgumentError` and before any call, a request whose body carries a `provider`, because OpenRouter's Batch API ignores a provider inside a request body ("A provider field inside a request body does not pin the batch."), and a request's `zdr: true` would otherwise pass and do nothing. The rest of the decision stands.
 
 Status: accepted by Ezz on 2026-12-12 (#7991).
 

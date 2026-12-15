@@ -83,6 +83,16 @@ export class OpenRouterBatch implements BatchApi {
           value: request.id,
           message: `OpenRouter's Batch API requires all requests in a batch to use the same model. Found "${model}" and "${body.model}" (request "${request.id}").`,
         });
+      // OpenRouter's Batch API ignores a provider inside a request body, so a
+      // body's routing (zdr: true among it) would pass and do nothing. The
+      // body is what OpenRouter gets, so the check reads it, whatever route
+      // put the provider there.
+      if (body.provider !== undefined)
+        throw new InvalidArgumentError({
+          parameter: 'requests',
+          value: request.id,
+          message: `OpenRouter's Batch API ignores a provider inside a request body (request "${request.id}"). Set the batch's routing with OpenRouterBatch's provider option ({ only?, allow_fallbacks? }); zero data retention for a batch comes from the account's privacy settings or from an API key whose guardrail enforces it.`,
+        });
       bodies.push({ custom_id: request.id, body });
     }
     if (sent === undefined) throw new TypeError('No request was built');
@@ -448,7 +458,10 @@ function iso(seconds: number): string {
   return new Date(seconds * 1000).toISOString();
 }
 
-const sentBody = z.looseObject({ model: z.string() });
+const sentBody = z.looseObject({
+  model: z.string(),
+  provider: z.unknown().optional(),
+});
 
 const batchSchema = z.object({
   id: z.string(),
