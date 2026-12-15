@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { Linter } from 'eslint';
 
+import packageManifest from '../../package.json' with { type: 'json' };
 import hermes from '../hermes/plugin.ts';
 import island from '../island/plugin.ts';
 import manifest from '../manifest/plugin.ts';
@@ -21,13 +22,8 @@ const REPO_OWNED = [
   '@typescript-eslint/no-restricted-imports',
 ];
 
-const plugins = {
-  zukhruf,
-  island,
-  manifest,
-  hermes,
-  'modern-node': modernNode,
-};
+const plugins = [zukhruf, island, manifest, hermes, modernNode];
+const namespaces = plugins.map(({ meta }) => meta.namespace);
 
 function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
   return Object.entries(plugin.configs).flatMap(([name, configs]) =>
@@ -39,7 +35,7 @@ function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
 // `@zukhruf/eslint/tailwind` turn on rules of the plugin that no config of the
 // plugin turns on, and `@zukhruf/eslint/react` turns on community rules.
 const shipped = [
-  ...Object.values(plugins).flatMap(configsOf),
+  ...plugins.flatMap(configsOf),
   ...react.map((config) => ({ name: 'react', config })),
   ...shadcnStrict.map((config) => ({ name: 'shadcn-strict', config })),
   ...tailwind.map((config) => ({ name: 'tailwind', config })),
@@ -54,12 +50,25 @@ test('every shipped block has a name with a segment that a namespace of the pack
         !String(config.name)
           .split('>')
           .some((segment) =>
-            Object.keys(plugins).some((namespace) =>
+            namespaces.some((namespace) =>
               segment.trim().startsWith(`${namespace}/`),
             ),
           ),
     )
     .map(({ name, config }) => `${name}: ${String(config.name)}`);
+  assert.deepEqual(offenders, []);
+});
+
+// ADR 0021: the check finds the package's plugins in a host's config by their
+// `meta.name`.
+test('every plugin names the package or a subpath of it', () => {
+  const offenders = plugins
+    .map(({ meta }) => meta.name)
+    .filter(
+      (name) =>
+        name !== packageManifest.name &&
+        !name.startsWith(`${packageManifest.name}/`),
+    );
   assert.deepEqual(offenders, []);
 });
 
@@ -85,14 +94,14 @@ test('each package rule is turned on by exactly one config', () => {
   const owners = new Map<string, Set<string>>();
   for (const { name, config } of shipped) {
     for (const rule of Object.keys(config.rules ?? {})) {
-      if (!Object.keys(plugins).some((key) => rule.startsWith(`${key}/`))) {
+      if (!namespaces.some((key) => rule.startsWith(`${key}/`))) {
         continue;
       }
       owners.set(rule, (owners.get(rule) ?? new Set()).add(name));
     }
   }
-  const declared = Object.entries(plugins).flatMap(([key, plugin]) =>
-    Object.keys(plugin.rules).map((rule) => `${key}/${rule}`),
+  const declared = plugins.flatMap(({ meta, rules }) =>
+    Object.keys(rules).map((rule) => `${meta.namespace}/${rule}`),
   );
 
   assert.deepEqual(

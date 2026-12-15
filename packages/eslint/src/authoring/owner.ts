@@ -11,13 +11,28 @@ import { workspaceRootOf } from '../workspace/workspace-root.ts';
 // `name` of the package.json of the linted file's project, so the owner is a
 // fact of the rule, not an option of a host's config (docs/adr/0021).
 
+/** Each package that owns a rule. A rule names its owners from this list. */
+export const OWNERS = [
+  'zukhruf',
+  '@zukhruf/async',
+  '@zukhruf/fs',
+  '@zukhruf/process',
+  '@zukhruf/schema-drift',
+  '@zukhruf/shutdown',
+  '@zukhruf/sql',
+  '@zukhruf/sqlite-open',
+  '@zukhruf/testing',
+] as const;
+
+export type Owner = (typeof OWNERS)[number];
+
 /** Whether the linted file lies outside each of `packages`, the owners of a rule. */
 export function outsidePackages(
-  packages: readonly string[],
+  packages: readonly Owner[],
 ): (context: Rule.RuleContext) => boolean {
   return (context) => {
     const name = projectOf(context.physicalFilename)?.name;
-    return name === undefined || !packages.includes(name);
+    return !packages.some((owner) => owner === name);
   };
 }
 
@@ -27,7 +42,7 @@ export function outsidePackages(
  * remedy is one module, such as the Latch of @zukhruf/async.
  */
 export function outsideModule(
-  name: string,
+  name: Owner,
   module: string,
 ): (context: Rule.RuleContext) => boolean {
   return (context) => {
@@ -47,7 +62,7 @@ export function outsideModule(
  * on it.
  */
 export function outsideDependencies(
-  name: string,
+  name: Owner,
 ): (context: Rule.RuleContext) => boolean {
   return (context) => {
     const linted = projectOf(context.physicalFilename)?.name;

@@ -4,6 +4,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
+**A config object of a host's flat config (`isConfig`).**
+
+- Places: `isConfig` in `src/overrides/host-config.ts` and in `src/overrides/preset-blocks.ts`.
+- Same: each narrows an unknown entry of a loaded config array to `Linter.Config` with `isRecord`.
+- Differs: nothing.
+- Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
+
 **The output of a Node program (test helper).**
 
 - Places: `outputOfProgram` in `src/modern-node/crypto-hash.test.ts` and in `src/modern-node/timers-promises-set-immediate.test.ts`.

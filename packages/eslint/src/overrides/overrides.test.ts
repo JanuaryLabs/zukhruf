@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+import { describe, test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
+
+import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
+import { NX_JSON, buildProjectGraph } from '../testing/project-graph.ts';
+import { fixtureConfig } from '../testing/run-eslint.ts';
+
+const packageUrl = new URL('../../', import.meta.url);
+const manifest: { bin: Record<string, string> } = JSON.parse(
+  await readFile(new URL('package.json', packageUrl), 'utf8'),
+);
+const bin = fileURLToPath(
+  new URL(manifest.bin['zukhruf-eslint-overrides'] ?? '', packageUrl),
+);
+
+/**
+ * A workspace named `root`, with the config `body` at its root and the
+ * project `packages/app`, named `app` in its package.json, holding `files`;
+ * its project graph built as `nx` builds it before a target runs.
+ */
+async function workspace(
+  body: string,
+  files: Record<string, string>,
+  { root = 'host', app = '@host/app' } = {},
+) {
+  const fixture = await fixtureWorkspace({
+    'nx.json': NX_JSON,
+    'package.json': JSON.stringify({
+      name: root,
+      private: true,
+      workspaces: ['packages/*'],
+    }),
+    'eslint.config.mjs': fixtureConfig(body),
+    'packages/app/package.json': JSON.stringify({ name: app }),
+    'packages/app/project.json': JSON.stringify({ name: 'app' }),
+    ...Object.fromEntries(
+      Object.entries(files).map(([path, text]) => [
+        `packages/app/${path}`,
+        text,
+      ]),
+    ),
+  });
+  await buildProjectGraph(fixture.root);
+  return fixture;
+}
+
+/**
+ * The bin run in `folder`, by default the project's folder, as the
+ * lint:overrides target runs it.
+ */
+async function overrides(root: string, folder = 'packages/app') {
+  const run = await new Command(process.execPath, [bin], {
+    env: process.env,
+    clock: globalThis,
+    cwd: `${root}/${folder}`,
+    name: 'zukhruf-eslint-overrides',
+  }).run();
+  return {
+    exitCode: run.exitCode,
+    lines: run.stdout.split('\n').filter((line) => line !== ''),
+    stderr: run.stderr,
+  };
+}
+
+// Each test starts processes of its own over a workspace of its own, so the
+// tests run at the same time.
+describe('zukhruf-eslint-overrides', () => {
+  test('a host block that turns a preset rule off for chosen files is a finding of its block', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         name: 'host/legacy',
+         files: ['packages/app/src/legacy/**'],
+         rules: { 'zukhruf/no-silent-catch': 'off' },
+       }`,
+      { 'src/legacy/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ "host\/legacy": zukhruf\/no-silent-catch is off \(preset: error\) in 1 file, e\.g\. packages\/app\/src\/legacy\/a\.ts$/,
+    );
+  });
+
+  test('a block named generated/… that turns a preset rule off is printed as generated code and is not a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         name: 'generated/x',
+         files: ['packages/app/src/kit/**'],
+         rules: { 'zukhruf/no-silent-catch': 'off' },
+       }`,
+      { 'src/kit/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 0);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^generated: eslint\.config\.mjs, block \d+ "generated\/x": zukhruf\/no-silent-catch is off \(preset: error\) in 1 file, e\.g\. packages\/app\/src\/kit\/a\.ts$/,
+    );
+  });
+
+  test('an unnamed block that turns a preset rule off for generated code is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         files: ['packages/app/src/kit/**'],
+         rules: { 'zukhruf/no-silent-catch': 'off' },
+       }`,
+      { 'src/kit/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ \(files: packages\/app\/src\/kit\/\*\*\): zukhruf\/no-silent-catch is off \(preset: error\) in 1 file, e\.g\. packages\/app\/src\/kit\/a\.ts$/,
+    );
+  });
+
+  test('a host block that lowers a preset rule from error to warn is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       { name: 'host/warn', rules: { 'zukhruf/no-node-env': 'warn' } }`,
+      { 'src/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ "host\/warn": zukhruf\/no-node-env is warn \(preset: error\) in 2 files, e\.g\. packages\/app\/src\/a\.ts$/,
+    );
+  });
+
+  test('a host block that gives a preset rule other options at the same severity is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         name: 'host/options',
+         rules: { 'prefer-const': ['error', { destructuring: 'all' }] },
+       }`,
+      { 'src/a.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ "host\/options": prefer-const has the options \[\{"destructuring":"all","ignoreReadBeforeAssign":false\}\] \(preset: \[\{"destructuring":"any","ignoreReadBeforeAssign":false\}\]\) in 1 file, e\.g\. packages\/app\/src\/a\.ts$/,
+    );
+  });
+
+  test('a host block that turns inline config back on is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       { name: 'host/directives', linterOptions: { noInlineConfig: false } }`,
+      { 'src/a.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ "host\/directives": linterOptions\.noInlineConfig is false \(preset: true\) in 1 file, e\.g\. packages\/app\/src\/a\.ts$/,
+    );
+  });
+
+  test('a host that scopes a preset of every file to some of its files is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{
+         files: ['packages/app/src/only/**'],
+         plugins: { zukhruf },
+         extends: ['zukhruf/base'],
+       }`,
+      { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to packages\/app\/src\/only\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
+    );
+  });
+
+  test('a host that scopes a preset of every file with a glob of every folder is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{
+         files: ['**/src/only/**'],
+         plugins: { zukhruf },
+         extends: ['zukhruf/base'],
+       }`,
+      { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to \*\*\/src\/only\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
+    );
+  });
+
+  test('a host that ignores some files in the block that extends a preset of every file is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{
+         ignores: ['**/legacy/**'],
+         plugins: { zukhruf },
+         extends: ['zukhruf/base'],
+       }`,
+      { 'src/legacy/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? '',
+      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to \*\*\/legacy\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
+    );
+  });
+
+  test('a package outside zukhruf that takes the name of a package of zukhruf is a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      { 'src/a.ts': 'export {};\n' },
+      { app: '@zukhruf/sql' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.equal(exitCode, 1);
+    assert.deepEqual(lines, [
+      'packages/app/package.json: takes the name @zukhruf/sql of an owner of a rule of zukhruf, so each rule that @zukhruf/sql owns is silent in its files',
+    ]);
+  });
+
+  test('a package outside zukhruf named under the scope of zukhruf that owns no rule is not a finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      { 'src/a.ts': 'export {};\n' },
+      { app: '@zukhruf/mteb' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.deepEqual({ exitCode, lines }, { exitCode: 0, lines: [] });
+  });
+
+  test('a folder with no Nx project at or under it fails with exit 2', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      { 'src/a.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines, stderr } = await overrides(
+      fixture.root,
+      'packages/app/src',
+    );
+
+    // Assert
+    assert.deepEqual(
+      { exitCode, lines, first: stderr.split('\n')[0] },
+      {
+        exitCode: 2,
+        lines: [],
+        first: 'No Nx project is at or under packages/app/src.',
+      },
+    );
+  });
+
+  test('in zukhruf itself, its own packages are not findings', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      { 'src/a.ts': 'export {};\n' },
+      { root: 'zukhruf', app: '@zukhruf/sql' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.deepEqual({ exitCode, lines }, { exitCode: 0, lines: [] });
+  });
+
+  test('a host that raises a preset rule and scopes a preset of a place has no finding', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         files: ['packages/app/src/server/**'],
+         plugins: { zukhruf },
+         extends: ['zukhruf/env'],
+       },
+       { rules: { 'zukhruf/no-of-suffix': 'error' } }`,
+      { 'src/server/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+    );
+
+    // Act
+    const { exitCode, lines } = await overrides(fixture.root);
+
+    // Assert
+    assert.deepEqual({ exitCode, lines }, { exitCode: 0, lines: [] });
+  });
+});

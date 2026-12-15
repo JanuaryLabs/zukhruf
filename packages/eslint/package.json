@@ -19,6 +19,9 @@
     "nx"
   ],
   "type": "module",
+  "bin": {
+    "zukhruf-eslint-overrides": "./dist/overrides/cli.js"
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": {

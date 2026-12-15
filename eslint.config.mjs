@@ -386,6 +386,7 @@ export default defineConfig(
   // The shadcn CLI writes these files (`nx run shadcn:sync`), and nobody edits
   // them by hand, so the rules that the stock code fails are off here only.
   {
+    name: 'generated/shadcn',
     files: [
       'packages/shadcn/src/components/**',
       'packages/shadcn/src/hooks/**',
