@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   type NxJsonConfiguration,
   type Tree,
-  logger,
   readJson,
   updateJson,
   writeJson,
@@ -12,6 +11,7 @@ import {
 import { test } from '@zukhruf/parameterized-test';
 
 import { initializedTree } from '../../testing/generator-tree.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import addApiReportChecks from './add-api-report-checks.ts';
 
 const prePushPath = '.husky/pre-push.ts';
@@ -80,12 +80,10 @@ function ignored(tree: Tree): string[] {
   return (tree.read('.prettierignore', 'utf8') ?? '').split('\n');
 }
 
-test('the hooks, nx.json and .prettierignore that init wrote before get the api-report checks', async (t) => {
+test('the hooks, nx.json and .prettierignore that init wrote before get the api-report checks', async () => {
   const tree = await olderTree();
 
-  const info = t.mock.method(logger, 'info', () => {});
-
-  await addApiReportChecks(tree);
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -139,7 +137,7 @@ await commitMsg([
     1,
   );
   assert.deepEqual(
-    info.mock.calls.map((call) => call.arguments[0]),
+    logs.info.map(([message]) => message),
     [
       `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
       `add-api-report-checks: ${prePushPath} builds 'api-report'`,
@@ -147,29 +145,25 @@ await commitMsg([
   );
 });
 
-test('a second run changes nothing and logs nothing', async (t) => {
+test('a second run changes nothing and logs nothing', async () => {
   const tree = await olderTree();
-  t.mock.method(logger, 'info', () => {});
-  await addApiReportChecks(tree);
+  await captureLogs(() => addApiReportChecks(tree));
   const once = new Map(
     [prePushPath, commitMsgPath, 'nx.json', '.prettierignore'].map((path) => [
       path,
       tree.read(path, 'utf8'),
     ]),
   );
-  const info = t.mock.method(logger, 'info', () => {});
-  const warn = t.mock.method(logger, 'warn', () => {});
-
-  await addApiReportChecks(tree);
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
   for (const [path, content] of once) {
     assert.equal(tree.read(path, 'utf8'), content, path);
   }
-  assert.equal(info.mock.callCount(), 0);
-  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(logs.info.length, 0);
+  assert.equal(logs.warn.length, 0);
 });
 
-test('a commit-msg that names some of the steps gets only the others, last', async (t) => {
+test('a commit-msg that names some of the steps gets only the others, last', async () => {
   const tree = await olderTree();
   tree.write(
     commitMsgPath,
@@ -179,9 +173,7 @@ import { FixTest, NxReleaseScope, commitMsg } from '@zukhruf/git-hooks';
 await commitMsg([new FixTest(), new NxReleaseScope()]);
 `,
   );
-  t.mock.method(logger, 'info', () => {});
-
-  await addApiReportChecks(tree);
+  await captureLogs(() => addApiReportChecks(tree));
 
   assert.equal(
     tree.read(commitMsgPath, 'utf8'),
@@ -204,7 +196,7 @@ await commitMsg([
   );
 });
 
-test('a commit-msg with no commitMsg of @zukhruf/git-hooks stays and is logged', async (t) => {
+test('a commit-msg with no commitMsg of @zukhruf/git-hooks stays and is logged', async () => {
   const tree = await olderTree();
   const hook = `#!/usr/bin/env node
 import { execSync } from 'node:child_process';
@@ -212,14 +204,11 @@ import { execSync } from 'node:child_process';
 execSync('npx commitlint --edit', { stdio: 'inherit' });
 `;
   tree.write(commitMsgPath, hook);
-  t.mock.method(logger, 'info', () => {});
-  const warn = t.mock.method(logger, 'warn', () => {});
-
-  await addApiReportChecks(tree);
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
   assert.equal(tree.read(commitMsgPath, 'utf8'), hook);
   assert.deepEqual(
-    warn.mock.calls.map((call) => call.arguments[0]),
+    logs.warn.map(([message]) => message),
     [
       `add-api-report-checks: ${commitMsgPath} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add new ReleaseType(), new FixTest(), new ConsumerItems() to its steps by hand (ADR 0034).`,
     ],
@@ -242,7 +231,7 @@ void test.each(
     },
   ],
   ({ build, built }) =>
-    test(`the pre-push ${build} builds api-report`, async (t) => {
+    test(`the pre-push ${build} builds api-report`, async () => {
       const tree = await olderTree();
       tree.write(
         prePushPath,
@@ -251,9 +240,7 @@ void test.each(
 await prePush([${build}]);
 `,
       );
-      t.mock.method(logger, 'info', () => {});
-
-      await addApiReportChecks(tree);
+      await captureLogs(() => addApiReportChecks(tree));
 
       assert.equal(
         tree.read(prePushPath, 'utf8'),
@@ -296,17 +283,14 @@ await prePush([new Build()]);
     },
   ],
   ({ targets, hook }) =>
-    test(`a pre-push whose Build targets are ${targets} stays and is logged`, async (t) => {
+    test(`a pre-push whose Build targets are ${targets} stays and is logged`, async () => {
       const tree = await olderTree();
       tree.write(prePushPath, hook);
-      t.mock.method(logger, 'info', () => {});
-      const warn = t.mock.method(logger, 'warn', () => {});
-
-      await addApiReportChecks(tree);
+      const logs = await captureLogs(() => addApiReportChecks(tree));
 
       assert.equal(tree.read(prePushPath, 'utf8'), hook);
       assert.deepEqual(
-        warn.mock.calls.map((call) => call.arguments[0]),
+        logs.warn.map(([message]) => message),
         [
           `add-api-report-checks: ${prePushPath} has no new Build({ targets: […] }) of @zukhruf/git-hooks, so it stays; add 'api-report' to the targets it builds by hand (ADR 0034).`,
         ],
@@ -314,7 +298,7 @@ await prePush([new Build()]);
     }),
 );
 
-test('a repo whose nx.json init did not write gets the steps, but no plugin, ignore line, Build target or report notice', async (t) => {
+test('a repo whose nx.json init did not write gets the steps, but no plugin, ignore line, Build target or report notice', async () => {
   const tree = await olderTree();
   writeJson(tree, 'nx.json', { plugins: ['@nx/js/typescript'] });
   writeJson(tree, 'packages/a/package.json', {
@@ -322,19 +306,16 @@ test('a repo whose nx.json init did not write gets the steps, but no plugin, ign
     exports: { '.': { types: './dist/index.d.ts' } },
   });
   const ignore = tree.read('.prettierignore', 'utf8');
-  t.mock.method(logger, 'info', () => {});
-  const warn = t.mock.method(logger, 'warn', () => {});
-
-  await addApiReportChecks(tree);
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
   assert.deepEqual(plugins(tree), ['@nx/js/typescript']);
   assert.equal(tree.read('.prettierignore', 'utf8'), ignore);
   assert.equal(tree.read(prePushPath, 'utf8'), prePush);
   assert.match(tree.read(commitMsgPath, 'utf8') ?? '', /new ConsumerItems\(\)/);
-  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(logs.warn.length, 0);
 });
 
-test('a repo with published packages is told to commit their API reports', async (t) => {
+test('a repo with published packages is told to commit their API reports', async () => {
   const tree = await olderTree();
   const types = { '.': { types: './dist/index.d.ts' } };
   writeJson(tree, 'packages/b/package.json', {
@@ -351,30 +332,24 @@ test('a repo with published packages is told to commit their API reports', async
     exports: types,
   });
   writeJson(tree, 'apps/api/package.json', { name: '@acme/api' });
-  t.mock.method(logger, 'info', () => {});
-  const warn = t.mock.method(logger, 'warn', () => {});
-
-  await addApiReportChecks(tree);
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
   assert.deepEqual(
-    warn.mock.calls.map((call) => call.arguments[0]),
+    logs.warn.map(([message]) => message),
     [
       'add-api-report-checks: @acme/a, @acme/b are published, and the pre-push Build now checks the API report of each; run npx nx run-many -t api-report:update and commit the etc/*.api.md files before the next push (ADR 0034).',
     ],
   );
 });
 
-test('a repo with no published package is told nothing', async (t) => {
+test('a repo with no published package is told nothing', async () => {
   const tree = await olderTree();
   writeJson(tree, 'packages/internal/package.json', {
     name: '@acme/internal',
     private: true,
     exports: { '.': { types: './dist/index.d.ts' } },
   });
-  t.mock.method(logger, 'info', () => {});
-  const warn = t.mock.method(logger, 'warn', () => {});
+  const logs = await captureLogs(() => addApiReportChecks(tree));
 
-  await addApiReportChecks(tree);
-
-  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(logs.warn.length, 0);
 });
