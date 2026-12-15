@@ -141,12 +141,6 @@ export default defineConfig(
       ],
     },
   },
-  // The setup-workspace action is the one place that installs the workspace
-  // with actions/setup-node and `npm ci`: every other job calls it.
-  {
-    files: ['.github/actions/setup-workspace/action.yml'],
-    rules: { 'zukhruf/no-manual-workspace-install': 'off' },
-  },
   // No project holds the lockfile, so CI lints it in its own step.
   {
     files: ['package-lock.json'],
@@ -201,51 +195,17 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
-  // The event-detection eval is not shipped. Like the tests, it runs the
-  // package with a real Collection of @zukhruf/embeddings. Its runner and its
-  // fitter are command line programs: they read their environment and print
-  // the scores. An entry reads the time, as an app does.
-  {
-    files: ['packages/information-filtering/event-detection/eval/**'],
-    rules: {
-      '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
-      'island/no-ambient-time': 'off',
-    },
-  },
+  // The evals of information-filtering and the benchmarks of retrieval are
+  // not shipped. Like the tests, they run the package with real Collections of
+  // @zukhruf/embeddings or on a database they make.
   {
     files: [
-      'packages/information-filtering/event-detection/eval/run.ts',
-      'packages/information-filtering/event-detection/eval/fit.ts',
+      'packages/information-filtering/event-detection/eval/**',
+      'packages/information-filtering/relevance-filtering/eval/**',
+      'packages/retrieval/bench/**',
     ],
-    rules: { 'island/no-console': 'off', 'island/no-process-env': 'off' },
-  },
-  // The relevance-filtering eval is not shipped. Like the tests, it runs the
-  // package with real Collections of @zukhruf/embeddings. Its runner and its
-  // seed are command line programs: they print what they did. An entry reads
-  // the time, as an app does.
-  {
-    files: ['packages/information-filtering/relevance-filtering/eval/**'],
     rules: {
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
-      'island/no-ambient-time': 'off',
-    },
-  },
-  {
-    files: [
-      'packages/information-filtering/relevance-filtering/eval/run.ts',
-      'packages/information-filtering/relevance-filtering/eval/seed.ts',
-    ],
-    rules: { 'island/no-console': 'off' },
-  },
-  // The benchmarks of retrieval are not shipped. Like the tests, they run the
-  // package on a database they make: each writes its synthetic tables and
-  // prints its table of timings.
-  {
-    files: ['packages/retrieval/bench/**'],
-    rules: {
-      '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
-      'island/no-console': 'off',
-      'island/no-runtime-ddl': 'off',
     },
   },
   // The freshness check of @zukhruf/nx/opentofu is a command line program
@@ -314,16 +274,11 @@ export default defineConfig(
     rules: { 'zukhruf/no-process-env-write': 'off' },
   },
   // The nightly checks of @zukhruf/nx are not shipped. Like the tests, they
-  // import the tool layer. They are command line programs: they give their
-  // environment to the tools of a generated workspace, pick the base release
-  // by its age, and print each step (packages/nx ADR 0020).
+  // import the tool layer (packages/nx ADR 0020).
   {
     files: ['packages/nx/src/e2e/**'],
     rules: {
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
-      'island/no-console': 'off',
-      'island/no-process-env': 'off',
-      'island/no-ambient-time': 'off',
     },
   },
   // @zukhruf/shutdown takes over the report of a crash from Node.js. With a
@@ -333,26 +288,6 @@ export default defineConfig(
   {
     files: ['packages/shutdown/src/shutdown.ts'],
     rules: { 'island/no-console': 'off' },
-  },
-  // The CLI of shadcn writes this source, and a UI package can not import the
-  // clock of @zukhruf/ui, so its timers stay (packages/ui ADR 0001).
-  {
-    files: ['packages/shadcn/src/**'],
-    rules: { 'island/no-ambient-time': 'off' },
-  },
-  // @zukhruf/schema-drift runs the statements of a declaration: that is its
-  // apply (its ADR 0007). @zukhruf/testing makes the databases of the tests,
-  // with their template tables. A type test, a test folder and an eval are
-  // not shipped: they make the tables they read, as a host does.
-  {
-    files: [
-      'packages/schema-drift/**',
-      'packages/testing/**',
-      '**/type-tests/**',
-      '**/test/**',
-      '**/eval/**',
-    ],
-    rules: { 'island/no-runtime-ddl': 'off' },
   },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns
@@ -392,17 +327,11 @@ export default defineConfig(
     ],
     rules: { 'zukhruf/no-raw-temp-directory': 'off' },
   },
-  // @zukhruf/sqlite-open is the one place that constructs DatabaseSync. The
-  // SQLite fixture of @zukhruf/testing does not use it: its lock holder needs
-  // a busy timeout of 0.
+  // The SQLite fixture of @zukhruf/testing does not open its database with
+  // @zukhruf/sqlite-open: its lock holder needs a busy timeout of 0.
   {
-    files: ['packages/sqlite/open/**', 'packages/testing/src/databases/**'],
+    files: ['packages/testing/src/databases/**'],
     rules: { 'zukhruf/no-raw-database-sync': 'off' },
-  },
-  // @zukhruf/sql is the one place that wraps mssql (packages/eslint ADR 0019).
-  {
-    files: ['packages/sql/**'],
-    rules: { 'zukhruf/no-mssql': 'off' },
   },
   // The SQL Server fixture of @zukhruf/testing reaches its server through
   // mssql, not through @zukhruf/sql: sql's tests use the fixture, so an import
@@ -412,32 +341,18 @@ export default defineConfig(
     files: ['packages/testing/src/databases/**'],
     rules: { 'zukhruf/no-mssql': 'off' },
   },
-  // Two test files drive tedious itself: @zukhruf/sql's test proves that
-  // mapDriverError reads tedious's own errors, and mutex's SQL Server lease
-  // session wraps a tedious Connection by design (mutex ADR 0035).
+  // The tests of TemporaryFiles arrange their parent folders with node:fs, so
+  // that the subject under test does not make its own fixtures. An exception
+  // until #8466 (ADR 0021).
   {
-    files: [
-      'packages/sql/src/sqlserver/sqlserver-data-source.test.ts',
-      'packages/mutex/src/testing/subjects/sqlserver.ts',
-    ],
-    rules: { 'zukhruf/no-tedious': 'off' },
-  },
-  // The Latch is the one-shot gate that zukhruf/no-promise-field tells code
-  // to wait on, so its promise must live in its field. It never rejects and
-  // is never replaced, so no hazard of the rule applies.
-  {
-    files: ['packages/async/src/latch.ts'],
-    rules: { 'zukhruf/no-promise-field': 'off' },
-  },
-  // TemporaryFiles is the one place that makes a temporary directory with
-  // node:fs. Its tests arrange their parent folders with node:fs, so that the
-  // subject under test does not make its own fixtures.
-  {
-    files: [
-      'packages/fs/src/temporary-files.ts',
-      'packages/fs/src/temporary-files.test.ts',
-    ],
+    files: ['packages/fs/src/temporary-files.test.ts'],
     rules: { 'zukhruf/no-raw-temp-directory': 'off' },
+  },
+  // mutex's SQL Server lease session wraps a tedious Connection by design
+  // (mutex ADR 0035). An exception until #8447 (ADR 0021).
+  {
+    files: ['packages/mutex/src/testing/subjects/sqlserver.ts'],
+    rules: { 'zukhruf/no-tedious': 'off' },
   },
   // The tests of the UI packages import them by their names, as an app does,
   // so they check the published entry and not the source files.
@@ -627,6 +542,9 @@ export default defineConfig(
         '#lib/*',
         '#hooks/*',
       ]),
+      // A UI package can not import the clock of @zukhruf/ui, so the timers
+      // of the stock code stay (packages/ui ADR 0001).
+      'island/no-ambient-time': 'off',
       '@typescript-eslint/consistent-type-assertions': 'off',
       'zukhruf/no-fabricated-fallback': 'off',
       'zukhruf/no-will-change': 'off',
@@ -640,8 +558,6 @@ export default defineConfig(
       // shadcn 4.23's native-select wraps the <select> that the rule keeps
       // out of app code.
       'zukhruf/no-native-control': 'off',
-      // The kit styles its own parts through their data-slot.
-      'zukhruf/no-data-slot-restyle': 'off',
       // shadcn's chart (registry, 2026-11-20) reads the Legend's
       // verticalAlign, which recharts 3.11 deprecates for position.
       '@typescript-eslint/no-deprecated': 'off',

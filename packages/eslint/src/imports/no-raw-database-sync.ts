@@ -6,6 +6,8 @@ import {
   isAstNode,
   isType,
 } from '../authoring/ast.ts';
+import { outsidePackages } from '../authoring/owner.ts';
+import { scopedRule } from '../authoring/scoped-rule.ts';
 
 const SQLITE = 'node:sqlite';
 
@@ -116,4 +118,5 @@ const rule: Rule.RuleModule = {
   },
 };
 
-export default rule;
+// @zukhruf/sqlite-open is the one place that constructs DatabaseSync.
+export default scopedRule(rule, outsidePackages(['@zukhruf/sqlite-open']));

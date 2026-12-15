@@ -8,7 +8,9 @@ import {
 } from 'ts-api-utils';
 import * as ts from 'typescript';
 
+import { outsideModule } from '../authoring/owner.ts';
 import { eslintRule } from '../authoring/rule-module.ts';
+import { scopedRule } from '../authoring/scoped-rule.ts';
 
 /** What the walk over one field's type reads from the program. */
 interface Walk {
@@ -190,4 +192,9 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
   },
 });
 
-export default eslintRule(rule);
+// The Latch of @zukhruf/async is the one-shot gate the rule sends code to,
+// so its promise lives in its field (docs/adr/0006).
+export default scopedRule(
+  eslintRule(rule),
+  outsideModule('@zukhruf/async', 'src/latch.ts'),
+);

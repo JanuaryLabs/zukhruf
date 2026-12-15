@@ -18,13 +18,23 @@ export const TEST_EXTENSIONS = [
   'cjs',
   'mjs',
 ];
-export const TESTS = [`**/*.{test,spec}.{${TEST_EXTENSIONS.join(',')}}`];
+/** Test files, and the files of a `type-tests` folder, which tsc checks as tests and the build does not ship. */
+export const TESTS = [
+  `**/*.{test,spec}.{${TEST_EXTENSIONS.join(',')}}`,
+  `**/type-tests/**/*.{${TEST_EXTENSIONS.join(',')}}`,
+];
 /** Test helpers: a file in `src/testing` is a test file too, and the build does not ship it. */
 export const TEST_SUPPORT = ['**/src/testing/**'];
 /** Test-support scripts run top-level like tests: their state is arrange state. */
 export const FIXTURES = ['**/*.fixture.ts'];
 /** A script's stdout is its interface. */
 export const SCRIPTS = ['**/scripts/**'];
+/** An eval is not shipped: a command line program that runs the package on its sets and prints the scores. */
+export const EVALS = ['**/eval/**'];
+/** A benchmark is not shipped: it makes the data it times and prints its timings, as Rust's `benches/` and Vitest's `bench` do. */
+export const BENCHMARKS = ['**/bench/**'];
+/** An end-to-end check is not shipped: it drives a generated workspace with its tools and prints each step (Nx's `e2e` projects). */
+export const E2E = ['**/e2e/**'];
 /** Config files run at build time on the developer's environment. */
 export const CONFIG_FILES = ['**/*.config.{js,cjs,mjs,ts,mts,cts}'];
 export const PACKAGE_JSON = ['**/package.json'];

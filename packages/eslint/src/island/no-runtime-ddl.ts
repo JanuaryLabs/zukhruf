@@ -6,7 +6,9 @@ import {
 } from '@typescript-eslint/utils';
 import * as ts from 'typescript';
 
+import { outsidePackages } from '../authoring/owner.ts';
 import { eslintRule } from '../authoring/rule-module.ts';
+import { scopedRule } from '../authoring/scoped-rule.ts';
 import { isRecord } from '../unknown-values.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 
@@ -333,4 +335,9 @@ function isNode(value: unknown): value is TSESTree.Node {
   );
 }
 
-export default eslintRule(rule);
+// Applying a declaration is the job of @zukhruf/schema-drift (its ADR 0007),
+// and @zukhruf/testing makes the databases of tests.
+export default scopedRule(
+  eslintRule(rule),
+  outsidePackages(['@zukhruf/schema-drift', '@zukhruf/testing']),
+);

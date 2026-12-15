@@ -127,6 +127,25 @@ describe('composition', () => {
     assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
   });
 
+  test('the tests config checks a file of a type-tests folder as a test file', async () => {
+    // Arrange: a type test, which tsc checks and the build does not ship.
+    await using workspace = await fixtureWorkspace({
+      'nx.json': '{}',
+      'tsconfig.json': tsconfig,
+      'eslint.config.mjs': fixtureConfig(
+        `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] }`,
+      ),
+      'type-tests/published-types.ts':
+        'beforeEach(() => {});\nexport const port = 1;\n',
+    });
+
+    // Act
+    const findings = await lint(workspace.root, ['type-tests']);
+
+    // Assert
+    assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
+  });
+
   test('no test helper in src/testing may write process.env, also one named as the Docker global setup that @zukhruf/nx no longer passes to --test-global-setup', async () => {
     // Arrange: a helper that hands a value to the test processes through process.env.
     const setup =

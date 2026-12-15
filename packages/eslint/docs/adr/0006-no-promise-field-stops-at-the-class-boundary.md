@@ -1,5 +1,7 @@
 # no-promise-field looks inside records, and stops at a class
 
+Superseded in part on 2026-12-15 (#7445) for the exemption of the `Latch`. The `Latch` field passes through the owner that `zukhruf/no-promise-field` has built in, the module `src/latch.ts` of `@zukhruf/async`, and no longer through an entry in zukhruf's root `eslint.config.mjs` ([ADR 0021](./0021-a-host-config-cannot-weaken-a-preset-rule.md)). Every other file of `@zukhruf/async` keeps the rule.
+
 Amended on 2026-12-07 (#6247): the walk does not enter a project interface or type literal that has a method either. Such a type is the contract of an object, as a class is, and the class behind it has its own fields checked: `Coprocess` holds a `PipedProcess`, whose `ended` is a promise getter of the class behind it. A record with a call signature or a getter and no method is still walked, so `{ (): void; done: Promise<void> }` below is still reported.
 
 Amended on 2026-12-07 (#3530) for the exemption of the `Latch`: `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores an `eslint-disable-next-line` comment, also one with a reason, and reports the rule again. The `Latch` field passes through a file-scoped entry in zukhruf's root `eslint.config.mjs` since b15dab1a, and `reportUnusedDisableDirectives` is gone from `base`.

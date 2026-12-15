@@ -6,7 +6,10 @@ import tseslint from 'typescript-eslint';
 import { ruleOf } from '../authoring/rule-module.ts';
 import { scopedRule } from '../authoring/scoped-rule.ts';
 import {
+  BENCHMARKS,
   CONFIG_FILES,
+  E2E,
+  EVALS,
   PACKAGE_JSON,
   SCRIPTS,
   TESTS,
@@ -75,7 +78,17 @@ configs['recommended'] = [
   {
     name: 'island/recommended/library',
     files: TYPESCRIPT,
-    ignores: [...TESTS, ...TEST_SUPPORT, ...SCRIPTS, ...CONFIG_FILES],
+    // Code that is not shipped runs as a program of its own: it reads its
+    // environment and the time, prints, and makes the tables it reads.
+    ignores: [
+      ...TESTS,
+      ...TEST_SUPPORT,
+      ...SCRIPTS,
+      ...CONFIG_FILES,
+      ...EVALS,
+      ...BENCHMARKS,
+      ...E2E,
+    ],
     rules: {
       'island/no-process-env': 'error',
       'island/no-console': 'error',
