@@ -355,6 +355,21 @@ test('a push that only deletes refs is skipped and goes through', async () => {
   assert.match(result.stderr, /^build\s+skipped: the push only deletes refs$/m);
 });
 
+test('a push that sends no commit, since the remote has the branch at its commit, is skipped with that reason and goes through', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(folder.path, build);
+  await repo.commit('first');
+  await repo.git('push', '--quiet', 'origin', 'main');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /^build\s+skipped: the push sends no commit$/m);
+});
+
 test('a push of a commit that the remote has already is skipped and goes through', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

@@ -115,15 +115,17 @@ class MigrationError extends Error {
 }
 
 // Brings the branch that the push sends to the newest release of the
-// packages of one scope. When a lockfile of the pushed commit installs a
-// package of the scope at a version other than the one of npm's `latest`
-// dist-tag, the step moves each pin of the scope to that version, updates
-// each lockfile, commits the change on the branch as a commit of its own, and
-// stops the push one time: git fixed the pushed commits before the hook ran,
-// so the next push sends the new commit. A pin of a peer that a new release
-// asks for above its version moves in the same commit, to the newest version
-// in the peer range. Where the move takes @zukhruf/nx
-// from A to B in a folder with an nx.json, the same commit holds what its Nx
+// packages of one scope; a push that sends no commit counts as a push of
+// HEAD's branch when that branch is level with its remote-tracking ref, so an
+// up-to-date push takes a release too. When a lockfile of the pushed commit
+// installs a package of the scope at a version other than the one of npm's
+// `latest` dist-tag, the step moves each pin of the scope to that version,
+// updates each lockfile, commits the change on the branch as a commit of its
+// own, and stops the push one time: git fixed the pushed commits before the
+// hook ran, so the next push sends the new commit. A pin of a peer that a new
+// release asks for above its version moves in the same commit, to the newest
+// version in the peer range. Where the move takes @zukhruf/nx from A to B in a
+// folder with an nx.json, the same commit holds what its Nx
 // migrations of the versions in (A, B] wrote, and a migration that throws
 // stops the push. Else the step never stops a push for a reason outside the
 // push: when npm cannot answer, when a file that the bump writes has changes
@@ -144,11 +146,40 @@ export class NewestRelease extends Step<Push> {
     const branch = await push.checkedOut();
     if (branch === undefined) return this.skip('skipped: HEAD is on no branch');
     const branchName = branch.ref.replace(/^refs\/heads\//, '');
-    if (
+    // git gives the hook no line for a ref that the remote has at the local
+    // commit: an up-to-date `git push` gets an empty standard input (a probe
+    // on 2026-12-15, git 2.54). So a push that sends no commit acts on HEAD's
+    // branch when it is level with its remote-tracking ref, and the next push
+    // sends the bump (ADR 0007, changed on 2026-12-15, #8381).
+    if (push.updates.length === 0) {
+      if (push.remote.name === push.remote.url)
+        return this.skip(
+          `skipped: the push sends no commit and names a URL, not a remote, so there is no remote-tracking ref of ${branchName}`,
+        );
+      const upstream = `${push.remote.name}/${branchName}`;
+      const distance = await push.distanceFromUpstream(branch);
+      if (distance === undefined)
+        return this.skip(
+          `skipped: the push sends no commit, and there is no ${upstream} to compare ${branchName} with`,
+        );
+      const commits = (count: number) =>
+        `${count} ${count === 1 ? 'commit' : 'commits'}`;
+      const sides: string[] = [];
+      if (distance.ahead > 0) sides.push(`${commits(distance.ahead)} ahead of`);
+      if (distance.behind > 0) sides.push(`${commits(distance.behind)} behind`);
+      if (sides.length > 0)
+        return this.skip(
+          `skipped: the push sends no commit, and ${branchName} is ${sides.join(' and ')} ${upstream}`,
+        );
+    } else if (
+      // git writes the local ref `HEAD` for `git push origin HEAD`,
+      // `HEAD:main` and `@`: the branch that HEAD is on, as `MergeUpstream`
+      // reads it. The remote ref is not checked: the bump is about the
+      // lockfiles of HEAD's commit, whatever remote ref receives it.
       !push.updates.some(
         (update) =>
           update.kind !== 'delete' &&
-          update.localRef === branch.ref &&
+          (update.localRef === branch.ref || update.localRef === 'HEAD') &&
           update.head === branch.sha,
       )
     )

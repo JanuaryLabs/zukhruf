@@ -609,7 +609,7 @@ This step writes to the repo through `Push`, as an exception to the rule that a 
 
 ## Bring the repo to the newest release of a scope
 
-`NewestRelease` keeps a repo on the newest release of the packages of one npm scope. When the push sends a commit whose lockfiles install an older version, the step moves the pins and the lockfiles, commits that as a commit of its own on the branch, and stops the push one time. The next push sends the new commit. Put it before `Build`, after `MergeUpstream` when the hook has it:
+`NewestRelease` keeps a repo on the newest release of the packages of one npm scope. When the push sends a commit whose lockfiles install an older version, or sends nothing while HEAD's branch is level with its remote branch and installs an older version, the step moves the pins and the lockfiles, commits that as a commit of its own on the branch, and stops the push one time. The next push sends the new commit. Put it before `Build`, after `MergeUpstream` when the hook has it:
 
 ```ts
 import { Build, NewestRelease, prePush } from '@zukhruf/git-hooks';
@@ -617,7 +617,7 @@ import { Build, NewestRelease, prePush } from '@zukhruf/git-hooks';
 await prePush([new NewestRelease({ scope: '@zukhruf' }), new Build()]);
 ```
 
-The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scope that a lockfile installs from the registry, it runs `npm view <name> dist-tags.latest` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. When each lockfile installs these versions, the step passes:
+The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch too, and so does a push of it to a remote ref of another name, such as `git push origin main:release`. A push with nothing new to send, such as `git push` right after a release, gets no ref update at all: git gives the hook no line for a ref that the remote has at the local commit. Then the step acts on HEAD's branch when the branch is level with its remote-tracking ref of the remote of the push (`origin/main`, the ref that `MergeUpstream` fetches), so a repo takes a release also when it has no new commit to push. The hook cannot tell which refs such a push named, so any push that git has nothing to send for acts the same way: `git push origin v1` of a tag that the remote has, `git push --tags`, `git push origin other` of a branch that is level or that git refuses, and `git push --dry-run`, which gives the hook the same arguments, environment and input as `git push`. Each makes the bump commit on HEAD's branch and stops once, the commit that the next push of the branch would make anyway. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scope that a lockfile installs from the registry, it runs `npm view <name> dist-tags.latest` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. When each lockfile installs these versions, the step passes:
 
 ```text
 bump      @zukhruf packages are at 0.8.314
@@ -699,7 +699,16 @@ Apart from a migration that throws, the step never stops a push for a reason out
   bump      skipped: @zukhruf packages are behind 0.8.314, but another git command holds index.lock, so nothing is committed
   ```
 
-- When the push does not send the branch that HEAD is on, at HEAD, or when HEAD is on no branch.
+- When the push sends refs and none of them is the branch that HEAD is on, at HEAD, such as a new tag or another branch with new commits, or when HEAD is on no branch. A push of refs that the remote already has sends nothing, so it acts as `git push` does when HEAD's branch is level (see above).
+- When the push sends no commit and HEAD's branch is not level with its remote-tracking ref. The message says which side has commits that the other lacks:
+
+  ```text
+  bump      skipped: the push sends no commit, and main is 1 commit ahead of origin/main
+  bump      skipped: the push sends no commit, and main is 2 commits behind origin/main
+  bump      skipped: the push sends no commit, and main is 1 commit ahead of and 1 commit behind origin/main
+  ```
+
+- When the push sends no commit and names a URL, not a remote, or the repo has no remote-tracking ref of HEAD's branch, as before its first push.
 - When npm drops a link to another checkout from a lockfile. The private snapshot gets a copy of the `package.json` of each folder one level above the repo that a lockfile links, such as context-compiler's workspaces `../elt/packages/*`, at the same path, so npm keeps each such link and the bump goes on. The copies are files of the snapshot: the other checkout gets no write, and its pins stay. A folder that this machine lacks, or a folder further up, gets no copy, and npm drops its link (#7579):
 
   ```text
@@ -761,6 +770,12 @@ A push that only deletes refs has no commit to build:
 
 ```text
 build     skipped: the push only deletes refs
+```
+
+Nor has a push whose refs the remote already has at their local commits, such as `git push` of a branch with no new commit: git gives the hook no line for such a ref.
+
+```text
+build     skipped: the push sends no commit
 ```
 
 Build builds a pushed commit only when the push sends at least one commit that the remote does not have. A push of a commit that the remote has already, for example to a new branch, has nothing new to build:
@@ -841,7 +856,7 @@ export class AffectedTest extends Step<Push> {
 
   async run(push: Push) {
     const updates = push.updates.filter((update) => update.kind !== 'delete');
-    if (updates.length === 0) return this.skip('the push only deletes refs');
+    if (updates.length === 0) return this.skip('the push sends no commit');
     for (const { base, head } of updates) {
       const snapshot = await push.snapshot(head, { packages: true });
       const nx = await snapshot.bin(
@@ -1081,6 +1096,9 @@ interface Push {
       readonly work: (snapshot: PrivateSnapshot) => Promise<void>; // every new, changed or deleted file is committed
     },
   ): Promise<BranchCommit>;
+  distanceFromUpstream(
+    branch: Branch,
+  ): Promise<{ readonly ahead: number; readonly behind: number } | undefined>; // commits from the remote-tracking ref of the same name, without a fetch; undefined: no such ref
   mergeUpstream(branch: Branch): Promise<UpstreamMerge>; // fetches and merges the branch of the same name on the remote
   installWorkingTree(folders: readonly string[]): Promise<readonly string[]>; // npm ci --dry-run, then npm install --no-save --include=dev, with npx --yes npm@latest and the tool environment; a message line for each folder that failed
 }

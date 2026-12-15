@@ -175,6 +175,46 @@ export class Push {
     }
   }
 
+  // The commits that `branch` has and its remote-tracking ref of the same
+  // name on the remote of the push lacks, and the commits that the ref has
+  // and `branch` lacks, as the ref last saw the remote; nothing is fetched.
+  // Undefined when the repo has no such ref, as before the first fetch or
+  // push of the branch. The name of the ref is a copy of the one of
+  // `mergeUpstream` (ADR 0008; docs/copied-code.md).
+  async distanceFromUpstream(
+    branch: Branch,
+  ): Promise<{ readonly ahead: number; readonly behind: number } | undefined> {
+    const name = branch.ref.replace(/^refs\/heads\//, '');
+    let upstream: string;
+    try {
+      upstream = (
+        await this.#git(
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          `refs/remotes/${this.remote.name}/${name}^{commit}`,
+        )
+      ).trim();
+    } catch (error) {
+      // With --quiet, it exits with 1 and says nothing.
+      if (error instanceof ExitError && error.end.exitCode === 1)
+        return undefined;
+      throw error;
+    }
+    const [ahead = 0, behind = 0] = (
+      await this.#git(
+        'rev-list',
+        '--left-right',
+        '--count',
+        `${branch.sha}...${upstream}`,
+      )
+    )
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+    return { ahead, behind };
+  }
+
   // Fetches the branch of the same name as `branch` on the remote of the
   // push, and merges it into `branch` as git pull does, without the index or
   // the working tree. See `mergeUpstream`.

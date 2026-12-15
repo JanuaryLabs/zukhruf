@@ -4,6 +4,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
+**The remote-tracking ref of HEAD's branch on the remote of the push (the upstream of ADR 0008).**
+
+- Places: `mergeUpstream` in `src/branch-commit.ts` (the source, ADR 0008) and `Push.distanceFromUpstream` in `src/push.ts` (the copy, #8381).
+- Same: `refs/remotes/<remote>/<branch>`, the branch of the same name on the remote that the hook gets as its first argument, with `refs/heads/` cut from the branch's ref.
+- Differs: the source fetches into the ref and merges it; the copy reads it without a fetch, to count the commits that each side lacks.
+- A fix in one copy goes into the other, and the commit names both files; a third place extracts it.
+
 **Is the upstream a rewrite of what this checkout holds.**
 
 - Places: `mergeUpstream`, `droppedCommits` and `rewrittenTwins` in `src/branch-commit.ts` (the source), and agent-plugin `coding/upstream-notice/notice.ts` (the copy; agent-plugin `docs/copied-code.md` C15).

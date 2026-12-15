@@ -45,6 +45,10 @@ export class Build extends Step<Push> {
           update.head,
           (fresh.get(update.head) ?? false) || update.base !== update.head,
         );
+    // git gives the hook no line for a ref that the remote has at the local
+    // commit, so an up-to-date push has no ref update at all.
+    if (push.updates.length === 0)
+      return this.skip('skipped: the push sends no commit');
     if (fresh.size === 0)
       return this.skip('skipped: the push only deletes refs');
     const lines: string[] = [];

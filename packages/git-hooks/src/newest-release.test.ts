@@ -489,6 +489,210 @@ test('a push that does not send the checked-out branch skips the step and commit
   assert.equal((await repo.git('rev-parse', 'feature')).trim(), repo.local);
 });
 
+test('a push that sends no commit, with the checked-out branch level with its remote-tracking ref and its lockfiles on an older release, commits the move, stops the push once, and the next push sends the bump and passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  const sha =
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
+      stopped.stderr,
+    )?.[1];
+  assert.ok(sha, stopped.stderr);
+  const bump = await repo.head();
+  assert.ok(bump.startsWith(sha));
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(await repo.locked(bump, 'tool/package-lock.json'), '1.1.0');
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(await repo.installed('.'), '1.1.0');
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stderr, /^bump\s+@zukhruf packages are at 1\.1\.0$/m);
+  assert.equal(await repo.remoteHead(), bump);
+});
+
+test('a push that sends no commit, with the checked-out branch level with its remote-tracking ref and its lockfiles on the newest release, passes and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /^bump\s+@zukhruf packages are at 1\.0\.0$/m);
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.remoteHead(), repo.local);
+});
+
+test('a push of the checked-out branch as HEAD, such as git push origin HEAD, whose lockfiles install an older release commits the move and stops the push once, and the next push passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'HEAD');
+  const again = await repo.push('--quiet', 'origin', 'HEAD');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  const sha =
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
+      stopped.stderr,
+    )?.[1];
+  assert.ok(sha, stopped.stderr);
+  const bump = await repo.head();
+  assert.ok(bump.startsWith(sha));
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stderr, /^bump\s+@zukhruf packages are at 1\.1\.0$/m);
+  assert.equal(await repo.remoteHead(), bump);
+});
+
+test('a push that sends no commit, with no remote-tracking ref of the checked-out branch, skips the step, says so, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  await repo.git('update-ref', '-d', 'refs/remotes/origin/main');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push sends no commit, and there is no origin\/main to compare main with$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+});
+
+test('a push to a URL that sends no commit skips the step, says so, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', repo.remote, 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push sends no commit and names a URL, not a remote, so there is no remote-tracking ref of main$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+});
+
+test('a push that git refuses because the checked-out branch and its remote-tracking ref each have a commit that the other lacks skips the step, names both counts, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  await repo.git('reset', '--quiet', '--hard', 'main~1');
+  await repo.write('b.txt', 'b\n');
+  const diverged = await repo.commit('another second');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push sends no commit, and main is 1 commit ahead of and 1 commit behind origin\/main$/m,
+  );
+  assert.equal(await repo.head(), diverged);
+  assert.equal(await repo.remoteHead(), repo.local);
+});
+
+test('a push of a new tag alone, which gives the hook a line for the tag only, skips the step and commits nothing, also with the checked-out branch level with its remote-tracking ref', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  repo.registry.release('@zukhruf/x@1.1.0');
+  await repo.git('tag', 'v1');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'v1');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push does not send main at HEAD \([0-9a-f]{7}\)$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+});
+
+test('a push that sends no commit, with the checked-out branch ahead of its remote-tracking ref, skips the step, says so, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('branch', 'other', 'main~1');
+  await repo.git('push', '--quiet', 'origin', 'other');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'other');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push sends no commit, and main is 1 commit ahead of origin\/main$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+});
+
+test('a push that git refuses because the checked-out branch is behind its remote-tracking ref skips the step, says so, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path);
+  await using _ = repo.registry;
+  await repo.git('push', '--quiet', 'origin', 'main');
+  await repo.git('reset', '--quiet', '--hard', 'main~1');
+  const behind = await repo.head();
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: the push sends no commit, and main is 1 commit behind origin\/main$/m,
+  );
+  assert.equal(await repo.head(), behind);
+  assert.equal(await repo.remoteHead(), repo.local);
+});
+
 test('a commit of another session on the branch while npm updates the lockfiles skips the step, and the branch, the index and the working tree keep what that session wrote', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
