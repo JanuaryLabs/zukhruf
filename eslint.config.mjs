@@ -208,14 +208,6 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
-  // The keeper of @zukhruf/process waits the grace before SIGKILL with
-  // `sleep`, found on the parent's PATH: a runtime helper of the library, as
-  // process.execPath is, not host configuration. The target's own env may have
-  // no PATH, and then the grace was 0 (packages/process ADR 0004, #8033).
-  {
-    files: ['packages/process/src/launch.ts'],
-    rules: { 'island/no-process-env': 'off' },
-  },
   // The auth generator's follow-up task runs `nx run` in the environment of
   // the person's shell, as a generator's install task does.
   {
@@ -229,14 +221,6 @@ export default defineConfig(
     rules: {
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
-  },
-  // @zukhruf/shutdown takes over the report of a crash from Node.js. With a
-  // listener for 'uncaughtException', Node.js does not write the error, and a
-  // crash after a termination signal ends the process before a host can log
-  // it, so the package writes the error to standard error (its ADR 0003).
-  {
-    files: ['packages/shutdown/src/shutdown.ts'],
-    rules: { 'island/no-console': 'off' },
   },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns

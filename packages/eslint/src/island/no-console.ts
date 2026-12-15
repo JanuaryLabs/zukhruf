@@ -1,6 +1,8 @@
 import type { Rule } from 'eslint';
 
 import { isType } from '../authoring/ast.ts';
+import { outsideModule } from '../authoring/owner.ts';
+import { scopedRule } from '../authoring/scoped-rule.ts';
 import { isRecord } from '../unknown-values.ts';
 
 /**
@@ -45,4 +47,10 @@ const rule: Rule.RuleModule = {
   },
 };
 
-export default rule;
+// @zukhruf/shutdown replaces the crash report of Node.js: with a listener for
+// 'uncaughtException', Node.js writes no error, so the package writes it to
+// standard error (packages/shutdown ADR 0003).
+export default scopedRule(
+  rule,
+  outsideModule('@zukhruf/shutdown', 'src/shutdown.ts'),
+);
