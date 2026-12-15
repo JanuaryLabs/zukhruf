@@ -10,7 +10,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
-import { DockerTestbed } from '../docker/index.ts';
+import { DockerTestbed, forLogMessage } from '../docker/index.ts';
 import { childEnvironment } from '../testing/child-process.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
@@ -525,10 +525,14 @@ END`);
         },
       },
     );
-    assert.match(
-      error.message.slice(newline + 1),
-      /Logon failed for login 'sa' due to trigger execution\./,
-    );
+    // The trigger refused the login. SQL Server writes this line after it closes the login, so the output in the error, read at the failure, can end before it (#7362).
+    const container = await (
+      await docker.client()
+    ).containers.find(containerId);
+    assert.ok(container, 'The shared server must have a container');
+    await forLogMessage(
+      "Logon failed for login 'sa' due to trigger execution.",
+    )({ container }, t.signal);
   } finally {
     await removeScope(scope);
   }
