@@ -1,9 +1,10 @@
 name: Release
 
 # Releases each push to main and does not wait for CI (docs/adr/0007): the
-# pre-push hook proved lint, typecheck and build of each pushed commit, and CI
-# runs beside the release and only reports. nx release version writes the
-# versions that the conventional commits since the last release tag ask into
+# pre-push hook proved lint, typecheck, build and the API reports (api-report)
+# of each pushed commit, and CI runs beside the release and only reports. nx
+# release version writes the versions that the conventional commits since the
+# last release tag ask into
 # the runner's checkout only: it commits, tags and pushes nothing, and main
 # keeps the versions of its files. The release tag is then made on the pushed
 # commit through the GitHub API, and nx-release-publish publishes what was
