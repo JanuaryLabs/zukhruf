@@ -71,7 +71,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 32. [A cancelled waiter of the memory store leaves the line](./adr/0032-a-cancelled-waiter-of-the-memory-store-leaves-the-line.md)
 33. [A new leader grants nothing until each recorded session reasserted its keys, stopped, or missed its lease](./adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)
 34. [A leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does](./adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md) (superseded by `@zukhruf/election` ADR 0011)
-35. [A SQL Server key is a lease that ends unless its holder renews it](./adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md) (superseded in part by ADR 0042 and ADR 0043)
+35. [A SQL Server key is a lease that ends unless its holder renews it](./adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md) (superseded in part by ADR 0042, ADR 0043 and ADR 0047)
 36. [A key is a backend of leader election](./adr/0036-a-key-is-a-backend-of-leader-election.md)
 37. [The lock-store contract is a test file for each group of claims, whose rows are the stores that keep it](./adr/0037-the-lock-store-contract-is-a-test-file-for-each-group-of-claims-whose-rows-are-the-stores-that-keep-it.md)
 38. [A semaphore holds a line key and one key for each permit, through the mutex](./adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md)
@@ -82,6 +82,8 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)
 44. [A SQL Server holder tries a failed renewal again until its lease can end](./adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)
 45. [A first-come lock store counts the callers that wait behind the holder of a key](./adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md)
+46. [The socket of a directory is a plain pipe named by a hash of the folder](./adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)
+47. [A SQL Server session may log in at its first statement, and the lease then ends on the holder first](./adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md)
 
 ## Copied code
 

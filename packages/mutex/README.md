@@ -505,7 +505,7 @@ class LockServerWarning extends Error {
 - [ADR 0032](./docs/adr/0032-a-cancelled-waiter-of-the-memory-store-leaves-the-line.md): a cancelled waiter of the memory store leaves the line.
 - [ADR 0033](./docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md): a new leader grants nothing until each recorded session reasserted its keys, stopped, or missed its lease.
 - [ADR 0034](./docs/adr/0034-a-leader-selector-of-the-mutex-runs-a-task-each-time-it-leads-and-requeues-as-apache-curator-does.md): a leader selector of the mutex runs a task each time it leads, and requeues as Apache Curator does (superseded by `@zukhruf/election` ADR 0011).
-- [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it (superseded in part by ADR 0042 and ADR 0043).
+- [ADR 0035](./docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md): a SQL Server key is a lease that ends unless its holder renews it (superseded in part by ADR 0042, ADR 0043 and ADR 0047).
 - [ADR 0036](./docs/adr/0036-a-key-is-a-backend-of-leader-election.md): a key is a backend of leader election.
 - [ADR 0038](./docs/adr/0038-a-semaphore-holds-a-line-key-and-one-key-for-each-permit-through-the-mutex.md): a semaphore holds a line key and one key for each permit, through the mutex.
 - [ADR 0039](./docs/adr/0039-a-permit-is-a-handle-that-its-holder-gives-back.md): a permit is a handle that its holder gives back.
@@ -515,6 +515,8 @@ class LockServerWarning extends Error {
 - [ADR 0043](./docs/adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md): a database lock store checks its objects when it opens, and the host installs them.
 - [ADR 0044](./docs/adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md): a SQL Server holder tries a failed renewal again until its lease can end.
 - [ADR 0045](./docs/adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md): a first-come lock store counts the callers that wait behind the holder of a key.
+- [ADR 0046](./docs/adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md): the socket of a directory is a plain pipe named by a hash of the folder.
+- [ADR 0047](./docs/adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md): a SQL Server session may log in at its first statement, and the lease then ends on the holder first.
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

@@ -33,10 +33,11 @@ export interface SqlServerSession {
 
 export interface SqlServerStoreOptions {
   /**
-   * Gives a session that is connected. The store runs one batch on it, and
-   * then closes it. A holder's lease counts from the moment the store has the
-   * session, so a session that connects in its first query spends that
-   * connect from the lease (#5973).
+   * Gives a session. The store runs one batch on it, and then closes it. A
+   * holder's lease counts from the moment the store has the session, so a
+   * session that logs in at its first query spends that login from the lease,
+   * and the lease ends on the holder before it ends on the server (#5973,
+   * ADR 0047).
    */
   connect(): Promise<SqlServerSession>;
   /**

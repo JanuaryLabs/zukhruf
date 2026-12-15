@@ -240,12 +240,6 @@ export default defineConfig(
       ],
     },
   },
-  // mutex's SQL Server lease session wraps a tedious Connection by design
-  // (mutex ADR 0035). An exception until #8447 (ADR 0021).
-  {
-    files: ['packages/mutex/src/testing/subjects/sqlserver.ts'],
-    rules: { 'zukhruf/no-tedious': 'off' },
-  },
   // The tests of the UI packages import them by their names, as an app does,
   // so they check the published entry and not the source files.
   {

@@ -617,8 +617,9 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
 });
 
 /**
- * The driver's own error of a connect to a port where nothing listens, as a
- * session of a holder gets when it cannot reach its server.
+ * The error of a session whose login reaches a port where nothing listens, as
+ * a holder gets when it cannot reach its server. The session logs in at its
+ * first query (ADR 0047), so the query rejects with it.
  */
 async function refusedConnect(server: Server): Promise<unknown> {
   const listener = createServer();
@@ -629,13 +630,19 @@ async function refusedConnect(server: Server): Promise<unknown> {
   assert.ok(typeof address === 'object' && address !== null);
   const { port } = address;
   await new Promise((resolve) => listener.close(resolve));
-  return sqlServerSession({ ...server, host: '127.0.0.1', port }).then(
-    (session) => {
-      session.close();
-      assert.fail(`A connect to the closed port ${port} succeeded`);
-    },
-    (error: unknown) => error,
-  );
+  const session = await sqlServerSession({
+    ...server,
+    host: '127.0.0.1',
+    port,
+  });
+  try {
+    return await session.query('SELECT 1 AS one', {}).then(
+      () => assert.fail(`A login to the closed port ${port} succeeded`),
+      (error: unknown) => error,
+    );
+  } finally {
+    session.close();
+  }
 }
 
 test('a holder whose renewal fails with an error keeps its lease, and its next try renews the row on the server and moves the end of the lease (#7017)', async (t) => {
