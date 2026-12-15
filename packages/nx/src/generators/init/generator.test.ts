@@ -122,6 +122,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
       '@zukhruf/nx/lint',
       '@zukhruf/nx/format',
       '@zukhruf/nx/test',
+      '@zukhruf/nx/api-report',
     ],
   );
   const generatedCode = { dependentTasksOutputFiles: '**/*.ts' };
@@ -156,11 +157,16 @@ test('a fresh workspace gets each root file of the standard', async () => {
   );
   assert.match(
     tree.read('.husky/pre-push.ts', 'utf-8') ?? '',
-    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scope: '@zukhruf' \}\),\n {2}new Build\(\{ env: \{ NODE_ENV: 'production' \} \}\),\n\]\)/,
+    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scope: '@zukhruf' \}\),\n {2}new Build\(\{\n {4}targets: \['build', 'api-report'\],\n {4}env: \{ NODE_ENV: 'production' \},\n {2}\}\),\n\]\)/,
   );
   assert.match(
     tree.read('.husky/commit-msg.ts', 'utf-8') ?? '',
-    /commitMsg\(\[\n {2}new NxReleaseScope\(\),\n {2}new NoBreakingChange\(\),\n {2}new NoAttributionTrailer\(\),\n\]\)/,
+    /commitMsg\(\[\n {2}new NxReleaseScope\(\),\n {2}new NoBreakingChange\(\),\n {2}new NoAttributionTrailer\(\),\n {2}new ReleaseType\(\),\n {2}new FixTest\(\),\n {2}new ConsumerItems\(\),\n\]\)/,
+  );
+  assert.ok(
+    (tree.read('.prettierignore', 'utf-8') ?? '')
+      .split('\n')
+      .includes('**/etc/*.api.md'),
   );
 });
 
@@ -365,6 +371,7 @@ test('the target defaults and lines that are there stay', async () => {
       '@zukhruf/nx/lint',
       '@zukhruf/nx/format',
       '@zukhruf/nx/test',
+      '@zukhruf/nx/api-report',
     ],
   );
   const gitignore = tree.read('.gitignore', 'utf-8') ?? '';

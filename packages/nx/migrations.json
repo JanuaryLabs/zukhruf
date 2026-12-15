@@ -139,6 +139,11 @@
       "version": "0.8.544",
       "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"noUnusedLocals\": true and \"noUnusedParameters\": true in its compilerOptions, as the tsconfig.base.json of init does now: the compiler reports unused locals and parameters, and the lint rule @typescript-eslint/no-unused-vars stays off; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, a tsconfig.base.json that Nx cannot parse is logged and left, and the comments and formatting of the file stay. After it, the repo's typecheck fails on each unused import, local and parameter, and on each unread `using` or `await using` binding (TypeScript 7 reports these): give a required parameter or a disposal binding a leading `_`, and delete the rest.",
       "implementation": "./dist/migrations/update-0-8-544/use-no-unused-flags.js"
+    },
+    "add-api-report-checks": {
+      "version": "0.8.561",
+      "description": "A commit or push that changes the public API of a published package is checked, as init's hooks do now (#8368, ADR 0034): the commitMsg([…]) of .husky/commit-msg.ts gets new ReleaseType(), new FixTest() and new ConsumerItems() last, each one it does not name, and their import; a repo whose nx.json init wrote registers @zukhruf/nx/api-report and leaves **/etc/*.api.md out of prettier; where the plugin is registered, the new Build(…) of .husky/pre-push.ts builds 'api-report' too, and a Build with no targets gets ['build', 'api-report']. A hook with no such call or no Build of array targets is logged and left. A repo with a published package is told to run npx nx run-many -t api-report:update and commit the reports before its next push.",
+      "implementation": "./dist/migrations/update-0-8-561/add-api-report-checks.js"
     }
   },
   "packageJsonUpdates": {

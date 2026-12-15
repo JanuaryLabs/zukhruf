@@ -39,6 +39,11 @@ ${agentToolsGitignore}
 !.vscode/settings.json
 `;
 
+// API Extractor writes the API reports of the api-report targets (ADR 0034),
+// and prettier must not reformat them.
+export const apiReportPrettierignore = `**/etc/*.api.md
+`;
+
 export const prettierignore = `node_modules
 .nx
 coverage
@@ -47,7 +52,7 @@ out-tsc
 package-lock.json
 *.tsbuildinfo
 .sdk-it
-`;
+${apiReportPrettierignore}`;
 
 export const npmrc = `legacy-peer-deps=false
 save-exact=true
@@ -254,8 +259,9 @@ await preCommit([
   '.husky/pre-push.ts': `#!/usr/bin/env node
 // .husky/pre-push is a link to this file. Build builds each pushed commit in
 // its own snapshot, never the working tree. NODE_ENV is set for the tools, so a
-// shell that sets another value builds the same. NewestRelease moves the
-// @zukhruf packages to their newest release, with the migrations of
+// shell that sets another value builds the same. api-report refuses a public
+// API that its committed API Extractor report does not match. NewestRelease
+// moves the @zukhruf packages to their newest release, with the migrations of
 // @zukhruf/nx, in a commit of its own before Build proves it.
 import {
   Build,
@@ -267,17 +273,26 @@ import {
 await prePush([
   new MergeUpstream(),
   new NewestRelease({ scope: '@zukhruf' }),
-  new Build({ env: { NODE_ENV: 'production' } }),
+  new Build({
+    targets: ['build', 'api-report'],
+    env: { NODE_ENV: 'production' },
+  }),
 ]);
 `,
   '.husky/commit-msg.ts': `#!/usr/bin/env node
 // .husky/commit-msg is a link to this file. Each push can release, so the
 // message must give nx release its scope and no breaking change, which would
-// make a major version; it ends with no attribution trailer.
+// make a major version; it ends with no attribution trailer. A commit that
+// changes what a published package ships needs a type that releases, a fix of
+// one needs its test, and a change of its public API names the items of its
+// consumers.
 import {
+  ConsumerItems,
+  FixTest,
   NoAttributionTrailer,
   NoBreakingChange,
   NxReleaseScope,
+  ReleaseType,
   commitMsg,
 } from '@zukhruf/git-hooks';
 
@@ -285,6 +300,9 @@ await commitMsg([
   new NxReleaseScope(),
   new NoBreakingChange(),
   new NoAttributionTrailer(),
+  new ReleaseType(),
+  new FixTest(),
+  new ConsumerItems(),
 ]);
 `,
 };

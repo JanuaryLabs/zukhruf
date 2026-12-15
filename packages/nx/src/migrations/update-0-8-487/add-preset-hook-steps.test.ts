@@ -41,8 +41,7 @@ function code(tree: Tree, path: string): string {
     .join('\n');
 }
 
-test('the hooks that init wrote before get the steps that init writes now', async (t) => {
-  const today = await initializedTree();
+test('the hooks that init wrote before get the steps that init wrote at 0.8.487', async (t) => {
   const tree = await initializedTree();
   tree.write(prePushPath, before[prePushPath]);
   tree.write(commitMsgPath, before[commitMsgPath]);
@@ -51,8 +50,40 @@ test('the hooks that init wrote before get the steps that init writes now', asyn
 
   await addPresetHookSteps(tree);
 
-  assert.equal(code(tree, prePushPath), code(today, prePushPath));
-  assert.equal(code(tree, commitMsgPath), code(today, commitMsgPath));
+  assert.equal(
+    code(tree, prePushPath),
+    `#!/usr/bin/env node
+import {
+  Build,
+  MergeUpstream,
+  NewestRelease,
+  prePush,
+} from '@zukhruf/git-hooks';
+
+await prePush([
+  new MergeUpstream(),
+  new NewestRelease({ scope: '@zukhruf' }),
+  new Build({ env: { NODE_ENV: 'production' } }),
+]);
+`,
+  );
+  assert.equal(
+    code(tree, commitMsgPath),
+    `#!/usr/bin/env node
+import {
+  NoAttributionTrailer,
+  NoBreakingChange,
+  NxReleaseScope,
+  commitMsg,
+} from '@zukhruf/git-hooks';
+
+await commitMsg([
+  new NxReleaseScope(),
+  new NoBreakingChange(),
+  new NoAttributionTrailer(),
+]);
+`,
+  );
   assert.deepEqual(
     info.mock.calls.map((call) => call.arguments[0]),
     [

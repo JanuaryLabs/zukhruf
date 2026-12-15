@@ -53,6 +53,7 @@ const plugins: PluginConfiguration[] = [
   '@zukhruf/nx/lint',
   '@zukhruf/nx/format',
   '@zukhruf/nx/test',
+  '@zukhruf/nx/api-report',
 ];
 
 export const pluginName = (entry: PluginConfiguration) =>
