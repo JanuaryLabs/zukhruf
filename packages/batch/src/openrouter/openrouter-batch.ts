@@ -342,10 +342,13 @@ export class OpenRouterBatch implements BatchApi {
   }
 }
 
-// OpenRouter's batch routing: a batch takes only `only` and
-// `allow_fallbacks`, and refuses the sync API's `order` and `sort`.
+// OpenRouter's batch routing: a batch takes only `only` and `allow_fallbacks`,
+// each optional, and rejects every other preference of the sync API's provider
+// object (`order`, `sort`, `zdr` and `data_collection` among them). ZDR comes
+// from the account's privacy settings or the API key's guardrail, not from
+// routing (Batch API quickstart, "Choose a provider", read 2026-12-15).
 type Routing = {
-  readonly only: readonly string[];
+  readonly only?: readonly string[];
   readonly allow_fallbacks?: boolean;
 };
 

@@ -388,6 +388,56 @@ describe('OpenRouterBatch', () => {
     });
   });
 
+  test('a routing with no provider list sends allow_fallbacks alone, at the top level of the batch create', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    await using server = await openRouter((route) => {
+      if (route === 'POST /api/v1/batches') return created();
+      if (route === 'GET /api/v1/batches/batch-1')
+        return { status: 200, body: batch('completed') };
+      if (route === 'GET /api/v1/batches/batch-1/results')
+        return { status: 200, body: page([answered('q1', '{"score":3}')]) };
+      return undefined;
+    });
+    const providerBatch = new ProviderBatch({
+      provider: new OpenRouterBatch({
+        apiKey: 'test-key',
+        baseURL: server.baseURL,
+        provider: { allow_fallbacks: false },
+      }),
+      model,
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    await Array.fromAsync(
+      providerBatch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'grade q1' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    const [sent] = server.posted;
+    assert.ok(sent !== undefined);
+    const create = z
+      .object({
+        provider: z.unknown(),
+        requests: z.array(
+          z.object({ body: z.record(z.string(), z.unknown()) }),
+        ),
+      })
+      .parse(JSON.parse(sent));
+    assert.deepEqual(create.provider, { allow_fallbacks: false });
+    assert.deepEqual(
+      create.requests.map((request) => 'provider' in request.body),
+      [false],
+    );
+  });
+
   test('results on two pages, in another order than the requests, come back by custom_id, parsed and priced at the batch price of the model', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');

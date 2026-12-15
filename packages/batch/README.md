@@ -92,6 +92,19 @@ const batch = new ProviderBatch({
 
 One OpenRouter batch holds one model, so every request of a send goes to the same model.
 
+A batch's `provider` takes only `only` and `allow_fallbacks`; OpenRouter's batch rejects the sync API's other routing preferences, `zdr` and `data_collection` among them ([Choose a provider](https://openrouter.ai/docs/batch-quickstart#choose-a-provider)). OpenRouter picks a batch's provider from those the account's settings allow, so Zero Data Retention for a batch is a setting of the account ([privacy settings](https://openrouter.ai/settings/privacy)) or of the API key ([guardrail](https://openrouter.ai/docs/guides/features/zdr#guardrail-level-settings)), not of the request. To keep private text on ZDR endpoints, send the batch with a key whose guardrail enforces ZDR:
+
+```ts
+const batch = new ProviderBatch({
+  // A key whose guardrail enforces ZDR for every model group.
+  provider: new OpenRouterBatch({ apiKey: process.env.OPENROUTER_ZDR_KEY }),
+  model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+  reference: 'private.batch.json',
+  interval: 30_000,
+  clock: globalThis,
+});
+```
+
 ### Send to a model with no batch API
 
 OpenRouter's `z-ai/glm-5.4` has no `:batch` variant (catalog, 2026-12-12), so its requests go one call each:
@@ -346,7 +359,7 @@ class OpenRouterBatch implements Extract<
     readonly apiKey?: string;
     readonly baseURL?: string;
     readonly provider?: {
-      readonly only: readonly string[];
+      readonly only?: readonly string[];
       readonly allow_fallbacks?: boolean;
     };
   });
