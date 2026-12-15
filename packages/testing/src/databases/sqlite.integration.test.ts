@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
+import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 
 import { waitFor } from '../async/wait-for.ts';
 import { Sqlite } from './sqlite.ts';
@@ -40,7 +40,7 @@ test('concurrent SQLite acquisitions isolate data and dispose independently', as
 
   // A second connection sees the same data: this is a real file-backed database.
   {
-    using reopened = new DatabaseSync(first.path);
+    using reopened = open(first.path, { readOnly: true });
     assert.equal(
       reopened.prepare('SELECT value FROM isolated').get()?.value,
       1,
@@ -112,12 +112,29 @@ test('SQLite write locks release on exceptional scope exit', async () => {
   );
 });
 
+test('a SQLite database connection has the journal and the busy timeout of a new node:sqlite connection', async () => {
+  // Arrange
+  await using database = await new Sqlite().database();
+
+  // Act
+  const journal = database.connection.prepare('PRAGMA journal_mode').get();
+  const busy = database.connection.prepare('PRAGMA busy_timeout').get();
+
+  // Assert: a test sets its own journal, and a held write lock fails a write
+  // at once instead of after a wait.
+  assert.equal(journal?.journal_mode, 'delete');
+  assert.equal(busy?.timeout, 0);
+});
+
 test('SQLite write locks expire while the caller waits in a synchronous write', async () => {
   const sqlite = new Sqlite();
   await using database = await sqlite.database();
   database.connection.exec('CREATE TABLE records (value INTEGER)');
   database.connection.exec('PRAGMA busy_timeout = 30000');
-  using probe = new DatabaseSync(database.path, { timeout: 0 });
+  using probe = open(database.path, {
+    journal: new UnchangedJournal(),
+    timeout: 0,
+  });
   const SQLITE_BUSY = 5;
   const lockHeld = () => {
     try {
@@ -180,7 +197,7 @@ test('a SQLite write lock ends with its holder when the process that took it die
     'zukhruf-testing-write-lock-parent-',
   );
   const path = join(folder.path, 'locked.db');
-  new DatabaseSync(path).close();
+  open(path, { journal: new UnchangedJournal() }).close();
   const sqlite = new URL('./sqlite.ts', import.meta.url).href;
   await using parent = await new Command(
     process.execPath,
@@ -218,7 +235,10 @@ test('a SQLite write lock ends with its holder when the process that took it die
     await waitFor(() => assert.equal(isAlive(exited), false), {
       signal: t.signal,
     });
-    using database = new DatabaseSync(path, { timeout: 0 });
+    using database = open(path, {
+      journal: new UnchangedJournal(),
+      timeout: 0,
+    });
     database.exec('BEGIN IMMEDIATE');
     database.exec('ROLLBACK');
   } finally {

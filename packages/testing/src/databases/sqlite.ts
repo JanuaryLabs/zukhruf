@@ -1,8 +1,9 @@
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ProcessEndedError } from '@zukhruf/process';
+import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 
 export interface SqliteDatabase extends AsyncDisposable {
   path: string;
@@ -64,7 +65,12 @@ export class Sqlite {
       await new TemporaryFiles().directory('zukhruf-testing-sqlite-'),
     );
     const path = join(directory.path, 'test.sqlite');
-    const connection = resources.use(new DatabaseSync(path));
+    // The connection keeps the journal and the busy timeout (0) that SQLite
+    // and node:sqlite give a new connection, so that a test sets its own
+    // journal and sees a held write lock at once.
+    const connection = resources.use(
+      open(path, { journal: new UnchangedJournal(), timeout: 0 }),
+    );
     const owned = resources.move();
     const cleanup = () => owned.disposeAsync();
 

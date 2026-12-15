@@ -327,12 +327,6 @@ export default defineConfig(
     ],
     rules: { 'zukhruf/no-raw-temp-directory': 'off' },
   },
-  // The SQLite fixture of @zukhruf/testing does not open its database with
-  // @zukhruf/sqlite-open: its lock holder needs a busy timeout of 0.
-  {
-    files: ['packages/testing/src/databases/**'],
-    rules: { 'zukhruf/no-raw-database-sync': 'off' },
-  },
   // The SQL Server fixture of @zukhruf/testing reaches its server through
   // mssql, not through @zukhruf/sql: sql's tests use the fixture, so an import
   // of sql would make the build cycle sql -> testing -> sql (docs/adr/0001;

@@ -12,6 +12,9 @@
       "path": "../ssh/tsconfig.lib.json"
     },
     {
+      "path": "../sqlite/open/tsconfig.lib.json"
+    },
+    {
       "path": "../process/tsconfig.lib.json"
     },
     {
