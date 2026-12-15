@@ -34,7 +34,7 @@ ADR 0001 and ADR 0002 say that a step never writes the working tree, other than 
 
 The success message names each folder where migrations ran: `ran the @zukhruf/nx migrations after <A> up to <B> in <folder>`.
 
-`Push` holds the writes: `checkedOut`, `lockfileFolders`, `commitToBranch` and `installWorkingTree`. The step never gets an environment: npm runs in a snapshot or through `Push`, with the tool environment.
+`Push` holds the writes: `checkedOut`, `lockfileFolders`, `commitToBranch` and `installWorkingTree`; since #8381 the step also reads `distanceFromUpstream` for a push with an empty input. The step never gets an environment: npm runs in a snapshot or through `Push`, with the tool environment.
 
 ## Considered Options
 
@@ -62,7 +62,7 @@ The success message names each folder where migrations ran: `ran the @zukhruf/nx
 - A push at the newest release passes and commits nothing.
 - An uncommitted edit of `tool/package.json` skips the step, names the file and keeps the edit.
 - A registry that does not answer, with nothing in the npm cache, skips the step.
-- A push of another branch skips the step.
+- A push of another branch that sends new commits skips the step. A push whose input is empty (a level or refused other branch, an existing tag, a dry run) acts on HEAD's branch when it is level with its upstream (#8381).
 - A push that sends no commit, with `main` level with `origin/main` and both lockfiles at 1.0.0, commits the move and stops; the next push sends the bump commit and passes. Before #8381 it skipped with `the push does not send main at HEAD` (mutation-proved with the step of the commit before). The same push with nothing behind passes and commits nothing.
 - `git push origin HEAD` of a new commit, a line whose local ref is `HEAD`, commits the move and stops; the next push passes. With the local ref `HEAD` not read as HEAD's branch, it skips with `the push does not send main at HEAD` (mutation-proved).
 - A push of a new tag alone, which gives the hook a line for the tag only, skips the step while `main` is level with `origin/main`.
