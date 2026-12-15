@@ -17,6 +17,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 | generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081) |
 | migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                                            |
 | release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                            |
+| test defaults    | `@zukhruf/nx/test.json`    | This README (#8509)                                                                                                                                                                            |
 
 The lint rules stay in `@zukhruf/eslint`. The `lint` area gives only the inputs of the `lint` target (#3335).
 
@@ -278,6 +279,8 @@ Unlike `format`, this plugin takes options. The repos use different flags, so ea
 | `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                           |
 | `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
 
+`@zukhruf/nx/test.json` holds the defaults of this plugin: `timeout`, and `testFile`, `viteConfig` and `vitestConfig` as RegExp source strings. The plugin and the `react-app` generator import it, and `zukhruf/no-short-test-timeout` of `@zukhruf/eslint` reads it from the `@zukhruf/nx` that `nx.json` names, so a change of a default reaches the rule. It is a public export (#8509): `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
+
 ### Which projects get the test target
 
 The plugin finds the test files. It does not read tags or imports. A project root gets the `test` target when all of these are true:
@@ -480,7 +483,7 @@ The umbrella item is #3328.
 
 Nx caches the `lint` target. A cached result is correct only when each file and each package that ESLint loads is an input. Seven workspaces write the packages by hand in `targetDefaults.lint.inputs`, and the lists drift: 5 to 15 packages. When a package is not in the list, an update of that package does not change the hash. Nx then replays a cached pass, and the new rules do not run.
 
-The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives. It does not make a `lint` target, and it does not change the command. It reads the packages from `@zukhruf/eslint`, so no workspace writes a list. It also gives each linted project a `lint:overrides` target, which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker than its preset, and `lint` depends on it (see [The lint:overrides target](#the-lintoverrides-target)).
+The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives. It does not make a `lint` target, and it does not change the command. It reads the packages from `@zukhruf/eslint` and the test defaults of `@zukhruf/nx` (`test.json`), so no workspace writes a list. It also gives each linted project a `lint:overrides` target, which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker than its preset, and `lint` depends on it (see [The lint:overrides target](#the-lintoverrides-target)).
 
 ### Use the lint area
 
@@ -523,7 +526,7 @@ The name of the target is the `targetName` of each `@nx/eslint/plugin` entry. An
 - `{workspaceRoot}/tools/eslint-rules/**/*`,
 - `externalDependencies` on `eslint`.
 
-The plugin keeps them, and it adds the packages of `@zukhruf/eslint`. It finds `@zukhruf/eslint` from the workspace root, in one of two forms:
+The plugin keeps them, and it adds the packages of `@zukhruf/eslint` and the `test.json` of `@zukhruf/nx`, which `zukhruf/no-short-test-timeout` reads. For `test.json` it adds `{ "externalDependencies": ["@zukhruf/nx"] }` when `@zukhruf/nx` is installed, and `{workspaceRoot}/packages/nx/test.json` when the workspace holds `@zukhruf/nx` as source (zukhruf). It finds `@zukhruf/eslint` from the workspace root, in one of two forms:
 
 | Form of `@zukhruf/eslint`                                           | Inputs that the plugin adds                                                                                         |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
