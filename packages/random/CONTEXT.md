@@ -24,7 +24,7 @@ The items that one `choice` draw takes from: the items of the array `a`, or the 
 The rule that mixes a seed into the first state of a bit generator, as NumPy's `SeedSequence` does. A small seed and a large seed both give a full state.
 
 **Bit generator**:
-The object that gives the raw bits of a stream: 32 bits for each call, or a float of 53 bits in [0, 1). Each bit generator makes that float by its own rule, as NumPy's `next_double` does. PCG64 and MT19937 are bit generators. A bit generator gives no integers in a range and no floats of other distributions.
+The object that gives the raw bits of a stream: 32 bits for each call, 64 bits for each call (`nextUint64`, as NumPy's `next_uint64`), or a float of 53 bits in [0, 1). Each bit generator makes that float by its own rule, as NumPy's `next_double` does. PCG64 and MT19937 are bit generators. A bit generator gives no integers in a range and no floats of other distributions.
 _Avoid_: RNG, PRNG (they do not separate the bits from the draws)
 
 **Generator**:
@@ -38,7 +38,7 @@ _Avoid_: old generator
 The high 32 bits of the last 64-bit output of PCG64. The next 32-bit call takes it before PCG64 steps again. A float takes a new 64-bit output and keeps the buffered half. The buffered half is part of the bit generator, so all draws on one generator share it.
 
 **Lemire's method**:
-The rule that gives an integer in a range from 32-bit draws with one multiplication, and draws again only for a few values. `Generator.integers` and `Generator.choice` use it.
+The rule that gives an integer in a range from one draw with one multiplication, and draws again only for a few values: 32-bit draws for a range up to 2^32, and 64-bit draws for a range up to 2^53. `Generator.integers` and `Generator.choice` use it.
 
 **Masked rejection**:
 The rule that gives an integer from 0 to a maximum: it keeps the low bits of a draw that cover the maximum, and draws again when the value is above the maximum. `shuffle` (NumPy's `random_interval`) and `RandomState.randint` use it.
