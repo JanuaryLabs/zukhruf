@@ -341,13 +341,6 @@ export default defineConfig(
     files: ['packages/testing/src/databases/**'],
     rules: { 'zukhruf/no-mssql': 'off' },
   },
-  // The tests of TemporaryFiles arrange their parent folders with node:fs, so
-  // that the subject under test does not make its own fixtures. An exception
-  // until #8466 (ADR 0021).
-  {
-    files: ['packages/fs/src/temporary-files.test.ts'],
-    rules: { 'zukhruf/no-raw-temp-directory': 'off' },
-  },
   // mutex's SQL Server lease session wraps a tedious Connection by design
   // (mutex ADR 0035). An exception until #8447 (ADR 0021).
   {

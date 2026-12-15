@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import {
   access,
   chmod,
   mkdir,
-  mkdtempDisposable,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -23,8 +20,8 @@ test(
     skip: process.platform === 'win32' || process.getuid?.() === 0,
   },
   async () => {
-    await using parent = await mkdtempDisposable(
-      join(tmpdir(), 'fs-temporary-parent-'),
+    await using parent = await new TemporaryFiles().directory(
+      'fs-temporary-parent-',
     );
     const directory = await new TemporaryFiles().directory('locked-', {
       parent: parent.path,
@@ -50,26 +47,24 @@ test('the path is the real path of a new directory in os.tmpdir() that starts wi
 });
 
 test('a parent that is a symbolic link gives a path under the real path of its target', async () => {
-  await using target = await mkdtempDisposable(
-    join(tmpdir(), 'fs-temporary-target-'),
+  await using scratch = await new TemporaryFiles().directory(
+    'fs-temporary-link-',
   );
-  const link = join(tmpdir(), `fs-temporary-link-${randomUUID()}`);
+  const target = join(scratch.path, 'target');
+  const link = join(scratch.path, 'link');
+  await mkdir(target);
   // A junction needs no admin rights on Windows; POSIX ignores the type.
-  await symlink(target.path, link, 'junction');
-  try {
-    await using directory = await new TemporaryFiles().directory('child-', {
-      parent: link,
-    });
+  await symlink(target, link, 'junction');
+  await using directory = await new TemporaryFiles().directory('child-', {
+    parent: link,
+  });
 
-    assert.equal(dirname(directory.path), await realpath(target.path));
-  } finally {
-    await rm(link, { force: true });
-  }
+  assert.equal(dirname(directory.path), await realpath(target));
 });
 
 test('a parent holds the new directory', async () => {
-  await using parent = await mkdtempDisposable(
-    join(tmpdir(), 'fs-temporary-parent-'),
+  await using parent = await new TemporaryFiles().directory(
+    'fs-temporary-parent-',
   );
   const files = new TemporaryFiles();
 
@@ -100,21 +95,19 @@ test('the sync path is the real path of a new directory in os.tmpdir() that star
 });
 
 test('a sync parent that is a symbolic link gives a path under the real path of its target', async () => {
-  await using target = await mkdtempDisposable(
-    join(tmpdir(), 'fs-temporary-target-'),
+  await using scratch = await new TemporaryFiles().directory(
+    'fs-temporary-link-',
   );
-  const link = join(tmpdir(), `fs-temporary-link-${randomUUID()}`);
+  const target = join(scratch.path, 'target');
+  const link = join(scratch.path, 'link');
+  await mkdir(target);
   // A junction needs no admin rights on Windows; POSIX ignores the type.
-  await symlink(target.path, link, 'junction');
-  try {
-    using directory = new TemporaryFiles().directorySync('child-', {
-      parent: link,
-    });
+  await symlink(target, link, 'junction');
+  using directory = new TemporaryFiles().directorySync('child-', {
+    parent: link,
+  });
 
-    assert.equal(dirname(directory.path), await realpath(target.path));
-  } finally {
-    await rm(link, { force: true });
-  }
+  assert.equal(dirname(directory.path), await realpath(target));
 });
 
 test('sync disposal removes the directory and all that it holds', async () => {
@@ -134,8 +127,8 @@ test(
     skip: process.platform === 'win32' || process.getuid?.() === 0,
   },
   async () => {
-    await using parent = await mkdtempDisposable(
-      join(tmpdir(), 'fs-temporary-parent-'),
+    await using parent = await new TemporaryFiles().directory(
+      'fs-temporary-parent-',
     );
     const directory = new TemporaryFiles().directorySync('locked-', {
       parent: parent.path,
