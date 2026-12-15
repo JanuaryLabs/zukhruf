@@ -1,44 +1,86 @@
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import {
   type CreateNodes,
   type CreateNodesContext,
+  type ExpandedPluginConfiguration,
   type TargetConfiguration,
   createNodesFromFiles,
+  normalizePath,
   readJsonFile,
 } from '@nx/devkit';
+import {
+  findMatchingConfigFiles,
+  globWithWorkspaceContext,
+  mergeTargetConfigurations,
+  readTargetDefaultsForTarget,
+  resolveCommandSyntacticSugar,
+} from '@nx/devkit/internal';
 
 import { workspaceInput } from '../inputs/workspace-input.ts';
 import { projectRootFiles } from '../project-roots.ts';
 
 const eslintPlugin = '@nx/eslint/plugin';
 
+const overridesTarget = 'lint:overrides';
+
+type Inputs = NonNullable<TargetConfiguration['inputs']>;
+
 /**
- * Adds the packages of `@zukhruf/eslint` to the inputs of the `lint` target
- * that `@nx/eslint/plugin` gives (ADR 0006). It gives no executor and no
- * command, so Nx merges it into that target, and deletes it from a root
- * that has no such target.
+ * Gives each root that `@nx/eslint/plugin` lints a `lint:overrides` target,
+ * which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker
+ * than its preset, and makes that lint depend on it. Adds the packages of
+ * `@zukhruf/eslint` to the inputs of both (ADR 0006). The lint target gets no
+ * executor and no command, so Nx merges it into the one of
+ * `@nx/eslint/plugin`.
  */
 export const createNodes: CreateNodes = [
   '{package.json,**/package.json,project.json,**/project.json}',
-  (configFiles, options, context) => {
-    const names = lintTargetNames(context);
-    const lint: TargetConfiguration = {
-      inputs: [
-        '...',
-        ...eslintPackageInputs(context.workspaceRoot),
-        ...testDefaultsInputs(context.workspaceRoot),
-      ],
-    };
+  async (configFiles, options, context) => {
+    const eslint = eslintPackage(context.workspaceRoot);
+    const ours = [
+      ...eslintPackageInputs(eslint),
+      ...testDefaultsInputs(context.workspaceRoot),
+    ];
+    const linted = await lintedRoots(context, ours);
     return createNodesFromFiles(
-      (file) => ({
-        projects: {
-          [dirname(file)]: {
-            targets: Object.fromEntries(names.map((name) => [name, lint])),
+      (file) => {
+        const root = dirname(file);
+        const lints = linted.get(root);
+        if (lints === undefined) {
+          return {};
+        }
+        return {
+          projects: {
+            [root]: {
+              targets: {
+                ...Object.fromEntries(
+                  [...lints.keys()].map((name) => [
+                    name,
+                    {
+                      inputs: ['...', ...ours],
+                      dependsOn: [overridesTarget],
+                    },
+                  ]),
+                ),
+                [overridesTarget]: {
+                  command: overridesCommand(
+                    eslint,
+                    context.workspaceRoot,
+                    root,
+                  ),
+                  options: { cwd: root },
+                  cache: true,
+                  inputs: unique([...lints.values()].flat()),
+                  outputs: [],
+                },
+              },
+            },
           },
-        },
-      }),
+        };
+      },
       projectRootFiles(configFiles, context.workspaceRoot),
       options,
       context,
@@ -46,20 +88,115 @@ export const createNodes: CreateNodes = [
   },
 ];
 
+/**
+ * The roots that each `@nx/eslint/plugin` entry gives its lint target, with
+ * the final inputs of that target, by the target's name. A plugin cannot read the
+ * targets of another plugin (`public-api.d.ts:6-9`), and a target with a
+ * `dependsOn` but no command becomes an `nx:noop` target where
+ * `@nx/eslint/plugin` gives none (`target-normalization.js:169-181`). So this
+ * plugin runs the `createNodes` of `@nx/eslint/plugin` itself, on the files
+ * that Nx gives that entry: the files its pattern matches, then its
+ * `include` and `exclude` (`retrieve-workspace-files.js` `globPluginFiles`,
+ * `project-configuration-utils.js:64`).
+ */
+async function lintedRoots(context: CreateNodesContext, ours: Inputs) {
+  const {
+    entries,
+    eslintNodes: [pattern, eslintNodes],
+  } = eslintEntries(context);
+  const files = await globWithWorkspaceContext(context.workspaceRoot, [
+    pattern,
+  ]);
+  const linted = new Map<string, Map<string, Inputs>>();
+  for (const entry of entries) {
+    const name = targetName(entry.options);
+    // An entry with no `include` or `exclude` filters nothing: Nx matches an
+    // empty list as it matches none (`project-configuration-utils.js:288`).
+    const results = await eslintNodes(
+      findMatchingConfigFiles(files, entry.include ?? [], entry.exclude ?? []),
+      entry.options,
+      context,
+    );
+    for (const [, { projects }] of results) {
+      for (const [root, { targets }] of Object.entries(projects ?? {})) {
+        // `@nx/eslint/plugin` gives each lint target its inputs
+        // (`plugin.js:364`).
+        const lint = targets?.[name];
+        if (lint?.inputs !== undefined) {
+          const names = linted.get(root) ?? new Map<string, Inputs>();
+          linted.set(
+            root,
+            names.set(
+              name,
+              finalInputs(
+                name,
+                resolveCommandSyntacticSugar(lint, root),
+                lint.inputs,
+                ours,
+                context.nxJsonConfiguration,
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
+  return linted;
+}
+
+/**
+ * The inputs that Nx gives the lint target `name`: those of
+ * `@nx/eslint/plugin`, then this plugin's, then the `targetDefaults` that Nx
+ * resolves for the target's name and executor
+ * (`project-configuration/target-defaults.js` `createTargetDefaultsResults`,
+ * layered after the plugins of nx.json), each merged as Nx merges a layer
+ * (`target-merging.js` `mergeTargetConfigurations`). Nx matches
+ * `targetDefaults` by the target's name, so `lint:overrides` takes them from
+ * here. A default with a `projects` filter cannot match: a plugin does not know
+ * the project's name.
+ */
+function finalInputs(
+  name: string,
+  { executor }: TargetConfiguration,
+  inputs: Inputs,
+  ours: Inputs,
+  { targetDefaults }: CreateNodesContext['nxJsonConfiguration'],
+) {
+  const plugins = mergeTargetConfigurations(
+    { inputs: ['...', ...ours] },
+    { inputs },
+  );
+  const defaults = readTargetDefaultsForTarget(name, targetDefaults, executor, {
+    sourcePlugin: eslintPlugin,
+  });
+  const merged =
+    defaults?.inputs === undefined
+      ? plugins
+      : mergeTargetConfigurations({ inputs: defaults.inputs }, plugins);
+  // Both layers carry inputs, so the merge keeps them.
+  return merged.inputs ?? [];
+}
+
+function unique(inputs: Inputs) {
+  return [
+    ...new Map(inputs.map((input) => [JSON.stringify(input), input])).values(),
+  ];
+}
+
 // A plugin sees neither the targets of another plugin nor its own entry
 // (`public-api.d.ts:6-9`), and a later plugin wins the merge. So this plugin
 // finds its own entries the way Nx resolves a plugin
 // (`in-process-loader.js:42,51`) and checks that each `@nx/eslint/plugin`
 // entry comes first. A wrong order loses the inputs with no message.
-function lintTargetNames({
+function eslintEntries({
   nxJsonConfiguration,
   workspaceRoot,
 }: CreateNodesContext) {
   // `plugins` is optional in `nx-json.d.ts`; with no list, this plugin is
   // not listed, and the check below stops.
-  const entries = (nxJsonConfiguration.plugins ?? []).map((entry) =>
-    typeof entry === 'string' ? { plugin: entry } : entry,
-  );
+  const entries: ExpandedPluginConfiguration[] = (
+    nxJsonConfiguration.plugins ?? []
+  ).map((entry) => (typeof entry === 'string' ? { plugin: entry } : entry));
   const self = import.meta.filename;
   const paths = [join(workspaceRoot, '.nx', 'installation'), workspaceRoot];
   const eslintEntries = entries.filter(
@@ -82,11 +219,58 @@ function lintTargetNames({
       `@zukhruf/nx/lint must come after each ${eslintPlugin} entry in the plugins of nx.json, or the lint inputs are lost. List @zukhruf/nx/lint after each ${eslintPlugin} entry. A workspace that builds @zukhruf/nx lists this plugin by path, for example "./packages/nx/src/lint/plugin.ts": Nx resolves a package of the workspace by name with the customConditions of the root tsconfig, and this check does not.`,
     );
   }
-  // A string entry has no options, and the fallback is the one of
-  // `@nx/eslint/plugin` itself (`plugin.js:325`).
-  return [...new Set(eslintEntries.map((entry) => targetName(entry.options)))];
+  // Nx loads `@nx/eslint/plugin` from the same paths
+  // (`in-process-loader.js:42,51`), so both run the same `createNodes`.
+  const require = createRequire(self);
+  const loaded: { createNodes: CreateNodes } = require(
+    require.resolve(eslintPlugin, { paths }),
+  );
+  return { entries: eslintEntries, eslintNodes: loaded.createNodes };
 }
 
+type EslintPackage =
+  | { readonly kind: 'installed' }
+  | {
+      readonly kind: 'source';
+      readonly manifest: string;
+      readonly input: string;
+    };
+
+function eslintPackage(workspaceRoot: string): EslintPackage {
+  const manifest = eslintManifest(workspaceRoot);
+  const folder = workspaceInput(workspaceRoot, dirname(manifest));
+  if (folder.kind === 'outside') {
+    throw new Error(
+      `@zukhruf/eslint resolves to ${dirname(manifest)}, outside the workspace and outside node_modules, for example through npm link. Nx has no lockfile node for such a package, so @zukhruf/nx/lint cannot hash it. Install @zukhruf/eslint from the registry.`,
+    );
+  }
+  return folder.kind === 'installed'
+    ? folder
+    : { kind: 'source', manifest, input: folder.input };
+}
+
+// An installed host runs the bin of `@zukhruf/eslint`, which run-commands
+// finds on the PATH it gives a task (`node_modules/.bin`). A workspace that
+// holds `@zukhruf/eslint` as its own source runs that source, as it lints
+// itself with it.
+function overridesCommand(
+  eslint: EslintPackage,
+  workspaceRoot: string,
+  root: string,
+) {
+  const project = '--project {projectName}';
+  if (eslint.kind === 'installed') {
+    return `zukhruf-eslint-overrides ${project}`;
+  }
+  const cli = relative(
+    join(realpathSync(workspaceRoot), root),
+    join(dirname(eslint.manifest), 'src', 'overrides', 'cli.ts'),
+  );
+  return `node --conditions=@zukhruf/source ${normalizePath(cli)} ${project}`;
+}
+
+// A string entry has no options, and the fallback is the one of
+// `@nx/eslint/plugin` itself (`plugin.js:405`).
 function targetName(options: unknown) {
   return typeof options === 'object' &&
     options !== null &&
@@ -118,23 +302,17 @@ function resolvesTo(spec: string, paths: string[], self: string) {
 // An installed package has a node in the lockfile, and its edges reach each
 // peer and dependency (`npm-parser.js:155-170`). A package of the workspace
 // has no node (`"link": true`), so its source and its names are the inputs.
-function eslintPackageInputs(workspaceRoot: string) {
-  const manifest = eslintManifest(workspaceRoot);
-  const folder = workspaceInput(workspaceRoot, dirname(manifest));
-  if (folder.kind === 'installed') {
+function eslintPackageInputs(eslint: EslintPackage) {
+  if (eslint.kind === 'installed') {
     return [{ externalDependencies: ['@zukhruf/eslint'] }];
   }
-  if (folder.kind === 'outside') {
-    throw new Error(
-      `@zukhruf/eslint resolves to ${dirname(manifest)}, outside the workspace and outside node_modules, for example through npm link. Nx has no lockfile node for such a package, so @zukhruf/nx/lint cannot hash it. Install @zukhruf/eslint from the registry.`,
-    );
-  }
+  const { manifest, input } = eslint;
   const { dependencies, peerDependencies } = readJsonFile<{
     dependencies: Record<string, string>;
     peerDependencies: Record<string, string>;
   }>(manifest);
   return [
-    `${folder.input}/src/**/*`,
+    `${input}/src/**/*`,
     {
       externalDependencies: [
         ...Object.keys(dependencies),

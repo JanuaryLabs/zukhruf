@@ -8,10 +8,11 @@ import { type HostConfig, loadHostConfig } from './host-config.ts';
 import { takenNames } from './owner-names.ts';
 import { findingText, weakenings } from './weakenings.ts';
 
-const usage = `Usage: zukhruf-eslint-overrides
+const usage = `Usage: zukhruf-eslint-overrides [--project <name>]
 
 Checks the files of each Nx project in the current folder, as \`eslint .\`
-lints them there. Prints one line for each rule of @zukhruf/eslint that the
+lints them there, or with --project only the files of that project, as the
+lint:overrides target of @zukhruf/nx/lint runs it. Prints one line for each rule of @zukhruf/eslint that the
 ESLint config of a file makes weaker than the preset, for each preset of every
 file that the config scopes, and for each package.json that takes the name of
 an owner of a rule of zukhruf. A weakening by a block named generated/… is code
@@ -28,12 +29,10 @@ function workspacePath(root: string, path: string): string {
   return relative(root, path).split(sep).join('/');
 }
 
-/**
- * The workspace-relative files that Nx's file map gives each project at or
- * under `folder`: the files that Nx hashes for the project's lint.
- */
-async function projectFiles(nx: Devkit, folder: string): Promise<string[]> {
-  const graph = nx.readCachedProjectGraph();
+type Graph = ReturnType<Devkit['readCachedProjectGraph']>;
+
+/** The projects at or under `folder`. */
+function projectsIn(nx: Devkit, graph: Graph, folder: string): string[] {
   const here = workspacePath(nx.workspaceRoot, folder);
   const projects = Object.values(graph.nodes).filter(
     ({ data: { root } }) =>
@@ -41,10 +40,26 @@ async function projectFiles(nx: Devkit, folder: string): Promise<string[]> {
   );
   if (projects.length === 0)
     throw new Error(`No Nx project is at or under ${here}.`);
+  return projects.map(({ name }) => name);
+}
+
+/**
+ * The workspace-relative files that Nx's file map gives the project named
+ * `project`, or each project at or under `folder`: the files that Nx hashes
+ * for the project's lint.
+ */
+async function projectFiles(
+  nx: Devkit,
+  folder: string,
+  project: string | undefined,
+): Promise<string[]> {
+  const graph = nx.readCachedProjectGraph();
+  if (project !== undefined && graph.nodes[project] === undefined)
+    throw new Error(`No Nx project is named ${project}.`);
+  const names =
+    project === undefined ? projectsIn(nx, graph, folder) : [project];
   const fileMap = await nx.createProjectFileMapUsingProjectGraph(graph);
-  return projects.flatMap(({ name }) =>
-    (fileMap[name] ?? []).map(({ file }) => file),
-  );
+  return names.flatMap((name) => (fileMap[name] ?? []).map(({ file }) => file));
 }
 
 /** The things each finding line counts, files or blocks, by the line. */
@@ -122,7 +137,10 @@ function scopeLines(root: string, configs: readonly HostConfig[]): string[] {
 async function run(args: readonly string[]): Promise<number> {
   const { values } = parseArgs({
     args: [...args],
-    options: { help: { type: 'boolean', short: 'h' } },
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      project: { type: 'string' },
+    },
   });
   if (values.help) {
     process.stdout.write(usage);
@@ -132,7 +150,7 @@ async function run(args: readonly string[]): Promise<number> {
   const nx = await import('@nx/devkit');
   const root = nx.workspaceRoot;
   const folder = process.cwd();
-  const files = await projectFiles(nx, folder);
+  const files = await projectFiles(nx, folder, values.project);
   const { lines, generated, configs } = await weakeningLines(
     root,
     folder,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,14 @@ test('lint runs again when a peer of @zukhruf/eslint changes its version', async
     [eslintEntry, pluginEntry],
     installed,
   );
+  // An installed @zukhruf/eslint ships the bin that lint:overrides runs; this
+  // one finds no weakened rule.
+  await mkdir(join(probe.path, 'node_modules/.bin'), { recursive: true });
+  await writeFile(
+    join(probe.path, 'node_modules/.bin/zukhruf-eslint-overrides'),
+    '#!/bin/sh\nexit 0\n',
+    { mode: 0o755 },
+  );
   const first = await probe.nx('run', 'a:lint');
   const cached = await probe.nx('run', 'a:lint');
 
@@ -116,7 +124,10 @@ test('lint runs again when a peer of @zukhruf/eslint changes its version', async
   const bumped = await probe.nx('run', 'a:lint');
 
   assert.equal(first.exitCode, 0, first.output);
-  assert.match(cached.output, /Nx read the output from the cache/);
+  assert.match(
+    cached.output,
+    /Nx read the output from the cache instead of running the command for 2 out of 2 tasks/,
+  );
   assert.equal(bumped.exitCode, 0, bumped.output);
   assert.doesNotMatch(bumped.output, /Nx read the output from the cache/);
 });
@@ -366,4 +377,226 @@ test('lint hashes the test.json of @zukhruf/nx by its path when the workspace ho
     { externalDependencies: ['@zukhruf/eslint'] },
     '{workspaceRoot}/tools/nx/test.json',
   ]);
+});
+
+type Target = {
+  inputs: unknown[];
+  dependsOn?: string[];
+  cache?: boolean;
+  outputs?: string[];
+  options?: { command?: string; cwd?: string };
+};
+
+test('a root that @nx/eslint/plugin lints gets lint:overrides, which runs the bin of an installed @zukhruf/eslint in the root, cached, with the inputs of lint and no outputs, and lint depends on it', async (t) => {
+  await using probe = await temporaryWorkspace<Target>({
+    files: linted,
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const targets = await probe.targets('a');
+
+  const { inputs, cache, outputs, options } = targets['lint:overrides'] ?? {};
+  assert.deepEqual(targets['lint']?.dependsOn, ['lint:overrides']);
+  assert.deepEqual(
+    { command: options?.command, cwd: options?.cwd, cache, outputs },
+    {
+      command: 'zukhruf-eslint-overrides --project a',
+      cwd: 'packages/a',
+      cache: true,
+      outputs: [],
+    },
+  );
+  assert.deepEqual(inputs, targets['lint']?.inputs);
+});
+
+test('a workspace that holds @zukhruf/eslint as its own source runs the source of the bin in lint:overrides', async (t) => {
+  const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
+  await using probe = await temporaryWorkspace<Target>({
+    files: { ...files, 'packages/lint-rules/package.json': installedManifest },
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: {
+      'node_modules/@zukhruf/eslint': {
+        resolved: 'packages/lint-rules',
+        link: true,
+      },
+      'node_modules/globals': installed['node_modules/globals'],
+      'node_modules/typescript-eslint':
+        installed['node_modules/typescript-eslint'],
+    },
+    signal: t.signal,
+  });
+  await mkdir(join(probe.path, 'node_modules/@zukhruf'));
+  await symlink(
+    '../../packages/lint-rules',
+    join(probe.path, 'node_modules/@zukhruf/eslint'),
+  );
+
+  const targets = await probe.targets('a');
+
+  assert.deepEqual(targets['lint:overrides']?.options, {
+    command:
+      'node --conditions=@zukhruf/source ../lint-rules/src/overrides/cli.ts --project a',
+    cwd: 'packages/a',
+  });
+});
+
+test('a custom target name of @nx/eslint/plugin depends on lint:overrides, and a root with no ESLint config gets neither', async (t) => {
+  await using probe = await temporaryWorkspace<Target>({
+    files: {
+      'packages/a/package.json': packageJson('a'),
+      'packages/a/index.js': 'export const value = 1;\n',
+      'packages/a/eslint.config.mjs': 'export default [{}];\n',
+      'packages/b/package.json': packageJson('b'),
+      'packages/b/index.js': 'export const value = 1;\n',
+      'node_modules/@zukhruf/eslint/package.json': installedManifest,
+    },
+    plugins: [
+      { ...eslintEntry, options: { targetName: 'eslint' } },
+      pluginEntry,
+    ],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const [a, b] = await Promise.all(['a', 'b'].map(probe.targets));
+
+  assert.deepEqual(a?.['eslint']?.dependsOn, ['lint:overrides']);
+  assert.notEqual(a?.['lint:overrides'], undefined);
+  assert.equal(b?.['lint:overrides'], undefined);
+});
+
+test('the include and the exclude of an @nx/eslint/plugin entry scope lint:overrides as they scope its lint', async (t) => {
+  const files = {
+    ...linted,
+    'packages/b/package.json': packageJson('b'),
+    'packages/b/index.js': 'export const value = 1;\n',
+  };
+  const scoped = (entry: object) =>
+    temporaryWorkspace<Target>({
+      files,
+      plugins: [{ ...eslintEntry, ...entry }, pluginEntry],
+      links: ['nx', 'eslint', '@nx/eslint'],
+      packages: installed,
+      signal: t.signal,
+    });
+  await using included = await scoped({ include: ['packages/a/**'] });
+  await using excluded = await scoped({ exclude: ['packages/b/**'] });
+
+  const shown = await Promise.all(
+    [included, excluded].flatMap((probe) => ['a', 'b'].map(probe.targets)),
+  );
+
+  assert.deepEqual(
+    shown.map((targets) => targets['lint:overrides'] !== undefined),
+    [true, false, true, false],
+  );
+});
+
+test('lint fails when the ESLint config of its project turns a rule of the preset off, and passes when the block that does it is named generated/…', async (t) => {
+  const eslintFolder = join(zukhrufModules, '@zukhruf/eslint');
+  const config = (name: string) =>
+    [
+      `import { defineConfig } from 'eslint/config';`,
+      `import zukhruf from '@zukhruf/eslint';`,
+      `export default defineConfig(`,
+      `  { plugins: { zukhruf }, extends: ['zukhruf/base'] },`,
+      `  { name: '${name}', files: ['packages/a/**'], rules: { 'zukhruf/no-silent-catch': 'off' } },`,
+      `);`,
+      '',
+    ].join('\n');
+  const host = async (name: string) => {
+    const probe = await temporaryWorkspace<Target>({
+      files: {
+        ...linted,
+        'eslint.config.mjs': config(name),
+        'node_modules/@zukhruf/eslint/package.json': await readFile(
+          join(eslintFolder, 'package.json'),
+          'utf8',
+        ),
+      },
+      plugins: [eslintEntry, pluginEntry],
+      links: ['nx', 'eslint', '@nx/eslint'],
+      packages: installed,
+      signal: t.signal,
+    });
+    await symlink(
+      join(eslintFolder, 'dist'),
+      join(probe.path, 'node_modules/@zukhruf/eslint/dist'),
+    );
+    // npm makes the file of a bin executable when it installs the package;
+    // tsc writes dist/overrides/cli.js without that mode.
+    await writeFile(
+      join(probe.path, 'node_modules/.bin/zukhruf-eslint-overrides'),
+      '#!/bin/sh\nexec node "$(dirname "$0")/../@zukhruf/eslint/dist/overrides/cli.js" "$@"\n',
+      { mode: 0o755 },
+    );
+    return probe;
+  };
+  await using weakened = await host('host/legacy');
+  await using generated = await host('generated/x');
+
+  const [failed, passed] = await Promise.all(
+    [weakened, generated].map((probe) => probe.nx('run', 'a:lint')),
+  );
+
+  assert.notEqual(failed?.exitCode, 0, failed?.output);
+  assert.match(
+    failed?.output ?? '',
+    /"host\/legacy": zukhruf\/no-silent-catch is off \(preset: error\)/,
+  );
+  assert.equal(passed?.exitCode, 0, passed?.output);
+});
+
+test('lint:overrides runs again when a file that targetDefaults gives lint changes', async (t) => {
+  await using probe = await temporaryWorkspace<Target>({
+    files: {
+      ...linted,
+      'eslint.config.mjs': [
+        `import island from './island.eslint.config.mjs';`,
+        'export default [...island];',
+        '',
+      ].join('\n'),
+      'island.eslint.config.mjs': 'export default [{}];\n',
+      'node_modules/.bin/zukhruf-eslint-overrides': '#!/bin/sh\nexit 0\n',
+    },
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+  await chmod(
+    join(probe.path, 'node_modules/.bin/zukhruf-eslint-overrides'),
+    0o755,
+  );
+  const nxJson = JSON.parse(await probe.read('nx.json'));
+  await writeFile(
+    join(probe.path, 'nx.json'),
+    `${JSON.stringify({
+      ...nxJson,
+      targetDefaults: {
+        lint: { inputs: ['{workspaceRoot}/island.eslint.config.mjs'] },
+      },
+    })}\n`,
+  );
+  const first = await probe.nx('run', 'a:lint');
+  const cached = await probe.nx('run', 'a:lint');
+
+  await writeFile(
+    join(probe.path, 'island.eslint.config.mjs'),
+    'export default [{ rules: {} }];\n',
+  );
+  const changed = await probe.nx('run', 'a:lint');
+
+  assert.equal(first.exitCode, 0, first.output);
+  assert.match(
+    cached.output,
+    /Nx read the output from the cache instead of running the command for 2 out of 2 tasks/,
+  );
+  assert.equal(changed.exitCode, 0, changed.output);
+  assert.doesNotMatch(changed.output, /Nx read the output from the cache/);
 });

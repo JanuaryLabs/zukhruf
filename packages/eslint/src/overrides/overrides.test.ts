@@ -18,14 +18,18 @@ const bin = fileURLToPath(
 );
 
 /**
- * A workspace named `root`, with the config `body` at its root and the
- * project `packages/app`, named `app` in its package.json, holding `files`;
- * its project graph built as `nx` builds it before a target runs.
+ * A workspace named `root`, with the config `body` and `rootFiles` at its root
+ * and the project `packages/app`, named `app` in its package.json, holding
+ * `files`; its project graph built as `nx` builds it before a target runs.
  */
 async function workspace(
   body: string,
   files: Record<string, string>,
-  { root = 'host', app = '@host/app' } = {},
+  {
+    root = 'host',
+    app = '@host/app',
+    rootFiles = {},
+  }: { root?: string; app?: string; rootFiles?: Record<string, string> } = {},
 ) {
   const fixture = await fixtureWorkspace({
     'nx.json': NX_JSON,
@@ -35,6 +39,7 @@ async function workspace(
       workspaces: ['packages/*'],
     }),
     'eslint.config.mjs': fixtureConfig(body),
+    ...rootFiles,
     'packages/app/package.json': JSON.stringify({ name: app }),
     'packages/app/project.json': JSON.stringify({ name: 'app' }),
     ...Object.fromEntries(
@@ -49,11 +54,14 @@ async function workspace(
 }
 
 /**
- * The bin run in `folder`, by default the project's folder, as the
- * lint:overrides target runs it.
+ * The bin run in `folder`, by default the project's folder, with `args`.
  */
-async function overrides(root: string, folder = 'packages/app') {
-  const run = await new Command(process.execPath, [bin], {
+async function overrides(
+  root: string,
+  folder = 'packages/app',
+  args: string[] = [],
+) {
+  const run = await new Command(process.execPath, [bin, ...args], {
     env: process.env,
     clock: globalThis,
     cwd: `${root}/${folder}`,
@@ -326,6 +334,43 @@ describe('zukhruf-eslint-overrides', () => {
         lines: [],
         first: 'No Nx project is at or under packages/app/src.',
       },
+    );
+  });
+
+  test('with --project, a root project checks only its own files and not those of a project under it', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] },
+       {
+         name: 'host/legacy',
+         files: ['packages/app/src/legacy/**'],
+         rules: { 'zukhruf/no-silent-catch': 'off' },
+       }`,
+      { 'src/legacy/a.ts': 'export {};\n' },
+      {
+        rootFiles: {
+          'project.json': JSON.stringify({ name: 'host' }),
+          'src/r.ts': 'export {};\n',
+        },
+      },
+    );
+
+    // Act
+    const [root, nested] = await Promise.all([
+      overrides(fixture.root, '.', ['--project', 'host']),
+      overrides(fixture.root, 'packages/app', ['--project', 'app']),
+    ]);
+
+    // Assert
+    assert.deepEqual(
+      { exitCode: root.exitCode, lines: root.lines },
+      { exitCode: 0, lines: [] },
+    );
+    assert.equal(nested.exitCode, 1);
+    assert.equal(nested.lines.length, 1);
+    assert.match(
+      nested.lines[0] ?? '',
+      /^eslint\.config\.mjs, block \d+ "host\/legacy": zukhruf\/no-silent-catch is off \(preset: error\) in 1 file, e\.g\. packages\/app\/src\/legacy\/a\.ts$/,
     );
   });
 

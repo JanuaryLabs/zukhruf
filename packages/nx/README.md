@@ -480,7 +480,7 @@ The umbrella item is #3328.
 
 Nx caches the `lint` target. A cached result is correct only when each file and each package that ESLint loads is an input. Seven workspaces write the packages by hand in `targetDefaults.lint.inputs`, and the lists drift: 5 to 15 packages. When a package is not in the list, an update of that package does not change the hash. Nx then replays a cached pass, and the new rules do not run.
 
-The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives. It does not make a `lint` target, and it does not change the command. It reads the packages from `@zukhruf/eslint`, so no workspace writes a list.
+The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives. It does not make a `lint` target, and it does not change the command. It reads the packages from `@zukhruf/eslint`, so no workspace writes a list. It also gives each linted project a `lint:overrides` target, which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker than its preset, and `lint` depends on it (see [The lint:overrides target](#the-lintoverrides-target)).
 
 ### Use the lint area
 
@@ -510,7 +510,7 @@ export const createNodes: CreateNodes;
 
 The plugin takes no options. A workspace adds its own lint packages in `targetDefaults` (see [Add a lint package of the workspace](#add-a-lint-package-of-the-workspace)).
 
-The name of the target is the `targetName` of each `@nx/eslint/plugin` entry. An entry with no `targetName` gives `lint`, as `@nx/eslint/plugin` does (`@nx/eslint/dist/src/plugins/plugin.js:325`).
+The name of the target is the `targetName` of each `@nx/eslint/plugin` entry. An entry with no `targetName` gives `lint`, as `@nx/eslint/plugin` does (`@nx/eslint/dist/src/plugins/plugin.js:405`).
 
 ### What the lint area adds
 
@@ -540,7 +540,7 @@ The plugin stops with an error in these cases. It does not give `lint` without t
 - `@zukhruf/eslint` does not resolve from the workspace root.
 - `@zukhruf/eslint` resolves to a folder outside the workspace and outside `node_modules`, for example after `npm link`. Nx has no node in the lockfile for such a package, so no input can hash it.
 
-The plugin gives inputs to each project root (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). A project with no `lint` from `@nx/eslint/plugin` gets no `lint`: Nx deletes a target with no executor, no command and no `dependsOn` (`nx/dist/src/project-graph/utils/project-configuration/target-normalization.js:202-214`).
+The plugin gives inputs only to a project root (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)) that `@nx/eslint/plugin` lints. A project with no `lint` from `@nx/eslint/plugin` gets no `lint` and no `lint:overrides`.
 
 A probe on Nx 23.2.1 (2026-10-30) showed this:
 
@@ -551,6 +551,21 @@ A probe on Nx 23.2.1 (2026-10-30) showed this:
 | this plugin, then `@nx/eslint/plugin` | with or without `"..."`                  | `eslint .` with only the inputs of `@nx/eslint/plugin`; the new inputs are lost |
 
 In the same probe, `@zukhruf/eslint` had the peer `typescript-eslint`. A change of the version of `typescript-eslint` in the lockfile gave a new hash, and `lint` ran again. A change of the `integrity` of `globals`, a dependency of `@zukhruf/eslint`, did the same. Without the input, the same change gave a cached pass. See [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md).
+
+### The lint:overrides target
+
+A project config can switch off a rule of `@zukhruf/eslint`, and `eslint .` then passes. `lint:overrides` catches that. It runs `zukhruf-eslint-overrides`, the bin of `@zukhruf/eslint`, in the project root, and `lint` depends on it. So `nx run <project>:lint` fails when a config makes a rule weaker than the preset, for example `'off'` where the preset says `'error'`, and prints one line for each such rule, with the config and its block. A block named `generated/…` is code that a tool writes: its line starts with `generated:`, and it does not fail the target. See [ADR 0021 of `@zukhruf/eslint`](../eslint/docs/adr/0021-a-host-config-cannot-weaken-a-preset-rule.md).
+
+| Form of `@zukhruf/eslint`  | Command of `lint:overrides`                                                                         |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| an installed package       | `zukhruf-eslint-overrides --project {projectName}`                                                  |
+| a package of the workspace | `node --conditions=@zukhruf/source <path>/src/overrides/cli.ts --project {projectName}`, its source |
+
+`--project` makes the bin check only the files of that project. Without it, the bin checks each project at or under its folder, so a root project would repeat the findings of the projects under it, with a cache key that leaves out their files.
+
+Nx caches it, and it has no outputs. Its inputs are the inputs of `lint`: those of `@nx/eslint/plugin` and of this plugin, then the `targetDefaults` of the lint target. Nx matches `targetDefaults` by the name of a target, so `targetDefaults.lint` never reaches `lint:overrides` on its own. The plugin resolves them with Nx's `readTargetDefaultsForTarget` (for the target's name, its executor and `@nx/eslint/plugin`) and merges them as Nx does, with `mergeTargetConfigurations`. A `targetDefaults` entry with a `projects` filter and the inputs of a project's own `project.json` do not reach `lint:overrides`: a plugin does not see them.
+
+The plugin cannot read the targets of `@nx/eslint/plugin`. A `lint` with `dependsOn` and no command becomes an `nx:noop` target on a project that `@nx/eslint/plugin` does not lint (`nx/dist/src/project-graph/utils/project-configuration/target-normalization.js:169-181`). So the plugin runs the `createNodes` of `@nx/eslint/plugin` itself, with the options of each `@nx/eslint/plugin` entry, on the files that Nx gives that entry after its `include` and `exclude`. It gives `lint:overrides` only to the projects that get the entry's target. The entry stays in `nx.json`, and `@nx/eslint` is no new peer (see [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md)).
 
 ### Add a lint package of the workspace
 
@@ -582,7 +597,7 @@ A local file that the root ESLint config imports is also an input of the workspa
 ### Prerequisites of the lint area
 
 - Nx 24.0.6 or later. The peer range of the package is `>=24.0.6 <25`.
-- `@zukhruf/eslint` in the workspace.
+- `@zukhruf/eslint` 0.8.562 or later in the workspace. `lint:overrides` runs its bin `zukhruf-eslint-overrides`, which an older release does not have.
 - Delete the hand list in `targetDefaults.lint.inputs`. `targetDefaults` comes after the plugins, so a list without `"..."` replaces the inputs of the plugin.
 - Keep the other keys of `targetDefaults.lint`, for example the `options.command`, `env` and `parallelism` of deepagents.
 - `targetDefaults.lint` must not have `dependsOn` or a top-level `command`. Nx deletes the `lint` of the plugin on a project with no ESLint only when the target has no `executor`, no `command` and no `dependsOn` (`nx/dist/src/project-graph/utils/project-configuration/target-normalization.js:202-214`). With `dependsOn`, each project with no ESLint gets an `nx:noop` `lint` that runs the dependencies. With a top-level `command`, each such project gets a `lint` that runs the command. `options.command` is safe: Nx does not read it as a top-level `command` (`target-merging.js:15-33`).
