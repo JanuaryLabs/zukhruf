@@ -1275,5 +1275,6 @@ function commitMsg(
 - [ADR 0009](./docs/adr/0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md): the lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH, and so do the install of a snapshot with packages and the working-tree install of `MergeUpstream` and `NewestRelease`.
 - [ADR 0010](./docs/adr/0010-an-opt-in-pre-commit-step-runs-the-tests-of-the-affected-projects.md): an opt-in pre-commit step runs the tests of the projects that the staged changes affect, in the snapshot of the staged commit.
 - [ADR 0011](./docs/adr/0011-a-commit-msg-step-reads-the-message-and-the-staged-commit.md): a commit-msg step reads the message and the staged commit.
+- [ADR 0012](./docs/adr/0012-a-staged-path-ships-when-nx-counts-it-as-a-build-input-of-a-release-project.md): a staged path ships when nx counts it as a build input of a release project.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.
