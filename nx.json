@@ -39,7 +39,8 @@
     },
     "./packages/nx/src/lint/plugin.ts",
     "./packages/nx/src/format/plugin.ts",
-    "./packages/nx/src/test/plugin.ts"
+    "./packages/nx/src/test/plugin.ts",
+    "./packages/nx/src/api-report/plugin.ts"
   ],
   "targetDefaults": {
     "typecheck": {

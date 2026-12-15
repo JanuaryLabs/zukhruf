@@ -22,3 +22,5 @@ package-lock.json
 /packages/vector-decisions/src/**/fixtures
 # The native libraries of @zukhruf/sqlite-open (binary build output).
 /packages/sqlite/open/lib
+# API Extractor writes the API reports (@zukhruf/nx api-report, ADR 0034); prettier must not reformat them.
+**/etc/*.api.md
