@@ -1,5 +1,3 @@
-import '../../testing/temporary-workspace-root.ts';
-
 import assert from 'node:assert/strict';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

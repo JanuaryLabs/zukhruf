@@ -5,6 +5,13 @@
   "projectType": "library",
   "tags": ["layer:island", "std:tool"],
   "targets": {
+    "test": {
+      "options": {
+        "env": {
+          "NX_WORKSPACE_ROOT_PATH": "../../node_modules/.cache/@zukhruf/nx/test/workspace-root"
+        }
+      }
+    },
     "e2e:smoke": {
       "executor": "nx:run-commands",
       "dependsOn": ["^build"],
