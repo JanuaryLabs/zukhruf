@@ -230,6 +230,7 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 | deepagents       | `nx.json` lists `@zukhruf/nx/format`                | #3323                           |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/format`                | offers-evals commit 7fd9864     |
 | meddit           | `preset` writes `@zukhruf/nx/format` into `nx.json` | #4606                           |
+| tokenshare       | `nx.json` lists `@zukhruf/nx/format`                | tokenshare 4b60742              |
 
 The umbrella item is #3317.
 
@@ -470,6 +471,7 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 | text2sql         | `nx.json` lists `@zukhruf/nx/test`                | #3368                       |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/test`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/test` into `nx.json` | #4606                       |
+| tokenshare       | `nx.json` lists `@zukhruf/nx/test`                | tokenshare 4b60742          |
 
 The umbrella item is #3328.
 
@@ -620,6 +622,7 @@ The lockfile measured the edges on 2026-10-30. For factory, whatisgoingon, deepa
 | context-compiler | `nx.json` lists `@zukhruf/nx/lint`                | #3391                       |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/lint`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/lint` into `nx.json` | #4606                       |
+| tokenshare       | `nx.json` lists `@zukhruf/nx/lint`                | tokenshare 4b60742          |
 
 The umbrella item is #3335.
 
@@ -931,7 +934,7 @@ Nx's `extends` is a shallow merge (commit 001377af). A `release` key in the `nx.
 | `version.git`                              | `{ "commit": false, "tag": false, "push": false }` | Writes the versions into the checkout only: no commit, no tag and no push. The release job tags the pushed commit through the GitHub API (root ADR 0008).                                        |
 | `releaseTag.pattern`                       | `release/{version}`                                | Names each tag `release/<version>`, such as `release/0.8.40`.                                                                                                                                    |
 
-zukhruf ([nx.json](../../nx.json)) and deepagents extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
+zukhruf ([nx.json](../../nx.json)), deepagents and tokenshare (through the npm-release generator, tokenshare 09498ff) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
 
 ## generators
 

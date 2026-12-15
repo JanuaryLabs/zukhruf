@@ -68,9 +68,10 @@ The env is the keys of `env` in sorted order, then, with `database`, `POSTGRES_P
 
 ## Who moves onto it
 
-| Host                        | Stack                                        | Status                                                                                              |
-| --------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| meddit                      | `infra/`: Postgres, GHCR registry, sslip.io  | Planned (#4733 step 3): 5 `moved` blocks, then the mailer's keys.                                   |
-| whatisgoingon               | `infra/`: DNS record in the root, no env     | Planned (#4733 step 3): 3 `moved` blocks; `imports.tf` goes; the lock file gets `hashicorp/random`. |
-| text2sql v2                 | `apps/v2/terraform`: Postgres, prefixed keys | Can move later with `database = null` and its own keys in `env`. Not planned.                       |
-| text2sql authx, diagnostics | Their own modules and shapes                 | Stay out.                                                                                           |
+| Host                        | Stack                                                      | Status                                                                                              |
+| --------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| meddit                      | `infra/`: Postgres, GHCR registry, sslip.io                | Planned (#4733 step 3): 5 `moved` blocks, then the mailer's keys.                                   |
+| whatisgoingon               | `infra/`: DNS record in the root, no env                   | Planned (#4733 step 3): 3 `moved` blocks; `imports.tf` goes; the lock file gets `hashicorp/random`. |
+| text2sql v2                 | `apps/v2/terraform`: Postgres, prefixed keys               | Can move later with `database = null` and its own keys in `env`. Not planned.                       |
+| text2sql authx, diagnostics | Their own modules and shapes                               | Stay out.                                                                                           |
+| tokenshare                  | `infra/`: broker, NATS, broker-init, data volume, sslip.io | On it from the start: @zukhruf/nx:dokploy wrote the call (tokenshare ce5e77a, #8333).               |
