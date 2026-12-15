@@ -258,7 +258,7 @@ test('better-auth and its CLI have one exact version', async () => {
   const root = readJson(tree, 'package.json');
   assert.deepEqual(
     [backend.dependencies['better-auth'], root.devDependencies.auth],
-    ['1.7.26', '1.7.26'],
+    ['1.7.30', '1.7.30'],
   );
   assert.equal(appPackageVersions['better-auth'], appPackageVersions.auth);
 });

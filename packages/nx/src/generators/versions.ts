@@ -110,8 +110,8 @@ export const appPackageVersions = {
   '@types/pg': '8.23.1',
   // auth: better-auth and its CLI release together and must have one version.
   // The CLI writes the models of the plugins of one better-auth.
-  'better-auth': '1.7.26',
-  auth: '1.7.26',
+  'better-auth': '1.7.30',
+  auth: '1.7.30',
 } as const satisfies Record<string, string>;
 
 /** The zukhruf packages that the root files load. */

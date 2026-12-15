@@ -1,5 +1,7 @@
 # The package is @zukhruf/authentication, an island that takes Hono and React Router as peers
 
+Superseded in part on 2026-12-15 (#5252) for "the package imports nothing from `better-auth`" and its two subpaths. A third subpath, `@zukhruf/authentication/better-auth`, holds a better-auth plugin that refuses a TOTP code that already signed in, so the package now takes `better-auth` as a peer and imports it there ([ADR 0008](./0008-a-better-auth-plugin-refuses-a-totp-code-that-already-signed-in.md)).
+
 Status: accepted by Ezz on 2026-11-19.
 
 Six repositories run better-auth behind Hono: text2sql (v1 and authx), thing, blackboard, iworked and pm. Each one mounts the handler, reads the session in a middleware of its own, and turns a missing session into a 401 (text2sql v1, thing, iworked and pm). Three browser apps guard their pages with a loader that reads the session and redirects to sign-in (text2sql v1, blackboard, thing with two copies). That is strike four for the middleware and strike four for the guard (root [ADR 0001](../../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md), rule 2). Ezz chose on 2026-11-19 to move them into zukhruf and to make the new Meddit app the first host, with only the active repositories migrating.

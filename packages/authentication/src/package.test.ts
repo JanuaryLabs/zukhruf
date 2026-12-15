@@ -23,12 +23,14 @@ const run = async (source: string): Promise<unknown> => {
 test('a consumer imports each subpath by its package name, and the package has no root export and no runtime dependency', async () => {
   // Act
   const result = await run(`
+    const betterAuth = await import('@zukhruf/authentication/better-auth');
     const hono = await import('@zukhruf/authentication/hono');
     const router = await import('@zukhruf/authentication/react-router');
     const { default: manifest } = await import('@zukhruf/authentication/package.json', { with: { type: 'json' } });
     let root = 'importable';
     try { await import('@zukhruf/authentication'); } catch (error) { root = error.code; }
     console.log(JSON.stringify({
+      betterAuthMissing: ['totpReplayGuard'].filter((name) => !(name in betterAuth)),
       honoMissing: ['TwoFactorRequiredError', 'UnauthenticatedError', 'requireSession'].filter((name) => !(name in hono)),
       routerMissing: ['AuthenticationUnavailableError', 'REDIRECT_TO', 'requireSession', 'safeRedirect'].filter((name) => !(name in router)),
       root,
@@ -39,15 +41,16 @@ test('a consumer imports each subpath by its package name, and the package has n
 
   // Assert
   assert.deepEqual(result, {
+    betterAuthMissing: [],
     honoMissing: [],
     routerMissing: [],
     root: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
     dependencies: [],
-    optionalPeers: ['hono', 'react-router'],
+    optionalPeers: ['better-auth', 'hono', 'react-router'],
   });
 });
 
-test('each built subpath imports only its own framework, and nothing from better-auth', async () => {
+test('each built subpath imports only its own framework: better-auth only from the better-auth subpath', async () => {
   // Arrange
   const dist = join(import.meta.dirname, '..', 'dist');
   const files = (await readdir(dist)).filter((file) => file.endsWith('.js'));
@@ -57,7 +60,7 @@ test('each built subpath imports only its own framework, and nothing from better
   for (const file of files) {
     const source = await readFile(join(dist, file), 'utf8');
     imports[file] = [
-      ...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g),
+      ...source.matchAll(/(?<!\.)\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g),
     ]
       .map((match) => match[1] ?? '')
       .sort();
@@ -67,6 +70,7 @@ test('each built subpath imports only its own framework, and nothing from better
   const packages = (file: string) =>
     (imports[file] ?? []).map((specifier) => specifier.split('/')[0]);
   assert.ok(packages('hono.js').includes('hono'), 'the scan found no imports');
+  assert.ok(packages('better-auth.js').includes('better-auth'));
   assert.ok(packages('react-router.js').includes('react-router'));
   assert.deepEqual(
     packages('hono.js').filter((name) => name !== 'hono'),
@@ -74,6 +78,10 @@ test('each built subpath imports only its own framework, and nothing from better
   );
   assert.deepEqual(
     packages('react-router.js').filter((name) => name !== 'react-router'),
+    [],
+  );
+  assert.deepEqual(
+    packages('better-auth.js').filter((name) => name !== 'better-auth'),
     [],
   );
 });
