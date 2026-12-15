@@ -43,10 +43,10 @@ interface Opened {
 
 // How a hook uses snapshots. The pre-push hook builds: one build runs in a
 // repo at a time, a push with many heads keeps one clone at a time, and its
-// nx cache holds the run summary that Build reads. A pre-commit step only
-// reads, so commits run at the same time as a push, with an nx cache of their
-// own.
-export type HookKind = 'pre-commit' | 'pre-push';
+// nx cache holds the run summary that Build reads. A pre-commit or commit-msg
+// step only reads, so commits run at the same time as a push, with an nx cache
+// of their own.
+export type HookKind = 'pre-commit' | 'commit-msg' | 'pre-push';
 
 interface SnapshotsOptions {
   readonly hook: HookKind;

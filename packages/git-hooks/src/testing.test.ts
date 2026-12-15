@@ -6,7 +6,7 @@ import test from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import type { CommitMessage } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import type { Commit } from './commit.ts';
 import type { Push } from './push.ts';
 import { Step } from './step.ts';
@@ -170,9 +170,9 @@ test('commitMsg: a step sees the message in the file without the comment lines o
     file,
     'feat: one\n# Please enter the commit message\n\nThe body.\n# On branch main\n',
   );
-  class Records extends Step<CommitMessage> {
+  class Records extends Step<CommitMsg> {
     readonly name = 'records';
-    async run(message: CommitMessage) {
+    async run({ message }: CommitMsg) {
       return this.pass(JSON.stringify([message.subject, message.text]));
     }
   }

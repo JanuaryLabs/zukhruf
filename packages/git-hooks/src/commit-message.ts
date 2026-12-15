@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
+import type { StagedCommit } from './commit.ts';
 import { gitIn } from './git.ts';
 
 interface Trailer {
@@ -57,4 +58,14 @@ export class CommitMessage {
         }),
     );
   }
+}
+
+// The subject of a commit-msg step: the message, and the staged commit that
+// git makes with it. Git runs the commit-msg hook with the index of the commit
+// in GIT_INDEX_FILE, so the staged commit is the one that git is about to make.
+// It has no generate: git commits the index after the hook, and nothing
+// restages it.
+export interface CommitMsg {
+  readonly message: CommitMessage;
+  readonly commit: StagedCommit;
 }

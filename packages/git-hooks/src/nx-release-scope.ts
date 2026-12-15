@@ -1,4 +1,4 @@
-import type { CommitMessage } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import { type Outcome, Step } from './step.ts';
 
 // A conventional-commit header whose scope is its first parenthesis: the
@@ -11,10 +11,10 @@ const HEADER =
 // the subject, so `fix(a): b (c, #1): d` gets the scope `a): b (c, #1`, and a
 // `!` before the first ": " is lost. The step asks the repo's own nx, so it
 // judges the subject as the nx release of the repo will.
-export class NxReleaseScope extends Step<CommitMessage> {
+export class NxReleaseScope extends Step<CommitMsg> {
   readonly name = 'scope';
 
-  async run(message: CommitMessage): Promise<Outcome> {
+  async run({ message }: CommitMsg): Promise<Outcome> {
     const { parseConventionalCommitsMessage } =
       await import('nx/src/command-line/release/utils/git.js');
     // nx gives the type __INVALID__ to a subject that is no conventional

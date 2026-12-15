@@ -33,13 +33,16 @@ export type Generated =
       readonly reason: string;
     };
 
-interface CommitOptions {
+interface StagedCommitOptions {
   // The top of the working tree: the folder where git runs the hook.
   readonly root: string;
   // The hook environment, for the git commands on the repo.
   readonly environment: NodeJS.ProcessEnv;
   // The snapshots of the hook, which the runner deletes at the end.
   readonly snapshots: Snapshots;
+}
+
+interface CommitOptions extends StagedCommitOptions {
   // Prints a line under the current step, such as a working-tree copy that
   // generate left alone.
   readonly notice: (message: string) => void;
@@ -53,49 +56,39 @@ interface CommitOptions {
 // the hook environment, so git keeps the index that `git commit` gave the hook
 // in GIT_INDEX_FILE. Each tool gets the tool environment, which the host
 // computes, in the snapshots of the hook.
-export class Commit {
-  readonly #root: string;
-  readonly #environment: NodeJS.ProcessEnv;
-  readonly #snapshots: Snapshots;
-  readonly #notice: (message: string) => void;
-  readonly #generated: (tree: string) => void;
-  readonly #git: Git;
+export class StagedCommit {
+  protected readonly root: string;
+  protected readonly environment: NodeJS.ProcessEnv;
+  protected readonly snapshots: Snapshots;
+  protected readonly git: Git;
 
-  constructor({
-    root,
-    environment,
-    snapshots,
-    notice,
-    generated,
-  }: CommitOptions) {
-    this.#root = root;
-    this.#environment = environment;
-    this.#snapshots = snapshots;
-    this.#notice = notice;
-    this.#generated = generated;
-    this.#git = gitIn(root, environment);
+  constructor({ root, environment, snapshots }: StagedCommitOptions) {
+    this.root = root;
+    this.environment = environment;
+    this.snapshots = snapshots;
+    this.git = gitIn(root, environment);
   }
 
   // The folder where the repo installed its packages: the top of the working
   // tree, a real path, as git runs the hook there. No commit holds
   // node_modules, so a step that checks the install reads it here.
   get installRoot(): string {
-    return this.#root;
+    return this.root;
   }
 
   // The staged tree: the tree that `git write-tree` writes from the index of
   // the hook. Each call writes the tree of the index as it is then.
   async tree(): Promise<Tree> {
-    return Tree.list(await this.#stagedTree(), this.#git);
+    return Tree.list(await this.stagedTree(), this.git);
   }
 
   // The diff entries from the tree of HEAD to the staged tree. A first commit
   // diffs from the empty tree.
   async changes(): Promise<readonly DiffEntry[]> {
     return changesBetween(
-      this.#git,
+      this.git,
       await this.#revision('HEAD^{tree}'),
-      await this.#stagedTree(),
+      await this.stagedTree(),
     );
   }
 
@@ -115,12 +108,89 @@ export class Commit {
   async snapshot({
     packages = false,
   }: { readonly packages?: boolean } = {}): Promise<Snapshot> {
-    const clone = await this.#snapshots.open(
-      await this.#stagedCommit(),
+    const clone = await this.snapshots.open(
+      await this.stagedCommit(),
       'the staged commit',
       packages,
     );
     return packages ? new PackagedSnapshot(clone) : new Snapshot(clone);
+  }
+
+  // `git write-tree` takes the lock of the index, to keep the trees that it
+  // wrote, and fails while another process holds it: a peer's `git add`, or
+  // the `git status` of an editor. A plain `git commit` does not lock the
+  // index while the hook runs. So the tree is written from a private copy of
+  // the index of the hook. No index file is an empty index.
+  protected async stagedTree(): Promise<string> {
+    await using copy = await new TemporaryFiles().directory('git-hooks-index-');
+    const index = join(copy.path, 'index');
+    try {
+      await copyFile(
+        resolve(
+          this.root,
+          (await this.git('rev-parse', '--git-path', 'index')).trim(),
+        ),
+        index,
+      );
+    } catch (error) {
+      if (
+        !Error.isError(error) ||
+        !('code' in error) ||
+        error.code !== 'ENOENT'
+      )
+        throw error;
+    }
+    return (
+      await gitIn(this.root, { ...this.environment, GIT_INDEX_FILE: index })(
+        'write-tree',
+      )
+    ).trim();
+  }
+
+  // A commit of the staged tree, with HEAD as its parent, that no ref holds.
+  // `git gc` prunes it.
+  protected async stagedCommit(): Promise<string> {
+    const parent = await this.#revision('HEAD');
+    const tree = await this.stagedTree();
+    return (
+      await gitIn(this.root, { ...this.environment, ...stagedCommitter })(
+        'commit-tree',
+        '--no-gpg-sign',
+        '-m',
+        'the staged tree',
+        ...(parent === undefined ? [] : ['-p', parent]),
+        tree,
+      )
+    ).trim();
+  }
+
+  // The object that `revision` names, or undefined before the first commit.
+  async #revision(revision: string): Promise<string | undefined> {
+    try {
+      return (
+        await this.git('rev-parse', '--verify', '--quiet', revision)
+      ).trim();
+    } catch (error) {
+      // With --quiet, rev-parse exits with 1 and says nothing when HEAD names
+      // no commit yet.
+      if (error instanceof ExitError && error.end.exitCode === 1)
+        return undefined;
+      throw error;
+    }
+  }
+}
+
+// The staged commit of a pre-commit hook, which can also stage what a step
+// generates. git commits the index after the pre-commit hook, so a file that
+// generate stages is in the commit.
+export class Commit extends StagedCommit {
+  readonly #notice: (message: string) => void;
+  readonly #generated: (tree: string) => void;
+
+  constructor({ notice, generated, ...staged }: CommitOptions) {
+    super(staged);
+    this.#notice = notice;
+    this.#generated = generated;
   }
 
   // Runs `work` in a private snapshot of the staged commit, with packages,
@@ -134,8 +204,8 @@ export class Commit {
     globs: readonly string[],
     work: (snapshot: PackagedSnapshot) => Promise<void>,
   ): Promise<Generated> {
-    await using clone = await this.#snapshots.openPrivate(
-      await this.#stagedCommit(),
+    await using clone = await this.snapshots.openPrivate(
+      await this.stagedCommit(),
       'the staged commit',
     );
     await work(new PackagedSnapshot(clone));
@@ -143,10 +213,10 @@ export class Commit {
       await written(gitIn(clone.folder, clone.environment), clone.folder)
     ).filter(({ path }) => matches(path, globs));
     if (entries.length === 0) return { kind: 'staged', entries };
-    const staged = await indexEntries(this.#git);
+    const staged = await indexEntries(this.git);
     const copies = await WorkingCopies.read(
-      this.#root,
-      this.#environment,
+      this.root,
+      this.environment,
       entries.map(({ path }) => path),
       staged,
     );
@@ -162,8 +232,8 @@ export class Commit {
       }
       const source = join(clone.folder, entry.path);
       const { mode, object } = await store(
-        this.#root,
-        this.#environment,
+        this.root,
+        this.environment,
         entry.path,
         source,
       );
@@ -172,7 +242,7 @@ export class Commit {
     }
     for (const path of (await copies.place(placements)).left)
       this.#leftAlone(path);
-    if (isPartialCommit(this.#environment))
+    if (isPartialCommit(this.environment))
       return {
         kind: 'not-staged',
         entries,
@@ -183,7 +253,7 @@ export class Commit {
         ].join('\n'),
       };
     await this.#updateIndex(`${lines.join('\n')}\n`);
-    this.#generated(await this.#stagedTree());
+    this.#generated(await this.stagedTree());
     return { kind: 'staged', entries };
   }
 
@@ -204,8 +274,8 @@ export class Commit {
   async #updateIndex(info: string): Promise<void> {
     try {
       await gitIn(
-        this.#root,
-        this.#environment,
+        this.root,
+        this.environment,
         info,
       )('update-index', '--index-info');
     } catch (error) {
@@ -214,69 +284,6 @@ export class Commit {
           'another git process holds the lock of the index, so the hook could not stage what it generated; commit again',
           { cause: error },
         );
-      throw error;
-    }
-  }
-
-  // `git write-tree` takes the lock of the index, to keep the trees that it
-  // wrote, and fails while another process holds it: a peer's `git add`, or
-  // the `git status` of an editor. A plain `git commit` does not lock the
-  // index while the hook runs. So the tree is written from a private copy of
-  // the index of the hook. No index file is an empty index.
-  async #stagedTree(): Promise<string> {
-    await using copy = await new TemporaryFiles().directory('git-hooks-index-');
-    const index = join(copy.path, 'index');
-    try {
-      await copyFile(
-        resolve(
-          this.#root,
-          (await this.#git('rev-parse', '--git-path', 'index')).trim(),
-        ),
-        index,
-      );
-    } catch (error) {
-      if (
-        !Error.isError(error) ||
-        !('code' in error) ||
-        error.code !== 'ENOENT'
-      )
-        throw error;
-    }
-    return (
-      await gitIn(this.#root, { ...this.#environment, GIT_INDEX_FILE: index })(
-        'write-tree',
-      )
-    ).trim();
-  }
-
-  // A commit of the staged tree, with HEAD as its parent, that no ref holds.
-  // `git gc` prunes it.
-  async #stagedCommit(): Promise<string> {
-    const parent = await this.#revision('HEAD');
-    const tree = await this.#stagedTree();
-    return (
-      await gitIn(this.#root, { ...this.#environment, ...stagedCommitter })(
-        'commit-tree',
-        '--no-gpg-sign',
-        '-m',
-        'the staged tree',
-        ...(parent === undefined ? [] : ['-p', parent]),
-        tree,
-      )
-    ).trim();
-  }
-
-  // The object that `revision` names, or undefined before the first commit.
-  async #revision(revision: string): Promise<string | undefined> {
-    try {
-      return (
-        await this.#git('rev-parse', '--verify', '--quiet', revision)
-      ).trim();
-    } catch (error) {
-      // With --quiet, rev-parse exits with 1 and says nothing when HEAD names
-      // no commit yet.
-      if (error instanceof ExitError && error.end.exitCode === 1)
-        return undefined;
       throw error;
     }
   }

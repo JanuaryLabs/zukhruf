@@ -1,6 +1,6 @@
 # Git hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the commit that git is about to make. A commit-msg hook runs steps in order against the message of that commit. A pre-push hook runs steps in order against the commits that git is about to send. A step reads a tree of the commit, not the working tree; only a step that writes the working tree reads a working-tree copy, to check that it is still the old copy (Working tree, below). A step runs its tools in a snapshot, with the tool environment. A pre-commit step stages only generated files.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the commit that git is about to make. A commit-msg hook runs steps in order against the message and the staged commit of that commit. A pre-push hook runs steps in order against the commits that git is about to send. A step reads a tree of the commit, not the working tree; only a step that writes the working tree reads a working-tree copy, to check that it is still the old copy (Working tree, below). A step runs its tools in a snapshot, with the tool environment. A pre-commit step stages only generated files.
 
 ## Language
 
@@ -13,7 +13,7 @@ The one module that reads the process: `src/scripts/host.ts`. It reads the curre
 _Avoid_: Runner, entry, main
 
 **Step**:
-One check or one task that a hook runs. A step reads its subject and gives an outcome. The subject of a pre-commit step is the staged commit (`Step<Commit>`). The subject of a commit-msg step is the commit message (`Step<CommitMessage>`). The subject of a pre-push step is the push (`Step<Push>`). A repo adds a step of its own as a subclass of `Step`.
+One check or one task that a hook runs. A step reads its subject and gives an outcome. The subject of a pre-commit step is the staged commit (`Step<Commit>`). The subject of a commit-msg step is the commit message and the staged commit (`Step<CommitMsg>`). The subject of a pre-push step is the push (`Step<Push>`). A repo adds a step of its own as a subclass of `Step`.
 _Avoid_: Task, job, plugin
 
 **Outcome**:

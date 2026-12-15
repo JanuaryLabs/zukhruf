@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -270,16 +270,21 @@ nx writes the summary of each run to one file in the nx cache of the state folde
 
 A pre-commit step is a subclass of `Step<Commit>`. It names itself and gives an outcome: `this.pass()`, `this.skip(why)` or `this.fail(why)`. A fail stops the commit. A step reads the commit only through its subject. It never reads the working tree, and it never gets an environment. The one exception is the install: no commit holds `node_modules`, so `installRoot` names the folder where the repo installed its packages, and a step that checks the install reads it there (ADR 0006).
 
-`Commit`, `Push` and `CommitMessage` are types, not classes: the hook builds them. Import them with `type`. These are the types that a step uses:
+`Commit`, `StagedCommit`, `Push`, `CommitMessage` and `CommitMsg` are types, not classes: the hook builds them. Import them with `type`. These are the types that a step uses:
 
 ```ts
-interface Commit {
+// The staged commit that a commit-msg step reads.
+interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   touches(globs: readonly string[]): Promise<boolean>;
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
   snapshot(options: { readonly packages: true }): Promise<PackagedSnapshot>;
+}
+
+// The staged commit of a pre-commit step, which can also stage files.
+interface Commit extends StagedCommit {
   generate(
     globs: readonly string[],
     work: (snapshot: PackagedSnapshot) => Promise<void>,
@@ -465,7 +470,7 @@ export class OpenApi extends Step<Commit> {
 
 - `preCommit({ root, environment }, steps)` runs pre-commit steps against the index of the repo at `root`.
 - `prePush({ root, environment, remote, input }, steps)` runs pre-push steps. `remote` has the `name` and the `url`, and `input` holds the lines that git gives the hook on its standard input.
-- `commitMsg({ root, environment, file }, steps)` runs commit-msg steps on the message in `file`.
+- `commitMsg({ root, environment, file }, steps)` runs commit-msg steps on the message in `file` and on the index of the repo at `root`.
 
 ```ts
 import assert from 'node:assert/strict';
@@ -904,7 +909,7 @@ ln -s commit-msg.ts .husky/commit-msg
 
 When `package.json` has no `"type": "module"`, name the file `commit-msg.mts`, and link to that name. The `prepare` script in [Use it](#use-it) tells git where the hooks are.
 
-Git gives the hook the file that holds the message. `commitMsg` reads it into a `CommitMessage`, without the comment lines of the editor. It runs the steps in order and prints the outcome of each step. At the first fail, the commit stops.
+Git gives the hook the file that holds the message, and the index of the commit in `GIT_INDEX_FILE`, as it gives pre-commit. `commitMsg` reads the message into a `CommitMessage`, without the comment lines of the editor, and gives each step a `CommitMsg`: the message and the `StagedCommit` ([ADR 0011](./docs/adr/0011-a-commit-msg-step-reads-the-message-and-the-staged-commit.md)). It runs the steps in order and prints the outcome of each step. At the first fail, the commit stops. The snapshots that the steps open are deleted after the last step.
 
 ## Keep the scope that nx release reads
 
@@ -952,15 +957,15 @@ The step reads the trailers with git's own parser, `git interpret-trailers --par
 
 ## Add a commit-msg step of your own
 
-A commit-msg step is a subclass of `Step<CommitMessage>`. `CommitMessage` has the `text` of the message without comment lines, its `subject`, and its `trailers` (`{ key, value }`, in git's order, keys as written):
+A commit-msg step is a subclass of `Step<CommitMsg>`. Its subject has the `message` and the staged `commit`. `CommitMessage` has the `text` of the message without comment lines, its `subject`, and its `trailers` (`{ key, value }`, in git's order, keys as written). `commit` is a `StagedCommit`: the `Commit` that a pre-commit step gets, without `generate`, because git commits the index after the commit-msg hook and nothing stages its files again. So a step can judge the message against the staged files, but cannot change them:
 
 ```ts
-import { type CommitMessage, Step } from '@zukhruf/git-hooks';
+import { type CommitMsg, Step } from '@zukhruf/git-hooks';
 
-export class SignedOff extends Step<CommitMessage> {
+export class SignedOff extends Step<CommitMsg> {
   readonly name = 'sign-off';
 
-  async run(message: CommitMessage) {
+  async run({ message }: CommitMsg) {
     return message.trailers.some(
       ({ key }) => key.toLowerCase() === 'signed-off-by',
     )
@@ -974,7 +979,7 @@ export class SignedOff extends Step<CommitMessage> {
 
 ```ts
 // One check of a hook. The subject is a Commit (pre-commit),
-// a Push (pre-push) or a CommitMessage (commit-msg).
+// a Push (pre-push) or a CommitMsg (commit-msg).
 abstract class Step<Subject> {
   abstract readonly name: string;
   abstract run(subject: Subject): Promise<Outcome>;
@@ -991,7 +996,7 @@ interface Outcome {
 // The hooks: what .husky/<hook>.ts calls.
 function preCommit(steps: readonly Step<Commit>[]): Promise<void>;
 function prePush(steps: readonly Step<Push>[]): Promise<void>;
-function commitMsg(steps: readonly Step<CommitMessage>[]): Promise<void>;
+function commitMsg(steps: readonly Step<CommitMsg>[]): Promise<void>;
 
 // Pre-commit steps.
 class Format extends Step<Commit> {} // name: 'format'
@@ -1045,18 +1050,23 @@ class Build extends Step<Push> {
 } // name: 'build'
 
 // Commit-msg steps.
-class NxReleaseScope extends Step<CommitMessage> {} // name: 'scope'
-class NoBreakingChange extends Step<CommitMessage> {} // name: 'breaking'
-class NoAttributionTrailer extends Step<CommitMessage> {} // name: 'trailer'
+class NxReleaseScope extends Step<CommitMsg> {} // name: 'scope'
+class NoBreakingChange extends Step<CommitMsg> {} // name: 'breaking'
+class NoAttributionTrailer extends Step<CommitMsg> {} // name: 'trailer'
 
 // The subjects. They are exported as types: the hook builds them.
-interface Commit {
+// The staged commit that a commit-msg step reads.
+interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   touches(globs: readonly string[]): Promise<boolean>;
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
   snapshot(options: { readonly packages: true }): Promise<PackagedSnapshot>;
+}
+
+// The staged commit of a pre-commit step, which can also stage files.
+interface Commit extends StagedCommit {
   generate(
     globs: readonly string[],
     work: (snapshot: PackagedSnapshot) => Promise<void>,
@@ -1161,6 +1171,12 @@ type RefUpdate =
       readonly kind: 'delete';
     };
 
+// The subject of a commit-msg step.
+interface CommitMsg {
+  readonly message: CommitMessage;
+  readonly commit: StagedCommit; // the staged commit that git makes with the message
+}
+
 interface CommitMessage {
   readonly text: string; // without comment lines
   readonly subject: string; // as git log --format=%s gives it
@@ -1239,11 +1255,11 @@ function prePush(
 ): Promise<readonly Outcome[]>;
 function commitMsg(
   options: { root: string; environment: NodeJS.ProcessEnv; file: string },
-  steps: readonly Step<CommitMessage>[],
+  steps: readonly Step<CommitMsg>[],
 ): Promise<readonly Outcome[]>;
 ```
 
-`Commit`, `Push`, `CommitMessage`, `Tree`, `Snapshot` and `PackagedSnapshot` are classes in `src/`, but a step gets them from the hook and never builds one ([src/index.ts](./src/index.ts)). The three `@zukhruf/git-hooks/testing` functions share their names with the hook functions, and take the root and the hook environment that a test gives ([src/testing.ts](./src/testing.ts)).
+`Commit`, `StagedCommit`, `Push`, `CommitMessage`, `Tree`, `Snapshot` and `PackagedSnapshot` are classes in `src/`, but a step gets them from the hook and never builds one ([src/index.ts](./src/index.ts)). The three `@zukhruf/git-hooks/testing` functions share their names with the hook functions, and take the root and the hook environment that a test gives ([src/testing.ts](./src/testing.ts)).
 
 ## Documentation
 
@@ -1258,5 +1274,6 @@ function commitMsg(
 - [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md): a pre-push step merges the remote branch into the branch that HEAD is on.
 - [ADR 0009](./docs/adr/0009-the-lockfile-step-runs-npm-ci-with-npm-latest.md): the lockfile step runs `npm ci --dry-run` with npm@latest, not with the npm on PATH, and so do the install of a snapshot with packages and the working-tree install of `MergeUpstream` and `NewestRelease`.
 - [ADR 0010](./docs/adr/0010-an-opt-in-pre-commit-step-runs-the-tests-of-the-affected-projects.md): an opt-in pre-commit step runs the tests of the projects that the staged changes affect, in the snapshot of the staged commit.
+- [ADR 0011](./docs/adr/0011-a-commit-msg-step-reads-the-message-and-the-staged-commit.md): a commit-msg step reads the message and the staged commit.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.

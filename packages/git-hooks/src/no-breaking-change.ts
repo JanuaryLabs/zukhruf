@@ -1,4 +1,4 @@
-import type { CommitMessage } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import { type Outcome, Step } from './step.ts';
 
 // Stops a commit that nx release reads as a breaking change (Conventional
@@ -7,10 +7,10 @@ import { type Outcome, Step } from './step.ts';
 // `!` before the ": " of the header, and `BREAKING CHANGE:` anywhere in the
 // body. nx 23 does not read `BREAKING-CHANGE:`, the synonym of the spec, and
 // makes no major version for it, so the step passes it.
-export class NoBreakingChange extends Step<CommitMessage> {
+export class NoBreakingChange extends Step<CommitMsg> {
   readonly name = 'breaking';
 
-  async run(message: CommitMessage): Promise<Outcome> {
+  async run({ message }: CommitMsg): Promise<Outcome> {
     const { parseGitCommit } =
       await import('nx/src/command-line/release/utils/git.js');
     // The body as nx gets it from `git log --format=%b`: the message after

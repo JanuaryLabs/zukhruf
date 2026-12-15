@@ -1,4 +1,4 @@
-import type { CommitMessage } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import { type Outcome, Step } from './step.ts';
 
 // The keys of the attribution trailers, in lower case: git reads trailer keys
@@ -8,10 +8,10 @@ const ATTRIBUTION = new Set(['co-authored-by', 'claude-session']);
 // Stops a commit whose message ends with an attribution trailer:
 // `Co-authored-by` or `Claude-Session`. The step reads the trailers as git
 // does, so a line of the same form in the middle of the body passes.
-export class NoAttributionTrailer extends Step<CommitMessage> {
+export class NoAttributionTrailer extends Step<CommitMsg> {
   readonly name = 'trailer';
 
-  async run(message: CommitMessage): Promise<Outcome> {
+  async run({ message }: CommitMsg): Promise<Outcome> {
     const found = message.trailers.filter(({ key }) =>
       ATTRIBUTION.has(key.toLowerCase()),
     );

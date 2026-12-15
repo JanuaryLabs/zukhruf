@@ -1,4 +1,4 @@
-import type { CommitMessage } from './commit-message.ts';
+import type { CommitMsg } from './commit-message.ts';
 import type { Commit } from './commit.ts';
 import type { Push } from './push.ts';
 import { withoutRepoVariables } from './repo-variables.ts';
@@ -63,17 +63,23 @@ export async function prePush(
   return outcomes;
 }
 
-// Runs commit-msg steps on the message in `file`.
+// Runs commit-msg steps on the message in `file` and on the staged commit.
 export async function commitMsg(
   {
     root,
     environment,
     file,
   }: { root: string; environment: NodeJS.ProcessEnv; file: string },
-  steps: readonly Step<CommitMessage>[],
+  steps: readonly Step<CommitMsg>[],
 ): Promise<readonly Outcome[]> {
   const { outcomes } = await runCommitMsg(
-    { root, hookEnvironment: environment, print: () => {}, file },
+    {
+      root,
+      hookEnvironment: environment,
+      toolEnvironment: await withoutRepoVariables(environment),
+      print: () => {},
+      file,
+    },
     steps,
   );
   return outcomes;
