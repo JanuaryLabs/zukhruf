@@ -10,6 +10,7 @@ import rule from './no-short-test-timeout.ts';
 const NX_PACKAGE = JSON.stringify({
   name: '@zukhruf/nx',
   exports: {
+    './test.json': './test.json',
     './test': {
       '@zukhruf/source': './src/test/plugin.ts',
       default: './dist/test/plugin.js',
@@ -21,11 +22,26 @@ const NX_PACKAGE = JSON.stringify({
   },
 });
 
+// The defaults of the test plugin, as packages/nx/test.json holds them.
+const NX_TEST_DEFAULTS = {
+  timeout: 300_000,
+  testFile: String.raw`\.test\.(?:ts|mts|cts|js|mjs)$`,
+  viteConfig: String.raw`^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$`,
+  vitestConfig: String.raw`^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$`,
+};
+
+// An installed @zukhruf/nx, which an nx.json entry `@zukhruf/nx/test` names.
+const INSTALLED_NX = {
+  'node_modules/@zukhruf/nx/package.json': NX_PACKAGE,
+  'node_modules/@zukhruf/nx/test.json': JSON.stringify(NX_TEST_DEFAULTS),
+};
+
 const A_PACKAGE = JSON.stringify({ name: '@acme/a' });
 
 test('no-short-test-timeout reports a per-test timeout below the timeout option of the @zukhruf/nx/test entry in nx.json', async () => {
   // Arrange
   await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
     'packages/a/package.json': A_PACKAGE,
     'nx.json': JSON.stringify({
       plugins: [
@@ -76,9 +92,14 @@ test('no-short-test-timeout reports a per-test timeout below the timeout option 
   });
 });
 
-test('an @zukhruf/nx/test entry without a timeout option gives the plugin default, 300000', async () => {
+test('an @zukhruf/nx/test entry without a timeout option gives the timeout of the test.json that the installed @zukhruf/nx exports', async () => {
   // Arrange
   await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
+    'node_modules/@zukhruf/nx/test.json': JSON.stringify({
+      ...NX_TEST_DEFAULTS,
+      timeout: 420_000,
+    }),
     'packages/a/package.json': A_PACKAGE,
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
   });
@@ -87,12 +108,106 @@ test('an @zukhruf/nx/test entry without a timeout option gives the plugin defaul
   // Act + Assert
   typescriptRuleTester().run('no-short-test-timeout', rule, {
     valid: [
-      { code: `test('x', { timeout: 300_000 }, async () => {});`, filename },
+      { code: `test('x', { timeout: 420_000 }, async () => {});`, filename },
     ],
     invalid: [
       {
-        code: `test('x', { timeout: 240_000 }, async () => {});`,
+        code: `test('x', { timeout: 300_000 }, async () => {});`,
         filename,
+        errors: [{ messageId: 'matched', data: { limit: '420000' } }],
+      },
+    ],
+  });
+});
+
+test('an @zukhruf/nx that exports no test.json fails the rule with an error that names its manifest', async () => {
+  // Arrange: an @zukhruf/nx older than its test.json.
+  await using workspace = await fixtureWorkspace({
+    'node_modules/@zukhruf/nx/package.json': JSON.stringify({
+      name: '@zukhruf/nx',
+      exports: { './test': './dist/test/plugin.js' },
+    }),
+    'packages/a/package.json': A_PACKAGE,
+    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
+  });
+  const config: Linter.Config = {
+    plugins: { zukhruf: { rules: { 'no-short-test-timeout': rule } } },
+    rules: { 'zukhruf/no-short-test-timeout': 'error' },
+  };
+
+  // Act + Assert
+  assert.throws(
+    () =>
+      new Linter({ cwd: workspace.root }).verify(
+        `test('x', async () => {});`,
+        config,
+        {
+          filename: workspace.path('packages/a/src/a.test.mjs'),
+        },
+      ),
+    /no-short-test-timeout: the @zukhruf\/nx of .*node_modules\/@zukhruf\/nx\/package\.json exports no \.\/test\.json .* install the @zukhruf\/nx of the same release as @zukhruf\/eslint\./,
+  );
+});
+
+test('an nx.json that names @zukhruf/nx/test when @zukhruf/nx does not resolve fails the rule with an error that says so', async () => {
+  // Arrange: @zukhruf/nx is not installed.
+  await using workspace = await fixtureWorkspace({
+    'packages/a/package.json': A_PACKAGE,
+    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
+  });
+  const config: Linter.Config = {
+    plugins: { zukhruf: { rules: { 'no-short-test-timeout': rule } } },
+    rules: { 'zukhruf/no-short-test-timeout': 'error' },
+  };
+
+  // Act + Assert
+  assert.throws(
+    () =>
+      new Linter({ cwd: workspace.root }).verify(
+        `test('x', async () => {});`,
+        config,
+        {
+          filename: workspace.path('packages/a/src/a.test.mjs'),
+        },
+      ),
+    /no-short-test-timeout: .*nx\.json names @zukhruf\/nx\/test, but @zukhruf\/nx cannot be resolved from /,
+  );
+});
+
+test('the test files and the Vitest configs of the rule are the testFile and vitestConfig of the test.json that the installed @zukhruf/nx exports', async () => {
+  // Arrange: an @zukhruf/nx whose target runs *.check.ts files and skips a
+  // project with a test.config.ts.
+  await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
+    'node_modules/@zukhruf/nx/test.json': JSON.stringify({
+      ...NX_TEST_DEFAULTS,
+      testFile: String.raw`\.check\.ts$`,
+      vitestConfig: String.raw`^test\.config\.ts$`,
+    }),
+    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
+    'packages/a/package.json': A_PACKAGE,
+    'packages/b/package.json': JSON.stringify({ name: '@acme/b' }),
+    'packages/b/test.config.ts': 'export default {};\n',
+    'packages/c/package.json': JSON.stringify({ name: '@acme/c' }),
+    'packages/c/vitest.config.ts': 'export default {};\n',
+  });
+  const code = `test('x', { timeout: 10_000 }, async () => {});`;
+
+  // Act + Assert
+  typescriptRuleTester().run('no-short-test-timeout', rule, {
+    valid: [
+      { code, filename: workspace.path('packages/a/src/a.test.ts') },
+      { code, filename: workspace.path('packages/b/src/a.check.ts') },
+    ],
+    invalid: [
+      {
+        code,
+        filename: workspace.path('packages/a/src/a.check.ts'),
+        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+      },
+      {
+        code,
+        filename: workspace.path('packages/c/src/a.check.ts'),
         errors: [{ messageId: 'matched', data: { limit: '300000' } }],
       },
     ],
@@ -112,6 +227,7 @@ test('an nx.json entry that names the plugin by the path of the file @zukhruf/nx
       ],
     }),
     'packages/nx/package.json': NX_PACKAGE,
+    'packages/nx/test.json': JSON.stringify(NX_TEST_DEFAULTS),
     'packages/nx/src/test/plugin.ts': 'export const createNodes = [];\n',
   });
 
@@ -178,6 +294,7 @@ test('a file that the @zukhruf/nx/test target does not run gets no report: a Vit
   // Arrange: the plugin skips a project with a vitest.config or a vite.config,
   // and runs only *.test.{ts,mts,cts,js,mjs} of a project below the root.
   await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
     'package.json': JSON.stringify({
       name: 'acme',

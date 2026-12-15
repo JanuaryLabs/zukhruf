@@ -243,64 +243,71 @@ test('a project whose own namedInputs define production gets the test target key
   ]);
 });
 
-test('in a workspace that holds the runner as its own source, an edit of the runner runs the tests again instead of replaying them', async (t) => {
-  // The plugin and its runner as zukhruf holds them: source files of the
-  // workspace, which no project of a test depends on.
-  const source = async (path: string) =>
-    readFile(join(import.meta.dirname, path), 'utf8');
-  const copies = Object.fromEntries(
-    await Promise.all(
-      [
-        'plugin',
-        'scripts/run',
-        'scripts/concurrent-tests',
-        'concurrent-node-test',
-        'test-file',
-        'documentation',
-      ].map(async (name) => [
-        `tools/nx/src/test/${name}.ts`,
-        await source(`${name}.ts`),
-      ]),
-    ),
-  );
-  await using probe = await temporaryWorkspace<TestTarget>({
-    files: {
-      ...copies,
-      'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
-      'tools/nx/src/inputs/workspace-input.ts': await source(
-        '../inputs/workspace-input.ts',
-      ),
-      '.gitignore': 'test-results.xml\nruns\n',
-      'packages/a/package.json': packageJson('a'),
-      'packages/a/src/x.test.ts':
-        "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
-    },
-    plugins: ['./tools/nx/src/test/plugin.ts'],
-    links: [
-      'nx',
-      'vite',
-      '@nx/devkit',
-      '@zukhruf/mutex',
-      '@zukhruf/pipes',
-      '@zukhruf/process',
-    ],
-    packages: {},
-    signal: t.signal,
-  });
-  const first = await probe.nx('run', 'a:test');
-  const replayed = await probe.nx('run', 'a:test');
-  await probe.write(
-    'tools/nx/src/test/scripts/run.ts',
-    `${copies['tools/nx/src/test/scripts/run.ts']}\n// An edit of the runner.\n`,
-  );
+void test.each(
+  [
+    ['the runner', 'tools/nx/src/test/scripts/run.ts', '\n// An edit.\n'],
+    // test-file.ts reads the test files' pattern from it.
+    ['the test.json of its package', 'tools/nx/test.json', '\n'],
+  ] as const,
+  ([what, edited, appended]) =>
+    test(`in a workspace that holds the runner as its own source, an edit of ${what} runs the tests again instead of replaying them`, async (t) => {
+      // The plugin and its runner as zukhruf holds them: source files of the
+      // workspace, which no project of a test depends on.
+      const source = async (path: string) =>
+        readFile(join(import.meta.dirname, path), 'utf8');
+      const copies = Object.fromEntries(
+        await Promise.all(
+          [
+            'plugin',
+            'scripts/run',
+            'scripts/concurrent-tests',
+            'concurrent-node-test',
+            'test-file',
+            'documentation',
+          ].map(async (name) => [
+            `tools/nx/src/test/${name}.ts`,
+            await source(`${name}.ts`),
+          ]),
+        ),
+      );
+      const files: Record<string, string> = {
+        ...copies,
+        'tools/nx/test.json': await source('../../test.json'),
+        'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+        'tools/nx/src/inputs/workspace-input.ts': await source(
+          '../inputs/workspace-input.ts',
+        ),
+        '.gitignore': 'test-results.xml\nruns\n',
+        'packages/a/package.json': packageJson('a'),
+        'packages/a/src/x.test.ts':
+          "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+      };
+      await using probe = await temporaryWorkspace<TestTarget>({
+        files,
+        plugins: ['./tools/nx/src/test/plugin.ts'],
+        links: [
+          'nx',
+          'vite',
+          '@nx/devkit',
+          '@zukhruf/mutex',
+          '@zukhruf/pipes',
+          '@zukhruf/process',
+        ],
+        packages: {},
+        signal: t.signal,
+      });
+      const first = await probe.nx('run', 'a:test');
+      const replayed = await probe.nx('run', 'a:test');
+      await probe.write(edited, `${files[edited]}${appended}`);
 
-  const edited = await probe.nx('run', 'a:test');
+      const after = await probe.nx('run', 'a:test');
 
-  assert.equal(first.exitCode, 0, first.output);
-  assert.equal(replayed.exitCode, 0, replayed.output);
-  assert.equal(edited.exitCode, 0, edited.output);
-  assert.equal(await probe.read('runs'), 'ran\nran\n');
-});
+      assert.equal(first.exitCode, 0, first.output);
+      assert.equal(replayed.exitCode, 0, replayed.output);
+      assert.equal(after.exitCode, 0, after.output);
+      assert.equal(await probe.read('runs'), 'ran\nran\n');
+    }),
+);
 
 void test.each(
   [
@@ -347,6 +354,7 @@ void test.each(
         `${JSON.stringify({ name, version: '0.0.0', dependencies, devDependencies })}\n`;
       const files: Record<string, string> = {
         ...copies,
+        'tools/nx/test.json': await source('../../test.json'),
         'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
         'tools/nx/src/inputs/workspace-input.ts': await source(
           '../inputs/workspace-input.ts',

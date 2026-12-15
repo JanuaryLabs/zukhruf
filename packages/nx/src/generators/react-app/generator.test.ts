@@ -271,7 +271,7 @@ test('the Vitest config gives each test the 300 s test limit of zukhruf', async 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   const viteConfig = tree.read('apps/web/vite.config.ts', 'utf-8') ?? '';
-  assert.match(viteConfig, /testTimeout: 300_000,/);
+  assert.match(viteConfig, /testTimeout: 300000,/);
 });
 
 test('under portless the browser dials the dev server socket on 443 over wss, set in server.ws and not in the deprecated server.hmr', async () => {

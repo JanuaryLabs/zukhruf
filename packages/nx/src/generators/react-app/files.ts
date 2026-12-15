@@ -1,3 +1,5 @@
+import test from '../../../test.json' with { type: 'json' };
+
 // The content of each file that react-app writes into the project. Each is a
 // string in a .ts module, so tsc puts it in dist with no copy step (ADR 0009).
 // The brand of a product (fonts, colors, favicons) is the product's own. The
@@ -180,8 +182,8 @@ export default defineConfig(({ mode }) => {
       globals: false,
       environment: 'happy-dom',
       pool: 'forks',
-      // 300 s is zukhruf's test limit (zukhruf/no-short-test-timeout).
-      testTimeout: 300_000,
+      // The test limit of zukhruf, the default of @zukhruf/nx/test.
+      testTimeout: ${test.timeout},
       execArgv: ['--no-experimental-webstorage'],
       include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
       setupFiles: ['@testing-library/jest-dom/vitest'],

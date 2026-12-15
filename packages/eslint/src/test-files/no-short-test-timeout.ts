@@ -38,8 +38,9 @@ function timeoutOption(options: AstNode): AstNode | undefined {
  * reads an options object written in the call. A shared options object in a
  * variable is not seen. A value that is not a number literal is reported,
  * because the rule cannot prove it. The limit is the `timeout` option of the
- * `@zukhruf/nx/test` entry in the workspace's nx.json, 300000 when the entry
- * sets none. A workspace whose nx.json has no such entry writes its test
+ * `@zukhruf/nx/test` entry in the workspace's nx.json, or the `timeout` of the
+ * `./test.json` that the entry's `@zukhruf/nx` exports when the entry sets
+ * none. A workspace whose nx.json has no such entry writes its test
  * target itself, and a file that the plugin's target does not run (a Vitest
  * project's, a `.spec` or `.tsx` test) has a limit of another runner, so the
  * rule has no limit to compare with there and reports nothing.

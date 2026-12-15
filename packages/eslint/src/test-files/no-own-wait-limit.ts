@@ -118,7 +118,7 @@ function abortIsTheSubject(
  * that the test moves is not real time, and stays allowed. Type information is
  * optional: with it, the rule also sees a test context that an interface types.
  * `t.signal` ends at the runner's `--test-timeout`, which Node does not set:
- * the test target of `@zukhruf/nx` sets 300000, and
+ * the test target of `@zukhruf/nx` sets it, and
  * `zukhruf/no-missing-test-timeout` reports a target that runs `node --test`
  * without it.
  */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -298,5 +298,72 @@ test('targetDefaults with "..." adds a lint package to the inputs of both plugin
     'npm:globals',
     'npm:nx',
     'npm:typescript-eslint',
+  ]);
+});
+
+test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node: no-short-test-timeout reads it', async (t) => {
+  const built = (path: string) =>
+    readFile(join(zukhrufModules, '@zukhruf/nx', path), 'utf8');
+  await using probe = await temporaryWorkspace<{ inputs: unknown[] }>({
+    files: {
+      ...linted,
+      'node_modules/@zukhruf/nx/package.json': `${JSON.stringify({
+        name: '@zukhruf/nx',
+        version: '0.8.70',
+        type: 'module',
+        exports: { './lint': './dist/lint/plugin.js' },
+      })}\n`,
+      'node_modules/@zukhruf/nx/test.json': await built('test.json'),
+      ...Object.fromEntries(
+        await Promise.all(
+          [
+            'lint/plugin.js',
+            'inputs/workspace-input.js',
+            'project-roots.js',
+          ].map(async (path) => [
+            `node_modules/@zukhruf/nx/dist/${path}`,
+            await built(`dist/${path}`),
+          ]),
+        ),
+      ),
+    },
+    plugins: [eslintEntry, '@zukhruf/nx/lint'],
+    links: ['nx', 'eslint', '@nx/eslint', '@nx/devkit'],
+    packages: {
+      ...installed,
+      'node_modules/@zukhruf/nx': { version: '0.8.70', license: 'MIT' },
+    },
+    signal: t.signal,
+  });
+
+  const external = await externalInputs(probe, 'a:lint');
+
+  assert.ok(external.includes('npm:@zukhruf/nx'), external.join(', '));
+});
+
+test('lint hashes the test.json of @zukhruf/nx by its path when the workspace holds the plugin as its own source', async (t) => {
+  const source = (path: string) =>
+    readFile(join(import.meta.dirname, path), 'utf8');
+  await using probe = await temporaryWorkspace<{ inputs: unknown[] }>({
+    files: {
+      ...linted,
+      'tools/nx/src/lint/plugin.ts': await source('plugin.ts'),
+      'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+      'tools/nx/src/inputs/workspace-input.ts': await source(
+        '../inputs/workspace-input.ts',
+      ),
+      'tools/nx/test.json': await source('../../test.json'),
+    },
+    plugins: [eslintEntry, './tools/nx/src/lint/plugin.ts'],
+    links: ['nx', 'eslint', '@nx/eslint', '@nx/devkit'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const targets = await probe.targets('a');
+
+  assert.deepEqual(targets['lint']?.inputs.slice(-2), [
+    { externalDependencies: ['@zukhruf/eslint'] },
+    '{workspaceRoot}/tools/nx/test.json',
   ]);
 });

@@ -10,6 +10,7 @@ import {
 } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
 
+import test from '../../test.json' with { type: 'json' };
 import { workspaceInput } from '../inputs/workspace-input.ts';
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 import { documentation } from './documentation.ts';
@@ -20,8 +21,8 @@ export interface TestOptions {
   flags?: string[];
 }
 
-const viteConfig = /^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
-const vitestConfig = /^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
+const viteConfig = new RegExp(test.viteConfig);
+const vitestConfig = new RegExp(test.vitestConfig);
 // The script of the test target ships in `scripts/` beside this file: `.ts` in
 // the source that zukhruf runs, `.js` in the build that npm installs. The
 // source script imports the packages of zukhruf by their source, so a test
@@ -66,6 +67,7 @@ const runnerFiles = [
     (name) =>
       join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
   ),
+  join(import.meta.dirname, '..', '..', 'test.json'),
 ];
 // createNodes runs in every Nx command of the workspace, so an unreadable
 // manifest or a dependency that does not resolve is left out instead of
@@ -142,11 +144,11 @@ function runnerInputs(workspaceRoot: string) {
 export const createNodes: CreateNodes<TestOptions> = [
   '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
   async (files, options, context) => {
-    // The defaults of ADR 0004: 300 s is the sum of the readiness bounds of
-    // @zukhruf/testing that one test can pay in a row (the reaper hold, 60 s,
-    // and the slowest server, SQL Server, 180 s) plus 60 s for the test
-    // itself, and no repo adds a flag for each project.
-    const { timeout = 300_000, flags = [] } = options ?? {};
+    // The defaults of ADR 0004: the timeout of test.json, 300 s, is the sum of
+    // the readiness bounds of @zukhruf/testing that one test can pay in a row
+    // (the reaper hold, 60 s, and the slowest server, SQL Server, 180 s) plus
+    // 60 s for the test itself, and no repo adds a flag for each project.
+    const { timeout = test.timeout, flags = [] } = options ?? {};
     const serial = flags.filter(
       (flag, at) =>
         flag.startsWith('--test-concurrency') ||

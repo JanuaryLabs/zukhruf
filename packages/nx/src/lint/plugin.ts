@@ -25,7 +25,11 @@ export const createNodes: CreateNodes = [
   (configFiles, options, context) => {
     const names = lintTargetNames(context);
     const lint: TargetConfiguration = {
-      inputs: ['...', ...eslintPackageInputs(context.workspaceRoot)],
+      inputs: [
+        '...',
+        ...eslintPackageInputs(context.workspaceRoot),
+        ...testDefaultsInputs(context.workspaceRoot),
+      ],
     };
     return createNodesFromFiles(
       (file) => ({
@@ -138,6 +142,21 @@ function eslintPackageInputs(workspaceRoot: string) {
       ],
     },
   ];
+}
+
+// `zukhruf/no-short-test-timeout` reads the defaults of the test plugin from
+// the test.json of this package. Installed, the lockfile node of this package
+// keys it; as the workspace's own source, its path does; Nx hashes no file
+// outside the workspace (#7054).
+function testDefaultsInputs(workspaceRoot: string) {
+  const defaults = workspaceInput(
+    workspaceRoot,
+    join(import.meta.dirname, '..', '..', 'test.json'),
+  );
+  if (defaults.kind === 'installed') {
+    return [{ externalDependencies: ['@zukhruf/nx'] }];
+  }
+  return defaults.kind === 'source' ? [defaults.input] : [];
 }
 
 // The workspace's ESLint config loads `@zukhruf/eslint`, so it resolves from

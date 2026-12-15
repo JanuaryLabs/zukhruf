@@ -253,7 +253,7 @@ Add the plugin to `plugins` in `nx.json`. The options are optional. They apply t
     "@zukhruf/nx/format",
     {
       "plugin": "@zukhruf/nx/test",
-      "options": { "timeout": 300000, "flags": [] }
+      "options": { "flags": [] }
     }
   ]
 }
@@ -273,10 +273,10 @@ export const createNodes: CreateNodes<{
 
 Unlike `format`, this plugin takes options. The repos use different flags, so each difference is a parameter:
 
-| Option    | Default  | Effect                                                                                                                                                                                                                                                   |
-| --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout` | `300000` | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                           |
-| `flags`   | `[]`     | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
+| Option    | Default                                                   | Effect                                                                                                                                                                                                                                                   |
+| --------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                           |
+| `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
 
 ### Which projects get the test target
 

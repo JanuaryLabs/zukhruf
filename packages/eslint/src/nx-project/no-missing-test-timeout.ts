@@ -21,7 +21,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       missingTestTimeout:
-        'Target "{{target}}" runs node --test without --test-timeout. t.signal aborts only at the runner\'s --test-timeout, and Node sets none, so a hung wait runs until the CI job limit. Add --test-timeout=300000, the limit that the test target of @zukhruf/nx sets.',
+        'Target "{{target}}" runs node --test without --test-timeout. t.signal aborts only at the runner\'s --test-timeout, and Node sets none, so a hung wait runs until the CI job limit. Add --test-timeout with the limit that the test target of @zukhruf/nx sets (the @zukhruf/nx/test default).',
     },
   },
   create(context) {
