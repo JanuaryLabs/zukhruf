@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { TemporaryFiles } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
 import {
@@ -122,16 +122,6 @@ async function readJson(path: string): Promise<Record<string, unknown>> {
   return parseObject(await readFile(path, 'utf8'), path);
 }
 
-/** project.json of a project root. A project of the standard may have none. */
-async function projectJson(path: string): Promise<unknown> {
-  try {
-    return await readJson(path);
-  } catch (error) {
-    if (isErrno(error, 'ENOENT')) return null;
-    throw error;
-  }
-}
-
 /** What the check compares of one workspace, as paths and their values. */
 async function configuration(root: string): Promise<Map<string, string>> {
   const compared = new Map<string, string>();
@@ -157,18 +147,12 @@ async function configuration(root: string): Promise<Map<string, string>> {
       'data',
       project,
     );
-    const projectRoot = stringAt(data['root'], `${project} root`);
-    compared.set(`project ${project}`, projectRoot);
     for (const target of Object.keys(recordAt(data, 'targets', project))) {
       targets.add(target);
     }
-    const manifest = await readJson(join(root, projectRoot, 'package.json'));
-    leaves(manifest['nx'], `${project} package.json nx`, compared);
-    leaves(
-      await projectJson(join(root, projectRoot, 'project.json')),
-      `${project} project.json`,
-      compared,
-    );
+    // The configuration Nx resolved from the project's package.json and
+    // project.json, either of which a project of the standard may lack.
+    leaves(data, `project ${project}`, compared);
   }
 
   console.log(`\n==> Read the task graph of every target of ${root}`);
