@@ -137,6 +137,8 @@ test('a staged source file of a project in the release group is shipped, under t
         root: 'packages/a',
         packageName: '@probe/a',
         paths: ['packages/a/src/index.ts'],
+        sourceRoot: 'packages/a/src',
+        tests: null,
       },
     ],
   });
@@ -167,6 +169,8 @@ test('the test file, the README and a src/testing file of a project in the relea
         root: 'packages/a',
         packageName: '@probe/a',
         paths: ['packages/a/src/index.ts'],
+        sourceRoot: 'packages/a/src',
+        tests: null,
       },
     ],
   });
@@ -192,6 +196,8 @@ test('a staged source file of a project outside the release group is not shipped
         root: 'packages/a',
         packageName: '@probe/a',
         paths: ['packages/a/src/index.ts'],
+        sourceRoot: 'packages/a/src',
+        tests: null,
       },
     ],
   });
@@ -216,6 +222,8 @@ test('a deleted source file of a project in the release group is shipped, as del
         root: 'packages/a',
         packageName: '@probe/a',
         paths: ['packages/a/src/index.ts'],
+        sourceRoot: 'packages/a/src',
+        tests: null,
       },
     ],
   });

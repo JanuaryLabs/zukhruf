@@ -25,6 +25,14 @@ export interface ShippedPackage {
   readonly packageName: string;
   // Sorted.
   readonly paths: readonly string[];
+  // The folder of the project's source, relative to the repo, as nx gives it:
+  // the `sourceRoot` of the project, else its `src` folder when there is one,
+  // else its root.
+  readonly sourceRoot: string;
+  // The changed paths of the project that its test target reads and its build
+  // does not, sorted, a deleted path too; null when the project has no test
+  // target.
+  readonly tests: readonly string[] | null;
 }
 
 // The worker beside this module: a .ts file when the package runs from its
@@ -93,7 +101,11 @@ function isShippedPackage(value: unknown): value is ShippedPackage {
     'packageName' in value &&
     typeof value.packageName === 'string' &&
     'paths' in value &&
-    isStrings(value.paths)
+    isStrings(value.paths) &&
+    'sourceRoot' in value &&
+    typeof value.sourceRoot === 'string' &&
+    'tests' in value &&
+    (value.tests === null || isStrings(value.tests))
   );
 }
 

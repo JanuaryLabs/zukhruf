@@ -3,7 +3,8 @@
 // nx of the snapshot, never the nx next to this file, so nx reads the
 // workspace of the commit with the packages of the commit. The request file
 // holds the changed paths, as a JSON array; the result file gets the release
-// projects whose build reads one of them and the types that release, or null
+// projects whose build reads one of them, with the source folder and the
+// changed tests of each, and the types that release, or null
 // when no release project ships one of them, as `shipped-paths.ts` reads it.
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -33,6 +34,8 @@ const fileUtilsModule: typeof import('nx/src/project-graph/file-utils.js') = nx(
 );
 const projectRootsModule: typeof import('nx/src/project-graph/utils/find-project-for-path.js') =
   nx(nx.resolve('nx/src/project-graph/utils/find-project-for-path'));
+const projectGraphUtilsModule: typeof import('nx/src/utils/project-graph-utils.js') =
+  nx(nx.resolve('nx/src/utils/project-graph-utils'));
 const { readNxJson } = nxJsonModule;
 const { createProjectGraphAsync } = projectGraphModule;
 const { createProjectFileMapUsingProjectGraph } = fileMapModule;
@@ -40,6 +43,7 @@ const { createNxReleaseConfig } = releaseConfigModule;
 const { computeAffectedTasks } = affectedModule;
 const { calculateFileChanges } = fileUtilsModule;
 const { createProjectRootMappings, findProjectForPath } = projectRootsModule;
+const { getProjectSourceRoot, projectHasTarget } = projectGraphUtilsModule;
 
 const parsed: unknown = JSON.parse(await readFile(requestFile, 'utf8'));
 if (
@@ -83,34 +87,47 @@ const releasingTypes = Object.entries<{ readonly semverBump: string }>(
   .filter(([, { semverBump }]) => semverBump !== 'none')
   .map(([type]) => type);
 
-// nx matches each changed path against the inputs of each build task, as
-// `nx affected --explain` does. The match reads the patterns of the inputs,
-// not the files on disk, so a deleted path matches the inputs that read it
-// while it was there.
+// nx matches each changed path against the inputs of each build and test
+// task, as `nx affected --explain` does. The match reads the patterns of the
+// inputs, not the files on disk, so a deleted path matches the inputs that
+// read it while it was there.
 const { explanation, taskGraph } = await computeAffectedTasks({
   projectGraph: graph,
   nxJson,
-  targets: ['build'],
+  targets: ['build', 'test'],
   touchedFiles: calculateFileChanges(paths, { files: paths }),
   explain: true,
 });
 const roots = createProjectRootMappings(graph.nodes);
-const shipped = new Map<string, string[]>();
+// The changed paths of each release project that its build reads, and those
+// that its test reads.
+const inputs = {
+  build: new Map<string, string[]>(),
+  test: new Map<string, string[]>(),
+};
 for (const [task, reasons] of Object.entries(explanation?.affected ?? {})) {
-  const project = taskGraph.tasks[task]?.target.project;
-  if (project === undefined || !released.has(project)) continue;
+  const target = taskGraph.tasks[task]?.target;
+  if (
+    target === undefined ||
+    !released.has(target.project) ||
+    (target.target !== 'build' && target.target !== 'test')
+  )
+    continue;
+  const { project } = target;
+  const files = inputs[target.target];
   for (const { kind, file } of reasons) {
-    // A build also reads the files of other projects, such as the outputs of
-    // a dependency: those ship in that project, not in this one.
+    // A task also reads the files of other projects, such as the outputs of
+    // a dependency: those belong to that project, not to this one.
     if (
       kind !== 'input-file' ||
       file === undefined ||
       findProjectForPath(file, roots) !== project
     )
       continue;
-    shipped.set(project, [...(shipped.get(project) ?? []), file]);
+    files.set(project, [...(files.get(project) ?? []), file]);
   }
 }
+const shipped = inputs.build;
 const packages = await Promise.all(
   [...shipped]
     .sort(([left], [right]) => left.localeCompare(right))
@@ -134,6 +151,12 @@ const packages = await Promise.all(
         root,
         packageName: manifest.name,
         paths: [...new Set(files)].sort(),
+        sourceRoot: getProjectSourceRoot(node.data),
+        tests: projectHasTarget(node, 'test')
+          ? [...new Set(inputs.test.get(project) ?? [])]
+              .filter((path) => !files.includes(path))
+              .sort()
+          : null,
       };
     }),
 );

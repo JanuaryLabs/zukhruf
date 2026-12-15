@@ -1,4 +1,5 @@
 import type { CommitMsg } from './commit-message.ts';
+import { conventionalCommit } from './conventional-commit.ts';
 import { type Outcome, Step } from './step.ts';
 
 // Stops a commit that nx release reads as a breaking change (Conventional
@@ -11,16 +12,7 @@ export class NoBreakingChange extends Step<CommitMsg> {
   readonly name = 'breaking';
 
   async run({ message }: CommitMsg): Promise<Outcome> {
-    const { parseGitCommit } =
-      await import('nx/src/command-line/release/utils/git.js');
-    // The body as nx gets it from `git log --format=%b`: the message after
-    // its first paragraph.
-    const commit = parseGitCommit({
-      message: message.subject,
-      body: message.text.split('\n\n').slice(1).join('\n\n'),
-      shortHash: '',
-      author: { name: '', email: '' },
-    });
+    const commit = await conventionalCommit(message);
     if (commit?.isBreaking !== true) return this.pass('no breaking change');
     return this.fail(
       [

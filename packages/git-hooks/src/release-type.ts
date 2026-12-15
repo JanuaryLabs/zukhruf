@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 
 import type { CommitMsg } from './commit-message.ts';
+import { conventionalCommit } from './conventional-commit.ts';
 import { shippedPaths } from './shipped-paths.ts';
 import { type Outcome, Step } from './step.ts';
 
@@ -14,14 +15,7 @@ export class ReleaseType extends Step<CommitMsg> {
   readonly name = 'release-type';
 
   async run({ message, commit }: CommitMsg): Promise<Outcome> {
-    const { parseGitCommit } =
-      await import('nx/src/command-line/release/utils/git.js');
-    const parsed = parseGitCommit({
-      message: message.subject,
-      body: message.text.split('\n\n').slice(1).join('\n\n'),
-      shortHash: '',
-      author: { name: '', email: '' },
-    });
+    const parsed = await conventionalCommit(message);
     // nx gives the type __INVALID__ to a subject that is no conventional
     // header, such as that of a merge commit, whose commits carry their own
     // types.

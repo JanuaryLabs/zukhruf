@@ -5,6 +5,7 @@ export type { Commit, Generated, StagedCommit } from './commit.ts';
 export type { CommitMessage, CommitMsg } from './commit-message.ts';
 export { DependencyChecks } from './dependency-checks.ts';
 export { DockerfileInstallsFromLockfile } from './dockerfile-installs.ts';
+export { FixTest } from './fix-test.ts';
 export { Format } from './format.ts';
 export { InstallScriptsReviewed } from './install-scripts-reviewed.ts';
 export { LockfileSync } from './lockfile-sync.ts';
