@@ -336,7 +336,7 @@ describe('Presence', () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const paths = endedPresences(directory.path, 50);
-    await using checkers = await startCheckers(paths, 3);
+    await using _checkers = await startCheckers(paths, 3);
 
     // Act
     const results = [];

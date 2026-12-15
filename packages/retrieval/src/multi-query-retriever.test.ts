@@ -39,7 +39,6 @@ import { embeddingModel } from './testing/embedding-model.ts';
 import { writeKeywordContract } from './testing/keyword-contract.ts';
 import { RecordingRetriever } from './testing/recording-retriever.ts';
 import { scores } from './testing/scores.ts';
-import { settledThisTurn } from './testing/settled-this-turn.ts';
 import { stopsWhenReleased } from './testing/stops-when-released.ts';
 import { refusesUntypedQuery } from './testing/untyped-query.ts';
 

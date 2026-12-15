@@ -1,5 +1,4 @@
 import type { ChildProcess } from 'node:child_process';
-import type { Writable } from 'node:stream';
 
 import { Cond, untilAborted } from '@zukhruf/async';
 

@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { access, readFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { type Socket, connect } from 'node:net';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Duplex, Readable, finished } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
-
-import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
@@ -24,7 +21,6 @@ import {
   ExitError,
   ExitMissingError,
   OpenChannelError,
-  PrivateKey,
 } from './index.ts';
 import { dial } from './testing/dial.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';

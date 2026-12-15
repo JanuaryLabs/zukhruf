@@ -214,7 +214,7 @@ export const threadAnswers = {
   start: isVoid,
   stop: isVoid,
   work: isString,
-  invoke: (answer): answer is unknown => true,
+  invoke: (_answer): _answer is unknown => true,
   idle: (answer): answer is boolean => typeof answer === 'boolean',
   time: isVoid,
   fire: isVoid,
@@ -228,7 +228,7 @@ export const threadAnswers = {
 
 /** The answers of the host. A handler's output is any value, as on the main thread. */
 export const hostAnswers = {
-  handle: (answer): answer is unknown => true,
+  handle: (_answer): _answer is unknown => true,
   abort: isVoid,
   arm: isVoid,
   disarm: isVoid,

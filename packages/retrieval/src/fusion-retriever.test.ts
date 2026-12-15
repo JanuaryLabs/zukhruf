@@ -21,8 +21,6 @@ import {
   RankFusion,
   type RankedDoc,
   type Rescored,
-  type RetrievalResult,
-  type RetrieveOptions,
   type Retriever,
   RetrieverUnavailableError,
   type ScoreDoc,

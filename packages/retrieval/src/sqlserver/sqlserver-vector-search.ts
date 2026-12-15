@@ -1,5 +1,5 @@
 import type { CheckedRetrieveOptions } from '../count.ts';
-import type { GroupKeys, Grouping, Head } from '../grouping.ts';
+import type { GroupKeys, Head } from '../grouping.ts';
 import type { ModelIdentity } from '../model-identity.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import type { ScoredPassage } from '../scored-passage.ts';

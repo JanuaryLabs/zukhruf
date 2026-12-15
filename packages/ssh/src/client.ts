@@ -34,7 +34,6 @@ import {
   Session,
   type SessionChannel,
   type SessionStart,
-  type SignalName,
   createSession,
   isSignalOrVendorName,
 } from './session.ts';

@@ -6,7 +6,6 @@ import {
   CheckpointFencedError,
   type CheckpointStore,
   ConsumerGroup,
-  type Format,
 } from '../../index.ts';
 import { position, text } from '../formats.ts';
 

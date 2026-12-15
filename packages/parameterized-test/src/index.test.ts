@@ -543,6 +543,7 @@ function checkTypes() {
     }),
   );
 }
+void checkTypes;
 
 test('the source condition exposes the same Node extension', () => {
   const result = spawnSync(

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { access, chmod, readFile, rm, writeFile } from 'node:fs/promises';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -132,15 +131,6 @@ async function startOwner(
     throw error;
   }
   return owner;
-}
-
-/** Ends a process that the test started and that may have ended. */
-function stop(pid: number): void {
-  try {
-    process.kill(pid);
-  } catch (error) {
-    if (!isErrno(error, 'ESRCH')) throw error;
-  }
 }
 
 /** Whether the pid is gone: a child of the test is gone only after Node reaped it. */

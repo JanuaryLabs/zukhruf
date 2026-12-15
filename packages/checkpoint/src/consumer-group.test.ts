@@ -54,7 +54,7 @@ class HostStore implements CheckpointStore<Write> {
 
   async claim(
     key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
+    _options?: { readonly signal?: AbortSignal },
   ): Promise<FencingToken> {
     this.#fail('claim');
     return this.#memory.claim(key);
@@ -62,7 +62,7 @@ class HostStore implements CheckpointStore<Write> {
 
   async read(
     key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
+    _options?: { readonly signal?: AbortSignal },
   ): Promise<StoredCheckpoint | undefined> {
     this.#fail('read');
     return this.#memory.read(key);
@@ -72,7 +72,7 @@ class HostStore implements CheckpointStore<Write> {
     key: CheckpointKey,
     state: string,
     keys: readonly string[],
-    options?: { readonly signal?: AbortSignal },
+    _options?: { readonly signal?: AbortSignal },
   ): Promise<ReadonlyMap<string, StoredValue>> {
     this.#fail('get');
     return this.#memory.get(key, state, keys);
@@ -81,7 +81,7 @@ class HostStore implements CheckpointStore<Write> {
   async *scan(
     key: CheckpointKey,
     state: string,
-    options?: { readonly signal?: AbortSignal },
+    _options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
     this.#fail('scan');
     yield* this.#memory.scan(key, state);
@@ -117,7 +117,7 @@ class HostStore implements CheckpointStore<Write> {
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
+    _options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     this.#fail('reset');
     await this.#memory.reset(consumerGroup, target);

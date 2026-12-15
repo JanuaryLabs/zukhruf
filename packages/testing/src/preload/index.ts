@@ -1,5 +1,4 @@
 import { extname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 /**
  * The URL of a preload that makes each package, and each of its subpaths,

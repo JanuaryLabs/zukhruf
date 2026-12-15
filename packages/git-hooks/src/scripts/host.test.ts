@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { repository as commitRepository } from '../testing/pre-commit-repository.ts';
 import { repository as pushRepository } from '../testing/pre-push-repository.ts';
 
 // A tool that gives the environment that it got, as JSON on its standard

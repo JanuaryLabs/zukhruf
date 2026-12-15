@@ -30,7 +30,7 @@ import {
   sharesWithThreads,
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
-import { type Server, serverAt, serverFixture } from './server.ts';
+import { serverAt, serverFixture } from './server.ts';
 
 /** A new database with the token table that the app creates before it starts. */
 export async function mysqlFixture(

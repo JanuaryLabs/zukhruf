@@ -1093,7 +1093,7 @@ WHERE k.referenced_object_id = OBJECT_ID(@table) AND k.parent_object_id <> k.ref
       await this.#copy(table.object, old, capture.key);
       await this.query(`DROP TABLE ${qualify(old)}`);
     }
-    for (const [index, table] of group.entries()) {
+    for (const table of group) {
       for (const statement of this.#statements)
         if (
           statement.kind === 'index' &&

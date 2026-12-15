@@ -297,7 +297,7 @@ test('a ready function sees each message once, in the order sent', async () => {
   const seen: unknown[] = [];
 
   // Act
-  await using started = await node(
+  await using _started = await node(
     "for (let n = 1; n <= 3; n++) setTimeout(() => process.send({ type: 'tick', n }), n * 50); setInterval(() => {}, 1000);",
   ).start({
     ready: {

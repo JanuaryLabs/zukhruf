@@ -6,7 +6,6 @@ import { test } from 'node:test';
 
 import {
   type NxJsonConfiguration,
-  type Tree,
   readJson,
   readJsonFile,
   updateJson,

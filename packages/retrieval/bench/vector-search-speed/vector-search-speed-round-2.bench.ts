@@ -27,8 +27,6 @@ import {
 } from './round-2-search.ts';
 import type { Answer, Ask, Job } from './vector-search-speed-round-2.worker.ts';
 
-type Factor = 'P' | 'S' | 'B' | 'Q';
-
 /** Where the port scans: SQL once for each row, or JavaScript over one array. */
 type Scan =
   | { readonly kind: 'js-cosine' }

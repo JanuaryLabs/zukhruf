@@ -1,6 +1,5 @@
 import type { Collection } from '@zukhruf/embeddings';
 
-import type { Keyword } from '../src/index.ts';
 import {
   type Article,
   type EvalSet,

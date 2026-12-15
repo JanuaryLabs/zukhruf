@@ -12,11 +12,7 @@ import {
   updateJson,
 } from '@nx/devkit';
 
-import {
-  changes,
-  generatorTree,
-  initializedTree,
-} from '../../testing/generator-tree.ts';
+import { changes, initializedTree } from '../../testing/generator-tree.ts';
 import useErasableSyntaxOnly from './use-erasable-syntax-only.ts';
 
 test('a repo that ran init before the option gets the tsconfig.base.json that init writes now', async () => {

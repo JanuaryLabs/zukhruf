@@ -2,7 +2,6 @@ import {
   type Bootstrap,
   type Primitive,
   type RunLog,
-  type Sample,
   type Section,
   Table,
   type Weighted,

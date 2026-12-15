@@ -142,7 +142,7 @@ async function lend(semaphore: Semaphore, socket: Socket): Promise<void> {
   // error gives its permit back.
   socket.on('error', () => {});
   try {
-    await using permit = await semaphore.acquire({ signal: closed.signal });
+    await using _permit = await semaphore.acquire({ signal: closed.signal });
     socket.write('+');
     if (!closed.signal.aborted) {
       await new Promise((resolve) =>

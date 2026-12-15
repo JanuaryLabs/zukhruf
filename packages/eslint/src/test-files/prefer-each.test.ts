@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';

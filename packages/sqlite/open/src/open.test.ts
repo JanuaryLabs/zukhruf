@@ -31,7 +31,6 @@ import {
   UnchangedJournal,
   WriteAheadLog,
   open,
-  sqliteResultCode,
 } from './index.ts';
 import { scratchDirectory } from './testing/scratch-directory.ts';
 
@@ -115,7 +114,7 @@ void test.each(journals, ([name, journal]) =>
     }
   }),
 );
-void test.each(journals, ([name, journal]) =>
+void test.each(journals, ([name]) =>
   test(`${name}: an owner killed inside a write transaction leaves a file that a reader reads at once, with only the commits`, async () => {
     await using dir = await scratchDirectory();
     const path = join(dir.path, 'notes.sqlite');
@@ -502,7 +501,7 @@ function thrown(fail: () => unknown): unknown {
 // It resolves when the lock is held; the program commits when the test lets
 // it go.
 async function holdWriteLock(path: string) {
-  return holdLock(path, `open(${JSON.stringify(path)})`, 'BEGIN IMMEDIATE');
+  return holdLock(`open(${JSON.stringify(path)})`, 'BEGIN IMMEDIATE');
 }
 
 // The child opens the database with the given expression (it can use open,
@@ -510,12 +509,7 @@ async function holdWriteLock(path: string) {
 // takes the lock. It holds the lock until the test lets it go, not for a time
 // of its own, so a slow test on a busy machine never outlasts it; then it
 // ends the transaction with the ending statement.
-async function holdLock(
-  path: string,
-  opening: string,
-  statement: string,
-  ending = 'COMMIT',
-) {
+async function holdLock(opening: string, statement: string, ending = 'COMMIT') {
   const index = new URL('./index.ts', import.meta.url).href;
   const child = spawn(
     process.execPath,
@@ -658,7 +652,6 @@ test('with timeout 0, an owner fails at once on the write lock of another progra
 // header, with its own page size.
 async function holdWriteLockOfNewFile(path: string) {
   return holdLock(
-    path,
     `new DatabaseSync(${JSON.stringify(path)})`,
     'BEGIN IMMEDIATE',
     'ROLLBACK',
@@ -791,7 +784,6 @@ test('UnchangedJournal opens a lock file that another program holds, with no wai
   // A lock file, as @zukhruf/fs holds it: no journal of its own on disk, and
   // an exclusive transaction while it holds the lock.
   await using _other = await holdLock(
-    path,
     `new DatabaseSync(${JSON.stringify(path)})`,
     'PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE',
   );
@@ -850,7 +842,6 @@ test('an owner opens a database in a rollback journal that another program reads
   }
   // The other program holds a read transaction of the rollback journal.
   await using other = await holdLock(
-    path,
     `new DatabaseSync(${JSON.stringify(path)}, { readOnly: true })`,
     'BEGIN',
   );
@@ -883,7 +874,6 @@ void test.each(
         vendor.exec('CREATE TABLE notes (title TEXT)');
       }
       await using reader = await holdLock(
-        path,
         `new DatabaseSync(${JSON.stringify(path)}, { readOnly: true })`,
         'BEGIN',
       );

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { type Server as NodeServer, createServer } from 'node:net';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
@@ -1406,7 +1405,7 @@ test(
       },
     );
     await alone.close();
-    await using master = await auto.share({
+    await using _master = await auto.share({
       clock: createClock(),
       signal: t.signal,
     });

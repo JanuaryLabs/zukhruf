@@ -10,6 +10,8 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": [],
     "exactOptionalPropertyTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
     "paths": {
       "#components/*": ["./src/components/*"],
       "#lib/*": ["./src/lib/*"],

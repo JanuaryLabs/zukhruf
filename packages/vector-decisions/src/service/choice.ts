@@ -10,7 +10,7 @@ export class Choice extends OneStateKind<ChoiceAnswer> {
 
   protected complete(
     answer: ChoiceAnswer,
-    probabilities: Float64Array,
+    _probabilities: Float64Array,
   ): ChoiceAnswer {
     return answer;
   }

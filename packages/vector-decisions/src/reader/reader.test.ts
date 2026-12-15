@@ -154,7 +154,7 @@ test('the model receives each text after the prefix of its EmbeddingGemma prompt
   // The prompts of EmbeddingGemma 2 at Venn's pinned revision, from its
   // config_sentence_transformers.json (fixtures/generate.py).
   const prefixes = Object.entries(venn.prompts).filter(
-    (entry): entry is [ReaderPrompt, string] => true,
+    (_entry): _entry is [ReaderPrompt, string] => true,
   );
 
   for (const [prompt, prefix] of prefixes) {

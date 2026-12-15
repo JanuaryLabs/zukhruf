@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { aborted } from 'node:util';
 
 import pg from 'pg';
 
 import { ConnectionFailedError, ContainerNotFoundError } from '@zukhruf/docker';
-import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady } from '../async/index.ts';
@@ -19,15 +17,6 @@ import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 import { runId } from './run-records.ts';
 
 const image = 'alpine:latest';
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Removes each container that carries `label=value`. A reuse() server has no

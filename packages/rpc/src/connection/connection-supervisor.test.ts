@@ -206,7 +206,7 @@ describe('Connection supervisor', () => {
   // Kept as a double: a real connection reports its close later, never inside send().
   test('send reports false while connecting and when the connection drops during the send', async (t) => {
     // Arrange: a connection that drops on every send.
-    const { supervisor, calls, events } = supervised();
+    const { supervisor, calls } = supervised();
     const peer = scriptedPeer<Message, Message>(async () => {
       peer.drop();
     });

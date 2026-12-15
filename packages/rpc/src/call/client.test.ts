@@ -41,7 +41,7 @@ const pipes = (resources: unknown) =>
     : Number.NaN;
 const noParams = (params: readonly unknown[]): params is [] =>
   params.length === 0;
-const isAnything = (answer: unknown): answer is unknown => true;
+const isAnything = (_answer: unknown): _answer is unknown => true;
 /** The error that a worker's port throws for a value that the structured clone refuses. */
 const isDataCloneError = (error: unknown) =>
   error instanceof DOMException && error.name === 'DataCloneError';

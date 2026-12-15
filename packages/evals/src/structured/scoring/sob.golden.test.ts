@@ -241,7 +241,7 @@ function sobLines(): { actual: JsonValue; testCase: Case }[] {
   return read;
 }
 
-void test.each(modalities, ({ modality, oracle, scorers, categories }) =>
+void test.each(modalities, ({ modality, oracle, scorers }) =>
   test(`${modality}: each line gives the 11 values and the weight of its eval_records row`, () => {
     const scorer = new ScorerSet(scorers, { comparer: new TreeWalk(spec) });
     const lines = sobLines();

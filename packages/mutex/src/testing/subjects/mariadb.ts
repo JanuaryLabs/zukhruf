@@ -33,7 +33,7 @@ import {
   sharesWithThreads,
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
-import { type Server, serverAt, serverFixture, serverOf } from './server.ts';
+import { serverAt, serverFixture, serverOf } from './server.ts';
 
 /**
  * The time limit of a one-try connect of these tests, the MariaDB server's own

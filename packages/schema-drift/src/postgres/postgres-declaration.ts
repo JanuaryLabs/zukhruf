@@ -954,7 +954,7 @@ WHERE k.contype = 'f' AND k.confrelid = $1::pg_catalog.regclass AND k.conrelid <
         `DROP TABLE ${qualify({ schema: table.object.schema, name: old })}`,
       );
     }
-    for (const [index, table] of group.entries()) {
+    for (const table of group) {
       for (const statement of this.#statements)
         if (
           statement.kind === 'index' &&

@@ -11,8 +11,6 @@ import type {
   DiagramSignal,
   DiagramSignalBox,
   DiagramTextColor,
-  DiagramTexture,
-  DiagramTone,
   DiagramViewport,
 } from '../model/diagram-ir.ts';
 import type {

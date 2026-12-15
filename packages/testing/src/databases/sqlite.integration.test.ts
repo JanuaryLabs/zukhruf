@@ -97,7 +97,7 @@ test('SQLite write locks release on exceptional scope exit', async () => {
   const failure = new Error('intentional lock scope failure');
 
   await assert.rejects(async () => {
-    await using lock = await sqlite.writeLock(database.path, 10_000);
+    await using _lock = await sqlite.writeLock(database.path, 10_000);
     assert.throws(
       () => database.connection.exec('INSERT INTO records VALUES (1)'),
       /database is locked/,
@@ -134,7 +134,7 @@ test('SQLite write locks expire while the caller waits in a synchronous write', 
     probe.exec('ROLLBACK');
     return false;
   };
-  await using lock = await sqlite.writeLock(database.path, 2_000);
+  await using _lock = await sqlite.writeLock(database.path, 2_000);
 
   // Act: an order, not a duration (#7065). The probe and the write are one
   // synchronous step, so the write starts right after the probe found the
@@ -167,7 +167,7 @@ test('SQLite write locks surface startup failure without waiting for readiness',
   );
 
   database.connection.exec('CREATE TABLE records (value INTEGER)');
-  await using lock = await sqlite.writeLock(database.path, 10_000);
+  await using _lock = await sqlite.writeLock(database.path, 10_000);
   assert.throws(
     () => database.connection.exec('INSERT INTO records VALUES (1)'),
     /database is locked/,

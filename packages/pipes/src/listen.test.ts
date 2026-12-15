@@ -534,7 +534,7 @@ describe('the options of listen', { skip: posixOnly }, () => {
     await using folder = defaultFolder();
     const endpoint = new PipeEndpoint('relay', { prefix: folder.prefix });
     const children: ReturnType<typeof copyInChild>[] = [];
-    await using server = await endpoint.listen(
+    await using _server = await endpoint.listen(
       (socket) => {
         children.push(copyInChild(socket));
       },
@@ -563,7 +563,7 @@ describe('the options of listen', { skip: posixOnly }, () => {
     await using folder = defaultFolder();
     const endpoint = new PipeEndpoint('marks', { prefix: folder.prefix });
     const { promise: accepted, resolve } = Promise.withResolvers<Socket>();
-    await using server = await endpoint.listen(resolve, { highWaterMark: 1 });
+    await using _server = await endpoint.listen(resolve, { highWaterMark: 1 });
 
     // Act
     const peer = await endpoint.address.connect();

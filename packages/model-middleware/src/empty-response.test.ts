@@ -22,15 +22,6 @@ import { readStream, streamParts, usage } from './scripted-text-stream.ts';
 
 type Unified = LanguageModelV4FinishReason['unified'];
 
-const caught = async (call: Promise<unknown>): Promise<unknown> => {
-  try {
-    await call;
-  } catch (error) {
-    return error;
-  }
-  assert.fail('The call must fail');
-};
-
 const finish = (unified: Unified): LanguageModelV4StreamPart => ({
   type: 'finish',
   usage,

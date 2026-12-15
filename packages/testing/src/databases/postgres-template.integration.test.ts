@@ -348,22 +348,22 @@ test('once templates take more than a quarter of the data directory, the templat
       `Two templates of ${bytes} bytes must fit in ${budget} bytes and three must not`,
     );
     {
-      await using clone = await second.database();
+      await using _clone = await second.database();
     }
     {
       // The first template is cloned after the second, so the second is now the one cloned least recently.
-      await using clone = await first.database();
+      await using _clone = await first.database();
     }
     assert.equal(builds.first, 1, 'Two templates under the quarter both stay');
 
     // Act: the third template puts the templates over the quarter.
     {
-      await using clone = await third.database();
+      await using _clone = await third.database();
     }
 
     // Assert
     {
-      await using clone = await first.database();
+      await using _clone = await first.database();
     }
     {
       await using clone = await second.database();
@@ -498,18 +498,18 @@ test('another key runs another build, and the same key on a new Postgres instanc
     await database.pool().query('CREATE TABLE items (id int)');
   };
   {
-    await using clone = await postgres.template({ key, build }).database();
+    await using _clone = await postgres.template({ key, build }).database();
   }
 
   // Act
   {
-    await using clone = await new Postgres({ environment: process.env })
+    await using _clone = await new Postgres({ environment: process.env })
       .template({ key, build })
       .database();
   }
   const reused = builds;
   {
-    await using clone = await postgres
+    await using _clone = await postgres
       .template({ key: randomUUID(), build })
       .database();
   }

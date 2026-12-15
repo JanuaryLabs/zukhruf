@@ -143,7 +143,7 @@ describe('two releases on one file', () => {
         using installing = open(path);
         Notifications.install(installing, { rows: 'keep' });
       }
-      await using first = new Notifications({ path, clock: createClock() });
+      await using _first = new Notifications({ path, clock: createClock() });
     }
     {
       // An earlier release with the tables of this one records its own
@@ -158,7 +158,7 @@ describe('two releases on one file', () => {
         using installing = open(path);
         Notifications.install(installing, { rows: 'keep' });
       }
-      await using notifications = new Notifications({
+      await using _notifications = new Notifications({
         path,
         clock: createClock(),
       });
@@ -175,7 +175,7 @@ describe('two releases on one file', () => {
         using installing = open(path);
         Notifications.install(installing, { rows: 'keep' });
       }
-      await using first = new Notifications({ path, clock: createClock() });
+      await using _first = new Notifications({ path, clock: createClock() });
     }
     {
       // A file of this release whose index differs, as the source between two
@@ -191,7 +191,7 @@ describe('two releases on one file', () => {
         using installing = open(path);
         Notifications.install(installing, { rows: 'keep' });
       }
-      await using notifications = new Notifications({
+      await using _notifications = new Notifications({
         path,
         clock: createClock(),
       });
@@ -250,7 +250,7 @@ describe('a construction next to the write of another program', () => {
         using installing = open(path);
         Notifications.install(installing, { rows: 'keep' });
       }
-      await using first = new Notifications({ path, clock: createClock() });
+      await using _first = new Notifications({ path, clock: createClock() });
     }
     using writer = open(path);
     writer.exec('BEGIN IMMEDIATE');
@@ -258,7 +258,7 @@ describe('a construction next to the write of another program', () => {
 
     {
       Notifications.install(database, { rows: 'keep' });
-      await using notifications = new Notifications({
+      await using _notifications = new Notifications({
         database,
         clock: createClock(),
       });
@@ -278,7 +278,7 @@ describe('a construction next to the write of another program', () => {
 
     {
       Notifications.install(database, { rows: 'keep' });
-      await using notifications = new Notifications({
+      await using _notifications = new Notifications({
         database,
         clock: createClock(),
       });

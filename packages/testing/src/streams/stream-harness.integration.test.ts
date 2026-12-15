@@ -151,7 +151,7 @@ test('disposing an unread errored stream does not mask a scope failure', async (
   using source = streams.source<number>();
   const failure = new Error('test failed');
   await assert.rejects(async () => {
-    await using reader = streams.reader(source.stream);
+    await using _reader = streams.reader(source.stream);
     source.error(new Error('unread stream failure'));
     throw failure;
   }, failure);

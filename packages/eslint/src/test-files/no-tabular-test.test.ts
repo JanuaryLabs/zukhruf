@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict';
-
 import { test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';

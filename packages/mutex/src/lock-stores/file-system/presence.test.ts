@@ -310,7 +310,7 @@ void test.each(stores, (store) => {
         await using directory = await new TemporaryFiles().directory(
           'mutex-test-',
         );
-        await using holder = await new NodeCommand(
+        await using _holder = await new NodeCommand(
           callerSource(store, directory.path),
           { name: 'holder', env: process.env, clock: globalThis },
         ).start({ ready: { message: 'holding' }, signal: t.signal });

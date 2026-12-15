@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
-import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
@@ -15,11 +13,10 @@ import {
   ExitError,
   ExitMissingError,
   OpenChannelError,
-  PrivateKey,
 } from './index.ts';
 import { dial } from './testing/dial.ts';
 import { hostKey } from './testing/host-key.ts';
-import { type Sshd, startSshd } from './testing/sshd.ts';
+import { startSshd } from './testing/sshd.ts';
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 

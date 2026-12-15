@@ -1,22 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
-import { userInfo } from 'node:os';
 import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import {
-  Client,
-  type ClientConfig,
-  ExitError,
-  PrivateKey,
-  ServerConn,
-} from './index.ts';
+import { Client, ExitError, ServerConn } from './index.ts';
 import { dial } from './testing/dial.ts';
 import { type SshAgent, startSshAgent } from './testing/ssh-agent.ts';
 import { startSshClientRig } from './testing/ssh-client.ts';
-import { type Sshd, startSshd } from './testing/sshd.ts';
+import { startSshd } from './testing/sshd.ts';
 
 const noSshd =
   process.platform === 'win32'

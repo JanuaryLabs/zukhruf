@@ -9,7 +9,6 @@ import { type TestContext, test } from 'node:test';
 import { connect as connectTls } from 'node:tls';
 
 import { type Container, Docker } from '@zukhruf/docker';
-import { TemporaryFiles } from '@zukhruf/fs';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
@@ -305,7 +304,7 @@ async function onSecondEngine(
   });
 
   // The matrix child must acquire a key.
-  await using child = await new NodeCommand(source(fixture.location), {
+  await using _child = await new NodeCommand(source(fixture.location), {
     name: 'child',
     env: process.env,
     clock: globalThis,

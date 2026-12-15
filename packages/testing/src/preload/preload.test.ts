@@ -244,3 +244,4 @@ function checkTypes() {
   // @ts-expect-error A preload hides at least one package.
   notInstalled();
 }
+void checkTypes;

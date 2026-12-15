@@ -1,23 +1,19 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
 import { type Socket, connect } from 'node:net';
-import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { type Duplex, finished } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
 
-import { createClock } from '@sinonjs/fake-timers';
-
 import { isErrno } from '@zukhruf/fs';
 import { type Endpoint, Server, type Serving, TcpEndpoint } from '@zukhruf/net';
 import { PipeEndpoint } from '@zukhruf/pipes';
 
-import { Client, OpenChannelError, PrivateKey } from './index.ts';
+import { OpenChannelError } from './index.ts';
 import { dial } from './testing/dial.ts';
-import { type Sshd, startSshd } from './testing/sshd.ts';
+import { startSshd } from './testing/sshd.ts';
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 

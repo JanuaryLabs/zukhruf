@@ -114,7 +114,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 3 });
-      await using holder = await semaphore.acquire({
+      await using _holder = await semaphore.acquire({
         signal: t.signal,
         weight: 2,
       });
@@ -149,7 +149,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         { signal: t.signal },
       );
       // The next caller must get the permit that the cancelled waiter gave back while the holder keeps its own.
-      await using next = await untilAborted(
+      await using _next = await untilAborted(
         semaphore.acquire({ signal: t.signal }),
         t.signal,
       );
@@ -215,7 +215,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         const mutex = new Mutex(host.store);
         const name = uniqueKey();
         const semaphore = new Semaphore({ mutex, name, permits: 2 });
-        await using holder = await semaphore.acquire({
+        await using _holder = await semaphore.acquire({
           signal: t.signal,
           weight: 2,
         });
@@ -261,7 +261,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 3 });
-      await using holder = await semaphore.acquire({
+      await using _holder = await semaphore.acquire({
         signal: t.signal,
         weight: 2,
       });
@@ -280,7 +280,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         'A failed try must give back the permit it took and the line',
       );
       // The next caller must get the free permit.
-      await using next = await untilAborted(
+      await using _next = await untilAborted(
         semaphore.acquire({ signal: t.signal }),
         t.signal,
       );
@@ -341,7 +341,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         Promise.all(
           [2, 3, 2, 3].map(async (weight) => {
             for (let round = 0; round < rounds; round++) {
-              await using permit = await semaphore.acquire({
+              await using _permit = await semaphore.acquire({
                 signal: t.signal,
                 weight,
               });
@@ -389,7 +389,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         'The waiter must wait while the permit is held',
       );
       // The waiter must get the permit that the holder gave back.
-      await using permit = await untilAborted(waiting, t.signal);
+      await using _permit = await untilAborted(waiting, t.signal);
     });
 
     test('a permit that its holder gives back never aborts its signal, as a lease its holder releases', async (t) => {
@@ -452,11 +452,11 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       // Assert
       assert.equal(tried, undefined);
       // The waiter must get both permits once the holder gives its permit back.
-      await using head = await untilAborted(waiting, t.signal);
+      await using _head = await untilAborted(waiting, t.signal);
       assert.equal(await semaphore.holders(), 2);
     });
 
-    test('a try returns nothing while the line is held, even with every permit free', async (t) => {
+    test('a try returns nothing while the line is held, even with every permit free', async () => {
       // Arrange: the key `<name>/line` (ADR 0038) is held through the mutex,
       // as by a caller at the head of the line: a real caller at the head
       // takes every free permit, so only this hold shows a free permit beside
@@ -524,7 +524,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       );
       assert.equal(lightWhileHeavyHolds, 'pending');
       // The later caller must get a permit once the head gives its permits back.
-      await using lightPermit = await untilAborted(lightAcquire, t.signal);
+      await using _lightPermit = await untilAborted(lightAcquire, t.signal);
     });
   });
 }
@@ -730,7 +730,7 @@ function processes<H extends FifoHost>(
         const semaphore = new Semaphore({ mutex, name, permits: 2 });
         const mine = await semaphore.acquire({ signal: t.signal });
         // The child must hold its permit.
-        await using holder = await new NodeCommand(
+        await using _holder = await new NodeCommand(
           `
           ${semaphoreIn(fixture.location, name, 2)}
           await semaphore.acquire({ signal: undefined });
@@ -815,7 +815,7 @@ function processes<H extends FifoHost>(
         await holder.process.ended;
 
         // Assert: the waiter must get the permit of the killed holder.
-        await using permit = await untilAborted(waiter, t.signal);
+        await using _permit = await untilAborted(waiter, t.signal);
         assert.equal(await semaphore.holders(), 1);
       });
 
@@ -857,7 +857,7 @@ function processes<H extends FifoHost>(
         await head.process.ended;
 
         // Assert: the next caller must get the line and the permit of the killed head.
-        await using next = await untilAborted(
+        await using _next = await untilAborted(
           semaphore.acquire({ signal: t.signal }),
           t.signal,
         );
@@ -1064,7 +1064,7 @@ describe('Semaphore lease loss with SocketStore', () => {
           permits: 1,
         });
         // The new leader must grant the permit once the frozen holder's lease duration passes.
-        await using permit = await untilAborted(
+        await using _permit = await untilAborted(
           semaphore.acquire({ signal: t.signal }),
           t.signal,
         );

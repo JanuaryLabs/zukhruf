@@ -54,7 +54,7 @@ describe('WaitGroup', () => {
     // Act
     for (let round = 0; round < 5; round++) {
       const work = group.add();
-      const waiting = group.wait({ signal: shutdown.signal });
+      void group.wait({ signal: shutdown.signal });
       work[Symbol.dispose]();
       await afterPendingReactions();
     }
