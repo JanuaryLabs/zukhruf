@@ -1,14 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  relative,
-  sep,
-} from 'node:path';
+import { basename, dirname, extname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
@@ -18,6 +10,7 @@ import {
 } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
 
+import { workspaceInput } from '../inputs/workspace-input.ts';
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 import { documentation } from './documentation.ts';
 import { testFile } from './test-file.ts';
@@ -74,16 +67,6 @@ const runnerFiles = [
       join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
   ),
 ];
-const inWorkspace = (workspaceRoot: string, path: string) => {
-  const folder = relative(workspaceRoot, path);
-  return !(
-    folder.startsWith('..') ||
-    isAbsolute(folder) ||
-    folder.split(sep).includes('node_modules')
-  );
-};
-const posix = (workspaceRoot: string, path: string) =>
-  relative(workspaceRoot, path).split(sep).join('/');
 // createNodes runs in every Nx command of the workspace, so an unreadable
 // manifest or a dependency that does not resolve is left out instead of
 // failing the graph.
@@ -102,7 +85,7 @@ function runtimeWorkspacePackages(workspaceRoot: string) {
   }
   const ownManifest = realpathSync(own);
   const seen = new Set([dirname(ownManifest)]);
-  const roots: string[] = [];
+  const folders: string[] = [];
   const walk = (manifest: string) => {
     let dependencies: Record<string, string>;
     try {
@@ -116,29 +99,31 @@ function runtimeWorkspacePackages(workspaceRoot: string) {
         continue;
       }
       const root = dirname(dependencyManifest);
-      if (inWorkspace(workspaceRoot, root) && !seen.has(root)) {
+      const folder = workspaceInput(workspaceRoot, root);
+      if (folder.kind === 'source' && !seen.has(root)) {
         seen.add(root);
-        roots.push(root);
+        folders.push(folder.input);
         walk(dependencyManifest);
       }
     }
   };
   walk(ownManifest);
-  return roots;
+  return folders;
 }
 function runnerInputs(workspaceRoot: string) {
-  if (!inWorkspace(workspaceRoot, import.meta.dirname)) {
+  if (workspaceInput(workspaceRoot, import.meta.dirname).kind !== 'source') {
     return [];
   }
   return [
-    ...runnerFiles.map(
-      (file) => `{workspaceRoot}/${posix(workspaceRoot, file)}`,
-    ),
-    // A test file of a dependency is no part of what the runner loads.
-    ...runtimeWorkspacePackages(workspaceRoot).flatMap((root) => {
-      const folder = `{workspaceRoot}/${posix(workspaceRoot, root)}`;
-      return [`${folder}/**/*`, `!${folder}/**/*.test.{ts,mts,cts,js,mjs}`];
+    ...runnerFiles.flatMap((file) => {
+      const located = workspaceInput(workspaceRoot, file);
+      return located.kind === 'source' ? [located.input] : [];
     }),
+    // A test file of a dependency is no part of what the runner loads.
+    ...runtimeWorkspacePackages(workspaceRoot).flatMap((folder) => [
+      `${folder}/**/*`,
+      `!${folder}/**/*.test.{ts,mts,cts,js,mjs}`,
+    ]),
   ];
 }
 

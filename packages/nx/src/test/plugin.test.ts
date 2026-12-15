@@ -267,6 +267,9 @@ test('in a workspace that holds the runner as its own source, an edit of the run
     files: {
       ...copies,
       'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+      'tools/nx/src/inputs/workspace-input.ts': await source(
+        '../inputs/workspace-input.ts',
+      ),
       '.gitignore': 'test-results.xml\nruns\n',
       'packages/a/package.json': packageJson('a'),
       'packages/a/src/x.test.ts':
@@ -345,6 +348,9 @@ void test.each(
       const files: Record<string, string> = {
         ...copies,
         'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+        'tools/nx/src/inputs/workspace-input.ts': await source(
+          '../inputs/workspace-input.ts',
+        ),
         'tools/nx/package.json': dependency('runner', { 'dep-a': '*' }),
         'packages/dep-a/package.json': dependency(
           'dep-a',

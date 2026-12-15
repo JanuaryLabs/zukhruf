@@ -1,6 +1,5 @@
-import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   type CreateNodes,
@@ -10,6 +9,7 @@ import {
   readJsonFile,
 } from '@nx/devkit';
 
+import { workspaceInput } from '../inputs/workspace-input.ts';
 import { projectRootFiles } from '../project-roots.ts';
 
 const eslintPlugin = '@nx/eslint/plugin';
@@ -116,11 +116,11 @@ function resolvesTo(spec: string, paths: string[], self: string) {
 // has no node (`"link": true`), so its source and its names are the inputs.
 function eslintPackageInputs(workspaceRoot: string) {
   const manifest = eslintManifest(workspaceRoot);
-  if (manifest.split(sep).includes('node_modules')) {
+  const folder = workspaceInput(workspaceRoot, dirname(manifest));
+  if (folder.kind === 'installed') {
     return [{ externalDependencies: ['@zukhruf/eslint'] }];
   }
-  const folder = relative(realpathSync(workspaceRoot), dirname(manifest));
-  if (folder.startsWith('..') || isAbsolute(folder)) {
+  if (folder.kind === 'outside') {
     throw new Error(
       `@zukhruf/eslint resolves to ${dirname(manifest)}, outside the workspace and outside node_modules, for example through npm link. Nx has no lockfile node for such a package, so @zukhruf/nx/lint cannot hash it. Install @zukhruf/eslint from the registry.`,
     );
@@ -130,7 +130,7 @@ function eslintPackageInputs(workspaceRoot: string) {
     peerDependencies: Record<string, string>;
   }>(manifest);
   return [
-    `{workspaceRoot}/${folder}/src/**/*`,
+    `${folder.input}/src/**/*`,
     {
       externalDependencies: [
         ...Object.keys(dependencies),

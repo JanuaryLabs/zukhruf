@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 
 import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
+  normalizePath,
 } from '@nx/devkit';
 
+import { workspaceInput } from '../inputs/workspace-input.ts';
 import { projectRootFiles } from '../project-roots.ts';
 import { typesEntries } from './exports.ts';
 
@@ -41,7 +43,7 @@ export const createNodes: CreateNodes = [
           'node_modules/.cache/@zukhruf/nx/api-report',
           root,
         );
-        const command = `node "${posix(relative(projectRoot, run))}" --temp-folder="${posix(relative(projectRoot, tempFolder))}"`;
+        const command = `node "${normalizePath(relative(projectRoot, run))}" --temp-folder="${normalizePath(relative(projectRoot, tempFolder))}"`;
         const runOptions = { command, cwd: '{projectRoot}' };
         const check: TargetConfiguration = {
           executor: 'nx:run-commands',
@@ -77,8 +79,6 @@ export const createNodes: CreateNodes = [
   },
 ];
 
-const posix = (path: string) => path.split(sep).join('/');
-
 // A project root with no package.json, such as a project.json root of an
 // app, publishes nothing.
 function manifest(projectRoot: string) {
@@ -98,20 +98,16 @@ function manifest(projectRoot: string) {
 function runnerInputs(
   workspaceRoot: string,
 ): NonNullable<TargetConfiguration['inputs']> {
-  const folder = relative(workspaceRoot, import.meta.dirname);
-  if (
-    folder.startsWith('..') ||
-    isAbsolute(folder) ||
-    folder.split(sep).includes('node_modules')
-  ) {
+  if (workspaceInput(workspaceRoot, import.meta.dirname).kind !== 'source') {
     return [
       { externalDependencies: ['@zukhruf/nx', '@microsoft/api-extractor'] },
     ];
   }
   return [
-    ...runnerFiles.map(
-      (file) => `{workspaceRoot}/${posix(relative(workspaceRoot, file))}`,
-    ),
+    ...runnerFiles.flatMap((file) => {
+      const located = workspaceInput(workspaceRoot, file);
+      return located.kind === 'source' ? [located.input] : [];
+    }),
     { externalDependencies: ['@microsoft/api-extractor'] },
   ];
 }
