@@ -1,3 +1,7 @@
+import { hash } from 'node:crypto';
+
+import canonicalize from 'canonicalize';
+
 import {
   ClosedWorld,
   MemorySnapshotIndex,
@@ -6,6 +10,7 @@ import {
 
 import type { CodeIdentity, PackageIdentity } from './code-identity.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
+import type { StageIdentity } from './stage.ts';
 import type { Reason } from './status.ts';
 
 /** What a stage uses now, to compare with its lock entry. */
@@ -100,6 +105,32 @@ export async function reasonsAgainst(
   ))
     reasons.push({ kind: 'output', path: key, change });
   return reasons;
+}
+
+/**
+ * The identity of a stage (ADR 0012). A stage with untracked code has none
+ * that covers its code. Any other stage has the sha256 of the canonical JSON
+ * (RFC 8785) of what its lock entry records before its run: the fingerprint
+ * of its definition, its modules, its packages and its inputs. The lock entry
+ * that the run writes holds these same values, so the stage gets the identity
+ * that the lock keys it by.
+ */
+export function stageIdentity(
+  current: Omit<Current, 'outputs'>,
+): StageIdentity {
+  if (current.code.untracked.length > 0) return { kind: 'untracked' };
+  return {
+    kind: 'tracked',
+    fingerprint: `sha256:${hash(
+      'sha256',
+      canonicalize({
+        definition: current.definition,
+        modules: Object.fromEntries(current.code.modules),
+        packages: Object.fromEntries(packageFingerprints(current.code)),
+        inputs: Object.fromEntries(current.inputs),
+      })!,
+    )}`,
+  };
 }
 
 function packageFingerprints(code: CodeIdentity): Map<string, string> {

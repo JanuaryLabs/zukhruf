@@ -45,7 +45,7 @@ The lock of `@zukhruf/fs` on `<lock>.lock`, which one run holds at a time. It is
 _Avoid_: Mutex, lock (the record)
 
 **Fingerprint**:
-The sha256 of a file's content, of a definition's canonical JSON, of a module, or of a package's installed bytes. A package's version is not its fingerprint: a reason names it for people.
+The sha256 of a file's content, of a definition's canonical JSON, of a module, or of a package's installed bytes. A package's version is not its fingerprint: a reason names it for people. The fingerprint of a stage is the sha256 of the canonical JSON of its definition, modules, packages and inputs as its lock entry records them; its run gets it to key partial progress (DVC keys its run-cache so). A stage with untracked code has none.
 _Avoid_: Checksum, digest, hash (when the role is meant), mtime
 
 ### The status

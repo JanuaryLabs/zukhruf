@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import canonicalize from 'canonicalize';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
@@ -18,6 +20,7 @@ import {
   type RunEvent,
   type Stage,
   StageFailedError,
+  type StageIdentity,
 } from './index.ts';
 
 // rank reads the corpus and writes a run; score reads the run and writes a
@@ -644,6 +647,210 @@ test('a stage gets the input files that were fingerprinted, absolute and sorted'
     ],
   ]);
 });
+
+test('each stage with tracked code gets its fingerprint: the sha256 of the canonical JSON of the definition, modules, packages and inputs that its lock entry records', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: withPackage,
+  });
+  const given = new Map<string, StageIdentity>();
+
+  // Act
+  await pipelineOf(root.path, [
+    rank(root.path, async ({ identity }) => {
+      given.set('rank', identity);
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+    score(root.path, async ({ identity }) => {
+      given.set('score', identity);
+      await put(root.path, 'scores/score.txt', '0.5');
+    }),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  const stages: Record<string, Record<string, JsonValue>> = JSON.parse(
+    await lockText(root.path),
+  ).stages;
+  assert.deepEqual(
+    given,
+    new Map(
+      ['rank', 'score'].map((name) => {
+        const { definition, modules, packages, inputs } = stages[name]!;
+        return [
+          name,
+          {
+            kind: 'tracked',
+            fingerprint: digest(
+              canonicalize({ definition, modules, packages, inputs })!,
+            ),
+          },
+        ];
+      }),
+    ),
+  );
+});
+
+test('a stage with untracked code gets no fingerprint', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'code/rank.cjs': 'module.exports = 1;\n' },
+  });
+  const given: StageIdentity[] = [];
+
+  // Act
+  await pipelineOf(root.path, [
+    {
+      ...rank(root.path, async ({ identity }) => {
+        given.push(identity);
+        await put(root.path, 'runs/rank.txt', 'ranked');
+      }),
+      code: [pathToFileURL(join(root.path, 'code/rank.cjs'))],
+    },
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.deepEqual(given, [{ kind: 'untracked' }]);
+});
+
+test('a stage that failed gets the same fingerprint when it runs again', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const given: StageIdentity[] = [];
+  await drain(
+    pipelineOf(root.path, [
+      rank(root.path, ({ identity }) => {
+        given.push(identity);
+        return Promise.reject(new Error('the ranker broke'));
+      }),
+    ]).run(),
+  );
+
+  // Act
+  await pipelineOf(root.path, [
+    rank(root.path, async ({ identity }) => {
+      given.push(identity);
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+  ])
+    .run()
+    .toArray();
+
+  // Assert
+  assert.equal(given.length, 2);
+  assert.equal(given[0]!.kind, 'tracked');
+  assert.deepEqual(given[1], given[0]);
+});
+
+test('a stage that runs again because its output changed gets the same fingerprint', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const given: StageIdentity[] = [];
+  const stages = [
+    rank(root.path, async ({ identity }) => {
+      given.push(identity);
+      await put(root.path, 'runs/rank.txt', 'ranked');
+    }),
+  ];
+  await pipelineOf(root.path, stages).run().toArray();
+  await put(root.path, 'runs/rank.txt', 'edited by hand');
+
+  // Act
+  const events = await pipelineOf(root.path, stages).run().toArray();
+
+  // Assert
+  assert.deepEqual(events, [
+    {
+      type: 'start',
+      stage: 'rank',
+      reasons: [{ kind: 'output', path: 'runs/rank.txt', change: 'modified' }],
+    },
+    { type: 'done', stage: 'rank' },
+  ]);
+  assert.equal(given.length, 2);
+  assert.equal(given[0]!.kind, 'tracked');
+  assert.deepEqual(given[1], given[0]);
+});
+
+void test.each(
+  [
+    {
+      change: 'its definition',
+      edit: async () => {},
+      definition: { depth: 2 },
+    },
+    {
+      change: 'a module of its code',
+      edit: (root: string) =>
+        put(
+          root,
+          'code/rank.ts',
+          "import { p } from 'pkg';\nexport const rank = p + 1;\n",
+        ),
+      definition: { depth: 1 },
+    },
+    {
+      change: 'an installed package',
+      edit: (root: string) =>
+        put(root, 'node_modules/pkg/index.js', 'export const p = 2;\n'),
+      definition: { depth: 1 },
+    },
+    {
+      change: 'an input file',
+      edit: (root: string) => put(root, 'corpus/a.txt', 'a, edited'),
+      definition: { depth: 1 },
+    },
+    {
+      change: 'a new input file',
+      edit: (root: string) => put(root, 'corpus/b.txt', 'b'),
+      definition: { depth: 1 },
+    },
+  ] satisfies readonly {
+    change: string;
+    edit: (root: string) => Promise<void>;
+    definition: JsonValue;
+  }[],
+  ({ change, edit, definition }) =>
+    test(`a change of ${change} changes the fingerprint a stage gets`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files: withPackage,
+      });
+      const given: StageIdentity[] = [];
+      const ranking = (depth: JsonValue) =>
+        rank(
+          root.path,
+          async ({ identity }) => {
+            given.push(identity);
+            await put(root.path, 'runs/rank.txt', 'ranked');
+          },
+          depth,
+        );
+      await pipelineOf(root.path, [ranking({ depth: 1 })])
+        .run()
+        .toArray();
+      await edit(root.path);
+
+      // Act
+      await pipelineOf(root.path, [ranking(definition)])
+        .run()
+        .toArray();
+
+      // Assert
+      assert.deepEqual(
+        given.map(({ kind }) => kind),
+        ['tracked', 'tracked'],
+      );
+      assert.notDeepEqual(given[1], given[0]);
+    }),
+);
 
 test('a stage that the list no longer declares has no entry after the next write', async () => {
   // Arrange

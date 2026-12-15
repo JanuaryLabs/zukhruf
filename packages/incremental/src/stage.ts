@@ -24,7 +24,20 @@ export type StageContext = {
   readonly signal: AbortSignal;
   /** The input files that the package fingerprinted for this run, absolute, sorted. */
   readonly inputs: readonly string[];
+  /** What the stage is for this run, to key partial progress by (ADR 0012). */
+  readonly identity: StageIdentity;
 };
+
+/**
+ * A stage whose code is tracked has a fingerprint, "sha256:" and 64 hex
+ * digits: of its definition, code identity and inputs, as the lock entry that
+ * the run writes records them. A stage that keeps partial progress keys it by
+ * this value, so a changed stage never reuses it. A stage with untracked code
+ * has none, so it keeps no partial progress.
+ */
+export type StageIdentity =
+  | { readonly kind: 'tracked'; readonly fingerprint: string }
+  | { readonly kind: 'untracked' };
 
 type StageFields = {
   /** Unique in the pipeline. */

@@ -14,6 +14,7 @@ export type {
   RelativePath,
   Stage,
   StageContext,
+  StageIdentity,
 } from './stage.ts';
 export { StageFailedError } from './stage-failed-error.ts';
 export { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';

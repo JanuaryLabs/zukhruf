@@ -79,7 +79,7 @@ A stage is data with one function. Each field says one thing that the stage uses
 | `outputs`    | Paths of files and folders under the root that the stage writes. Each must exist after the run.                                                                                                |
 | `definition` | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON (RFC 8785, with the npm package `canonicalize`).         |
 | `code`       | The entry modules of the code that the stage runs, at least one. The package fingerprints their static import closure.                                                                         |
-| `run`        | The work. It gets the input files that the package fingerprinted, and a signal.                                                                                                                |
+| `run`        | The work. It gets the input files that the package fingerprinted, a signal, and the stage's identity.                                                                                          |
 
 - **A file that a stage reads with `fs` is an input.** Declare it, or a change of it changes nothing. Code is the modules of `code` and what they import.
 - **Settings that the code reads from elsewhere go in the definition.** A collection that a stage loads through its declaration, and not as a file, is in neither its inputs nor its code. Put its snapshot id in the definition.
@@ -153,6 +153,7 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 - The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it, unless the lock was of format 1: the run writes it in format 2 before any stage.
 - The file lock `<lock>.lock` is a SQLite file that stays beside the lock. The host keeps it out of git.
 - The package never deletes an output, before or after a run ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
+- A stage gets its `identity`. A stage with tracked code gets `{ kind: 'tracked', fingerprint }`: the sha256 of the canonical JSON of the definition, modules, packages and inputs that its lock entry records after the run, without the outputs. A stage that keeps partial progress, such as a journal of the queries it answered, keys it by this fingerprint, so a stage that failed reads its progress when it runs again, and a changed stage never reads the progress of an earlier one. A stage with untracked code gets `{ kind: 'untracked' }` and keeps no partial progress, as DVC keeps no run-cache for an `always_changed` stage ([ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md)).
 
 ## Commit the lock file
 
@@ -246,6 +247,7 @@ The stages of `@capricious/cli` (one per split of a collection since capricious 
 | Code identity     | Gradle's classpath of a task's actions; Nx and Turborepo hash a project's files and the lockfile                                                          |
 | Untracked code    | Gradle's `doNotTrackState`; wireit's "not fully tracked" script; DVC's `always_changed`                                                                   |
 | Lock              | DVC `dvc.lock`; go-task `.task/` checksums; doit `.doit.db`                                                                                               |
+| Stage fingerprint | DVC's run-cache key, the sha256 of a stage's lock entry with its outputs reduced to their paths (`dvc/stage/cache.py`)                                    |
 | Up to date, stale | Gradle and MSBuild "up-to-date"; go-task `method: checksum`; DVC "changed"                                                                                |
 | Manual stage      | Bazel's `tags = ["manual"]`, out of wildcard builds; DVC's frozen stage, whose outputs are read as they are                                               |
 | Early cutoff      | Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018); Bazel's action keys from input digests; DVC checks deps again after an upstream ran |
@@ -284,7 +286,14 @@ type StageContext = {
   readonly signal: AbortSignal;
   /** The input files that the package fingerprinted for this run, absolute, sorted. */
   readonly inputs: readonly string[];
+  /** What the stage is for this run, to key partial progress by (ADR 0012). */
+  readonly identity: StageIdentity;
 };
+
+/** "sha256:" and the hex sha256 of the canonical JSON of { definition, modules, packages, inputs } as the stage's lock entry records them. A stage with untracked code has none. */
+type StageIdentity =
+  | { readonly kind: 'tracked'; readonly fingerprint: string }
+  | { readonly kind: 'untracked' };
 
 type StageFields = {
   readonly name: string; // unique in the pipeline
@@ -509,3 +518,4 @@ class PipelineBusyError extends Error {
 - [ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md): the lock compares its snapshots with @zukhruf/snapshot-differential.
 - [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md): the runtime is not part of a stage's fingerprint.
 - [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2.
+- [ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md): a stage gets its own fingerprint to key its partial progress.

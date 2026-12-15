@@ -25,6 +25,7 @@ import {
   holdsVersions,
   migrated,
   reasonsAgainst,
+  stageIdentity,
 } from './staleness.ts';
 import type { PlanStep, Reason, RunEvent, Selection } from './status.ts';
 import { UnknownTargetError } from './unknown-target-error.ts';
@@ -226,6 +227,7 @@ export class Pipeline {
           inputs: [...current.inputs.keys()].map((path) =>
             join(this.#root, path),
           ),
+          identity: stageIdentity(current),
         });
         await this.#checkOutputs(ordered.outputs);
       } catch (error) {
