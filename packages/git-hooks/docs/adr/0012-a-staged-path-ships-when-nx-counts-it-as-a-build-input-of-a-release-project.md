@@ -1,6 +1,6 @@
 # A staged path ships when nx counts it as a build input of a project in the release group
 
-Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065).
+Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065). Amended 2026-12-15 by step 3 of the plan (#5842): `shippedPaths` gives the types that release once, beside the packages, each with its root and package name, and a release group that matches no project ships nothing (points 6 and 7).
 
 Decision-makers: the owner, 2026-12-15 (session 77cedb94, recorded on #8368), for the definition: "A staged path is shipped when nx counts it as an input of the build target of a project in the release group". The implementer session of step 2 of that plan, from the measurements below, for where nx runs and how nx judges a deleted path.
 
@@ -10,7 +10,7 @@ nx release puts a project in a release group by `release.projects` or `release.g
 
 ## Decision
 
-A changed path of the staged commit ships when nx counts it as an input of the `build` target of the project that owns it, and that project is in a release group of the repo's nx release config. The internal module `src/shipped-paths.ts` gives them: `shippedPaths(commit: StagedCommit): Promise<readonly ShippedPaths[]>`, where `ShippedPaths` is `{ project, paths }`, sorted by project and by path. The paths are relative to the top of the repo. The module is not exported from `src/index.ts`. The checks of #5842, #6065 and #8368 read it.
+A changed path of the staged commit ships when nx counts it as an input of the `build` target of the project that owns it, and that project is in a release group of the repo's nx release config. The internal module `src/shipped-paths.ts` gives them: `shippedPaths(commit: StagedCommit): Promise<ShippedPaths | undefined>`, where `ShippedPaths` is `{ releasingTypes, packages }` and each `ShippedPackage` of `packages` is `{ project, root, packageName, paths }`, sorted by project and by path. It is `undefined` when the commit ships nothing, so `packages` holds at least one package. The paths and the root of the project are relative to the top of the repo; `packageName` is the `name` of the project's `package.json`; `releasingTypes` are the Conventional Commits types that nx release makes a version of. The module is not exported from `src/index.ts`. The checks of #5842, #6065 and #8368 read it.
 
 1. **nx decides each part.** A worker, `src/shipped-paths-worker.ts`, loads the nx of the snapshot and asks it:
    - the release groups: `createNxReleaseConfig` with the `release` of `readNxJson()`, which follows `extends`, as `nx release version` reads them (`nx/src/command-line/release/version.js:44-48`);
@@ -20,6 +20,8 @@ A changed path of the staged commit ships when nx counts it as an input of the `
 3. **nx runs in the snapshot of the staged commit, with its packages**, as [ADR 0004](./0004-a-step-reads-a-tree-and-runs-its-tools-in-a-snapshot.md) gives for each tool: `commit.snapshot({ packages: true })`, then `snapshot.run(process.execPath, [worker, request, result])`. The worker runs with the tool environment and the snapshot as its current folder, so nx finds the workspace of the commit, and `require` resolves the nx of the commit's packages. The changed paths go to the worker in a file, and its answer comes back in a file, so a large commit does not reach the limit of the command line, and the output of nx is not parsed.
 4. **A commit that changes no file opens no snapshot.** It ships nothing.
 5. **A failure of nx is an error.** When the worker exits with a code other than 0, such as when nx release rejects its config, `shippedPaths` throws an error with the output of the worker. The step that reads it decides its outcome.
+6. **A release group that matches no project ships nothing.** nx release has no "no config" state: with no `release` in `nx.json`, it makes one group of the public library projects. When a group matches no project, `createNxReleaseConfig` returns the error `RELEASE_GROUP_MATCHES_NO_PROJECTS` and `nx release` stops before it versions a project, so the repo releases nothing. The worker answers that nothing ships (`null`, which `shippedPaths` gives as `undefined`) for that error code only; every other error of the config stays an error (point 5). A repo of private packages, or one whose packages nx does not type as libraries, gets it with no release config.
+7. **The types that release come from the same config.** `releasingTypes` lists each type of the resolved `conventionalCommits.types` whose `semverBump` is not `none`, in the order of that config: the defaults of nx (`feat` minor, `fix` patch; `perf` and `refactor` are `none`), then each type the repo sets. nx release reads that config to version a project (`nx/src/command-line/release/utils/semver.js` `determineSemverChange`). The types are a fact of the workspace, not of a project, so `ShippedPaths` holds them once, beside the packages, and a check reads them from the one nx run that gives the paths.
 
 ## Considered Options
 
@@ -35,7 +37,7 @@ A changed path of the staged commit ships when nx counts it as an input of the `
 - A check that reads `shippedPaths` pays for the snapshot of the staged commit with packages, and for one nx process. In a commit-msg run, the checks share one snapshot, and each call runs the worker again.
 - A commit that changes a lockfile waits for the install of that lockfile, as each step with packages does (ADR 0004).
 - A release project without a `build` target has no build inputs, so it ships no path.
-- A repo whose nx release config nx rejects, such as one whose release group matches no project, gets the error of nx from each check that reads `shippedPaths`.
+- A repo whose nx release config nx rejects for a reason other than a group that matches no project gets the error of nx from each check that reads `shippedPaths`.
 - The worker loads modules under `nx/src/*`, which the `exports` of nx name, as `NxReleaseScope` does ([ADR 0003](./0003-a-commit-msg-step-asks-the-parser-of-the-repos-own-nx.md)). `computeAffectedTasks` with `explain` is in nx 24.1; with an nx that does not have it, the worker fails and the check stops with the error of nx. When nx moves these modules, the worker must follow it.
 
 ## Confirmation

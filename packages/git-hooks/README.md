@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -890,12 +890,14 @@ import {
   NoAttributionTrailer,
   NoBreakingChange,
   NxReleaseScope,
+  ReleaseType,
   commitMsg,
 } from '@zukhruf/git-hooks';
 
 await commitMsg([
   new NxReleaseScope(),
   new NoBreakingChange(),
+  new ReleaseType(),
   new NoAttributionTrailer(),
 ]);
 ```
@@ -940,6 +942,17 @@ breaking  nx release reads this message as a breaking change and makes a major
 ```
 
 The step asks the parser of the repo's own nx (`parseGitCommit`), so it judges the message as `nx release` of the repo does. It needs `nx` in the repo. The body is the message after its first paragraph, as `git log --format=%b` gives it. A merge commit passes.
+
+## Release each change that ships
+
+`ReleaseType` stops a commit that changes shipped files of a published package when nx release makes no version of the commit's type, such as `test`, `docs` or `chore`. nx release then skips the commit, so npm never gets the change. A file ships when nx counts it as an input of the `build` target of a project in the repo's release group ([ADR 0012](./docs/adr/0012-a-staged-path-ships-when-nx-counts-it-as-a-build-input-of-a-release-project.md)): a source file ships, its test, its README and its `src/testing` files do not.
+
+```text
+release-type this commit changes shipped files of @zukhruf/fs (src/temporary-files.ts), but its type "test" releases nothing, so npm never gets the change. Use feat, fix, perf or refactor, or commit the shipped files on their own.
+✖ commit stopped by the commit-msg hook
+```
+
+The types that release are those whose `semverBump` is not `none` in the repo's resolved release config: the nx defaults (`feat` minor, `fix` patch) and each type that `release.conventionalCommits.types` adds. zukhruf adds `perf` and `refactor` as patch, so the step names `feat, fix, perf or refactor`; a repo that keeps the defaults gets `feat or fix`. A breaking change releases whatever its type. The step parses the subject with the parser of the repo's own nx (`parseGitCommit`), and runs nx in a snapshot of the staged commit with its packages, so it needs `nx` in the repo. A commit whose files no published package ships passes, and so does every commit in a repo whose release group matches no project, as it releases nothing. A subject that is no conventional header, such as that of a merge commit, is skipped.
 
 ## Keep attribution trailers out
 
@@ -1052,6 +1065,7 @@ class Build extends Step<Push> {
 // Commit-msg steps.
 class NxReleaseScope extends Step<CommitMsg> {} // name: 'scope'
 class NoBreakingChange extends Step<CommitMsg> {} // name: 'breaking'
+class ReleaseType extends Step<CommitMsg> {} // name: 'release-type'
 class NoAttributionTrailer extends Step<CommitMsg> {} // name: 'trailer'
 
 // The subjects. They are exported as types: the hook builds them.

@@ -5,10 +5,25 @@ import { TemporaryFiles } from '@zukhruf/fs';
 
 import type { StagedCommit } from './commit.ts';
 
-// One project of the repo's nx release group, with the changed paths of the
-// commit that it ships.
+// What the staged commit ships: the projects of the repo's nx release group
+// whose build reads a changed path, and the Conventional Commits types that
+// nx release makes a version of, a fact of the workspace.
 export interface ShippedPaths {
+  // In the order of the repo's resolved release config.
+  readonly releasingTypes: readonly string[];
+  // Sorted by project.
+  readonly packages: readonly [ShippedPackage, ...ShippedPackage[]];
+}
+
+// One project of the repo's nx release group, with the changed paths of the
+// commit that it ships, relative to the repo.
+export interface ShippedPackage {
   readonly project: string;
+  // The folder of the project, relative to the repo.
+  readonly root: string;
+  // The name of the package on npm, from the package.json of the project.
+  readonly packageName: string;
+  // Sorted.
   readonly paths: readonly string[];
 }
 
@@ -20,17 +35,19 @@ const worker = join(
 );
 
 // The changed paths of the staged commit that a published package ships,
-// grouped by project, sorted by project and path. A path ships when nx counts
-// it as an input of the build target of the project that owns it, and that
-// project is in a release group of the repo's nx release config. A deleted
-// path counts when the build read it, because deleting it changes the
-// package. nx runs in the snapshot of the staged commit, with its packages
-// (ADR 0012), so it judges the commit, not the working tree.
+// grouped by project, or undefined when the commit ships nothing. A path
+// ships when nx counts it as an input of the build target of the project that
+// owns it, and that project is in a release group of the repo's nx release
+// config. A deleted path counts when the build read it, because deleting it
+// changes the package. nx runs in the snapshot of the staged commit, with its
+// packages (ADR 0012), so it judges the commit, not the working tree. A repo
+// whose release group matches no project releases nothing, so it ships
+// nothing.
 export async function shippedPaths(
   commit: StagedCommit,
-): Promise<readonly ShippedPaths[]> {
+): Promise<ShippedPaths | undefined> {
   const changes = await commit.changes();
-  if (changes.length === 0) return [];
+  if (changes.length === 0) return undefined;
   const snapshot = await commit.snapshot({ packages: true });
   await using files = await new TemporaryFiles().directory(
     'git-hooks-shipped-',
@@ -44,7 +61,8 @@ export async function shippedPaths(
       `nx could not tell which staged paths a published package ships (exit ${run.status}):\n${run.stderr.trimEnd()}`,
     );
   const shipped: unknown = JSON.parse(await readFile(result, 'utf8'));
-  if (!Array.isArray(shipped) || !shipped.every(isShippedPaths))
+  if (shipped === null) return undefined;
+  if (!isShippedPaths(shipped))
     throw new TypeError(
       `the worker wrote a result that is not known: ${JSON.stringify(shipped)}`,
     );
@@ -55,10 +73,33 @@ function isShippedPaths(value: unknown): value is ShippedPaths {
   return (
     typeof value === 'object' &&
     value !== null &&
+    'releasingTypes' in value &&
+    isStrings(value.releasingTypes) &&
+    'packages' in value &&
+    Array.isArray(value.packages) &&
+    value.packages.length > 0 &&
+    value.packages.every(isShippedPackage)
+  );
+}
+
+function isShippedPackage(value: unknown): value is ShippedPackage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
     'project' in value &&
     typeof value.project === 'string' &&
+    'root' in value &&
+    typeof value.root === 'string' &&
+    'packageName' in value &&
+    typeof value.packageName === 'string' &&
     'paths' in value &&
-    Array.isArray(value.paths) &&
-    value.paths.every((path: unknown) => typeof path === 'string')
+    isStrings(value.paths)
+  );
+}
+
+function isStrings(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item: unknown) => typeof item === 'string')
   );
 }

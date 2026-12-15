@@ -23,6 +23,7 @@ export {
   OneRuntimeCopy,
   type OneRuntimeCopyOptions,
 } from './one-runtime-copy.ts';
+export { ReleaseType } from './release-type.ts';
 export type { Branch, BranchCommit, UpstreamMerge } from './branch-commit.ts';
 export type { Push } from './push.ts';
 export type { RefUpdate } from './ref-update.ts';

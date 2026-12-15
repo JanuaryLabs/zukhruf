@@ -3,7 +3,8 @@
 // nx of the snapshot, never the nx next to this file, so nx reads the
 // workspace of the commit with the packages of the commit. The request file
 // holds the changed paths, as a JSON array; the result file gets the release
-// projects whose build reads one of them, as `shipped-paths.ts` reads it.
+// projects whose build reads one of them and the types that release, or null
+// when no release project ships one of them, as `shipped-paths.ts` reads it.
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -58,13 +59,29 @@ const { error, nxReleaseConfig } = await createNxReleaseConfig(
   await createProjectFileMapUsingProjectGraph(graph),
   nxJson.release ?? {},
 );
-if (error !== null)
+// A release group that matches no project, such as the group that nx makes
+// when the repo has no release config and no public library: nx release
+// stops before it versions a project, so the repo releases nothing and ships
+// nothing.
+if (error?.code === 'RELEASE_GROUP_MATCHES_NO_PROJECTS') {
+  await writeFile(resultFile, 'null');
+  process.exit(0);
+}
+if (error !== null || nxReleaseConfig === null)
   throw new Error(`nx release rejects its config: ${JSON.stringify(error)}`);
 const released = new Set(
-  Object.values(nxReleaseConfig?.groups ?? {}).flatMap(
+  Object.values(nxReleaseConfig.groups ?? {}).flatMap(
     (group) => group.projects,
   ),
 );
+// The Conventional Commits types that nx release makes a version of, in the
+// order of the resolved config: its defaults, then the types that the repo
+// adds.
+const releasingTypes = Object.entries<{ readonly semverBump: string }>(
+  nxReleaseConfig.conventionalCommits.types ?? {},
+)
+  .filter(([, { semverBump }]) => semverBump !== 'none')
+  .map(([type]) => type);
 
 // nx matches each changed path against the inputs of each build task, as
 // `nx affected --explain` does. The match reads the patterns of the inputs,
@@ -94,14 +111,33 @@ for (const [task, reasons] of Object.entries(explanation?.affected ?? {})) {
     shipped.set(project, [...(shipped.get(project) ?? []), file]);
   }
 }
+const packages = await Promise.all(
+  [...shipped]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(async ([project, files]) => {
+      const node = graph.nodes[project];
+      if (node === undefined)
+        throw new TypeError(`the project graph has no ${project}`);
+      const { root } = node.data;
+      const manifest: unknown = JSON.parse(
+        await readFile(join(root, 'package.json'), 'utf8'),
+      );
+      if (
+        typeof manifest !== 'object' ||
+        manifest === null ||
+        !('name' in manifest) ||
+        typeof manifest.name !== 'string'
+      )
+        throw new TypeError(`the package.json of ${project} has no name`);
+      return {
+        project,
+        root,
+        packageName: manifest.name,
+        paths: [...new Set(files)].sort(),
+      };
+    }),
+);
 await writeFile(
   resultFile,
-  JSON.stringify(
-    [...shipped]
-      .map(([project, files]) => ({
-        project,
-        paths: [...new Set(files)].sort(),
-      }))
-      .sort((left, right) => left.project.localeCompare(right.project)),
-  ),
+  JSON.stringify(packages.length === 0 ? null : { releasingTypes, packages }),
 );

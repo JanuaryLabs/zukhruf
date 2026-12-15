@@ -104,7 +104,7 @@ async function workspace(top: string) {
     class Records extends Step<CommitMsg> {
       readonly name = 'records';
       async run({ commit }: CommitMsg) {
-        return this.pass(JSON.stringify(await shippedPaths(commit)));
+        return this.pass(JSON.stringify((await shippedPaths(commit)) ?? null));
       }
     }
     const outcomes = await commitMsg(
@@ -129,9 +129,17 @@ test('a staged source file of a project in the release group is shipped, under t
   const shipped = await repo.shipped();
 
   // Assert
-  assert.deepEqual(shipped, [
-    { project: '@probe/a', paths: ['packages/a/src/index.ts'] },
-  ]);
+  assert.deepEqual(shipped, {
+    releasingTypes: ['feat', 'fix'],
+    packages: [
+      {
+        project: '@probe/a',
+        root: 'packages/a',
+        packageName: '@probe/a',
+        paths: ['packages/a/src/index.ts'],
+      },
+    ],
+  });
 });
 
 test('the test file, the README and a src/testing file of a project in the release group are not shipped, as its build does not read them', async () => {
@@ -151,9 +159,17 @@ test('the test file, the README and a src/testing file of a project in the relea
   const shipped = await repo.shipped();
 
   // Assert
-  assert.deepEqual(shipped, [
-    { project: '@probe/a', paths: ['packages/a/src/index.ts'] },
-  ]);
+  assert.deepEqual(shipped, {
+    releasingTypes: ['feat', 'fix'],
+    packages: [
+      {
+        project: '@probe/a',
+        root: 'packages/a',
+        packageName: '@probe/a',
+        paths: ['packages/a/src/index.ts'],
+      },
+    ],
+  });
 });
 
 test('a staged source file of a project outside the release group is not shipped', async () => {
@@ -168,9 +184,17 @@ test('a staged source file of a project outside the release group is not shipped
   const shipped = await repo.shipped();
 
   // Assert
-  assert.deepEqual(shipped, [
-    { project: '@probe/a', paths: ['packages/a/src/index.ts'] },
-  ]);
+  assert.deepEqual(shipped, {
+    releasingTypes: ['feat', 'fix'],
+    packages: [
+      {
+        project: '@probe/a',
+        root: 'packages/a',
+        packageName: '@probe/a',
+        paths: ['packages/a/src/index.ts'],
+      },
+    ],
+  });
 });
 
 test('a deleted source file of a project in the release group is shipped, as deleting it changes the package', async () => {
@@ -184,7 +208,15 @@ test('a deleted source file of a project in the release group is shipped, as del
   const shipped = await repo.shipped();
 
   // Assert
-  assert.deepEqual(shipped, [
-    { project: '@probe/a', paths: ['packages/a/src/index.ts'] },
-  ]);
+  assert.deepEqual(shipped, {
+    releasingTypes: ['feat', 'fix'],
+    packages: [
+      {
+        project: '@probe/a',
+        root: 'packages/a',
+        packageName: '@probe/a',
+        paths: ['packages/a/src/index.ts'],
+      },
+    ],
+  });
 });
