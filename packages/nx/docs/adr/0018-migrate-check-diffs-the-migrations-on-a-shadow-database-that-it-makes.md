@@ -20,7 +20,7 @@ Facts read on 2026-11-20 with Prisma 7.10.1 (a scratch project and a Postgres 18
 
 ## Decision
 
-The prisma area gives each Prisma project two more targets, and both run a script of this package, `src/prisma/migrate-diff.ts`, that takes a new, empty database from `@zukhruf/testing/postgres`, gives it to Prisma as `SHADOW_CONNECTION_STRING`, and drops it after the diff.
+The prisma area gives each Prisma project two more targets, and both run a script of this package, `src/prisma/scripts/migrate-diff.ts`, that takes a new, empty database from `@zukhruf/testing/postgres`, gives it to Prisma as `SHADOW_CONNECTION_STRING`, and drops it after the diff.
 
 1. **`migrate:check` runs `prisma migrate diff --from-migrations migrations --to-schema . --exit-code`.** It is cached. Its inputs are `{projectRoot}/**/*.prisma`, `{projectRoot}/prisma.config.ts`, `{projectRoot}/migrations/**/*` and the package `prisma`. When the diff is not empty, it prints Prisma's diff and one line that names the two ways out: a new migration with `migrate:create`, or a schema that matches the migrations.
 2. **`migrate:create --name <name>` writes `migrations/<UTC time>_<name>/migration.sql`** with `--script --output`, the folder name of `prisma migrate dev`. It needs no TTY and no dev database, so it writes what the agents wrote by hand. Its SQL can still fail on a table with rows (a required column with no default); the person edits it, as after `migrate dev --create-only`.
@@ -36,7 +36,7 @@ The prisma area gives each Prisma project two more targets, and both run a scrip
 
 ## Consequences
 
-- `migrate-diff.ts` reads its environment, the time, and writes to the console, which `island/no-process-env`, `island/no-ambient-time` and `island/no-console` refuse in library code. The root `eslint.config.mjs` turns the three rules off for the file, with its reason, as it does for `check-plan-fresh.ts` of the opentofu area.
+- `migrate-diff.ts` reads its environment, the time, and writes to the console, which `island/no-process-env`, `island/no-ambient-time` and `island/no-console` refuse in library code. The file lives in a `scripts/` folder, which the island rules leave to programs of their own (the `SCRIPTS` file set of @zukhruf/eslint), as `check-plan-fresh.ts` of the opentofu area does (#8463).
 - The typecheck of a db package needs Docker, as its test already does.
 - A config that reads the shadow URL from another variable, or not at all (factory reads only `DATABASE_URL`), makes `migrate:check` stop with Prisma's message about `datasource.shadowDatabaseUrl`.
 - The proof of 2026-11-20 on a workspace that the prisma generator wrote (Nx 24.0.6, Prisma 7.10.1): `migrate:check` passed on the empty package, `migrate:create --name init` wrote the table of a new model, `migrate:check` passed and then replayed from the cache, failed on a column with no migration and on a migration with no model, and the typecheck failed with it; a `SHADOW_CONNECTION_STRING` in `.env` that named another database kept its table.

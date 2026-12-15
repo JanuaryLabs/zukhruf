@@ -208,37 +208,6 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
-  // The freshness check of @zukhruf/nx/opentofu is a command line program
-  // that the `show` target runs: it tells the person why the saved plan is
-  // refused, and its exit code stops the target (packages/nx ADR 0007). It
-  // gives its environment to git.
-  {
-    files: ['packages/nx/src/opentofu/check-plan-fresh.ts'],
-    rules: { 'island/no-console': 'off', 'island/no-process-env': 'off' },
-  },
-  // The migration diff of @zukhruf/nx/prisma is a command line program that
-  // the migrate:check and migrate:create targets run: it gives its
-  // environment to Docker and to Prisma, names a new migration by the time,
-  // as `prisma migrate dev` does, and tells the person what failed or what it
-  // wrote (packages/nx ADR 0018).
-  {
-    files: ['packages/nx/src/prisma/migrate-diff.ts'],
-    rules: {
-      'island/no-console': 'off',
-      'island/no-process-env': 'off',
-      'island/no-ambient-time': 'off',
-    },
-  },
-  // The runner of the inferred test target is a command line program: it
-  // gives its environment to the test process (packages/nx ADR 0004), whose
-  // preload reads the pipe of the permits from it (ADR 0030).
-  {
-    files: [
-      'packages/nx/src/test/run.ts',
-      'packages/nx/src/test/concurrent-tests.ts',
-    ],
-    rules: { 'island/no-process-env': 'off' },
-  },
   // The keeper of @zukhruf/process waits the grace before SIGKILL with
   // `sleep`, found on the parent's PATH: a runtime helper of the library, as
   // process.execPath is, not host configuration. The target's own env may have

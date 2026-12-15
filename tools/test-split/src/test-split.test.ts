@@ -142,12 +142,12 @@ void test.each(
     },
     {
       runs: "the runner of @zukhruf/nx's source, after a flag of Node",
-      command: `node --conditions=@zukhruf/source "../nx/src/test/run.ts" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
+      command: `node --conditions=@zukhruf/source "../nx/src/test/scripts/run.ts" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
       include: sharded,
     },
     {
       runs: "the runner of @zukhruf/nx's build",
-      command: `node "../../node_modules/@zukhruf/nx/dist/test/run.js" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
+      command: `node "../../node_modules/@zukhruf/nx/dist/test/scripts/run.js" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/nx/failed-first.json" ${reporters}`,
       include: sharded,
     },
     { runs: 'vitest', command: 'vitest run', include: whole },

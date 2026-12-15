@@ -345,7 +345,7 @@ See [ADR 0026](./docs/adr/0026-the-test-runner-starts-every-file-at-once-and-run
 
 ### Run one file or one test
 
-`<run.js>` is `dist/test/run.js` of this package, written relative to the project root. It starts `node` with `--import` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
+`<run.js>` is `dist/test/scripts/run.js` of this package, written relative to the project root. It starts `node` with `--import` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)), then the words of the command, the files last. Each `--selection="<glob>"` is a glob of the test selection (see above).
 
 Put the test files after `--` to run only them, as with `@nx/jest` and `@nx/vite`. A word that does not start with `-` and ends with `.test.{ts,mts,cts,js,mjs}` names test files, and a glob does too. Then the selection goes:
 
@@ -713,7 +713,7 @@ When a variable has no value, OpenTofu asks for it, or stops with "No value for 
 
 ### Check that a saved plan is fresh
 
-`show` runs the freshness check first. The check is a Node script inside this package (`src/opentofu/check-plan-fresh.ts`). The plugin gives its path relative to the environment. The check stops `show` in two cases:
+`show` runs the freshness check first. The check is a Node script inside this package (`src/opentofu/scripts/check-plan-fresh.ts`). The plugin gives its path relative to the environment. The check stops `show` in two cases:
 
 - The environment has no `tfplan`. Run `preview` first.
 - A file of the project changed after `preview` wrote the plan. The message names the file.
@@ -835,7 +835,7 @@ npx nx run @acme/db:migrate:create --name add_patient_age
 npx nx run @acme/db:migrate:check
 ```
 
-- Both run `src/prisma/migrate-diff.ts` of this package. The script reads the `provider` of the `datasource` block of the schema, and the shadow database follows it:
+- Both run `src/prisma/scripts/migrate-diff.ts` of this package. The script reads the `provider` of the `datasource` block of the schema, and the shadow database follows it:
   - `postgresql`: the script takes a new, empty database from `@zukhruf/testing/postgres`, gives it to Prisma as `SHADOW_CONNECTION_STRING`, and drops it after the diff. Prisma replays the migrations there. So the targets need Docker and `@zukhruf/testing`, as the tests of a db package do, and no `.env` entry, dev database or CI step. A `SHADOW_CONNECTION_STRING` in `.env` or in the shell is not used, so its database is never emptied. `prisma.config.ts` must read `datasource.shadowDatabaseUrl` from `SHADOW_CONNECTION_STRING`, as the [prisma generator](#prisma-generator) writes it. Else Prisma stops with "You must set `datasource.shadowDatabaseUrl`".
   - `sqlite`: the script sets no `SHADOW_CONNECTION_STRING` and starts no database. With no shadow URL, Prisma replays the migrations on an in-memory SQLite database. The targets need no Docker and no `@zukhruf/testing` (#5625).
   - Another provider: the script stops before Prisma with an error that names the provider.

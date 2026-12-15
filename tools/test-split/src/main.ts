@@ -19,10 +19,10 @@ import { type Task, type TraceEvent, measured, plan } from './plan.ts';
 const target = 'test';
 // Matches a command that runs Node's test runner, which `--test-shard=i/k`
 // cuts. Two forms: `node --test`, and the runner of @zukhruf/nx/test
-// (`node "<path>/test/run.ts" --test`, or `run.js` when installed), which
-// passes its flags to `node --test`. Node flags can come first.
+// (`node "<path>/test/scripts/run.ts" --test`, or `run.js` when installed),
+// which passes its flags to `node --test`. Node flags can come first.
 const nodeTest =
-  /^node(?: -\S+)*(?: "[^"]*[/\\]test[/\\]run\.[jt]s")? --test(?: |$)/;
+  /^node(?: -\S+)*(?: "[^"]*[/\\]test[/\\]scripts[/\\]run\.[jt]s")? --test(?: |$)/;
 
 const { values } = parseArgs({
   options: {

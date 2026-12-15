@@ -21,7 +21,7 @@ Node gives no switch for the tests of a file:
 
 ## Decision
 
-The runner of the test target, `src/test/run.ts`, starts the test process with two more flags:
+The runner of the test target, `src/test/scripts/run.ts`, starts the test process with two more flags:
 
 1. **`--test-concurrency=<the number of test files of the run>`.** The runner expands the selection, or the files that the run names, with `fs.glob` from the project root. Node takes only a number: it ignores `Infinity` and `true`.
 2. **`--import=<concurrent-tests.js>`.** Node passes it on to the process of each test file. The preload registers a resolve hook (`module.registerHooks`) that gives `concurrent-node-test.js` to each importer of `node:test` but that module itself: ES modules, `require()` and TypeScript files alike. That module declares each synchronous batch of top-level `test()` and `describe()` calls, up to the next `setImmediate`, inside one suite with `concurrency: true`. Nested suites and subtests inherit it.

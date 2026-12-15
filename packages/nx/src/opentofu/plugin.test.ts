@@ -112,7 +112,7 @@ test('a project with an environment gets the OpenTofu targets, and no apply', as
   });
   assert.match(
     targets['show']?.options.command ?? '',
-    /^node ".*check-plan-fresh\.js" "\.\.\/\.\.\/\.\." && .* tofu show tfplan$/,
+    /^node ".*\/opentofu\/scripts\/check-plan-fresh\.js" "\.\.\/\.\.\/\.\." && .* tofu show tfplan$/,
   );
   assert.deepEqual(
     Object.keys(targets).filter((name) =>

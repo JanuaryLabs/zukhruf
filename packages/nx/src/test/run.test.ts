@@ -10,8 +10,12 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/test'));
-// The script that the test target runs, next to the plugin.
-const runner = join(dirname(pluginEntry), `run${extname(pluginEntry)}`);
+// The script that the test target runs, in `scripts/` next to the plugin.
+const runner = join(
+  dirname(pluginEntry),
+  'scripts',
+  `run${extname(pluginEntry)}`,
+);
 
 // The test process of Node 26 ends with exit code 1 at SIGINT and SIGTERM,
 // after it printed which tests it interrupted, and SIGHUP kills it (probed

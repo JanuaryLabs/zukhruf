@@ -9,10 +9,11 @@ import {
 
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 
-// The migration diff ships beside this file: `.ts` in the source that zukhruf
-// runs, `.js` in the build that npm installs.
+// The migration diff ships in `scripts/` beside this file: `.ts` in the
+// source that zukhruf runs, `.js` in the build that npm installs.
 const migrateDiff = join(
   import.meta.dirname,
+  'scripts',
   `migrate-diff${extname(import.meta.filename)}`,
 );
 

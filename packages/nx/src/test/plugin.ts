@@ -29,11 +29,16 @@ export interface TestOptions {
 
 const viteConfig = /^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
 const vitestConfig = /^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
-// The script of the test target ships beside this file: `.ts` in the source
-// that zukhruf runs, `.js` in the build that npm installs. The source script
-// imports the packages of zukhruf by their source, so a test needs no build of
-// them; the test process it starts resolves packages as before.
-const run = join(import.meta.dirname, `run${extname(import.meta.filename)}`);
+// The script of the test target ships in `scripts/` beside this file: `.ts` in
+// the source that zukhruf runs, `.js` in the build that npm installs. The
+// source script imports the packages of zukhruf by their source, so a test
+// needs no build of them; the test process it starts resolves packages as
+// before.
+const run = join(
+  import.meta.dirname,
+  'scripts',
+  `run${extname(import.meta.filename)}`,
+);
 const node =
   extname(run) === '.ts' ? 'node --conditions=@zukhruf/source' : 'node';
 
@@ -64,8 +69,9 @@ const fileInputs = (namedInputs: Record<string, unknown>) =>
 // the workspace (#7054).
 const runnerFiles = [
   run,
-  ...['concurrent-tests', 'concurrent-node-test', 'test-file'].map((name) =>
-    join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
+  ...['scripts/concurrent-tests', 'concurrent-node-test', 'test-file'].map(
+    (name) =>
+      join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
   ),
 ];
 const inWorkspace = (workspaceRoot: string, path: string) => {

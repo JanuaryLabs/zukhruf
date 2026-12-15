@@ -49,7 +49,7 @@ const reporters =
 // The script that the command runs and the state of its failed tests, written
 // relative to the project root.
 const runner = (workspaceRoot: string, root: string) =>
-  `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), `run${extname(pluginEntry)}`))}" --test --no-warnings --failed-first="${'../'.repeat(root.split('/').length)}node_modules/.cache/@zukhruf/nx/test/${root}/failed-first.json"`;
+  `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), 'scripts', `run${extname(pluginEntry)}`))}" --test --no-warnings --failed-first="${'../'.repeat(root.split('/').length)}node_modules/.cache/@zukhruf/nx/test/${root}/failed-first.json"`;
 
 // The key of every test target (ADR 0023).
 const testInputs = [
@@ -252,8 +252,8 @@ test('in a workspace that holds the runner as its own source, an edit of the run
     await Promise.all(
       [
         'plugin',
-        'run',
-        'concurrent-tests',
+        'scripts/run',
+        'scripts/concurrent-tests',
         'concurrent-node-test',
         'test-file',
         'documentation',
@@ -287,8 +287,8 @@ test('in a workspace that holds the runner as its own source, an edit of the run
   const first = await probe.nx('run', 'a:test');
   const replayed = await probe.nx('run', 'a:test');
   await probe.write(
-    'tools/nx/src/test/run.ts',
-    `${copies['tools/nx/src/test/run.ts']}\n// An edit of the runner.\n`,
+    'tools/nx/src/test/scripts/run.ts',
+    `${copies['tools/nx/src/test/scripts/run.ts']}\n// An edit of the runner.\n`,
   );
 
   const edited = await probe.nx('run', 'a:test');
@@ -325,8 +325,8 @@ void test.each(
         await Promise.all(
           [
             'plugin',
-            'run',
-            'concurrent-tests',
+            'scripts/run',
+            'scripts/concurrent-tests',
             'concurrent-node-test',
             'test-file',
             'documentation',
@@ -410,7 +410,7 @@ test('the source plugin runs its source script with the source condition of zukh
 
   assert.equal(
     targets['test']?.options.command,
-    `node --conditions=@zukhruf/source "${relative(join(probe.path, 'packages/a'), join(import.meta.dirname, 'run.ts'))}" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/a/failed-first.json" --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
+    `node --conditions=@zukhruf/source "${relative(join(probe.path, 'packages/a'), join(import.meta.dirname, 'scripts/run.ts'))}" --test --no-warnings --failed-first="../../node_modules/.cache/@zukhruf/nx/test/packages/a/failed-first.json" --test-timeout=300000 ${reporters} --selection="src/**/*.test.ts" {args}`,
   );
 });
 

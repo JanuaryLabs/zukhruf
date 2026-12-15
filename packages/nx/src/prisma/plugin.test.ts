@@ -97,11 +97,11 @@ test('a project with prisma.config.ts gets generate, migrate, migrate:check, mig
   // The diff script of this package, from the project root.
   assert.match(
     targets['migrate:check']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/prisma\/migrate-diff\.[jt]s" check$/,
+    /^node "(\.\.\/)+.*\/prisma\/scripts\/migrate-diff\.[jt]s" check$/,
   );
   assert.match(
     targets['migrate:create']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/prisma\/migrate-diff\.[jt]s" create$/,
+    /^node "(\.\.\/)+.*\/prisma\/scripts\/migrate-diff\.[jt]s" create$/,
   );
   assert.equal(targets['typecheck'], undefined);
   assert.equal(targets['build'], undefined);

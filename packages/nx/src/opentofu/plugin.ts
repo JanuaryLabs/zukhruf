@@ -10,10 +10,11 @@ import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 
 const environmentFile = /^src\/environments\/([^/]+)\/[^/]+\.tf$/;
 
-// The freshness check ships beside this file: `.ts` in the source that
-// zukhruf runs, `.js` in the build that npm installs.
+// The freshness check ships in `scripts/` beside this file: `.ts` in the
+// source that zukhruf runs, `.js` in the build that npm installs.
 const checkPlanFresh = join(
   import.meta.dirname,
+  'scripts',
   `check-plan-fresh${extname(import.meta.filename)}`,
 );
 

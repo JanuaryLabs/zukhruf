@@ -100,6 +100,7 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
 const standIn = pathToFileURL(
   join(
     import.meta.dirname,
+    '..',
     `concurrent-node-test${extname(import.meta.filename)}`,
   ),
 ).href;

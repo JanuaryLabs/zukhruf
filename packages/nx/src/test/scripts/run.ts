@@ -34,7 +34,7 @@ import { SocketStore } from '@zukhruf/mutex/socket';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type End } from '@zukhruf/process';
 
-import { testFile } from './test-file.ts';
+import { testFile } from '../test-file.ts';
 
 // A URL, since Node reads a Windows path in `--import` as a URL scheme.
 const concurrentTests = pathToFileURL(
