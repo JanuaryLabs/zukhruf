@@ -157,6 +157,6 @@ test('migrations.json names the module of the migration, so nx migrate runs it',
 
   assert.equal(
     generators['use-no-unused-flags']?.implementation,
-    './dist/migrations/update-0-8-543/use-no-unused-flags.js',
+    './dist/migrations/update-0-8-544/use-no-unused-flags.js',
   );
 });

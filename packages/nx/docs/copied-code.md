@@ -19,9 +19,9 @@ Both find the named import of `@zukhruf/git-hooks` in a `.husky/*.ts`, read the 
 
 ## A compiler option set in the root tsconfig.base.json (migration)
 
-**`src/migrations/update-0-8-382/use-erasable-syntax-only.ts` and its test → `src/migrations/update-0-8-543/use-no-unused-flags.ts` and its test.**
+**`src/migrations/update-0-8-382/use-erasable-syntax-only.ts` and its test → `src/migrations/update-0-8-544/use-no-unused-flags.ts` and its test.**
 Both run only where init ran and the file exists, log and leave a `tsconfig.base.json` that Nx cannot parse, keep and log a `false` value, and write a missing flag into the text with jsonc-parser's `modify` and `applyEdits`, before the keys that are there, so the file keeps its comments and formatting. The second sets two flags and still adds a missing one when the other is `false`. A third migration that sets a `tsconfig.base.json` compiler option extracts them into one module of `src/migrations` (backlog #8460).
-The unparsable-file test and the comment test are copied too: `src/migrations/update-0-8-382/use-erasable-syntax-only.test.ts` → `src/migrations/update-0-8-543/use-no-unused-flags.test.ts`.
+The unparsable-file test and the comment test are copied too: `src/migrations/update-0-8-382/use-erasable-syntax-only.test.ts` → `src/migrations/update-0-8-544/use-no-unused-flags.test.ts`.
 
 ## Copies shared with other packages
 

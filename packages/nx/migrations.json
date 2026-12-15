@@ -136,9 +136,9 @@
       "implementation": "./dist/migrations/update-0-8-539/add-opentofu-dockerignore.js"
     },
     "use-no-unused-flags": {
-      "version": "0.8.543",
+      "version": "0.8.544",
       "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"noUnusedLocals\": true and \"noUnusedParameters\": true in its compilerOptions, as the tsconfig.base.json of init does now: the compiler reports unused locals and parameters, and the lint rule @typescript-eslint/no-unused-vars stays off; a value that is there stays (a false one is logged), a repo with no tsconfig.base.json gets none, a tsconfig.base.json that Nx cannot parse is logged and left, and the comments and formatting of the file stay. After it, the repo's typecheck fails on each unused import, local and parameter, and on each unread `using` or `await using` binding (TypeScript 7 reports these): give a required parameter or a disposal binding a leading `_`, and delete the rest.",
-      "implementation": "./dist/migrations/update-0-8-543/use-no-unused-flags.js"
+      "implementation": "./dist/migrations/update-0-8-544/use-no-unused-flags.js"
     }
   },
   "packageJsonUpdates": {
