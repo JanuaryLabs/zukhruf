@@ -53,7 +53,7 @@ async function connect(options: {
   const [conn, client] = await Promise.all([
     ServerConn.handshake(serverEnd, {
       hostKeys: [PrivateKey.parse(Buffer.from(hostKey()))],
-      password: () => true,
+      password: () => {},
     }),
     Client.handshake(clientEnd, 'box.example.com:22', {
       user: 'test',

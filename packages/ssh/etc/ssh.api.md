@@ -213,12 +213,17 @@ export class RemoteListener implements AsyncDisposable {
 }
 
 // @public
+export class ServerAuthError extends AggregateError {
+    constructor(errors: readonly unknown[]);
+}
+
+// @public
 export interface ServerConfig {
     // (undocumented)
     readonly hostKeys: readonly PrivateKey[];
-    readonly keyboardInteractive?: (user: string, ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>) => boolean | Promise<boolean>;
-    readonly password?: (user: string, password: string) => boolean | Promise<boolean>;
-    readonly publicKey?: (user: string, key: PublicKey) => boolean | Promise<boolean>;
+    readonly keyboardInteractive?: (user: string, ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>) => void | Promise<void>;
+    readonly password?: (user: string, password: string) => void | Promise<void>;
+    readonly publicKey?: (user: string, key: PublicKey) => void | Promise<void>;
 }
 
 // @public

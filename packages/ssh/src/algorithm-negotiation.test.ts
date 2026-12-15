@@ -303,7 +303,7 @@ void test("a client that offers no host key algorithm of the server's rejects Se
   const server = createServer((socket) => {
     ServerConn.handshake(socket, {
       hostKeys: [PrivateKey.parse(Buffer.from(hostKey()))],
-      password: () => true,
+      password: () => {},
     }).then(handshake.resolve, handshake.reject);
   });
   server.listen(0, '127.0.0.1');

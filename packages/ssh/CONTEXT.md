@@ -178,8 +178,12 @@ The server side of one SSH connection after its handshake. Go's `ssh.ServerConn`
 _Avoid_: Connection, peer, client (the other side)
 
 **Server config**:
-What a server conn needs for its handshake: the host keys and the auth callbacks. It has no clock: the server waits on no timer of its own. Go's `ssh.ServerConfig`.
+What a server conn needs for its handshake: the host keys and the auth callbacks. An auth callback returns to allow an attempt and throws to refuse it. It has no clock: the server waits on no timer of its own. Go's `ssh.ServerConfig`.
 _Avoid_: Server options
+
+**Server auth error**:
+The error of a handshake whose client closed the connection during the user authentication. Its `errors` hold the error of each failed attempt, in order. Go's `ssh.ServerAuthError`.
+_Avoid_: Authentication error (the client's `AuthenticationError`), login failure
 
 **Incoming channel**:
 A channel that the client asks the server to open: a session, a `direct-tcpip` stream or a `direct-streamlocal@openssh.com` stream. The server accepts or rejects it. Go's `ssh.NewChannel`.

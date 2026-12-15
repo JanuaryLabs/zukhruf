@@ -13,10 +13,12 @@ import { Latch } from '@zukhruf/async';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import {
-  AuthenticationError,
   Client,
   ExitError,
   PrivateKey,
+  type PublicKey,
+  ServerAuthError,
+  type ServerConfig,
   ServerConn,
   type ServerSession,
   type SessionRequest,
@@ -41,6 +43,15 @@ async function generateKey(
   ).run();
   if (keygen.exitCode !== 0) throw new ProcessExitError('ssh-keygen', keygen);
   return PrivateKey.parse(await readFile(file));
+}
+
+/** A publicKey callback that allows `allowed` and refuses every other key, as Go's PublicKeyCallback that returns an error. */
+function onlyKey(allowed: PublicKey): NonNullable<ServerConfig['publicKey']> {
+  return (user, key) => {
+    if (!key.equals(allowed)) {
+      throw new Error(`unknown public key for ${user}`);
+    }
+  };
 }
 
 /** Gives each session channel to `serve`, rejects every other channel, and ends when the connection ends. */
@@ -111,7 +122,7 @@ async function exchange(socket: Socket, data: string): Promise<string> {
 }
 
 test(
-  'a signature that the private key of the offered public key did not make is refused, though the publicKey callback accepts the key',
+  "a signature that the private key of the offered public key did not make ends the handshake with Go's ssh: signature did not verify, though the publicKey callback allows the key",
   { skip: noSsh },
   async () => {
     // Arrange
@@ -119,7 +130,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       outcome.server = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       }).then(
         async (conn) => {
           await conn.close();
@@ -144,29 +155,33 @@ test(
     });
 
     // Assert
-    await assert.rejects(dial, AuthenticationError);
+    await assert.rejects(dial, {
+      message:
+        'ssh: handshake failed: ssh: the connection closed before the handshake ended',
+    });
     await rig.handled();
-    assert.equal(outcome.server, 'ssh: the client closed the connection');
+    assert.equal(outcome.server, 'ssh: signature did not verify');
   },
 );
 
 test(
-  'ssh offering a key that the publicKey callback refuses is denied, and the handshake rejects',
+  'ssh offering a key that the publicKey callback refuses is denied, and the handshake rejects with ServerAuthError, whose entries are the none attempt and the error of the callback',
   { skip: noSsh },
   async () => {
     // Arrange
-    const outcome: { server?: string } = {};
+    const refusal = new Error('the key store does not know the key');
+    const outcome: { error?: unknown } = {};
     await using rig = await startSshClientRig(async (socket) => {
-      outcome.server = await ServerConn.handshake(socket, {
+      await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: () => false,
-      }).then(
-        async (conn) => {
-          await conn.close();
-          return 'logged in';
+        publicKey: () => {
+          throw refusal;
         },
-        (error: unknown) =>
-          Error.isError(error) ? error.message : 'not an Error',
+      }).then(
+        (conn) => conn.close(),
+        (error: unknown) => {
+          outcome.error = error;
+        },
       );
     });
 
@@ -177,35 +192,13 @@ test(
     assert.equal(ssh.code, 255);
     assert.match(ssh.stderr, /Permission denied \(publickey\)/);
     await rig.handled();
-    assert.equal(outcome.server, 'ssh: the client closed the connection');
-  },
-);
-
-test(
-  'a publicKey callback that throws rejects the handshake with its error, and ssh is not logged in',
-  { skip: noSsh },
-  async () => {
-    // Arrange
-    const failure = new Error('the key store is down');
-    const outcome: { error?: unknown } = {};
-    await using rig = await startSshClientRig(async (socket) => {
-      await ServerConn.handshake(socket, {
-        hostKeys: [rig.hostKey],
-        publicKey: () => {
-          throw failure;
-        },
-      }).catch((error: unknown) => {
-        outcome.error = error;
-      });
-    });
-
-    // Act
-    const ssh = await rig.ssh(['-o', 'BatchMode=yes'], ['true']);
-
-    // Assert
-    assert.equal(ssh.code, 255);
-    await rig.handled();
-    assert.equal(outcome.error, failure);
+    assert.ok(outcome.error instanceof ServerAuthError, String(outcome.error));
+    assert.equal(
+      outcome.error.message,
+      '[ssh: no auth passed yet, the key store does not know the key]',
+    );
+    const entries: unknown[] = outcome.error.errors;
+    assert.equal(entries[1], refusal);
   },
 );
 
@@ -220,7 +213,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       const handshake = ServerConn.handshake(
         socket,
-        { hostKeys: [rig.hostKey], publicKey: () => true },
+        { hostKeys: [rig.hostKey], publicKey: () => {} },
         { signal: controller.signal },
       );
       controller.abort(reason);
@@ -249,7 +242,11 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (user, key) => user === 'test' && key.equals(rig.userKey),
+        publicKey: (user, key) => {
+          if (user !== 'test' || !key.equals(rig.userKey)) {
+            throw new Error(`unknown public key for ${user}`);
+          }
+        },
       });
       seen.user = conn.user;
       await eachSession(conn, async (session) => {
@@ -284,7 +281,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -319,7 +316,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -348,15 +345,14 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       const conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        password: (user, password) => user === 'test' && password === 'open',
+        password: (user, password) => {
+          if (user !== 'test' || password !== 'open') {
+            throw new Error(`wrong password for ${user}`);
+          }
+        },
       }).catch((error: unknown) => {
         // A client that fails to log in closes the connection.
-        if (
-          Error.isError(error) &&
-          error.message === 'ssh: the client closed the connection'
-        ) {
-          return undefined;
-        }
+        if (error instanceof ServerAuthError) return undefined;
         throw error;
       });
       if (conn === undefined) return;
@@ -408,7 +404,7 @@ test(
         keyboardInteractive: async (_user, ask) => {
           const answer = await ask([{ prompt: 'Code: ', echo: false }]);
           answers.push(answer);
-          return answer[0] === '424242';
+          if (answer[0] !== '424242') throw new Error('wrong code');
         },
       });
       await eachSession(conn, (session) => command(session, async () => 0));
@@ -445,7 +441,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -491,7 +487,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -535,7 +531,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -568,7 +564,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -615,7 +611,7 @@ test(
       await using rig = await startSshClientRig(async (socket) => {
         await using conn = await ServerConn.handshake(socket, {
           hostKeys: [rig.hostKey],
-          publicKey: (_user, key) => key.equals(rig.userKey),
+          publicKey: onlyKey(rig.userKey),
         });
         for await (const channel of conn.channels()) {
           if (channel.type !== 'direct-tcpip') {
@@ -652,7 +648,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       for await (const channel of conn.channels()) channel.reject();
     });
@@ -679,7 +675,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       for await (const channel of conn.channels()) {
         if (channel.type === 'direct-streamlocal@openssh.com') {
@@ -721,7 +717,7 @@ test(
       await using rig = await startSshClientRig(async (socket) => {
         await using conn = await ServerConn.handshake(socket, {
           hostKeys: [rig.hostKey],
-          publicKey: (_user, key) => key.equals(rig.userKey),
+          publicKey: onlyKey(rig.userKey),
         });
         const forwarded = new Latch<string>();
         void (async () => {
@@ -773,7 +769,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       void (async () => {
         for await (const request of conn.requests()) request.reject();
@@ -802,7 +798,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       const forwarded = new Latch<string>();
       void (async () => {
@@ -861,7 +857,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       void (async () => {
         for await (const request of conn.requests()) {
@@ -921,7 +917,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -972,7 +968,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       const conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       for await (const channel of conn.channels()) {
         if (channel.type !== 'session') continue;
@@ -1003,7 +999,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -1047,7 +1043,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -1097,7 +1093,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         for await (const request of session.requests()) {
@@ -1138,7 +1134,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: (_user, key) => key.equals(rig.userKey),
+        publicKey: onlyKey(rig.userKey),
       });
       await eachSession(conn, async (session) => {
         const held: { pty?: { reject(): void } } = {};

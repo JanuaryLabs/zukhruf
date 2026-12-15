@@ -65,7 +65,7 @@ async function startEndingHost() {
     try {
       await using conn = await ServerConn.handshake(transport, {
         hostKeys: [rig.hostKey],
-        publicKey: () => true,
+        publicKey: () => {},
       });
       conns.push(conn);
       for await (const channel of conn.channels()) {

@@ -20,6 +20,7 @@ export { RemoteListener } from './remote-listener.ts';
 export {
   type GlobalRequest,
   type IncomingChannel,
+  ServerAuthError,
   type ServerConfig,
   ServerConn,
   ServerSession,

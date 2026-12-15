@@ -41,7 +41,7 @@ async function startHost(forward: (open: ForwardOpen) => Promise<void>) {
     connections++;
     await using conn = await ServerConn.handshake(socket, {
       hostKeys: [rig.hostKey],
-      publicKey: () => true,
+      publicKey: () => {},
     });
     for await (const channel of conn.channels()) {
       if (channel.type === 'session') channel.reject();

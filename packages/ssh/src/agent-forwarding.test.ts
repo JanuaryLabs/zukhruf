@@ -97,7 +97,7 @@ test(
     await using rig = await startSshClientRig(async (socket) => {
       await using conn = await ServerConn.handshake(socket, {
         hostKeys: [rig.hostKey],
-        publicKey: () => true,
+        publicKey: () => {},
       });
       for await (const channel of conn.channels()) {
         if (channel.type !== 'session') {

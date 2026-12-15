@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { createClock } from '@sinonjs/fake-timers';
+import ssh2 from 'ssh2';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -9,9 +10,11 @@ import {
   AuthenticationError,
   Client,
   type Prompt,
+  ServerAuthError,
   type ServerConfig,
   ServerConn,
 } from './index.ts';
+import { hostKey } from './testing/host-key.ts';
 import { type SshClientRig, startSshClientRig } from './testing/ssh-client.ts';
 
 const noSsh =
@@ -19,20 +22,18 @@ const noSsh =
     ? 'the rig makes its keys with ssh-keygen in /tmp'
     : false;
 
-/** Our server on the port of a rig: each connection handshakes with `config` and the host key of the rig, and stays open until the client closes it. A handshake that fails ends its handler. */
+/** Our server on the port of a rig: each connection handshakes with `config` and the host key of the rig, and stays open until the client closes it. A client that fails to log in and closes the connection ends its handler, and its ServerAuthError goes to `failures`. */
 async function startServer(
   config: Omit<ServerConfig, 'hostKeys'>,
+  failures: ServerAuthError[] = [],
 ): Promise<SshClientRig> {
   const rig = await startSshClientRig(async (socket) => {
     const conn = await ServerConn.handshake(socket, {
       ...config,
       hostKeys: [rig.hostKey],
     }).catch((error: unknown) => {
-      // A client that fails to log in closes the connection.
-      if (
-        Error.isError(error) &&
-        error.message === 'ssh: the client closed the connection'
-      ) {
+      if (error instanceof ServerAuthError) {
+        failures.push(error);
         return undefined;
       }
       throw error;
@@ -72,7 +73,6 @@ test(
     await using rig = await startServer({
       keyboardInteractive: async (_user, ask) => {
         await ask([{ prompt: 'Code: ', echo: false }]);
-        return true;
       },
     });
     const refusal = new Error('no code at hand');
@@ -109,7 +109,6 @@ void test.each([['424242'], ['ezz', '424242', 'extra']], (answers) =>
               { prompt: 'Code: ', echo: false },
             ]),
           );
-          return true;
         },
       });
 
@@ -140,7 +139,7 @@ test(
     await using rig = await startServer({
       password: (_user, password) => {
         passwords.push(password);
-        return false;
+        throw new Error('wrong password');
       },
     });
     const responded: (readonly Prompt[])[] = [];
@@ -177,12 +176,12 @@ test(
     await using rig = await startServer({
       password: (_user, password) => {
         tried.push('password');
-        return password === 'open';
+        if (password !== 'open') throw new Error('wrong password');
       },
       keyboardInteractive: async (_user, ask) => {
         tried.push('keyboard-interactive');
         await ask([{ prompt: 'Code: ', echo: false }]);
-        return false;
+        throw new Error('wrong code');
       },
     });
 
@@ -206,7 +205,6 @@ test(
     await using rig = await startServer({
       password: (user, password) => {
         logins.push([user, password]);
-        return true;
       },
     });
 
@@ -233,7 +231,7 @@ test(
           { prompt: 'Code: ', echo: false },
         ]);
         received.push(answers);
-        return answers[1] === '424242';
+        if (answers[1] !== '424242') throw new Error('wrong code');
       },
     });
     const responded: (readonly Prompt[])[] = [];
@@ -271,7 +269,7 @@ test(
         received.push(await ask([{ prompt: 'User: ', echo: true }]));
         received.push(await ask([]));
         received.push(await ask([{ prompt: 'Code: ', echo: false }]));
-        return received.at(-1)?.[0] === '424242';
+        if (received.at(-1)?.[0] !== '424242') throw new Error('wrong code');
       },
     });
     const responded: string[][] = [];
@@ -293,4 +291,199 @@ test(
     assert.deepEqual(responded, [['User: '], ['Code: ']]);
     assert.deepEqual(received, [['ezz'], [], ['424242']]);
   },
+);
+
+/** Sends the requests of `methods` in order with ssh2's client, also those that the server does not list, and closes the connection after it logs in or after the last refusal. */
+async function attempt(
+  rig: SshClientRig,
+  methods: readonly ssh2.AnyAuthMethod[],
+): Promise<'logged in' | 'refused'> {
+  const client = new ssh2.Client();
+  const outcome: { loggedIn: boolean } = { loggedIn: false };
+  const closed = Promise.withResolvers<void>();
+  // The client fails with 'All configured authentication methods failed'
+  // after the last refusal.
+  client.on('error', () => {});
+  client.on('ready', () => {
+    outcome.loggedIn = true;
+    client.end();
+  });
+  client.on('close', () => closed.resolve());
+  client.connect({
+    host: '127.0.0.1',
+    port: rig.port,
+    username: 'test',
+    authHandler: [...methods],
+  });
+  await closed.promise;
+  return outcome.loggedIn ? 'logged in' : 'refused';
+}
+
+test(
+  "a refused password, and a client that then closes the connection, reject the handshake with ServerAuthError, whose entries are Go's ssh: no auth passed yet for none and the error of the callback itself",
+  { skip: noSsh },
+  async () => {
+    // Arrange
+    const refusal = new Error('wrong password');
+    const failures: ServerAuthError[] = [];
+    await using rig = await startServer(
+      {
+        password: () => {
+          throw refusal;
+        },
+      },
+      failures,
+    );
+
+    // Act
+    const refused = await refusalOf(
+      dial(rig, [{ type: 'password', password: 'wrong' }]),
+    );
+    await rig.handled();
+
+    // Assert
+    assert.ok(refused instanceof AuthenticationError, String(refused));
+    assert.equal(failures.length, 1);
+    const [failure] = failures;
+    assert.ok(failure instanceof AggregateError);
+    assert.equal(failure.name, 'ServerAuthError');
+    assert.equal(failure.message, '[ssh: no auth passed yet, wrong password]');
+    const entries: unknown[] = failure.errors;
+    assert.equal(entries.length, 2);
+    const [none, password] = entries;
+    assert.ok(Error.isError(none), String(none));
+    assert.equal(none.message, 'ssh: no auth passed yet');
+    assert.equal(password, refusal);
+  },
+);
+
+void test.each(
+  [
+    {
+      method: 'password',
+      request: { type: 'password', username: 'test', password: 'open' },
+      entry: 'ssh: password auth not configured',
+    },
+    {
+      method: 'keyboard-interactive',
+      request: {
+        type: 'keyboard-interactive',
+        username: 'test',
+        prompt: (_name, _instructions, _lang, _prompts, finish) => finish([]),
+      },
+      entry: 'ssh: keyboard-interactive auth not configured',
+    },
+    {
+      method: 'publickey',
+      request: { type: 'publickey', username: 'test', key: hostKey() },
+      entry: 'ssh: publickey auth not configured',
+    },
+    {
+      method: 'hostbased',
+      request: {
+        type: 'hostbased',
+        username: 'test',
+        key: hostKey(),
+        localHostname: 'client.example.com',
+        localUsername: 'test',
+      },
+      entry: 'ssh: unknown method "hostbased"',
+    },
+  ] satisfies {
+    method: string;
+    request: ssh2.AnyAuthMethod;
+    entry: string;
+  }[],
+  ({ method, request, entry }) =>
+    test(
+      `a ${method} request to a server with no callback for it is refused with Go's entry ${entry}`,
+      { skip: noSsh },
+      async () => {
+        // Arrange
+        const failures: ServerAuthError[] = [];
+        await using rig = await startServer({}, failures);
+
+        // Act
+        const outcome = await attempt(rig, [
+          { type: 'none', username: 'test' },
+          request,
+        ]);
+        await rig.handled();
+
+        // Assert
+        assert.equal(outcome, 'refused');
+        assert.deepEqual(
+          failures.map(({ message }) => message),
+          [`[ssh: no auth passed yet, ${entry}]`],
+        );
+      },
+    ),
+);
+
+test(
+  'a callback that throws refuses only its attempt: the handshake goes on, and the next attempt logs in',
+  { skip: noSsh },
+  async () => {
+    // Arrange
+    const failures: ServerAuthError[] = [];
+    await using rig = await startServer(
+      {
+        password: (_user, password) => {
+          if (password !== 'open') throw new Error('the store is down');
+        },
+      },
+      failures,
+    );
+
+    // Act
+    const outcome = await attempt(rig, [
+      { type: 'password', username: 'test', password: 'closed' },
+      { type: 'password', username: 'test', password: 'open' },
+    ]);
+    await rig.handled();
+
+    // Assert
+    assert.equal(outcome, 'logged in');
+    assert.deepEqual(failures, []);
+  },
+);
+
+void test.each<{
+  readonly returns: string;
+  readonly password: NonNullable<ServerConfig['password']>;
+}>(
+  [
+    {
+      returns: 'false',
+      // @ts-expect-error a callback refuses by throwing; a false that it returns allows the login
+      password: () => false,
+    },
+    {
+      returns: 'true',
+      // @ts-expect-error a callback allows by returning nothing
+      password: () => true,
+    },
+    {
+      returns: 'a promise of false',
+      // @ts-expect-error an async callback refuses by rejecting
+      password: async () => false,
+    },
+  ],
+  ({ returns, password }) =>
+    test(
+      `a password callback that returns ${returns} does not compile, as it allows the login whatever it returns`,
+      { skip: noSsh },
+      async () => {
+        // Arrange
+        await using rig = await startServer({ password });
+
+        // Act
+        const outcome = await refusalOf(
+          dial(rig, [{ type: 'password', password: 'any' }]),
+        );
+
+        // Assert
+        assert.equal(outcome, 'logged in');
+      },
+    ),
 );

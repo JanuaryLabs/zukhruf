@@ -37,24 +37,36 @@ import {
   removeKeepalive,
 } from './ssh2-server-channel.ts';
 
-/** Go's ssh.ServerConfig. No clock: the server waits on no timer, and the signal of ServerConn.handshake bounds a slow handshake. */
+/**
+ * Go's ssh.ServerConfig. No clock: the server waits on no timer, and the signal of ServerConn.handshake bounds a slow handshake.
+ *
+ * Each auth callback returns to allow the attempt and throws to refuse it, as Go's callback returns a nil or a non-nil error. The error that it throws is the entry of that attempt in ServerAuthError, and the client can try again. The return type has no boolean: a callback that returns `false` does not compile.
+ */
 export interface ServerConfig {
   readonly hostKeys: readonly PrivateKey[];
-  /** Go's PublicKeyCallback. */
-  readonly publicKey?: (
-    user: string,
-    key: PublicKey,
-  ) => boolean | Promise<boolean>;
+  /** Go's PublicKeyCallback. A query of the client without a signature (RFC 4252 §7) that the callback allows gets SSH_MSG_USERAUTH_PK_OK. */
+  readonly publicKey?: (user: string, key: PublicKey) => void | Promise<void>;
   /** Go's PasswordCallback. */
-  readonly password?: (
-    user: string,
-    password: string,
-  ) => boolean | Promise<boolean>;
+  readonly password?: (user: string, password: string) => void | Promise<void>;
   /** Go's KeyboardInteractiveCallback. */
   readonly keyboardInteractive?: (
     user: string,
     ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>,
-  ) => boolean | Promise<boolean>;
+  ) => void | Promise<void>;
+}
+
+/**
+ * The client closed the connection during the user authentication. `errors` has the error of each failed attempt, in order: `ssh: no auth passed yet` for the `none` request that a client sends first, the error that a callback threw, `ssh: <method> auth not configured` for a method with no callback, and `ssh: unknown method "<method>"`. Go's ssh.ServerAuthError, whose `Errors` is `errors` (x/crypto/ssh server.go:575-591, :709-713).
+ */
+export class ServerAuthError extends AggregateError {
+  constructor(errors: readonly unknown[]) {
+    // A callback can throw a value that is not an Error.
+    const messages = errors.map((error) =>
+      Error.isError(error) ? error.message : String(error),
+    );
+    super(errors, `[${messages.join(', ')}]`);
+    this.name = 'ServerAuthError';
+  }
 }
 
 export type IncomingChannel =
@@ -166,17 +178,26 @@ export class ServerConn implements AsyncDisposable {
     };
     const onAbort = (): void => fail(options.signal?.reason);
     options.signal?.addEventListener('abort', onAbort, { once: true });
-    const onTransportClose = (): void =>
+    const authentication = new Authentication(config);
+    const closedBeforeAuthentication = (): void =>
       fail(new Error('ssh: the client closed the connection'));
-    transport.once('close', onTransportClose);
+    // Go returns ServerAuthError for an EOF in its loop of user
+    // authentication (x/crypto/ssh server.go:709-713).
+    const closedDuringAuthentication = (): void =>
+      fail(new ServerAuthError(authentication.errors));
+    transport.once('close', closedBeforeAuthentication);
 
     server.once('connection', (connection: Connection, info: ClientInfo) => {
       const attached = attach(connection, transport, info);
-      const authentication = new Authentication(config);
       // Go's NewServerConn returns the error of its handshake as it is, with
       // no prefix (x/crypto/ssh server.go:382-386).
       onAlgorithmMismatch(connection, fail);
       connection.on('error', fail);
+      connection.once('authentication', () => {
+        transport.off('close', closedBeforeAuthentication);
+        transport.once('close', closedDuringAuthentication);
+      });
+      // decide rejects only for a signature that does not verify.
       connection.on('authentication', (context: AuthContext) => {
         authentication.decide(context).catch(fail);
       });
@@ -191,7 +212,8 @@ export class ServerConn implements AsyncDisposable {
       return await ready.promise;
     } finally {
       options.signal?.removeEventListener('abort', onAbort);
-      transport.off('close', onTransportClose);
+      transport.off('close', closedBeforeAuthentication);
+      transport.off('close', closedDuringAuthentication);
     }
   }
 
@@ -375,10 +397,33 @@ function attach(
 
 type Method = 'publickey' | 'password' | 'keyboard-interactive';
 
-/** Answers each authentication request of the client from the callbacks of ServerConfig. */
+/** Go's authErr of one attempt: nil, or the error that refused it. */
+type Outcome =
+  | { readonly allowed: true }
+  | { readonly allowed: false; readonly error: unknown };
+
+const allowed: Outcome = { allowed: true };
+
+function refused(error: unknown): Outcome {
+  return { allowed: false, error };
+}
+
+/** Runs a callback of ServerConfig: it allows the attempt when it returns, and refuses it with what it throws. */
+async function consult(callback: () => void | Promise<void>): Promise<Outcome> {
+  try {
+    await callback();
+    return allowed;
+  } catch (error) {
+    return refused(error);
+  }
+}
+
+/** Answers each authentication request of the client from the callbacks of ServerConfig, as Go's serverAuthenticate (x/crypto/ssh server.go:660-1000). */
 class Authentication {
   readonly #config: ServerConfig;
   readonly #methods: readonly Method[];
+  /** Go's authErrs. */
+  readonly #errors: unknown[] = [];
   #user = '';
 
   constructor(config: ServerConfig) {
@@ -397,31 +442,65 @@ class Authentication {
     return this.#user;
   }
 
+  /** The error of each failed attempt, in order. */
+  get errors(): readonly unknown[] {
+    return this.#errors;
+  }
+
+  /** Rejects for a signature that does not verify, which ends the handshake, as in Go (server.go:893-895). */
   async decide(context: AuthContext): Promise<void> {
-    if (await this.#allows(context)) {
+    const outcome = await this.#attempt(context);
+    if (outcome.allowed) {
       this.#user = context.username;
       context.accept();
     } else {
+      this.#errors.push(outcome.error);
       context.reject([...this.#methods]);
     }
   }
 
-  async #allows(context: AuthContext): Promise<boolean> {
+  async #attempt(context: AuthContext): Promise<Outcome> {
     const { publicKey, password, keyboardInteractive } = this.#config;
-    if (context.method === 'publickey' && publicKey) {
-      const key = PublicKey.parse(context.key.data);
-      if (!(await publicKey(context.username, key))) return false;
-      return context.signature === undefined || verifies(context);
+    switch (context.method) {
+      case 'none':
+        // Go's ErrNoAuth (server.go:627).
+        return refused(new Error('ssh: no auth passed yet'));
+      case 'password':
+        if (password === undefined) {
+          return refused(new Error('ssh: password auth not configured'));
+        }
+        return consult(() => password(context.username, context.password));
+      case 'keyboard-interactive':
+        if (keyboardInteractive === undefined) {
+          return refused(
+            new Error('ssh: keyboard-interactive auth not configured'),
+          );
+        }
+        return consult(() =>
+          keyboardInteractive(context.username, (prompts) =>
+            ask(context, prompts),
+          ),
+        );
+      case 'publickey': {
+        if (publicKey === undefined) {
+          return refused(new Error('ssh: publickey auth not configured'));
+        }
+        const outcome = await consult(() =>
+          publicKey(context.username, PublicKey.parse(context.key.data)),
+        );
+        // A query without a signature only asks whether the key is allowed
+        // (RFC 4252 §7): its accept sends SSH_MSG_USERAUTH_PK_OK.
+        if (context.signature !== undefined && !verifies(context)) {
+          // The text of Go's ed25519 and ECDSA Verify (keys.go:669, :767).
+          throw new Error('ssh: signature did not verify');
+        }
+        return outcome;
+      }
+      default:
+        return refused(
+          new Error(`ssh: unknown method ${JSON.stringify(context.method)}`),
+        );
     }
-    if (context.method === 'password' && password) {
-      return password(context.username, context.password);
-    }
-    if (context.method === 'keyboard-interactive' && keyboardInteractive) {
-      return keyboardInteractive(context.username, (prompts) =>
-        ask(context, prompts),
-      );
-    }
-    return false;
   }
 }
 
@@ -443,9 +522,7 @@ function ask(
 
 /**
  * ssh2's server leaves the signature of a publickey request to the caller
- * (ssh2 1.17.0 server.js:1095, PKAuthContext). A request without one only
- * asks whether the key is allowed (RFC 4252 §7), and its accept sends
- * SSH_MSG_USERAUTH_PK_OK.
+ * (ssh2 1.17.0 server.js:1095, PKAuthContext).
  */
 function verifies(context: PublicKeyAuthContext): boolean {
   const { blob, signature, hashAlgo } = context;
