@@ -725,7 +725,7 @@ describe('SqliteJobQueue', () => {
         assert.equal(warnings.length, 1);
         assert.ok(warning instanceof TimekeeperWarning);
         assert.deepEqual(
-          { ...warning, message: warning.message },
+          Object.assign({}, warning, { message: warning.message }),
           {
             name: 'TimekeeperWarning',
             code: 'ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED',
@@ -785,7 +785,7 @@ describe('SqliteJobQueue', () => {
       assert.equal(ours.length, 1);
       assert.ok(warning instanceof SqliteJobQueueWarning);
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'SqliteJobQueueWarning',
           code: 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD',
@@ -845,7 +845,7 @@ describe('SqliteJobQueue', () => {
       assert.equal(ours.length, 1);
       assert.ok(warning instanceof SqliteJobQueueWarning);
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'SqliteJobQueueWarning',
           code: 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW',

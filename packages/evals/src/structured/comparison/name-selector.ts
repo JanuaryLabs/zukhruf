@@ -36,7 +36,8 @@ export class NameSelector {
   // for a name that holds a lone surrogate, which JSONPath cannot name.
   static segment(name: string): string {
     if (NameSelector.#wholeShorthand.test(name)) return `.${name}`;
-    const quoted = [...name].map(
+    const codePoints = Array.from(name);
+    const quoted = codePoints.map(
       (character) =>
         NameSelector.#escapes.get(character) ??
         (character < ' ' || NameSelector.#surrogate.test(character)

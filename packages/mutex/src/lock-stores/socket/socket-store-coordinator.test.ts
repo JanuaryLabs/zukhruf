@@ -342,7 +342,7 @@ describe('A leader after a failover', () => {
       assert.ok(warning instanceof LockServerWarning);
       assert.ok(Error.isError(warning.cause));
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'LockServerWarning',
           code: 'ZUKHRUF_MUTEX_LOCK_SERVER_RECOVERY_CHECK_FAILED',

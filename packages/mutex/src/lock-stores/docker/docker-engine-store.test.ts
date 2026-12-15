@@ -1294,7 +1294,7 @@ test(
       const [warning] = warnings;
       assert.ok(warning instanceof DockerEngineStoreWarning);
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'DockerEngineStoreWarning',
           code: 'ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED',

@@ -183,7 +183,10 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
     pin,
     vanished: texts.vanished,
     changed: texts.changed,
-    change: change === null ? null : { against: against!.design, ...change },
+    change:
+      change === null
+        ? null
+        : Object.assign({ against: against!.design }, change),
     ...result,
     eventOf: Object.fromEntries(fed.eventOf),
     adds: fed.adds,

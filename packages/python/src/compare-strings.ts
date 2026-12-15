@@ -8,12 +8,17 @@ const SURROGATE = /[\u{10000}-\u{10FFFF}]/u;
 export function compareStrings(left: string, right: string): number {
   if (!SURROGATE.test(left) && !SURROGATE.test(right))
     return left < right ? -1 : left > right ? 1 : 0;
-  const a = [...left];
-  const b = [...right];
-  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+  const leftCodePoints = Array.from(left);
+  const rightCodePoints = Array.from(right);
+  for (
+    let index = 0;
+    index < Math.min(leftCodePoints.length, rightCodePoints.length);
+    index++
+  ) {
     const difference =
-      (a[index]?.codePointAt(0) ?? 0) - (b[index]?.codePointAt(0) ?? 0);
+      (leftCodePoints[index]?.codePointAt(0) ?? 0) -
+      (rightCodePoints[index]?.codePointAt(0) ?? 0);
     if (difference !== 0) return difference;
   }
-  return a.length - b.length;
+  return leftCodePoints.length - rightCodePoints.length;
 }

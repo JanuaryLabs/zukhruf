@@ -85,12 +85,12 @@ export class RequiredKeyRecall implements Scorer<Comparison> {
     return results;
   }
 
-  // A Python for loop over a list, the keys of a dict, or the characters of a
+  // A Python for loop over a list, the keys of a dict, or the code points of a
   // str.
   static #iterate(value: JsonData): readonly JsonData[] {
     if (Array.isArray(value)) return value;
     if (value instanceof Map) return [...value.keys()];
-    if (typeof value === 'string') return [...value];
+    if (typeof value === 'string') return Array.from(value);
     return [];
   }
 }

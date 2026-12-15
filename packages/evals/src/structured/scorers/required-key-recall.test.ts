@@ -110,3 +110,20 @@ test('with actualItemsOnly, the keys of the items of an inner array are required
     'actual items only': new Ratio(2, 3),
   });
 });
+
+test('a required that is a str requires each of its code points as a key, as the for loop of evaluate.py reads a str', () => {
+  // Arrange
+  const schema = new JsonSchema(
+    JsonValue.from({ type: 'object', required: '😀' }),
+    { draft: '7' },
+  );
+
+  // Act
+  const { ratios } = new ScorerSet(
+    { recall: new RequiredKeyRecall() },
+    { comparer: new TreeWalk() },
+  ).score({ '😀': 1 }, new ValueVarsCase({ schema }).from({ expected: {} }));
+
+  // Assert
+  assert.deepEqual(ratios.get('recall'), new Ratio(1, 1));
+});

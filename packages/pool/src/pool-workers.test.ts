@@ -2985,10 +2985,11 @@ describe('PoolWorkers when its store fails', () => {
       ] as const) {
         const warning = failed(message);
         assert.ok(warning instanceof PoolWarning, code);
-        assert.deepEqual(
-          { ...warning },
-          { name: 'PoolWarning', code, detail: `queue: ${kind.queue}` },
-        );
+        assert.deepEqual(Object.assign({}, warning), {
+          name: 'PoolWarning',
+          code,
+          detail: `queue: ${kind.queue}`,
+        });
         assert.ok(Error.isError(warning.cause));
         assert.match(warning.cause.message, /no such table/);
         assert.equal(warning.message, `${message}: ${warning.cause.message}`);
@@ -3037,14 +3038,11 @@ describe('PoolWorkers when its store fails', () => {
       // Assert
       const warning = warnings.find(passFailed);
       assert.ok(warning instanceof PoolWarning);
-      assert.deepEqual(
-        { ...warning },
-        {
-          name: 'PoolWarning',
-          code: 'ZUKHRUF_POOL_QUEUE_ERROR',
-          detail: `queue: ${kind.queue}`,
-        },
-      );
+      assert.deepEqual(Object.assign({}, warning), {
+        name: 'PoolWarning',
+        code: 'ZUKHRUF_POOL_QUEUE_ERROR',
+        detail: `queue: ${kind.queue}`,
+      });
       assert.ok(Error.isError(warning.cause));
       assert.equal(
         warning.message,
@@ -3119,14 +3117,11 @@ describe('PoolWorkers when its store fails', () => {
       hidden[Symbol.dispose]();
       const [warning] = warnings;
       assert.ok(warning instanceof PoolWarning);
-      assert.deepEqual(
-        { ...warning },
-        {
-          name: 'PoolWarning',
-          code: 'ZUKHRUF_POOL_TOUCH_FAILED',
-          detail: `queue: ${echo().queue}\njob: ${kept}`,
-        },
-      );
+      assert.deepEqual(Object.assign({}, warning), {
+        name: 'PoolWarning',
+        code: 'ZUKHRUF_POOL_TOUCH_FAILED',
+        detail: `queue: ${echo().queue}\njob: ${kept}`,
+      });
       assert.ok(Error.isError(warning.cause));
       assert.match(
         warning.message,
@@ -3199,14 +3194,11 @@ describe('PoolWorkers when its store fails', () => {
       const [warning] = warnings;
       assert.equal(warnings.length, 1);
       assert.ok(warning instanceof PoolWarning);
-      assert.deepEqual(
-        { ...warning },
-        {
-          name: 'PoolWarning',
-          code: 'ZUKHRUF_POOL_SETTLE_FAILED',
-          detail: `queue: ${echo().queue}\njob: ${lapsed.id}`,
-        },
-      );
+      assert.deepEqual(Object.assign({}, warning), {
+        name: 'PoolWarning',
+        code: 'ZUKHRUF_POOL_SETTLE_FAILED',
+        detail: `queue: ${echo().queue}\njob: ${lapsed.id}`,
+      });
       assert.ok(Error.isError(warning.cause));
       assert.match(
         warning.message,
@@ -3308,14 +3300,11 @@ describe('PoolWorkers when its campaign fails', () => {
     assert.ok(stillUnready, 'A failed campaign must not end the host');
     const { warning } = failures[0]!;
     assert.ok(warning instanceof LeaderSelectorWarning);
-    assert.deepEqual(
-      { ...warning },
-      {
-        name: 'LeaderSelectorWarning',
-        code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
-        detail: `election: ${claim}`,
-      },
-    );
+    assert.deepEqual(Object.assign({}, warning), {
+      name: 'LeaderSelectorWarning',
+      code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
+      detail: `election: ${claim}`,
+    });
     assert.ok(Error.isError(warning.cause));
     assert.equal(host.created(), 2);
   });

@@ -158,13 +158,13 @@ test('the parts of a window are cut in code points, as start and end count them,
   // units each. 'keys-0' (0 to 4) and 'keys-1' (2 to 6) share 'b🔑';
   // 'keys-2' (6 to 9) starts where 'keys-1' ends.
   using database = passages();
-  const source = [...'a🔑b🔑c🗝d🔒e🔒f'];
+  const codePoints = Array.from('a🔑b🔑c🗝d🔒e🔒f');
   const insert = database.prepare(
     "INSERT INTO docs_passages VALUES (?, 'keys', ?, ?, ?, ?, 'vault')",
   );
-  insert.run('keys-0', 0, 0, 4, source.slice(0, 4).join(''));
-  insert.run('keys-1', 1, 2, 6, source.slice(2, 6).join(''));
-  insert.run('keys-2', 2, 6, 9, source.slice(6, 9).join(''));
+  insert.run('keys-0', 0, 0, 4, codePoints.slice(0, 4).join(''));
+  insert.run('keys-1', 1, 2, 6, codePoints.slice(2, 6).join(''));
+  insert.run('keys-2', 2, 6, 9, codePoints.slice(6, 9).join(''));
   const store = new SqlitePassageStore({
     database,
     passages: 'docs_passages',

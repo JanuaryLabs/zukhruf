@@ -210,7 +210,7 @@ describe('A term that its backend takes away', () => {
       const [warning] = warnings;
       assert.ok(warning instanceof TermWarning);
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'TermWarning',
           code: 'ZUKHRUF_ELECTION_TERM_FREE_FAILED',
@@ -253,7 +253,9 @@ describe('A term that its backend takes away', () => {
           ['unwatch 1', 'close 1'],
         );
         assert.deepEqual(
-          warnings.map((warning) => ({ ...warning, cause: warning.cause })),
+          warnings.map((warning) =>
+            Object.assign({}, warning, { cause: warning.cause }),
+          ),
           [
             {
               name: 'TermWarning',

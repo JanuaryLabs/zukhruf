@@ -18,7 +18,7 @@ const windowsDevices = [
   'conin$',
   'conout$',
   ...['com', 'lpt'].flatMap((port) =>
-    [...'0123456789¹²³'].map((digit) => `${port}${digit}`),
+    Array.from('0123456789¹²³', (digit) => `${port}${digit}`),
   ),
 ];
 
@@ -27,7 +27,7 @@ function isWindowsFileName(name: string): boolean {
   const device = name.split('.')[0]!.trimEnd().toLowerCase();
   return (
     !/[<>:"/\\|?*]/.test(name) &&
-    [...name].every((character) => character.charCodeAt(0) >= 0x20) &&
+    Array.from(name).every((codePoint) => codePoint.charCodeAt(0) >= 0x20) &&
     !/[ .]$/.test(name) &&
     !windowsDevices.includes(device)
   );
@@ -44,7 +44,7 @@ describe('safeFileName', () => {
       'job%2A',
       'job%2a',
       '%2A',
-      ...[..."_-~!'()"].map((character) => `job${character}`),
+      ...Array.from("_-~!'()", (codePoint) => `job${codePoint}`),
       '*'.repeat(300),
     ];
 
@@ -178,7 +178,13 @@ describe('safeFileName', () => {
   test('keys that differ only in letter case get names that differ in more than letter case', () => {
     // Arrange: APFS and NTFS compare file names without case, so names equal in lowercase are one file there. Each letter is a key in both cases.
     const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const keys = ['Sync', 'sync', 'SYNC', ...upper, ...upper.toLowerCase()];
+    const keys = [
+      'Sync',
+      'sync',
+      'SYNC',
+      ...Array.from(upper),
+      ...Array.from(upper.toLowerCase()),
+    ];
 
     // Act
     const names = keys.map((key) => safeFileName(key, '.lock'.length));

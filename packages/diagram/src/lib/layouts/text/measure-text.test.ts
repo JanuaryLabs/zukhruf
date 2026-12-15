@@ -24,6 +24,17 @@ describe('measureText', () => {
     );
   });
 
+  test('the error for a character above U+FFFF names its whole code point, not its first UTF-16 unit', () => {
+    // Act & Assert
+    assert.throws(
+      () => measureText('Launch 🚀', { face: 'sans', size: 14, weight: 600 }),
+      {
+        message:
+          'Cannot measure "Launch 🚀": U+1F680 has no glyph in the sans face at weight 600',
+      },
+    );
+  });
+
   test('a label measures the width the font file shapes it to, with kerning on and ligatures off, rounded up to half a pixel', () => {
     // Arrange
     const text = 'Tokyo AVATAR -> "quoted" fi, 1/2';

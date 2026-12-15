@@ -46,7 +46,7 @@ const tagged = (value: JsonData): unknown => {
   if (typeof value === 'string')
     return {
       type: 'str',
-      code_points: [...value].map((char) => char.codePointAt(0)),
+      code_points: Array.from(value, (codePoint) => codePoint.codePointAt(0)),
     };
   if (Array.isArray(value)) return { type: 'list', items: value.map(tagged) };
   return {

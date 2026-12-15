@@ -77,7 +77,7 @@ export class Vectors {
     // code units of JavaScript.
     if (
       value === '' ||
-      (value.length > MAX_TEXT && [...value].length > MAX_TEXT)
+      (value.length > MAX_TEXT && Array.from(value).length > MAX_TEXT)
     )
       throw new ContractError(
         'invalid_text',

@@ -116,12 +116,18 @@ function toErrorEvent(error: unknown) {
   return spreadCopy(toError(error), {});
 }
 
-// `{ ...error, message: error.message, stack: error.stack, ...extra }`.
-// The stack is copied as is, also when an Error has none, a value Error's
-// type cannot hold under exactOptionalPropertyTypes: the key is made in its
-// place, then given the value.
+// `{ ...error, message: error.message, stack: error.stack, ...extra }`:
+// Object.assign copies the same own enumerable fields of the error. The stack
+// is copied as is, also when an Error has none, a value Error's type cannot
+// hold under exactOptionalPropertyTypes: the key is made in its place, then
+// given the value.
 function spreadCopy<T extends object>(error: Error, extra: T): Error & T {
-  const copy = { ...error, message: error.message, stack: '', ...extra };
+  const copy = Object.assign(
+    {},
+    error,
+    { message: error.message, stack: '' },
+    extra,
+  );
   Object.defineProperty(copy, 'stack', { value: error.stack });
   return copy;
 }

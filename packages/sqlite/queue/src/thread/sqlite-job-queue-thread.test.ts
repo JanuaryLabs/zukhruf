@@ -920,7 +920,7 @@ describe('SqliteJobQueueThread', () => {
               assert.deepEqual(errors, []);
               assert.ok(warning instanceof SqliteJobQueueWarning);
               assert.deepEqual(
-                { ...warning, message: warning.message },
+                Object.assign({}, warning, { message: warning.message }),
                 {
                   name: 'SqliteJobQueueWarning',
                   code: 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD',

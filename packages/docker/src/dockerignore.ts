@@ -219,22 +219,22 @@ export function compile(
   pattern: string,
   separator: Separator,
 ): CompiledPattern {
-  const characters = [...pattern];
+  const codePoints = Array.from(pattern);
   // text/scanner drops a byte order mark at the start.
-  if (characters[0] === '\u{FEFF}') characters.shift();
+  if (codePoints[0] === '\u{FEFF}') codePoints.shift();
   // The separator as a regexp: "\\" on Windows.
   const escapedSeparator = separator === '/' ? '/' : '\\\\';
   let source = '^';
   let kind: 'exact' | 'prefix' | 'suffix' | 'regexp' = 'exact';
   let next = 0;
-  for (let index = 0; next < characters.length; index++) {
-    const character = characters[next++];
+  for (let index = 0; next < codePoints.length; index++) {
+    const character = codePoints[next++];
     if (character === '*') {
-      if (characters[next] === '*') {
+      if (codePoints[next] === '*') {
         next++;
         // "**/" is "**".
-        if (characters[next] === separator) next++;
-        if (next === characters.length) {
+        if (codePoints[next] === separator) next++;
+        if (next === codePoints.length) {
           if (kind === 'exact') {
             kind = 'prefix';
           } else {
@@ -261,8 +261,8 @@ export function compile(
       source += escapedSeparator;
     } else if (character === '\\') {
       // A trailing "\" stays, and then escapes the "$" that ends the regexp.
-      if (next < characters.length) {
-        source += `\\${characters[next++]}`;
+      if (next < codePoints.length) {
+        source += `\\${codePoints[next++]}`;
         kind = 'regexp';
       } else {
         source += '\\';
@@ -289,12 +289,12 @@ export function compile(
  * them as malformed, so that no folder sends other files than the CLI sends.
  */
 function goRegExp(source: string): RegExp {
-  const characters = [...source];
+  const codePoints = Array.from(source);
   let index = 0;
   const literal = (character: string) =>
     `\\u{${codePoint(character).toString(16)}}`;
   const escaped = (): string => {
-    const character = characters[index + 1];
+    const character = codePoints[index + 1];
     index += 2;
     // Go: an escaped ASCII character that is not a letter or digit is itself.
     if (
@@ -307,25 +307,25 @@ function goRegExp(source: string): RegExp {
     throw badPattern();
   };
   const classCharacterOfRegExp = (): string => {
-    if (characters[index] === '\\') return escaped();
-    const character = characters[index++];
+    if (codePoints[index] === '\\') return escaped();
+    const character = codePoints[index++];
     if (character === undefined) throw badPattern();
     return character;
   };
   const characterClass = (): string => {
     index++;
-    const negated = characters[index] === '^';
+    const negated = codePoints[index] === '^';
     if (negated) index++;
     let body = '';
     // Go's parseClass: "]" is a literal as the first character of a class.
     let first = true;
-    while (first || characters[index] !== ']') {
-      if (index >= characters.length) throw badPattern();
+    while (first || codePoints[index] !== ']') {
+      if (index >= codePoints.length) throw badPattern();
       first = false;
       if (
-        characters[index] === '[' &&
-        characters[index + 1] === ':' &&
-        characters
+        codePoints[index] === '[' &&
+        codePoints[index + 1] === ':' &&
+        codePoints
           .slice(index + 2)
           .join('')
           .includes(':]')
@@ -335,9 +335,9 @@ function goRegExp(source: string): RegExp {
       const low = classCharacterOfRegExp();
       let high = low;
       if (
-        characters[index] === '-' &&
-        index + 1 < characters.length &&
-        characters[index + 1] !== ']'
+        codePoints[index] === '-' &&
+        index + 1 < codePoints.length &&
+        codePoints[index + 1] !== ']'
       ) {
         index++;
         // A range out of order fails in the RegExp below, as in parseClass.
@@ -349,8 +349,8 @@ function goRegExp(source: string): RegExp {
     return `[${negated ? '^' : ''}${body}]`;
   };
   let output = '';
-  while (index < characters.length) {
-    const character = characters[index] ?? '';
+  while (index < codePoints.length) {
+    const character = codePoints[index] ?? '';
     if (character === '\\') {
       output += literal(escaped());
     } else if (character === '[') {
@@ -423,7 +423,8 @@ function compilePatterns(patterns: readonly string[]): Pattern[] {
       }
       pattern = pattern.slice(1);
     }
-    globMatch([...pattern], ['.']);
+    const codePoints = Array.from(pattern);
+    globMatch(codePoints, ['.']);
     compiled.push(new Pattern(pattern, exclusion));
   }
   return compiled;

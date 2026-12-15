@@ -1105,6 +1105,20 @@ describe('the .dockerignore rules of the Docker CLI', () => {
       }),
   );
 
+  // Go's regexp reads runes, so a class or a literal holds a character above
+  // U+FFFF whole.
+  void test.each(
+    [
+      ['[🚀]', '🚀'],
+      ['🚀*', '🚀.txt'],
+    ] as const,
+    ([pattern, path]) =>
+      test(`${pattern} excludes ${path}, as Go reads one rune for 🚀`, () => {
+        // Act and Assert
+        assert.equal(matches(path, [pattern]), true);
+      }),
+  );
+
   test('a pattern that fails to compile stops the context, where Go sends the part it has', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');

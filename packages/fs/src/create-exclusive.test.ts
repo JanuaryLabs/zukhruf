@@ -161,7 +161,7 @@ describe('createExclusive', () => {
       );
       assert.ok(draft, 'The draft that the disk refused to remove stays');
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'CreateExclusiveWarning',
           code: 'ZUKHRUF_FS_DRAFT_REMOVE_FAILED',

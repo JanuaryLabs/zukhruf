@@ -368,3 +368,21 @@ test('an explanation writes each path as JSONPath, with an index selector for ea
     "perfect: $['\\ud83d']: expected 1, actual 2",
   ]);
 });
+
+test('a label writes a character above U+FFFF whole in the bracket form, not as two escaped surrogates', () => {
+  // Arrange: the space makes the name no member-name-shorthand.
+  const testCase = new ValueVarsCase().from({ expected: { '😀 x': 1 } });
+
+  // Act
+  const labels = [
+    ...new ScorerSet(
+      { leaves: new PerField(new Recall(new ValueMatches())) },
+      { comparer: new TreeWalk() },
+    )
+      .score(JsonValue.from({ '😀 x': 1 }), testCase)
+      .ratios.keys(),
+  ];
+
+  // Assert
+  assert.deepEqual(labels, ["$['😀 x'] leaves"]);
+});

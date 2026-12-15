@@ -336,6 +336,12 @@ export const base: Concept = {
             'error',
             { checksConditionals: false, checksSpreads: false },
           ],
+          // A spread copies only own enumerable properties, so a Map, a
+          // Promise or a function spread into an object loses its data, and a
+          // class instance loses its prototype (its methods and getters); tsc
+          // still accepts it (agent-plugin's scorer read `{}` from a spread
+          // Map, 2026-12-07).
+          '@typescript-eslint/no-misused-spread': 'error',
           // A thrown string or object has no stack, and `catch (error)` code
           // reads `error.message`.
           '@typescript-eslint/only-throw-error': 'error',

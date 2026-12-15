@@ -699,12 +699,13 @@ describe('A campaign that fails', () => {
         });
 
         assert.deepEqual(
-          warnings.map((warning) => ({
-            ...warning,
-            message: warning.message,
-            cause: warning.cause,
-            isClass: warning instanceof LeaderSelectorWarning,
-          })),
+          warnings.map((warning) =>
+            Object.assign({}, warning, {
+              message: warning.message,
+              cause: warning.cause,
+              isClass: warning instanceof LeaderSelectorWarning,
+            }),
+          ),
           [first, second, third].map((failure) => ({
             name: 'LeaderSelectorWarning',
             code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
@@ -807,14 +808,11 @@ describe('A campaign that fails', () => {
         );
         const [warning] = warnings;
         assert.ok(warning instanceof LeaderSelectorWarning);
-        assert.deepEqual(
-          { ...warning },
-          {
-            name: 'LeaderSelectorWarning',
-            code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
-            detail: `election: ${join(file, 'writer', 'writer.lock')}`,
-          },
-        );
+        assert.deepEqual(Object.assign({}, warning), {
+          name: 'LeaderSelectorWarning',
+          code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
+          detail: `election: ${join(file, 'writer', 'writer.lock')}`,
+        });
         assert.ok(Error.isError(warning.cause));
 
         // Act: the directory can be made now, and the back-off runs to its end.

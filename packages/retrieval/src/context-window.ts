@@ -74,7 +74,8 @@ function widen<P extends StoredPassage>(
     if (part.start > end) {
       throw new PassageGapError(passage.source, end, part.start);
     }
-    text += [...part.text].slice(end - part.start).join('');
+    const codePoints = Array.from(part.text);
+    text += codePoints.slice(end - part.start).join('');
     end = Math.max(end, part.end);
   }
   return { ...passage, text, start, end };

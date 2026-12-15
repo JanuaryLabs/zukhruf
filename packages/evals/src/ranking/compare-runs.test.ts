@@ -84,7 +84,7 @@ test('compareRuns passes the primary measure of a change that is better on it, a
       improvements: verdicts.primary.verdict.improvements,
       regressions: verdicts.primary.verdict.regressions,
       ties: verdicts.primary.verdict.ties,
-      difference: { ...verdicts.primary.verdict.difference },
+      difference: Object.assign({}, verdicts.primary.verdict.difference),
       p: verdicts.primary.verdict.p,
       adjusted: verdicts.primary.adjusted,
       result: verdicts.primary.result,

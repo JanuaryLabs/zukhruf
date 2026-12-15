@@ -94,7 +94,7 @@ const poolErrors = [
 
 void test.each(poolErrors, (error) =>
   test(`a plain Error with the name, the message and the fields of a ${error.name} is not an instance of it`, () => {
-    const lookalike = Object.assign(new Error(error.message), { ...error });
+    const lookalike = Object.assign(new Error(error.message), error);
 
     assert.equal(lookalike.name, error.name);
     assert.equal(lookalike instanceof error.constructor, false);

@@ -18,7 +18,7 @@ function glyphTable(font: Font): GlyphTable {
     metrics,
     advances: new Map(
       Object.entries(metrics.advances).flatMap(([advance, characters]) =>
-        [...characters].map((character) => [character, Number(advance)]),
+        Array.from(characters, (codePoint) => [codePoint, Number(advance)]),
       ),
     ),
     kerning: new Map(
@@ -41,8 +41,8 @@ function toPixels(units: number, font: Font, metrics: FaceMetrics): number {
  */
 export function measureText(text: string, font: Font): number {
   const { metrics, advances, kerning } = glyphTable(font);
-  const characters = [...text];
-  const units = characters.reduce((sum, character, index) => {
+  const codePoints = Array.from(text);
+  const units = codePoints.reduce((sum, character, index) => {
     const advance = advances.get(character);
     if (advance === undefined) {
       const codePoint = (character.codePointAt(0) ?? 0)
@@ -53,7 +53,7 @@ export function measureText(text: string, font: Font): number {
         `Cannot measure ${JSON.stringify(text)}: U+${codePoint} has no glyph in the ${font.face} face at weight ${font.weight}`,
       );
     }
-    const previous = characters[index - 1];
+    const previous = codePoints[index - 1];
     const pairKerning =
       previous === undefined ? 0 : (kerning.get(previous + character) ?? 0);
     return sum + advance + pairKerning;

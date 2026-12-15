@@ -38,7 +38,8 @@ export function* trecLines(text: string): Generator<TrecLine> {
 // Python's str.isspace of pytrec_eval's, ranx's and ir_measures' split(),
 // which also holds U+001C to U+001F, U+0085 and the Unicode spaces.
 export function holdsTrecSpace(text: string): boolean {
-  return [...text].some((character) => {
+  const codePoints = Array.from(text);
+  return codePoints.some((character) => {
     const code = character.codePointAt(0) ?? 0;
     return (
       /\s/u.test(character) || (code >= 0x1c && code <= 0x1f) || code === 0x85

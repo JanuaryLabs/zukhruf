@@ -973,14 +973,11 @@ test(
     const [warning] = warnings;
     assert.equal(warnings.length, 1);
     assert.ok(warning instanceof SharedConnectionWarning);
-    assert.deepEqual(
-      { ...warning },
-      {
-        name: 'SharedConnectionWarning',
-        code: 'ZUKHRUF_SSH_SHARED_CONNECTION_ELECTION_FAILED',
-        detail: `socket: ${join(directory.path, 'cm')}.zukhruf`,
-      },
-    );
+    assert.deepEqual(Object.assign({}, warning), {
+      name: 'SharedConnectionWarning',
+      code: 'ZUKHRUF_SSH_SHARED_CONNECTION_ELECTION_FAILED',
+      detail: `socket: ${join(directory.path, 'cm')}.zukhruf`,
+    });
     assert.ok(isErrno(warning.cause, 'EACCES'));
     assert.match(warning.message, /: EACCES/);
   },

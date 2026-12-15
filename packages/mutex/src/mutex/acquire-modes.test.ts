@@ -265,7 +265,7 @@ describe('Cancelling a wait', () => {
       const [warning] = warnings;
       assert.ok(warning instanceof MutexWarning);
       assert.deepEqual(
-        { ...warning, message: warning.message },
+        Object.assign({}, warning, { message: warning.message }),
         {
           name: 'MutexWarning',
           code: 'ZUKHRUF_MUTEX_GIVE_BACK_FAILED',
@@ -312,7 +312,9 @@ describe('Cancelling a wait', () => {
           signal: t.signal,
         });
         assert.deepEqual(
-          warnings.map((warning) => ({ ...warning, cause: warning.cause })),
+          warnings.map((warning) =>
+            Object.assign({}, warning, { cause: warning.cause }),
+          ),
           [
             {
               name: 'MutexWarning',
