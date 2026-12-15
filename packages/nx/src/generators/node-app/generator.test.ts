@@ -49,6 +49,15 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
   assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
 });
 
+test('the app sends no Server-Timing header: app.ts has no timing() of hono/timing (#6008)', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
+  assert.doesNotMatch(app, /hono\/timing|timing\(/);
+});
+
 test('the health route reports the commit of the image from BUILD_SHA', async () => {
   const tree = generatorTree();
 

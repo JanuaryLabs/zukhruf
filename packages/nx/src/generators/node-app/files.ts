@@ -39,7 +39,6 @@ import { compress } from 'hono/compress';
 import { contextStorage } from 'hono/context-storage';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
-import { timing } from 'hono/timing';
 
 import { evlogMiddlewareOptions, evlogRequestContext } from './logging.ts';
 
@@ -48,7 +47,6 @@ const app = new Hono();
 app.use(
   evlog(evlogMiddlewareOptions),
   evlogRequestContext(),
-  timing(),
   // A browser origin gets CORS only when ALLOWED_ORIGINS lists it, in every
   // setup.
   cors({
