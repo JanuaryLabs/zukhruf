@@ -54,7 +54,9 @@ const configs: Record<string, Linter.Config[]> = {};
  * declares returns `unknown` rather than a generic; its package.json declares
  * every package its shipped code imports. Library code (every island, plus the
  * globs in `settings.island.libraries`) never reads process.env or writes to
- * console: the host reads its environment and passes values in.
+ * console: the host reads its environment and passes values in. A module a
+ * package registers with Nx as a generator, executor or migration is not
+ * library code: the Nx CLI runs it as part of its own program.
  */
 const plugin = {
   meta: { name: '@zukhruf/eslint/nx', namespace: 'island' },

@@ -208,12 +208,6 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
-  // The auth generator's follow-up task runs `nx run` in the environment of
-  // the person's shell, as a generator's install task does.
-  {
-    files: ['packages/nx/src/generators/auth/generator.ts'],
-    rules: { 'island/no-process-env': 'off' },
-  },
   // The nightly checks of @zukhruf/nx are not shipped. Like the tests, they
   // import the tool layer (packages/nx ADR 0020).
   {
