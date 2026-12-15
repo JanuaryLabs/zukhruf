@@ -49,20 +49,21 @@ describe('composition', () => {
       'eslint.config.mjs': fixtureConfig(`
       {
         plugins: { zukhruf, island },
-        extends: ['zukhruf/base', 'island/recommended', 'zukhruf/packaged-app'],
+        extends: ['zukhruf/base', 'island/recommended'],
         settings: { island: { libraries: ['packages/lib/**/*.ts'] } },
-      },
-      {
-        rules: {
-          'zukhruf/no-bare-spawn': ['error', { roots: ['apps/desktop/src'] }],
-        },
       },
     `),
       'packages/lib/project.json': '{}',
       'packages/lib/eslint.config.mjs': `export { default } from '../../eslint.config.mjs';\n`,
       'packages/lib/src/index.ts': `console.log('loaded');\n`,
       'apps/desktop/project.json': '{}',
-      'apps/desktop/eslint.config.mjs': `export { default } from '../../eslint.config.mjs';\n`,
+      // A config of a place is extended where the place is: in its project's config.
+      'apps/desktop/eslint.config.mjs': [
+        `import root from '../../eslint.config.mjs';`,
+        fixtureConfig(
+          `root, { files: ['src/**/*.ts'], plugins: { zukhruf }, extends: ['zukhruf/packaged-app'] }`,
+        ),
+      ].join('\n'),
       'apps/desktop/src/main.ts': `import { spawn } from 'node:child_process';\nspawn('git', ['status']);\n`,
       'apps/web/project.json': '{}',
       'apps/web/eslint.config.mjs': `export { default } from '../../eslint.config.mjs';\n`,
@@ -74,7 +75,7 @@ describe('composition', () => {
     const desktop = await lint(workspace.path('apps/desktop'), ['src']);
     const web = await lint(workspace.path('apps/web'), ['src']);
 
-    // Assert: in scope by settings or by roots, and out of scope elsewhere.
+    // Assert: in scope by settings or by the project's own config, and out of scope elsewhere.
     assert.ok(ruleIds(library).includes('island/no-console'));
     assert.ok(ruleIds(desktop).includes('zukhruf/no-bare-spawn'));
     assert.deepEqual(ruleIds(web), []);

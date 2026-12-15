@@ -1,16 +1,16 @@
 import type { Rule } from 'eslint';
 
 import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
-import { inRoots, isTestFile } from '../authoring/path-scope.ts';
-import { isRecord, stringsAt } from '../unknown-values.ts';
+import { isTestFile } from '../authoring/path-scope.ts';
+import { isRecord } from '../unknown-values.ts';
 
 /**
  * A packaged app launched from the GUI does not inherit the shell's PATH: on
  * macOS it gets launchd's `/usr/bin:/bin:/usr/sbin:/sbin`. A subprocess spawned
  * by bare name (`spawn('docker', …)`) works in every terminal run and fails with
  * ENOENT in every packaged build, even while the tool is installed and running.
- * `roots` scopes the rule to the code that ships inside the app; dev tooling
- * may use PATH freely.
+ * `packaged-app` applies by place: a host extends it in the block whose `files`
+ * hold the code that ships inside the app, so dev tooling may use PATH freely.
  */
 
 const SUBPROCESS_MODULES = new Set([
@@ -79,26 +79,10 @@ const rule: Rule.RuleModule = {
       noBareSpawn:
         'Subprocess command "{{command}}" resolves via PATH, and a GUI-launched packaged app inherits launchd\'s PATH (/usr/bin:/bin:/usr/sbin:/sbin) where it will ENOENT even while the tool is running — dev never reproduces this because terminal runs leak the shell PATH. Use an absolute path, or talk to the tool\'s daemon or API directly (for Docker, the Engine API socket instead of the docker CLI).',
     },
-    schema: [
-      {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          roots: {
-            type: 'array',
-            items: { type: 'string' },
-          },
-        },
-      },
-    ],
-    defaultOptions: [{ roots: [] }],
+    schema: [],
   },
   create(context) {
-    const filename = context.physicalFilename;
-    if (isTestFile(filename)) return {};
-    if (!inRoots(filename, stringsAt(context.options[0], 'roots'))) {
-      return {};
-    }
+    if (isTestFile(context.physicalFilename)) return {};
 
     // local binding name -> the subprocess function it refers to
     const trackedBindings = new Map<string, string>();

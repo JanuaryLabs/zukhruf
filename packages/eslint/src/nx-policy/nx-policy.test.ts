@@ -6,11 +6,8 @@ import { dependencyPolicy } from './dependency-policy.ts';
 import { islandConstraint } from './island-constraint.ts';
 import { moduleBoundaries } from './module-boundaries.ts';
 
-test('dependencyPolicy appends a project’s entries to the full policy instead of replacing it', () => {
-  const policy = dependencyPolicy({
-    ignoredFiles: ['{projectRoot}/prisma.config.ts'],
-    ignoredDependencies: ['electron'],
-  });
+test('dependencyPolicy is the full policy: test files ignored, shipped code checked, obsolete dependencies not checked', () => {
+  const policy = dependencyPolicy();
 
   assert.equal(policy.checkObsoleteDependencies, false);
   assert.equal(policy.includeTransitiveDependencies, false);
@@ -30,17 +27,12 @@ test('dependencyPolicy appends a project’s entries to the full policy instead 
   ]) {
     for (const kind of ['test', 'spec']) {
       const testFile = `libs/greet/src/deep/x.${kind}.${extension}`;
-      assert.ok(
-        ignored(testFile),
-        `Test files must stay ignored when a project adds its own files: ${testFile}`,
-      );
+      assert.ok(ignored(testFile), `Test files must stay ignored: ${testFile}`);
     }
   }
   for (const shipped of ['libs/greet/src/x.ts', 'libs/greet/src/x.mjs']) {
     assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
   }
-  assert.ok(policy.ignoredFiles.includes('{projectRoot}/prisma.config.ts'));
-  assert.deepEqual(policy.ignoredDependencies, ['electron']);
 });
 
 test('dependencyPolicy ignores a build script at the project root, which never ships, and still checks a build.ts in the source', () => {
@@ -67,6 +59,16 @@ test('dependencyPolicy lets a project change a switch it names', () => {
 
   assert.equal(policy.includeTransitiveDependencies, true);
   assert.equal(policy.checkMissingDependencies, true);
+});
+
+test('dependencyPolicy passes no key that it does not name: files or dependencies to ignore from a JS config reach no rule', () => {
+  // Arrange: a .mjs config is not type-checked, so it can pass any key.
+  const fromJs: unknown = Reflect.apply(dependencyPolicy, undefined, [
+    { ignoredDependencies: ['electron'], ignoredFiles: ['{projectRoot}/x.ts'] },
+  ]);
+
+  // Act + Assert
+  assert.deepEqual(fromJs, dependencyPolicy());
 });
 
 test('moduleBoundaries keeps the shared allow entry and constraint beside the repo’s own', () => {

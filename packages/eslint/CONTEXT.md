@@ -43,7 +43,7 @@ The file of a project that validates the environment once, at boot, with `const 
 _Avoid_: Env file
 
 **Option factory**:
-A function that returns a rule's complete options, with a repo's entries added to the shared ones. Examples are `noLet()`, `reactRouterOnlyThrowError()`, `dependencyPolicy()` and `moduleBoundaries()`.
+A function that returns the complete options that a config of the package gives a rule. It takes no entries of a repo: an entry is a concept of the package or an exception ([ADR 0021](./docs/adr/0021-a-host-config-cannot-weaken-a-preset-rule.md)). Examples are `noLet()`, `reactRouterOnlyThrowError()` and `dependencyPolicy()`. `moduleBoundaries()` still adds a repo's entries, because no config of the package sets `@nx/enforce-module-boundaries`.
 _Avoid_: Options helper, builder
 
 **Typed lint**:

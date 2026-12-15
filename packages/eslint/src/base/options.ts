@@ -1,22 +1,12 @@
 // Re-declaring a third-party rule replaces every option the base config gave
-// it: `'functional/no-let': ['error', { ignoreIdentifierPattern }]` drops
-// `allowInFunctions`, and every `let` inside a function becomes an error.
-// These factories return the complete options with the repo's entries
-// appended, so extending a base rule never loses the base's own.
-
-export interface NoLetOptions {
-  /** Module-scope `let` names to allow, as regexes. */
-  ignoreIdentifierPattern?: string[];
-}
+// it: `'functional/no-let': 'error'` drops `allowInFunctions`, and every `let`
+// inside a function becomes an error. These factories return the complete
+// options of the preset. They take no entries of a host: a host entry is a
+// concept of the package or an exception (ADR 0021).
 
 /** Options for `functional/no-let`: no mutable state at module scope; locals and loop counters stay legal. */
-export function noLet({ ignoreIdentifierPattern = [] }: NoLetOptions = {}) {
-  return { allowInFunctions: true, ignoreIdentifierPattern };
-}
-
-export interface NoUnassignedImportOptions {
-  /** More side-effect imports to allow, as globs of the import source. */
-  allow?: string[];
+export function noLet() {
+  return { allowInFunctions: true };
 }
 
 // The side effects the monorepo standard defines: a stylesheet for the
@@ -24,11 +14,9 @@ export interface NoUnassignedImportOptions {
 // connects the stores before the server serves.
 const STANDARD_SIDE_EFFECTS = ['**/*.css', '**/env.ts', '**/startup.ts'];
 
-/** Options for `import-x/no-unassigned-import`, with the standard's side-effect imports already allowed. */
-export function noUnassignedImport({
-  allow = [],
-}: NoUnassignedImportOptions = {}) {
-  return { allow: [...STANDARD_SIDE_EFFECTS, ...allow] };
+/** Options for `import-x/no-unassigned-import`: the standard's side-effect imports. */
+export function noUnassignedImport() {
+  return { allow: [...STANDARD_SIDE_EFFECTS] };
 }
 
 /** typescript-eslint's name for a type or value by where it is declared: the TS lib, a package, or a file. */
@@ -39,10 +27,6 @@ export interface TypeOrValueSpecifier {
   path?: string;
 }
 
-export interface NoFloatingPromisesOptions {
-  allowForKnownSafeCalls?: TypeOrValueSpecifier[];
-}
-
 // node:test's test/it/describe/suite return a Promise the runner owns.
 const NODE_TEST_CALLS: TypeOrValueSpecifier = {
   from: 'package',
@@ -50,11 +34,7 @@ const NODE_TEST_CALLS: TypeOrValueSpecifier = {
   name: ['test', 'it', 'describe', 'suite'],
 };
 
-/** Options for `@typescript-eslint/no-floating-promises`, with node:test's calls already allowed. */
-export function noFloatingPromises({
-  allowForKnownSafeCalls = [],
-}: NoFloatingPromisesOptions = {}) {
-  return {
-    allowForKnownSafeCalls: [NODE_TEST_CALLS, ...allowForKnownSafeCalls],
-  };
+/** Options for `@typescript-eslint/no-floating-promises`: node:test's calls are safe. */
+export function noFloatingPromises() {
+  return { allowForKnownSafeCalls: [NODE_TEST_CALLS] };
 }

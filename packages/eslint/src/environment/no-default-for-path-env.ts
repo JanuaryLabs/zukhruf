@@ -1,7 +1,7 @@
 import type { Rule } from 'eslint';
 
 import { type AstNode, identifierName, isType } from '../authoring/ast.ts';
-import { stringsAt } from '../unknown-values.ts';
+import { isRecord, stringsAt } from '../unknown-values.ts';
 
 const BANNED_METHODS = [
   'default',
@@ -64,8 +64,11 @@ function bannedMethodInChain(value: unknown): string | undefined {
 /**
  * A deployment path (a data directory, a socket) is backed by a volume mount
  * the deployment declares. A code default lets the two drift apart silently:
- * the app writes to a path nothing mounts. Each key listed in `pathEnvKeys`
- * must therefore be a required `z.string()` in the startup schema.
+ * the app writes to a path nothing mounts. Each key that
+ * `settings.zukhruf.pathEnvKeys` lists must therefore be a required
+ * `z.string()` in the startup schema. The keys are a fact of the repo's
+ * deployment, and a key only adds a check, so they are a setting, not an option
+ * (ADR 0021).
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -78,22 +81,15 @@ const rule: Rule.RuleModule = {
       noDefault:
         'Env var "{{key}}" is a deployment path — it must be a required `z.string()` with no `.{{method}}()`. A code default lets the path drift from the volume mount that backs it; the deployment must own and set it explicitly.',
     },
-    schema: [
-      {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          pathEnvKeys: {
-            type: 'array',
-            items: { type: 'string' },
-          },
-        },
-      },
-    ],
-    defaultOptions: [{ pathEnvKeys: [] }],
+    schema: [],
   },
   create(context) {
-    const pathEnvKeys = new Set(stringsAt(context.options[0], 'pathEnvKeys'));
+    const pathEnvKeys = new Set(
+      stringsAt(
+        isRecord(context.settings) ? context.settings['zukhruf'] : undefined,
+        'pathEnvKeys',
+      ),
+    );
     if (pathEnvKeys.size === 0) {
       return {};
     }

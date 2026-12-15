@@ -47,8 +47,8 @@ describe('side-effect-imports', () => {
     assert.deepEqual(unassigned(findings), []);
   });
 
-  test('a repo that allows one more side-effect import with noUnassignedImport() keeps the standard ones', async () => {
-    // Arrange: the repo's own entry, as text2sql allows its Electron exceptions.ts.
+  test('an entry that a repo passes to noUnassignedImport() allows no side-effect import: the factory takes no host entry', async () => {
+    // Arrange: the repo's own entry, as text2sql allowed its Electron exceptions.ts.
     const factory = JSON.stringify(import.meta.resolve('@zukhruf/eslint'));
     await using workspace = await fixtureWorkspace({
       'nx.json': '{}',
@@ -77,7 +77,7 @@ describe('side-effect-imports', () => {
     const findings = await lint(workspace.root, ['src']);
 
     // Assert
-    assert.deepEqual(unassigned(findings), ['worker.ts']);
+    assert.deepEqual(unassigned(findings), ['main.ts', 'worker.ts']);
   });
 
   test('base still reports any other side-effect import', async () => {

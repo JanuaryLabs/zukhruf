@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 
+import { Linter } from 'eslint';
+
 import { describe, test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -10,6 +12,7 @@ import {
   fixtureConfig,
   lint,
 } from '../testing/run-eslint.ts';
+import rule from './dependency-checks.ts';
 
 const LEFT_PAD =
   'sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQ9x9KXt8ys0eo2V1lPb4fGkuVqsXHKVjTomyT2l2mnaTfZQA==';
@@ -1123,40 +1126,54 @@ describe('dependency checks', () => {
     );
   });
 
+  test('a repo that sets checkVersionMismatches: false gets no report for a range that misses the installed version', async () => {
+    // Arrange: greet asks for left-pad ^2.0.0, and the root installs 1.3.0.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: { 'left-pad': '^2.0.0' },
+      }),
+      'eslint.config.mjs': fixtureConfig(`{
+        plugins: { island, manifest },
+        extends: ['island/recommended', 'manifest/recommended'],
+        rules: { 'manifest/dependency-checks': ['error', { checkVersionMismatches: false }] },
+      }`),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
   void test.each(
     [
+      { option: 'ignoredDependencies', value: ['left-pad'] },
+      { option: 'ignoredFiles', value: ['{projectRoot}/openapi.ts'] },
       {
-        option: 'checkVersionMismatches: false',
-        checkVersionMismatches: false,
-      },
-      {
-        option: "ignoredDependencies: ['left-pad']",
-        ignoredDependencies: ['left-pad'],
+        option: 'projects',
+        value: { 'libs/greet': { ignoredDependencies: ['left-pad'] } },
       },
     ],
-    ({ option, ...options }) =>
-      test(`a repo that sets ${option} gets no report for a range that misses the installed version`, async () => {
-        // Arrange: greet asks for left-pad ^2.0.0, and the root installs 1.3.0.
-        await using workspace = await fixtureWorkspace({
-          ...workspaceFiles({
-            apps: { web: { build: VITE_BUILD } },
-            greetDependencies: { 'left-pad': '^2.0.0' },
-          }),
-          'eslint.config.mjs': fixtureConfig(`{
-            plugins: { island, manifest },
-            extends: ['island/recommended', 'manifest/recommended'],
-            rules: { 'manifest/dependency-checks': ['error', ${JSON.stringify(options)}] },
-          }`),
-        });
-        await buildProjectGraph(workspace.root);
+    ({ option, value }) =>
+      test(`a repo config that sets ${option} is refused: a file that never ships is a concept of the package, a dependency left out an exception`, () => {
+        // Arrange
+        const config: Linter.Config = {
+          plugins: { manifest: { rules: { 'dependency-checks': rule } } },
+          rules: {
+            'manifest/dependency-checks': ['error', { [option]: value }],
+          },
+        };
 
-        // Act
-        const findings = await lint(workspace.root, [
-          'libs/greet/package.json',
-        ]);
-
-        // Assert
-        assert.deepEqual(findings, []);
+        // Act + Assert
+        assert.throws(
+          () => new Linter().verify('export {};', config),
+          new RegExp(
+            `"manifest/dependency-checks":[\\s\\S]*Unexpected property "${option}"`,
+          ),
+        );
       }),
   );
 

@@ -11,32 +11,19 @@ const library = (name: string, root: string): ProjectGraphProjectNode => ({
   data: { root, projectType: 'library' },
 });
 
-test('an unbundled project checks only its own imports, with the repo’s and its own extras', () => {
-  // Arrange: `projects` keys are folders, not project names.
+test('an unbundled project checks only its own imports, and leaves out no dependency', () => {
+  // Arrange
   const greet = library('greet', 'libs/greet');
-  const other = library('other', 'libs/other');
   const graph: ProjectGraph = {
-    nodes: { [greet.name]: greet, [other.name]: other },
-    dependencies: { [greet.name]: [], [other.name]: [] },
-  };
-  const options = {
-    ignoredDependencies: ['electron'],
-    projects: {
-      'libs/greet': { ignoredDependencies: ['google-auth-library'] },
-    },
+    nodes: { [greet.name]: greet },
+    dependencies: { [greet.name]: [] },
   };
 
   // Act
-  const greetPolicy = manifestPolicy(graph, greet, options);
-  const otherPolicy = manifestPolicy(graph, other, options);
+  const policy = manifestPolicy(graph, greet);
 
   // Assert
-  assert.equal(greetPolicy.includeTransitiveDependencies, false);
-  assert.deepEqual(greetPolicy.ignoredDependencies, [
-    'electron',
-    'google-auth-library',
-  ]);
-  assert.deepEqual(otherPolicy.ignoredDependencies, ['electron']);
-  // The shared policy survives the repo's options.
-  assert.equal(greetPolicy.checkObsoleteDependencies, false);
+  assert.equal(policy.includeTransitiveDependencies, false);
+  assert.deepEqual(policy.ignoredDependencies, []);
+  assert.equal(policy.checkObsoleteDependencies, false);
 });

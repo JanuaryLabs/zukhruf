@@ -1,8 +1,6 @@
 import { CONFIG_FILES, TESTS } from '../files.ts';
 
 export interface DependencyPolicyOptions {
-  ignoredFiles?: string[];
-  ignoredDependencies?: string[];
   includeTransitiveDependencies?: boolean;
   checkMissingDependencies?: boolean;
   checkObsoleteDependencies?: boolean;
@@ -27,23 +25,27 @@ const NEVER_SHIPPED = [
  * not checked: the check sees static imports only, so it would flag a package
  * loaded through a dynamic import(), a CSS `@source` or a CLI.
  *
- * A project's `ignoredFiles` and `ignoredDependencies` are appended to the
- * policy. Setting the rule with only those arrays would let the rule's own
- * defaults fill in the rest — obsolete-dependency checks on, test files counted
- * as shipped — which is how per-project configs silently lost the policy.
+ * The policy is complete: setting the rule with only some of its options would
+ * let the rule's own defaults fill in the rest — obsolete-dependency checks on,
+ * test files counted as shipped — which is how per-project configs silently
+ * lost the policy. It takes no files or dependencies of a host to ignore: a
+ * file that never ships is a concept of the package, and a dependency that a
+ * manifest leaves out is an exception (ADR 0021).
  */
 export function dependencyPolicy({
-  ignoredFiles = [],
-  ignoredDependencies = [],
-  ...overrides
+  includeTransitiveDependencies = false,
+  checkMissingDependencies = true,
+  checkObsoleteDependencies = false,
+  checkVersionMismatches = true,
+  buildTargets,
 }: DependencyPolicyOptions = {}) {
   return {
-    includeTransitiveDependencies: false,
-    checkMissingDependencies: true,
-    checkObsoleteDependencies: false,
-    checkVersionMismatches: true,
-    ...overrides,
-    ignoredFiles: [...NEVER_SHIPPED, ...ignoredFiles],
-    ignoredDependencies: [...ignoredDependencies],
+    includeTransitiveDependencies,
+    checkMissingDependencies,
+    checkObsoleteDependencies,
+    checkVersionMismatches,
+    // Left out, Nx's own default applies: the `build` target.
+    ...(buildTargets === undefined ? {} : { buildTargets }),
+    ignoredFiles: [...NEVER_SHIPPED],
   };
 }

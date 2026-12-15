@@ -1,10 +1,11 @@
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
+import { Linter } from 'eslint';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-bare-spawn.ts';
-
-const ROOTS = [{ roots: ['packages/sources', 'apps/desktop/src/main'] }];
 
 test('no-bare-spawn', async () => {
   await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });
@@ -17,50 +18,30 @@ test('no-bare-spawn', async () => {
         code: `import spawn from 'nano-spawn';
 const run = (args: string[], signal: AbortSignal) => spawn('/usr/bin/plutil', args, { signal });`,
         filename: inScope,
-        options: ROOTS,
       },
       // A variable command is the caller's contract, not this rule's concern.
       {
         code: `import spawn from 'nano-spawn';
 const run = (file: string, args: string[]) => spawn(file, args);`,
         filename: inScope,
-        options: ROOTS,
       },
-      // Out of the configured roots: dev tooling may use PATH freely.
-      {
-        code: `import spawn from 'nano-spawn';
-await spawn('docker', ['ps']);`,
-        filename: workspace.path('tools/scripts/dev-helper.ts'),
-        options: ROOTS,
-      },
-      // Roots are workspace-relative: the same folder names nested elsewhere
-      // are out of scope.
-      {
-        code: `import spawn from 'nano-spawn';
-await spawn('docker', ['ps']);`,
-        filename: workspace.path('tools/packages/sources/x.ts'),
-        options: ROOTS,
-      },
-      // Inside the roots, a test file is still skipped.
+      // A test file is skipped.
       {
         code: `import spawn from 'nano-spawn';
 await spawn('docker', ['ps']);`,
         filename: workspace.path('packages/sources/postgres/src/x.test.ts'),
-        options: ROOTS,
       },
       // A JavaScript test file is a test file too.
       {
         code: `import spawn from 'nano-spawn';
 await spawn('docker', ['ps']);`,
         filename: workspace.path('packages/sources/postgres/src/x.spec.mjs'),
-        options: ROOTS,
       },
       // A user-defined function named spawn is not a subprocess.
       {
         code: `const spawn = (name: string) => name;
 spawn('docker');`,
         filename: inScope,
-        options: ROOTS,
       },
     ],
     invalid: [
@@ -71,7 +52,6 @@ spawn('docker');`,
 const runDockerCommand = (args: readonly string[], signal: AbortSignal) =>
   spawn('docker', [...args], { signal });`,
         filename: inScope,
-        options: ROOTS,
         errors: [{ messageId: 'noBareSpawn', data: { command: 'docker' } }],
       },
       // `npx` is a PATH lookup too.
@@ -79,7 +59,6 @@ const runDockerCommand = (args: readonly string[], signal: AbortSignal) =>
         code: `import { execFile } from 'node:child_process';
 execFile('npx', ['prisma', 'migrate', 'deploy']);`,
         filename: workspace.path('apps/desktop/src/main/x.ts'),
-        options: ROOTS,
         errors: [{ messageId: 'noBareSpawn', data: { command: 'npx' } }],
       },
       // exec-style shell strings: the first token is the PATH-resolved binary.
@@ -87,7 +66,6 @@ execFile('npx', ['prisma', 'migrate', 'deploy']);`,
         code: `import * as cp from 'node:child_process';
 cp.execSync('docker ps --quiet');`,
         filename: inScope,
-        options: ROOTS,
         errors: [{ messageId: 'noBareSpawn', data: { command: 'docker' } }],
       },
       // Renaming the import must not evade the rule.
@@ -95,9 +73,24 @@ cp.execSync('docker ps --quiet');`,
         code: `import { spawn as launch } from 'child_process';
 launch(\`docker\`, ['ps']);`,
         filename: inScope,
-        options: ROOTS,
         errors: [{ messageId: 'noBareSpawn', data: { command: 'docker' } }],
       },
     ],
   });
+});
+
+test('a host config that scopes no-bare-spawn with roots is refused: a host scopes packaged-app with the files of the block that extends it', () => {
+  // Arrange
+  const config: Linter.Config = {
+    plugins: { zukhruf: { rules: { 'no-bare-spawn': rule } } },
+    rules: {
+      'zukhruf/no-bare-spawn': ['error', { roots: ['apps/desktop/src'] }],
+    },
+  };
+
+  // Act + Assert
+  assert.throws(
+    () => new Linter().verify('export {};', config),
+    /"zukhruf\/no-bare-spawn":\s+Value \[\{"roots":\["apps\/desktop\/src"\]\}\] should NOT have more than 0 items/,
+  );
 });

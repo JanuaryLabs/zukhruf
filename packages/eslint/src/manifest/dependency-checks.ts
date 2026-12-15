@@ -13,7 +13,6 @@ import { cachedFileMap } from '../workspace/nx-file-map.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 import {
   type ManifestPolicyOptions,
-  type ProjectExtras,
   manifestPolicy,
 } from './manifest-policy.ts';
 import { ProjectBuild } from './project-build.ts';
@@ -30,16 +29,6 @@ const FLAGS = [
   'checkVersionMismatches',
 ] as const;
 
-function projectsOf(value: unknown): Record<string, ProjectExtras> {
-  if (!isRecord(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value).map(([folder, extras]) => [
-      folder,
-      { ignoredDependencies: stringsAt(extras, 'ignoredDependencies') },
-    ]),
-  );
-}
-
 /**
  * The repo's options, as the schema let them through. A flag the repo left
  * out stays out: an `undefined` would let Nx's own default (obsolete checks
@@ -47,11 +36,7 @@ function projectsOf(value: unknown): Record<string, ProjectExtras> {
  */
 function optionsOf(value: unknown): ManifestPolicyOptions {
   if (!isRecord(value)) return {};
-  const options: ManifestPolicyOptions = {
-    ignoredDependencies: stringsAt(value, 'ignoredDependencies'),
-    ignoredFiles: stringsAt(value, 'ignoredFiles'),
-    projects: projectsOf(value['projects']),
-  };
+  const options: ManifestPolicyOptions = {};
   if ('buildTargets' in value) {
     options.buildTargets = stringsAt(value, 'buildTargets');
   }
@@ -80,20 +65,10 @@ const rule: Rule.RuleModule = {
       {
         type: 'object',
         properties: {
-          ignoredDependencies: strings,
-          ignoredFiles: strings,
           buildTargets: strings,
           ...Object.fromEntries(
             FLAGS.map((flag) => [flag, { type: 'boolean' }]),
           ),
-          projects: {
-            type: 'object',
-            additionalProperties: {
-              type: 'object',
-              properties: { ignoredDependencies: strings },
-              additionalProperties: false,
-            },
-          },
         },
         additionalProperties: false,
       },

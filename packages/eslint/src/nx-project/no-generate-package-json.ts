@@ -1,32 +1,15 @@
-import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import type { Rule } from 'eslint';
-import { getStaticJSONValue, parseJSON } from 'jsonc-eslint-parser';
 
 import { type AstNode, isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
 import { isRecord } from '../unknown-values.ts';
+import { readJsonc, readText } from '../workspace/root-files.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 import { projectTargets } from './targets.ts';
 
 const ESBUILD = '@nx/esbuild:esbuild';
-
-/** The text of the file at `path`; `undefined` when there is none. */
-function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch (error) {
-    if (isRecord(error) && error['code'] === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-/** The JSON file at `path`, comments allowed as in a tsconfig. */
-function readJsonc(path: string): unknown {
-  const text = readText(path);
-  return text === undefined ? undefined : getStaticJSONValue(parseJSON(text));
-}
 
 function usesPackageManagerWorkspaces(root: string): boolean {
   const manifest = readJsonc(join(root, 'package.json'));

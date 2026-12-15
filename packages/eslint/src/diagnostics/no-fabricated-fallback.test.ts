@@ -1,4 +1,7 @@
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
+import { Linter } from 'eslint';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
@@ -6,7 +9,6 @@ import rule from './no-fabricated-fallback.ts';
 
 test('no-fabricated-fallback', async () => {
   await using workspace = await fixtureWorkspace({ 'nx.json': '{}' });
-  const backendOnly = [{ roots: ['apps/backend/src'] }];
 
   typescriptRuleTester().run('no-fabricated-fallback', rule, {
     valid: [
@@ -56,18 +58,6 @@ test('no-fabricated-fallback', async () => {
         code: 'const sessionId = context.session.id ?? `session:${context.subject.id}`;',
         filename: workspace.path('apps/backend/src/core/session-context.ts'),
       },
-      {
-        // Outside the configured roots the rule does not run.
-        code: "const detail = raw ?? 'No diagnostic detail was available.';",
-        filename: workspace.path('packages/logging/src/diagnostics.ts'),
-        options: backendOnly,
-      },
-      {
-        // Inside the roots, a test file is still skipped.
-        code: "const detail = raw ?? 'No diagnostic detail was available.';",
-        filename: workspace.path('apps/backend/src/report.test.ts'),
-        options: backendOnly,
-      },
     ],
     invalid: [
       {
@@ -100,13 +90,25 @@ test('no-fabricated-fallback', async () => {
         filename: workspace.path('packages/logging/src/diagnostics.ts'),
         errors: [{ messageId: 'fabricatedFallback' }],
       },
-      {
-        // Inside the configured roots the rule runs.
-        code: "const detail = raw ?? 'No diagnostic detail was available.';",
-        filename: workspace.path('apps/backend/src/report.ts'),
-        options: backendOnly,
-        errors: [{ messageId: 'fabricatedFallback' }],
-      },
     ],
   });
+});
+
+test('a host config that scopes no-fabricated-fallback with roots is refused: a host scopes diagnostics with the files of the block that extends it', () => {
+  // Arrange
+  const config: Linter.Config = {
+    plugins: { zukhruf: { rules: { 'no-fabricated-fallback': rule } } },
+    rules: {
+      'zukhruf/no-fabricated-fallback': [
+        'error',
+        { roots: ['apps/backend/src'] },
+      ],
+    },
+  };
+
+  // Act + Assert
+  assert.throws(
+    () => new Linter().verify('export {};', config),
+    /"zukhruf\/no-fabricated-fallback":[\s\S]*Unexpected property "roots"/,
+  );
 });

@@ -1,7 +1,7 @@
 import type { Rule } from 'eslint';
 
 import { type AstNode, isType } from '../authoring/ast.ts';
-import { inRoots, isTestFile } from '../authoring/path-scope.ts';
+import { isTestFile } from '../authoring/path-scope.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
 
 /**
@@ -87,20 +87,17 @@ const rule: Rule.RuleModule = {
         additionalProperties: false,
         properties: {
           allow: { type: 'array', items: { type: 'string' } },
-          roots: { type: 'array', items: { type: 'string' } },
         },
       },
     ],
-    defaultOptions: [{ allow: [], roots: [] }],
+    defaultOptions: [{ allow: [] }],
     messages: {
       fabricatedFallback:
         'This fallback invents text for a value you did not obtain, and downstream cannot tell it from a real one. Cite the line in the producing code where the value can legitimately be absent — if you cannot, the absence is a bug to trace, not a string to paper over. If it genuinely can be absent, let it be absent (omit the key, narrow the type) instead of filling it in.',
     },
   },
   create(context) {
-    const filename = context.physicalFilename;
-    const roots = stringsAt(context.options[0], 'roots');
-    if (isTestFile(filename) || !inRoots(filename, roots)) return {};
+    if (isTestFile(context.physicalFilename)) return {};
 
     const allowed = stringsAt(context.options[0], 'allow');
 
