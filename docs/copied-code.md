@@ -1,4 +1,4 @@
-# Code copied in the repository's workflows
+# Code copied across the repository: its workflows, actions and packages
 
 The Rule of Three counts places, not packages. Code that a second place needs is copied, and it is extracted only when a third place needs it. While copies exist, a fix in one copy goes into each copy, and the commit names each place.
 

@@ -1,6 +1,6 @@
 # A staged path ships when nx counts it as a build input of a project in the release group
 
-Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065). Amended 2026-12-15 by step 3 of the plan (#5842): `shippedPaths` gives the types that release once, beside the packages, each with its root and package name, and a release group that matches no project ships nothing (points 6 and 7). Amended 2026-12-15 by step 4 of the plan (#6065): each package also gives its source folder and its staged tests, so a check can tell shipped source from a shipped manifest and a test of the package from a test of another (point 8).
+Status: Accepted 2026-12-15 (backlog #8368, #5842, #6065). Amended 2026-12-15 by step 3 of the plan (#5842): `shippedPaths` gives the types that release once, beside the packages, each with its root and package name, and a release group that matches no project ships nothing (points 6 and 7). Amended 2026-12-15 by step 4 of the plan (#6065): each package also gives its source folder and its staged tests, so a check can tell shipped source from a shipped manifest and a test of the package from a test of another (point 8). Amended 2026-12-15 by #8480 (892e210f): the nx floor is 24.0, not 24.1, and the package peers on nx `^24.0.0`.
 
 Decision-makers: the owner, 2026-12-15 (session 77cedb94, recorded on #8368), for the definition: "A staged path is shipped when nx counts it as an input of the build target of a project in the release group". The implementer session of step 2 of that plan, from the measurements below, for where nx runs and how nx judges a deleted path.
 
@@ -39,7 +39,7 @@ A changed path of the staged commit ships when nx counts it as an input of the `
 - A commit that changes a lockfile waits for the install of that lockfile, as each step with packages does (ADR 0004).
 - A release project without a `build` target has no build inputs, so it ships no path.
 - A repo whose nx release config nx rejects for a reason other than a group that matches no project gets the error of nx from each check that reads `shippedPaths`.
-- The worker loads modules under `nx/src/*`, which the `exports` of nx name, as `NxReleaseScope` does ([ADR 0003](./0003-a-commit-msg-step-asks-the-parser-of-the-repos-own-nx.md)). `computeAffectedTasks` with `explain` is in nx 24.1; with an nx that does not have it, the worker fails and the check stops with the error of nx. When nx moves these modules, the worker must follow it.
+- The worker loads modules under `nx/src/*`, which the `exports` of nx name, as `NxReleaseScope` does ([ADR 0003](./0003-a-commit-msg-step-asks-the-parser-of-the-repos-own-nx.md)). Every module the worker loads, `computeAffectedTasks` with `explain` included, is in nx 24.0 (checked in the published nx 24.0.6), and the package peers on nx `^24.0.0`, so npm refuses an older nx at install. When nx moves these modules, the worker must follow it.
 
 ## Confirmation
 
