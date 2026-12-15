@@ -443,6 +443,7 @@ await network.disconnect(postgres);
 - Only a running container has an endpoint on a network. Thus only a running container keeps a network from its removal, and `NetworkInUseError` gives the IDs of the running containers.
 - The engine keeps the network of a created container for its start. Thus a connect of a created container to a missing network resolves, and `start()` then rejects with `NetworkNotFoundError`.
 - `remove()` of `bridge`, `host` or `none` rejects with `DockerEngineError` and 403: the engine never removes a pre-defined network.
+- `networks.prune()` deletes the networks that the `filters` of the Engine API select (`label` and `until`), except each one that a running container uses, and gives their names in `NetworksDeleted`, empty when it deleted none. On an engine that other programs use, give a `label` filter, because a prune without one can delete their networks. A prune while a prune of containers or networks runs rejects with `DockerEngineError` and status 409.
 
 ## Images
 
@@ -1073,6 +1074,10 @@ export interface Networks {
   list(
     options?: CancelOptions & { filters?: Filters },
   ): Promise<EngineApi.NetworkSummary[]>;
+  /** Deletes the networks that `filters` selects, except each one that a container uses. */
+  prune(
+    options?: CancelOptions & { filters?: Filters },
+  ): Promise<EngineApi.NetworkPruneResponse>;
 }
 
 export class Network {
@@ -1298,7 +1303,7 @@ Each call sends these requests of the Engine API:
 | `container.stat()`, `readFile()`, `getArchive()`                                       | `HEAD`, `GET /containers/{id}/archive`                                                                                                                                                                                            |
 | `container.writeFiles()`, `putArchive()`                                               | `PUT /containers/{id}/archive`                                                                                                                                                                                                    |
 | `volumes.*`, `volume.*`                                                                | `POST /volumes/create`, `GET /volumes/{name}`, `GET /volumes`, `DELETE /volumes/{name}`                                                                                                                                           |
-| `networks.*`, `network.*`                                                              | `POST /networks/create`, `GET /networks/{id}`, `GET /networks`, `POST /networks/{id}/connect`, `/disconnect`, `DELETE /networks/{id}`                                                                                             |
+| `networks.*`, `network.*`                                                              | `POST /networks/create`, `GET /networks/{id}`, `GET /networks`, `POST /networks/{id}/connect`, `/disconnect`, `DELETE /networks/{id}`, `POST /networks/prune`                                                                     |
 | `images.*`                                                                             | `GET /images/{name}/json`, `GET /images/json`, `POST /images/create`, `POST /images/{name}/tag`, `POST /images/{name}/push`, `GET /images/get`, `POST /images/load`, `DELETE /images/{name}`, `POST /images/prune`, `POST /build` |
 
 ## Documentation

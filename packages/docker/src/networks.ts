@@ -200,4 +200,18 @@ export class Networks {
       signal: options.signal,
     });
   }
+
+  /** Deletes the networks that `filters` selects, except each one that a container uses. */
+  async prune(
+    options: CancelOptions & { filters?: Filters } = {},
+  ): Promise<EngineApi.NetworkPruneResponse> {
+    // The engine answers null when it deleted nothing: its report holds a nil Go slice then.
+    const { NetworksDeleted } = await this.#client.json<{
+      NetworksDeleted: string[] | null;
+    }>('POST', '/networks/prune', {
+      query: { filters: options.filters },
+      signal: options.signal,
+    });
+    return { NetworksDeleted: NetworksDeleted ?? [] };
+  }
 }

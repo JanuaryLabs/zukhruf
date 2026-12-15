@@ -177,6 +177,48 @@ describe('docker.networks', () => {
     }
   });
 
+  test('prune() deletes the network that its filter selects and gives its name; a network that a running container uses, and a network outside the filter, stay', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = randomUUID();
+    const other = randomUUID();
+    try {
+      const idle = await docker.networks.create({
+        Name: `zukhruf-test-${run}-idle`,
+        Labels: { [TEST_LABEL]: run },
+      });
+      const used = await docker.networks.create({
+        Name: `zukhruf-test-${run}-used`,
+        Labels: { [TEST_LABEL]: run },
+      });
+      const outside = await docker.networks.create({
+        Name: `zukhruf-test-${other}`,
+        Labels: { [TEST_LABEL]: other },
+      });
+      const container = await docker.containers.create({
+        Image: IMAGE,
+        Cmd: ['sleep', '300'],
+        Labels: { [TEST_LABEL]: run },
+        HostConfig: { NetworkMode: used.id },
+      });
+      await container.start();
+
+      // Act
+      const pruned = await docker.networks.prune({
+        filters: { label: [`${TEST_LABEL}=${run}`] },
+      });
+
+      // Assert
+      assert.deepEqual(pruned.NetworksDeleted, [`zukhruf-test-${run}-idle`]);
+      assert.equal(await docker.networks.find(idle.id), undefined);
+      assert.equal((await used.inspect()).Id, used.id);
+      assert.equal((await outside.inspect()).Id, outside.id);
+    } finally {
+      await removeLabeledAndNetworks(docker, run);
+      await removeLabeledAndNetworks(docker, other);
+    }
+  });
+
   test("remove() of the pre-defined network 'bridge' rejects with a DockerEngineError with 403, not NetworkInUseError", async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);

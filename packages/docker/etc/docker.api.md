@@ -574,6 +574,7 @@ declare namespace EngineApi {
         NetworkSummary,
         NetworkInspect,
         NetworkConnectRequest,
+        NetworkPruneResponse,
         ImageDeleteResponseItem,
         ImagePruneResponse,
         ImageID,
@@ -1035,6 +1036,12 @@ export class NetworkNotFoundError extends DockerEngineError {
 }
 
 // @public
+interface NetworkPruneResponse {
+    // (undocumented)
+    NetworksDeleted: string[];
+}
+
+// @public
 export class Networks {
     constructor(client: EngineClient);
     create(body: EngineApi_2.NetworkCreateRequest, options?: CancelOptions): Promise<OwnedNetwork>;
@@ -1044,6 +1051,9 @@ export class Networks {
     list(options?: CancelOptions & {
         filters?: Filters;
     }): Promise<EngineApi_2.NetworkSummary[]>;
+    prune(options?: CancelOptions & {
+        filters?: Filters;
+    }): Promise<EngineApi_2.NetworkPruneResponse>;
 }
 
 // @public

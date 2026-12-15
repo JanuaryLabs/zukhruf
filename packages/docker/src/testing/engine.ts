@@ -1,7 +1,26 @@
-import { Docker } from '../index.ts';
+import { Docker, DockerEngineError } from '../index.ts';
 
 export const TEST_LABEL = 'dev.zukhruf.docker.test';
 export const IMAGE = 'alpine:3';
+
+let pruned: Promise<void> | undefined;
+
+/**
+ * Deletes the test networks that a killed run left. A 409 is another prune of
+ * containers or networks on the engine: the next run deletes what this one leaves.
+ */
+async function pruneLeftNetworks(docker: Docker): Promise<void> {
+  try {
+    await docker.networks.prune({
+      // A test runs at most 300 s (the timeout of @zukhruf/nx's test.json), so an older network has no live test.
+      filters: { label: [TEST_LABEL], until: ['5m'] },
+    });
+  } catch (error) {
+    if (!(error instanceof DockerEngineError && error.status === 409)) {
+      throw error;
+    }
+  }
+}
 
 /**
  * The engine that the environment of the test run selects, with `image` on it.
@@ -19,6 +38,8 @@ export async function connect(
   if (!(await docker.images.inspect(image, { signal }))) {
     await docker.images.pull(image, { signal });
   }
+  pruned ??= pruneLeftNetworks(docker);
+  await pruned;
   return docker;
 }
 

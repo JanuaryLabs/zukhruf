@@ -470,6 +470,11 @@ export interface NetworkConnectRequest {
   EndpointConfig?: EndpointSettings;
 }
 
+/** The answer of POST /networks/prune: the names of the networks that the engine deleted. */
+export interface NetworkPruneResponse {
+  NetworksDeleted: string[];
+}
+
 /** One entry of ImagePruneResponse: a name that the engine removed, or an image that it deleted. */
 export interface ImageDeleteResponseItem {
   Untagged?: string;
