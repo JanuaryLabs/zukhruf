@@ -24,3 +24,10 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: no target for the workspace root, nor for a project with a config file of `test.json`'s `viteConfig` or `vitestConfig`.
 - Differs: the copy counts each project with a `vite.config.*` as a Vitest project, because Vite resolves the config asynchronously and a rule runs synchronously. It finds a file's project with `projectOf`, the nearest folder with a `project.json` or a `package.json`; the plugin also asks the package-manager workspaces about a `package.json` folder. `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
 - Mirror the Vitest rule in both: a change to the plugin changes the copy in the same commit, and the commit names both files.
+
+**The file names that Vite and Vitest load as their config.**
+
+- Places: `viteConfig` and `vitestConfig` in `packages/nx/test.json` (read by `packages/nx/src/test/plugin.ts` and, through `src/test-files/test-target.ts`, by `zukhruf/no-short-test-timeout`), and `VITE_CONFIG` and `VITEST_CONFIG` in `src/test-files/one-test-runner.ts`.
+- Same: each matches `vite.config.*` or `vitest.config.*` with the extensions `js`, `ts`, `mjs`, `mts`, `cjs` and `cts`.
+- Differs: nothing. The owner of the list is Vite and Vitest, but neither exports it: Vite 8.3.8 keeps `DEFAULT_CONFIG_FILES` in `dist/node/chunks/node.js`, which no entry of its `exports` map exports, and Vitest 4.1 keeps `configFiles` in `dist/chunks/constants.*.js`, which `vitest/config` and `vitest/node` do not export. `zukhruf/one-test-runner` runs in workspaces without `@zukhruf/nx`, so it cannot read `test.json`.
+- Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
