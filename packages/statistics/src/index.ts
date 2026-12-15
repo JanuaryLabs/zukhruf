@@ -1,5 +1,16 @@
+export { CohenKappa } from './agreement/cohen-kappa.ts';
+export type { DistanceMetric } from './agreement/distance-metric.ts';
+export { IntervalMetric } from './agreement/interval-metric.ts';
+export type { KappaWeights } from './agreement/kappa-weights.ts';
+export { KrippendorffAlpha } from './agreement/krippendorff-alpha.ts';
+export { LinearWeights } from './agreement/linear-weights.ts';
+export { NominalMetric } from './agreement/nominal-metric.ts';
+export { OrdinalMetric } from './agreement/ordinal-metric.ts';
+export { QuadraticWeights } from './agreement/quadratic-weights.ts';
+export { Unweighted } from './agreement/unweighted.ts';
 export { BootstrapInterval } from './bootstrap/bootstrap-interval.ts';
 export { IidBootstrap } from './bootstrap/iid-bootstrap.ts';
+export { kendallTauB } from './correlation/kendall-tau-b.ts';
 export { ConfidenceInterval } from './interval/confidence-interval.ts';
 export type { ConfidenceIntervalMethod } from './interval/confidence-interval-method.ts';
 export { DifferenceInterval } from './interval/difference-interval.ts';

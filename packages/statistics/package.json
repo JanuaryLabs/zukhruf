@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/statistics",
   "version": "0.8.70",
-  "description": "The percentile bootstrap, the paired permutation test of SciPy, NumPy's quantile methods and its sum, mean, nanmean and std, the Holm correction of statsmodels and the graphical multiple tests of graphicalMCP, in JavaScript to the last bit.",
+  "description": "Statistics of NumPy, SciPy, statsmodels, graphicalMCP, scikit-learn and krippendorff in JavaScript, to the last bit: bootstrap, paired permutation test, quantiles, Holm and graphical tests, kappa, alpha and tau-b (its asymptotic p within 4 ULP).",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,7 +18,11 @@
     "confidence-interval",
     "permutation-test",
     "quantile",
-    "numpy"
+    "numpy",
+    "inter-rater-agreement",
+    "cohen-kappa",
+    "krippendorff-alpha",
+    "kendall-tau"
   ],
   "type": "module",
   "exports": {

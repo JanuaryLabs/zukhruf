@@ -1,6 +1,6 @@
 # Statistics
 
-An eval gives a number for a dataset, such as a mean score. This context says how sure that number is: it draws the dataset again many times and reads the spread of the numbers it gets. It also says whether two paired samples differ beyond chance: it swaps the two values of each pair at random many times and reads how often the swapped data gives a statistic as far from 0 as the real one.
+An eval gives a number for a dataset, such as a mean score. This context says how sure that number is: it draws the dataset again many times and reads the spread of the numbers it gets. It also says whether two paired samples differ beyond chance: it swaps the two values of each pair at random many times and reads how often the swapped data gives a statistic as far from 0 as the real one. And it says how much two or more raters agree beyond chance, such as an LLM judge and a person who grade the same items.
 
 ## Language
 
@@ -76,3 +76,59 @@ _Avoid_: local alpha (the weight times alpha)
 **Transition weight**:
 The share of the weight of one hypothesis of a graph that goes to another hypothesis when the first one is rejected, from 0 to 1. The transition weights out of a hypothesis sum to at most 1, and a hypothesis passes no weight to itself. The term is graphicalMCP's (`transitions` of `graph_create`).
 _Avoid_: edge weight (also used for the weight of a hypothesis), transition probability
+
+**Local level**:
+The level at which one hypothesis of a graph gets its confidence interval: alpha times the weight of the hypothesis in the graph after the rejected hypotheses leave it, or in the first graph when every hypothesis is rejected. `GraphicalBonferroni.test` gives it as `levels`. gMCP's `simConfint` calls it alpha_j (Strassburger and Bretz 2008, ADR 0007). A rejected hypothesis has left the graph, so its local level is 0 unless all are rejected.
+_Avoid_: adjusted alpha, local alpha (say local level)
+
+**Rater**:
+A person or a program that gives a value to each item, such as a relevance grade from 0 to 3. An LLM judge is a rater.
+_Avoid_: annotator, coder, assessor (the same role; say rater)
+
+**Label**:
+One of the values a rater can give for Cohen's kappa, such as the grade 2 or "relevant". The labels are given in their order, because the weights read the index of each label. scikit-learn calls them `labels`.
+_Avoid_: class (a type of TypeScript)
+
+**Value domain**:
+The values a rater can give for Krippendorff's alpha, in their order, as `value_domain` of krippendorff. The ordinal metric reads the order. `KrippendorffAlpha` calls it `domain`.
+
+**Cohen's kappa**:
+The agreement of two raters beyond chance: 1 minus the weighted disagreement they show divided by the weighted disagreement that chance gives, where chance pairs the labels of one rater with the labels of the other at random. 1 is perfect agreement, 0 is the agreement of chance, and a value below 0 is less agreement than chance. `CohenKappa` gives the kappa of scikit-learn's `cohen_kappa_score` (ADR 0008).
+_Avoid_: kappa score (scikit-learn's name of the function, not of the value)
+
+**Kappa weights**:
+The weight of each disagreement of Cohen's kappa, from the index of the two labels: 1 for each disagreement (unweighted), the distance of the two indices (linear), or its square (quadratic, Cohen 1968). Two equal labels weigh 0.
+
+**Krippendorff's alpha**:
+The agreement of two or more raters beyond chance, where a rater can leave a unit out: 1 minus the disagreement of the values within each unit divided by the disagreement of all pairable values. Each disagreement is a distance of the level of measurement. `KrippendorffAlpha` gives the alpha of krippendorff's `alpha` (ADR 0008).
+
+**Unit**:
+One item that the raters of Krippendorff's alpha give values to: one column of the reliability data, where each row is one rater.
+
+**Pairable value**:
+A value of a unit that has at least two values. A unit with one value tells nothing about agreement, so its value is not pairable.
+
+**Coincidence**:
+One pair of values from two different raters of the same unit. Each unit adds each of its pairs, divided by the number of its pairable values less 1, so each unit counts as much as its pairable values.
+
+**Level of measurement**:
+What a distance between two values means for Krippendorff's alpha: nominal (two different values are at distance 1), ordinal (the count of the values between them, from their ranks), or interval (the square of their difference). krippendorff calls it `level_of_measurement`, and `DistanceMetric` is its type.
+_Avoid_: scale, metric (without the level)
+
+**No value**:
+The result of an agreement statistic that is 0 divided by 0. Kappa has no value only when both raters give one and the same label to every item. Alpha has none when no unit has two values or every pairable value is the same. Tau-b has none when x or y has one value only, or with fewer than two pairs. A rater who gives one label against a rater who gives several gives a kappa of exactly 0 and an alpha with a value, not no value. scikit-learn, krippendorff and SciPy give NaN or raise. This package gives `undefined`.
+_Avoid_: NaN, zero agreement (another value)
+
+**Kendall's tau-b**:
+The rank correlation of two lists paired by index, with ties: (concordant pairs - discordant pairs) divided by the square root of (pairs not tied in x) times (pairs not tied in y) (Kendall 1945). `kendallTauB` gives the statistic and the two-sided p-value of SciPy's `kendalltau`: the statistic and the exact p-value to the last bit, and the asymptotic p-value within 4 ULP, because it reads V8's `Math.exp` where SciPy reads the C library's `exp` (ADR 0008).
+_Avoid_: Kendall correlation (also tau-a and tau-c)
+
+**Concordant pair**:
+Two items whose two values are in the same order in x and in y. A discordant pair has them in the opposite order. A pair tied in x or in y is neither.
+
+**Exact p-value**:
+The p-value of tau-b from the count of permutations of n values with each number of discordant pairs (Kendall 1970). SciPy takes it when no value is tied and n is at most 33, or when at most one pair is out of order (or in order). Else it takes the asymptotic p-value: the normal distribution with Kendall's variance with ties.
+
+**ULP**:
+A unit in the last place: the distance from one float to the next. Two values 4 ULP apart differ in their last bits only, by a relative error below 1e-15. The asymptotic p-value of tau-b is within 4 ULP of SciPy's.
+_Avoid_: epsilon (the ULP of 1 only)

@@ -1,6 +1,6 @@
 # @zukhruf/statistics
 
-The percentile bootstrap, the paired permutation test of SciPy, the quantile methods of NumPy, the Holm correction of statsmodels, the graphical multiple tests of graphicalMCP, and `numpy.sum`, `numpy.mean`, `numpy.nanmean` and `numpy.std` in JavaScript, to the last bit. Use it when a TypeScript eval must give the same interval as a Python program, such as the summary of a benchmark or the comparison of two models.
+The percentile bootstrap, the paired permutation test of SciPy, the quantile methods of NumPy, the Holm correction of statsmodels, the graphical multiple tests of graphicalMCP, the agreement statistics of scikit-learn, krippendorff and SciPy (Cohen's kappa, Krippendorff's alpha and Kendall's tau-b), and `numpy.sum`, `numpy.mean`, `numpy.nanmean` and `numpy.std` in JavaScript, to the last bit. The one exception is the asymptotic p-value of tau-b: it is within 4 ULP of SciPy's, because V8's `Math.exp` and the C library's `exp` differ in the last bits. Use it when a TypeScript eval must give the same interval as a Python program, such as the summary of a benchmark or the comparison of two models, or the same agreement, such as the agreement of an LLM judge with the grades of a person.
 
 The package is public on npm. Until 2026-11-07 it was private and reached through a workspace path (ADR 0001); it became public with `@zukhruf/evals`, which depends on it (backlog #3888).
 
@@ -57,6 +57,11 @@ nanmean([1, NaN, 3]); // 2, as numpy.nanmean(a)
 | `IidBootstrap`             | `arch.bootstrap.IIDBootstrap`; `n_resamples` and `bootstrap_distribution` of SciPy             | Draws `nResamples` resamples of the data, with replacement. `distribution(data, statistic)` gives the statistic of each resample that has one: a statistic that gives `undefined` for a resample, such as a ratio whose resample has no whole, leaves that resample out, as R boot's `boot.ci` keeps only the finite statistics. `interval(data, statistic, method)` gives the `BootstrapInterval` that a `ConfidenceIntervalMethod` reads from that distribution, with `resamples`, the count it kept, and `nResamples`; when no resample has a value it is `undefined`, and a statistic that always gives a number always gives an interval. Data with no items throws a `RangeError`. |
 | `PairedPermutation`        | `scipy.stats.permutation_test` with `permutation_type='samples'` and `alternative='two-sided'` | Tests whether two samples paired by index differ. `test(x, y, statistic)` swaps x[i] and y[i] in each resample, or keeps them, and gives the observed `statistic`, the two-sided `p` and the `nullDistribution`, as SciPy 1.18.0 gives them. When 2^n is at most `nResamples`, it takes every swap pattern and draws nothing. A resample whose statistic is `undefined` is left out, and the count it kept divides `p`.                                                                                                                                                                                                                                                                  |
 | `GraphicalBonferroni`      | `graph_test_shortcut` of R's graphicalMCP 0.3.1                                                | The graphical procedure of Bretz et al. (2009) with weighted Bonferroni tests. `new GraphicalBonferroni({ weights, transitions })` checks the graph as `graph_create` does and keeps a copy; `adjust(pValues)` gives the adjusted p-value of each hypothesis (Bretz et al. 2011), to the last bit of graphicalMCP; `test(pValues, { alpha })` also gives graphicalMCP's `rejected`, and the local level of each hypothesis that `simConfint` of gMCP 0.8-17 takes for its simultaneous confidence intervals. A hypothesis whose weight stays 0 gets 1.                                                                                                                                   |
+| `CohenKappa`               | `sklearn.metrics.cohen_kappa_score` of scikit-learn 1.10.0, with `labels` and `weights`        | Cohen's kappa of two raters. `new CohenKappa({ labels, weights })` takes the labels a rater can give, in their order, and the `KappaWeights`; `of(first, second)` gives the kappa of the labels of two raters, paired by index, or `undefined` when both raters give one and the same label (ADR 0008).                                                                                                                                                                                                                                                                                                                                                                                  |
+| `KappaWeights`             | the `weights` of `cohen_kappa_score`                                                           | The weight of each disagreement: `weight(row, column)` at the index of two labels, 0 on the diagonal. `Unweighted` (`None`), `LinearWeights` (`"linear"`, the distance of the two indices) and `QuadraticWeights` (`"quadratic"`, its square) are the weights of scikit-learn. A caller with weights of its own writes another.                                                                                                                                                                                                                                                                                                                                                          |
+| `KrippendorffAlpha`        | `krippendorff.alpha` of the krippendorff package 0.9.0, with `value_domain`                    | Krippendorff's alpha of several raters, with missing values. `new KrippendorffAlpha({ domain, metric })` takes the values a rater can give, in their order, and the `DistanceMetric`; `of(data)` takes one row for each rater and one column for each unit, `undefined` where a rater gives no value, and gives the alpha, or `undefined` when no unit has two values or every pairable value is the same.                                                                                                                                                                                                                                                                               |
+| `DistanceMetric`           | the `level_of_measurement` of `krippendorff.alpha`                                             | The squared distances of the values of the domain: `distances(domain, counts)`, where `counts` is the number of pairable values of each value. `NominalMetric` (`"nominal"`), `OrdinalMetric` (`"ordinal"`) and `IntervalMetric` (`"interval"`, numbers only) are the metrics of krippendorff. A caller with a metric of its own writes another.                                                                                                                                                                                                                                                                                                                                         |
+| `kendallTauB`              | `scipy.stats.kendalltau` of SciPy 1.18.0, with its defaults                                    | Kendall's tau-b of two lists paired by index, with ties, and its two-sided p-value: exact when no value is tied and n ≤ 33 or at most one pair is out of order, asymptotic otherwise, as `method="auto"` chooses. The statistic and the exact p-value are SciPy's to the last bit; the asymptotic p-value is within 4 ULP, because V8's `Math.exp` and the C library's `exp` differ in the last bits. `undefined` when x or y has one value only, or there are fewer than two pairs.                                                                                                                                                                                                     |
 
 The random generator is an input. `randomIndex(n)` gives an index from 0 to n − 1. Each item of a resample takes one call, in order, resample by resample, as a Python loop over the same generator does. So `(n) => random.randrange(n)` of python-random draws as CPython's `random.Random`, and a port of NumPy's `default_rng` draws as `integers(0, n, n)` when it draws one index for each call. An index out of range throws a `RangeError`.
 
@@ -147,6 +152,68 @@ The sweep takes the hypothesis with the smallest p / w, the first one on a tie, 
 
 `levels` is alpha times the weight of each hypothesis in the graph after the rejected hypotheses leave it, or in the first graph when every hypothesis is rejected: the local levels of the compatible simultaneous confidence intervals of Strassburger and Bretz (2008), Statistics in Medicine 27:4914-4927, doi:10.1002/sim.3338, as `simConfint` of R's gMCP 0.8-17 takes them (ADR 0007). A hypothesis that is not rejected gets its interval at its level, such as `new PercentileInterval({ low: 0.025, high: 0.975, method }).atAlpha(level)` of its bootstrap distribution; a rejected one has left the graph, so its level is 0 unless all are rejected, and its interval is bounded only at the value of its null hypothesis. The recipe [Test many hypotheses with a graph](./docs/recipes/test-many-hypotheses-with-a-graph.md) walks through the example.
 
+## Measure the agreement of two raters
+
+A person and an LLM judge grade the same items from 0 to 3, as TREC and UMBRELA grade relevance. Before the judge replaces the person, you want to know how much the two agree beyond chance. Each statistic gives the value of its Python reference, to the last bit, except the asymptotic p-value of tau-b, which is within 4 ULP of SciPy's (ADR 0008):
+
+```ts
+import {
+  CohenKappa,
+  KrippendorffAlpha,
+  OrdinalMetric,
+  QuadraticWeights,
+  Unweighted,
+  kendallTauB,
+} from '@zukhruf/statistics';
+
+const grades = [0, 1, 2, 3];
+const person = [3, 2, 0, 1, 3, 0, 2, 1, 0, 3, 2, 1];
+const judge = [3, 3, 0, 1, 2, 0, 2, 2, 1, 3, 2, 0];
+
+new CohenKappa({ labels: grades, weights: new QuadraticWeights() }).of(
+  person,
+  judge,
+); // 0.8333333333333334, as cohen_kappa_score(..., labels=grades, weights="quadratic")
+new KrippendorffAlpha({ domain: grades, metric: new OrdinalMetric() }).of([
+  person,
+  judge,
+]); // 0.8389430516867843, as krippendorff.alpha(..., level_of_measurement="ordinal")
+kendallTauB(person, judge); // { statistic: 0.7476962054560591, p: 0.0031432901263645247 }, as scipy.stats.kendalltau
+```
+
+- **Cohen's kappa** compares two raters, item by item. The weights say how much each disagreement counts: `Unweighted` for labels with no order, such as relevant and not relevant, and `LinearWeights` or `QuadraticWeights` for grades, where 3 against 2 counts less than 3 against 0. The weights read the index of a label in `labels`, so give the labels in their order, also the ones that no rater gives: a label that no rater gives changes the linear and the quadratic weights, as scikit-learn's `labels` changes them.
+- **Krippendorff's alpha** compares two or more raters, and a rater can leave a unit out. `OrdinalMetric` is for grades, `NominalMetric` for labels with no order, and `IntervalMetric` for numbers whose differences mean something.
+- **Kendall's tau-b** compares two orders: of grades and scores, or of the scores of systems under two judges. A pair tied in x or in y is neither concordant nor discordant, and tau-b divides by the pairs that are not tied, as SciPy does.
+
+A statistic with no value is `undefined`, never NaN. scikit-learn, krippendorff and SciPy give NaN or raise there:
+
+- kappa is `undefined` only when both raters give one and the same label to every item;
+- alpha is `undefined` when no unit has two values, or when every pairable value is the same;
+- tau-b is `undefined` when x or y has one value only, or when there are fewer than two pairs.
+
+A rater who gives one label against a rater who gives several labels is not such a case for kappa and alpha. The SciFact judge-check of capricious has 277 pairs. The human grade is always 1, and the judge gives 0 three times, 1 ninety times, 2 fifty times and 3 a hundred and thirty-four times:
+
+```ts
+// The count of each judge grade, 0 to 3.
+const judged = [3, 90, 50, 134].flatMap((count, grade) =>
+  Array.from({ length: count }, () => grade),
+);
+const human = judged.map(() => 1);
+
+new CohenKappa({ labels: grades, weights: new Unweighted() }).of(human, judged); // 0
+new CohenKappa({ labels: grades, weights: new QuadraticWeights() }).of(
+  human,
+  judged,
+); // 0
+new KrippendorffAlpha({ domain: grades, metric: new OrdinalMetric() }).of([
+  human,
+  judged,
+]); // -0.45852138756103833
+kendallTauB(human, judged); // undefined
+```
+
+Kappa is exactly 0, as `cohen_kappa_score` gives it: the observed disagreement equals the disagreement of chance. Alpha has a value, and tau-b has none, as SciPy gives NaN. A host that must name the case of a rater with one label detects it itself. The recipe [Check an LLM judge against the grades of a person](./docs/recipes/check-an-llm-judge-against-the-grades-of-a-person.md) gives the Python program and its output beside the TypeScript program.
+
 ## Errors
 
 Each error is a `RangeError`. Its message says which input is out of range.
@@ -173,6 +240,17 @@ Each error is a `RangeError`. Its message says which input is out of range.
 | `RangeError` | `PairedPermutation.test` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2`.                                                                        |
 | `RangeError` | `PairedPermutation.test` gets fewer than two pairs, as SciPy needs two or more observations: `A paired permutation test needs at least two pairs, not 1`.                                           |
 | `RangeError` | `randomIndex(2)` gives a value other than 0 or 1: `A random index is from 0 to 1, not 2`.                                                                                                           |
+| `RangeError` | `new CohenKappa` gets fewer than two labels: `Cohen's kappa needs at least two labels, not 1` (`src/agreement/cohen-kappa.ts`).                                                                     |
+| `RangeError` | `new CohenKappa` gets a label twice: `Each label comes once, so 3 labels are not 2 labels`.                                                                                                         |
+| `RangeError` | `CohenKappa.of` gets two raters with different numbers of labels: `The two raters label the same items, so they give as many labels, not 3 and 2`.                                                  |
+| `RangeError` | `CohenKappa.of` gets no pairs: `Cohen's kappa needs at least one pair of labels`.                                                                                                                   |
+| `RangeError` | `CohenKappa.of` gets a label that is not one of the labels: `The second rater gives 7 to item 2, which is not one of the labels`. scikit-learn leaves the pair out.                                 |
+| `RangeError` | `new KrippendorffAlpha` gets fewer than two values in the domain: `Krippendorff's alpha needs at least two values in the domain, not 1` (`src/agreement/krippendorff-alpha.ts`).                    |
+| `RangeError` | `new KrippendorffAlpha` gets a value twice: `Each value of the domain comes once, so 3 values are not 2 values`.                                                                                    |
+| `RangeError` | `KrippendorffAlpha.of` gets rows of different lengths: `Each rater values the same units, so rater 1 has 2 values, not 3`.                                                                          |
+| `RangeError` | `KrippendorffAlpha.of` gets a value that is not in the domain, NaN included: `Rater 1 gives NaN to unit 1, which is not a value of the domain`.                                                     |
+| `RangeError` | `kendallTauB` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2` (`src/correlation/kendall-tau-b.ts`).                                              |
+| `RangeError` | `kendallTauB` gets NaN: `x has NaN at index 1, not a value`. SciPy gives NaN.                                                                                                                       |
 
 The bounds of a graph allow the tolerance of R's `all.equal`, 2^-26, as `graph_create` of graphicalMCP does. Hypotheses are numbered from 1 in the messages, as graphicalMCP names them H1, H2 and so on.
 
@@ -313,6 +391,54 @@ class PairedPermutation {
     | undefined;
 }
 
+// cohen_kappa_score of scikit-learn 1.10.0. undefined when both raters give
+// one and the same label. Throws RangeError for labels or data out of range.
+class CohenKappa<T> {
+  constructor(options: {
+    readonly labels: readonly T[];
+    readonly weights: KappaWeights;
+  });
+  of(first: readonly T[], second: readonly T[]): number | undefined;
+}
+
+// The weights of cohen_kappa_score, at the index of two labels. Exported as a
+// type only.
+interface KappaWeights {
+  weight(row: number, column: number): number;
+}
+class Unweighted implements KappaWeights {}
+class LinearWeights implements KappaWeights {}
+class QuadraticWeights implements KappaWeights {}
+
+// krippendorff.alpha of the krippendorff package 0.9.0. A row is a rater and
+// a column is a unit. undefined when no unit has two values or every
+// pairable value is the same. Throws RangeError for a domain or data out of
+// range.
+class KrippendorffAlpha<T> {
+  constructor(options: {
+    readonly domain: readonly T[];
+    readonly metric: DistanceMetric<T>;
+  });
+  of(data: readonly (readonly (T | undefined)[])[]): number | undefined;
+}
+
+// The level of measurement of krippendorff.alpha. Exported as a type only.
+interface DistanceMetric<T> {
+  distances(domain: readonly T[], counts: readonly number[]): number[][];
+}
+class NominalMetric implements DistanceMetric<unknown> {}
+class OrdinalMetric implements DistanceMetric<unknown> {}
+class IntervalMetric implements DistanceMetric<number> {}
+
+// scipy.stats.kendalltau(x, y) of SciPy 1.18.0 with its defaults: the
+// statistic and the exact p to the last bit, the asymptotic p within 4 ULP.
+// undefined when x or y has one value only, or with fewer than two pairs.
+// Throws RangeError for x and y of different lengths or NaN.
+function kendallTauB(
+  x: readonly number[],
+  y: readonly number[],
+): { readonly statistic: number; readonly p: number } | undefined;
+
 class BootstrapInterval extends ConfidenceInterval {
   readonly resamples: number;
   readonly nResamples: number;
@@ -326,6 +452,11 @@ class BootstrapInterval extends ConfidenceInterval {
 - [Give the interval that a Python program gives](./docs/recipes/give-the-interval-that-a-python-program-gives.md)
 - [Read an interval from resamples that you draw yourself](./docs/recipes/read-an-interval-from-resamples-you-draw.md)
 - [Test many hypotheses with a graph](./docs/recipes/test-many-hypotheses-with-a-graph.md)
+- [Check an LLM judge against the grades of a person](./docs/recipes/check-an-llm-judge-against-the-grades-of-a-person.md)
+
+**Copied code**
+
+- [Copied code](./docs/copied-code.md): the confusion matrix of `CohenKappa` is a copy of the one of `@zukhruf/evals`.
 
 **Decisions**
 
@@ -336,3 +467,4 @@ class BootstrapInterval extends ConfidenceInterval {
 - [ADR 0005: GraphicalBonferroni also gives the rejections of graphicalMCP at alpha](docs/adr/0005-graphical-bonferroni-also-gives-the-rejections-of-graphicalmcp-at-alpha.md)
 - [ADR 0006: the paired permutation test of SciPy lives here](docs/adr/0006-the-paired-permutation-test-of-scipy-lives-here.md)
 - [ADR 0007: GraphicalBonferroni also gives the local levels of gMCP's simultaneous confidence intervals](docs/adr/0007-graphical-bonferroni-also-gives-the-local-levels-of-gmcps-simultaneous-confidence-intervals.md)
+- [ADR 0008: agreement between raters and rankings follows scikit-learn, krippendorff and SciPy](docs/adr/0008-agreement-between-raters-and-rankings-follows-scikit-learn-krippendorff-and-scipy.md)
