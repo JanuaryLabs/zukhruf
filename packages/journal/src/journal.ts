@@ -1,0 +1,128 @@
+import { type FileHandle, mkdir, open, readFile, rm } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
+import { Lock } from '@zukhruf/async';
+
+import { CorruptJournalError } from './corrupt-journal-error.ts';
+
+const newline = 0x0a;
+
+/**
+ * An append-only JSON Lines file with one entry for each finished item of a
+ * piece of work, so that a rerun skips the items that it holds (ADR 0001).
+ * The host names the file and puts the identity of the work in that name
+ * (ADR 0002). A journal has one writer: the calls of one `Journal` run in the
+ * order of the calls, and nothing keeps a second writer out of the file.
+ */
+export class Journal<Entry> {
+  /** The file of the journal. */
+  readonly path: string;
+  readonly #parse: (value: unknown) => Entry;
+  readonly #lock = new Lock();
+
+  /**
+   * `parse` gives the entry of the JSON value of one line, or throws, as the
+   * `parse` of a zod schema does.
+   */
+  constructor(path: string, parse: (value: unknown) => Entry) {
+    this.path = path;
+    this.#parse = parse;
+  }
+
+  /**
+   * The entries in the order of the file. A missing file has no entries. The
+   * text after the last newline is a line whose write did not end, and is
+   * not an entry. Any other line that is not an entry throws
+   * `CorruptJournalError`.
+   */
+  read(): Promise<Entry[]> {
+    return this.#lock.run(() => this.#read(), { signal: undefined });
+  }
+
+  /**
+   * Adds the entry as one line, in one write with its newline, so a crash
+   * leaves at most a torn last line. Each append first cuts a torn last line
+   * off, and makes the folder of a missing file. No fsync (ADR 0003).
+   */
+  async append(entry: Entry): Promise<void> {
+    const line = `${JSON.stringify(entry)}\n`;
+    await this.#lock.run(() => this.#append(line), { signal: undefined });
+  }
+
+  /** Deletes the file when the work is done. A missing file is no error. */
+  async remove(): Promise<void> {
+    await this.#lock.run(() => rm(this.path, { force: true }), {
+      signal: undefined,
+    });
+  }
+
+  async #read(): Promise<Entry[]> {
+    let text: string;
+    try {
+      text = await readFile(this.path, 'utf8');
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
+    return text
+      .split('\n')
+      .slice(0, -1)
+      .map((line, index) => this.#entry(line, index + 1));
+  }
+
+  #entry(line: string, number: number): Entry {
+    try {
+      return this.#parse(JSON.parse(line));
+    } catch (cause) {
+      throw new CorruptJournalError(this.path, number, { cause });
+    }
+  }
+
+  async #append(line: string): Promise<void> {
+    await using file = await this.#openToAppend();
+    await cutTornLine(file);
+    await file.writeFile(line);
+  }
+
+  async #openToAppend(): Promise<FileHandle> {
+    try {
+      return await open(this.path, 'a+');
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    await mkdir(dirname(this.path), { recursive: true });
+    return await open(this.path, 'a+');
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  return Error.isError(error) && 'code' in error && error.code === 'ENOENT';
+}
+
+/**
+ * A torn last line would glue to the next line, so the writer cuts it off, as
+ * Redis truncates its append-only file when it loads one that ends part way
+ * (src/aof.c:1687-1691, 8.0.0).
+ */
+async function cutTornLine(file: FileHandle): Promise<void> {
+  const { size } = await file.stat();
+  const end = await endOfLastLine(file, size);
+  if (end < size) await file.truncate(end);
+}
+
+/** The offset just after the last newline of the file, or 0 when it has none. */
+async function endOfLastLine(file: FileHandle, size: number): Promise<number> {
+  const last = new Uint8Array(1);
+  if (size === 0) return 0;
+  await file.read(last, 0, 1, size - 1);
+  if (last[0] === newline) return size;
+  const chunk = new Uint8Array(64 * 1024);
+  for (let end = size; end > 0;) {
+    const start = Math.max(0, end - chunk.length);
+    const { bytesRead } = await file.read(chunk, 0, end - start, start);
+    const index = chunk.subarray(0, bytesRead).lastIndexOf(newline);
+    if (index !== -1) return start + index + 1;
+    end = start;
+  }
+  return 0;
+}

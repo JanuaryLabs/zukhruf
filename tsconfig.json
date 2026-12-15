@@ -187,6 +187,9 @@
     },
     {
       "path": "./packages/sql"
+    },
+    {
+      "path": "./packages/journal"
     }
   ]
 }

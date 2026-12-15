@@ -1,0 +1,49 @@
+{
+  "name": "@zukhruf/journal",
+  "version": "0.8.70",
+  "description": "An append-only JSON Lines file of the finished items of a piece of work, so a rerun skips them: read gives the entries through the host's parse and drops a torn last line, append writes one line per item, remove deletes the file when the work is done.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/journal"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/journal#readme",
+  "keywords": [
+    "journal",
+    "jsonl",
+    "json-lines",
+    "append-only",
+    "resume",
+    "checkpoint",
+    "crash-recovery"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/async": "^0.8.70"
+  },
+  "devDependencies": {
+    "@zukhruf/fs": "^0.8.70"
+  }
+}
