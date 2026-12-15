@@ -169,14 +169,14 @@ const page = new Page('Haiku and DeepSeek on 7eea4f3', [
 
 ## A page of a score at each cut-off
 
-A ranked list is scored at cut-offs: `recall_at_1`, `recall_at_10`, as the scorers of `./ranking` name them. `Cutoffs` draws a score at each cut-off, and `TestScores` draws each test's score in two runs ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md), #6112). Two runs of three queries, each sample a scorecard of `recall_at_1`, `recall_at_10` and `ndcg_at_10`:
+A ranked list is scored at cut-offs: `R@1`, `R@10`, as the measures of `./ranking` name themselves, in ir_measures' names ([ranking ADR 0020](adr/ranking/0020-a-ranking-measure-owns-its-ir-measures-name.md)). `Cutoffs` draws a score at each cut-off, and `TestScores` draws each test's score in two runs ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md), #6112). Two runs of three queries, each sample a scorecard of `R@1`, `R@10` and `nDCG@10`:
 
 ```ts
 const pair = new RunPair(bm25, e5);
 
 const page = new Page('bm25 and e5 on three queries', [
-  new Cutoffs(pair, { score: 'recall', cutoffs: [1, 10], bootstrap }),
-  new TestScores(pair, { score: 'ndcg_at_10' }),
+  new Cutoffs(pair, { score: 'R', cutoffs: [1, 10], bootstrap }),
+  new TestScores(pair, { score: 'nDCG@10' }),
 ]);
 console.log(new MarkdownRenderer().render(page));
 ```
@@ -184,14 +184,14 @@ console.log(new MarkdownRenderer().render(page));
 ```md
 # bm25 and e5 on three queries
 
-## e5 has a higher recall than bm25 at 2 of 2 cut-offs and a lower one at 0; at @10, 0.833 \[0.500, 1.000] against 0.500 \[0.000, 1.000]
+## e5 has a higher R than bm25 at 2 of 2 cut-offs and a lower one at 0; at @10, 0.833 \[0.500, 1.000] against 0.500 \[0.000, 1.000]
 
 | cut-off | bm25                  | e5                    |
 | ------- | --------------------- | --------------------- |
 | @1      | 0.167 \[0.000, 0.500] | 0.333 \[0.000, 0.500] |
 | @10     | 0.500 \[0.000, 1.000] | 0.833 \[0.500, 1.000] |
 
-## e5 scores higher than bm25 on ndcg_at_10 on 2 of 3 tests, lower on 0 and the same on 1
+## e5 scores higher than bm25 on nDCG@10 on 2 of 3 tests, lower on 0 and the same on 1
 
 | test | bm25  | e5    | moved  |
 | ---- | ----- | ----- | ------ |
@@ -200,7 +200,7 @@ console.log(new MarkdownRenderer().render(page));
 | q2   | 0.920 | 0.920 | 0.000  |
 ```
 
-`Cutoffs` takes one run or a `RunPair`. Its line has a step for each cut-off, `@k`, in the order given, and a series for each run, the baseline first; each value is `Experiment#total` of `${score}_at_${k}` with the `Bootstrap`'s interval, as `Summary` measures a score. No out-of-reach area is drawn: the recall of a perfect ranking is the score of a run that a host can score ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md), point 2). `TestScores` takes a `RunPair`. Its heatmap has a row for each test, from the largest gain of the change to the largest loss, and the two runs as its columns; a test with no value of the score in a run has an empty cell, and goes last. A test moved when its two values differ at all, as in `TestsMoved`, which shows only the tests that moved and how far; `TestScores` shows every test and its level in each run. On the HTML page, the line and the heatmap are drawn above their tables.
+`Cutoffs` takes one run or a `RunPair`. Its line has a step for each cut-off, `@k`, in the order given, and a series for each run, the baseline first; each value is `Experiment#total` of `${score}@${k}`, ir_measures' name of the measure at the cut-off, with the `Bootstrap`'s interval, as `Summary` measures a score. No out-of-reach area is drawn: the recall of a perfect ranking is the score of a run that a host can score ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md), point 2). `TestScores` takes a `RunPair`. Its heatmap has a row for each test, from the largest gain of the change to the largest loss, and the two runs as its columns; a test with no value of the score in a run has an empty cell, and goes last. A test moved when its two values differ at all, as in `TestsMoved`, which shows only the tests that moved and how far; `TestScores` shows every test and its level in each run. On the HTML page, the line and the heatmap are drawn above their tables.
 
 ## A page of many runs
 

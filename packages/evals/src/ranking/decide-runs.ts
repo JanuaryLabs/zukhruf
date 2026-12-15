@@ -1,3 +1,4 @@
+import type { Score } from '../scoring/many-to-one-verdicts.ts';
 import { RiskAwareDecision } from '../scoring/risk-aware-decision.ts';
 import type { DecisionResult, DeclaredDecision } from './decision-result.ts';
 import { runExperiments, seededComparison } from './paired-runs.ts';
@@ -13,17 +14,19 @@ import type { RunScores } from './run-scores.ts';
  * of the same runs and seed, and declaring another measure moves no other
  * outcome.
  *
- * A run with no scores, a measure with no direction in `measures`, a run that
+ * Each measure of the rule takes the direction of the score of `measures` that
+ * has its name (a `Measure` of ./ranking is such a score). A run with no
+ * scores, a measure of the rule that no score of `measures` names, a run that
  * lacks a measure of the rule, and runs over other queries for a measure are
  * each a TypeError that names them; a baseline and a change that name one
- * run, a measure named twice in the rule, a margin that is not a finite
- * number above 0, and a relative margin of a measure whose baseline mean is
- * not above 0 are a RangeError.
+ * run, a measure named twice in the rule or in `measures`, a margin that is
+ * not a finite number above 0, and a relative margin of a measure whose
+ * baseline mean is not above 0 are a RangeError.
  */
 export function decideRuns(
   declared: DeclaredDecision,
   scores: readonly RunScores[],
-  measures: Readonly<Record<string, { readonly higherIsBetter: boolean }>>,
+  measures: readonly Score[],
 ): DecisionResult {
   const { name, evaluation, baseline, change, rule, test } = declared;
   const decision = new RiskAwareDecision({

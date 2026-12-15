@@ -1,0 +1,1302 @@
+{
+  "cases": [
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 1
+      },
+      "name": "nDCG@1"
+    },
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "nDCG@1"
+    },
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "nDCG(judged_only=True)@1"
+    },
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 10
+      },
+      "name": "nDCG@10"
+    },
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "nDCG@10"
+    },
+    {
+      "measure": "NormalizedDcg",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "nDCG(judged_only=True)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1
+      },
+      "name": "Success@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "Success@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "Success(judged_only=True)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1
+      },
+      "name": "Success@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "Success@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "Success(judged_only=True)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2
+      },
+      "name": "Success(rel=2)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "Success(rel=2)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "Success(rel=2,judged_only=True)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3
+      },
+      "name": "Success(rel=3)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "Success(rel=3)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "Success(rel=3,judged_only=True)@1"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10
+      },
+      "name": "Success@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "Success@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "Success(judged_only=True)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1
+      },
+      "name": "Success@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "Success@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "Success(judged_only=True)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2
+      },
+      "name": "Success(rel=2)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "Success(rel=2)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "Success(rel=2,judged_only=True)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3
+      },
+      "name": "Success(rel=3)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "Success(rel=3)@10"
+    },
+    {
+      "measure": "HitRate",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "Success(rel=3,judged_only=True)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {},
+      "name": "RR"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "judgedOnly": false
+      },
+      "name": "RR"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 1
+      },
+      "name": "RR"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "RR"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 2
+      },
+      "name": "RR(rel=2)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=2)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=2,judged_only=True)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 3
+      },
+      "name": "RR(rel=3)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=3)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=3,judged_only=True)"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1
+      },
+      "name": "RR@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "RR@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1
+      },
+      "name": "RR@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "RR@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2
+      },
+      "name": "RR(rel=2)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=2)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=2,judged_only=True)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3
+      },
+      "name": "RR(rel=3)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=3)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=3,judged_only=True)@1"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10
+      },
+      "name": "RR@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "RR@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1
+      },
+      "name": "RR@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "RR@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "RR(judged_only=True)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2
+      },
+      "name": "RR(rel=2)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=2)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=2,judged_only=True)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3
+      },
+      "name": "RR(rel=3)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "RR(rel=3)@10"
+    },
+    {
+      "measure": "ReciprocalRank",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "RR(rel=3,judged_only=True)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {},
+      "name": "AP"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "judgedOnly": false
+      },
+      "name": "AP"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 1
+      },
+      "name": "AP"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "AP"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 2
+      },
+      "name": "AP(rel=2)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=2)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=2,judged_only=True)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 3
+      },
+      "name": "AP(rel=3)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=3)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=3,judged_only=True)"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1
+      },
+      "name": "AP@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "AP@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1
+      },
+      "name": "AP@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "AP@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2
+      },
+      "name": "AP(rel=2)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=2)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=2,judged_only=True)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3
+      },
+      "name": "AP(rel=3)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=3)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=3,judged_only=True)@1"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10
+      },
+      "name": "AP@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "AP@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1
+      },
+      "name": "AP@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "AP@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "AP(judged_only=True)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2
+      },
+      "name": "AP(rel=2)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=2)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=2,judged_only=True)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3
+      },
+      "name": "AP(rel=3)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "AP(rel=3)@10"
+    },
+    {
+      "measure": "AveragePrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "AP(rel=3,judged_only=True)@10"
+    },
+    {
+      "measure": "BinaryPreference",
+      "options": {},
+      "name": "Bpref"
+    },
+    {
+      "measure": "BinaryPreference",
+      "options": {
+        "relevanceLevel": 1
+      },
+      "name": "Bpref"
+    },
+    {
+      "measure": "BinaryPreference",
+      "options": {
+        "relevanceLevel": 2
+      },
+      "name": "Bpref(rel=2)"
+    },
+    {
+      "measure": "BinaryPreference",
+      "options": {
+        "relevanceLevel": 3
+      },
+      "name": "Bpref(rel=3)"
+    },
+    {
+      "measure": "InferredAveragePrecision",
+      "options": {},
+      "name": "infAP"
+    },
+    {
+      "measure": "InferredAveragePrecision",
+      "options": {
+        "relevanceLevel": 1
+      },
+      "name": "infAP"
+    },
+    {
+      "measure": "InferredAveragePrecision",
+      "options": {
+        "relevanceLevel": 2
+      },
+      "name": "infAP(rel=2)"
+    },
+    {
+      "measure": "InferredAveragePrecision",
+      "options": {
+        "relevanceLevel": 3
+      },
+      "name": "infAP(rel=3)"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1
+      },
+      "name": "P@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "P@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "P(judged_only=True)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1
+      },
+      "name": "P@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "P@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "P(judged_only=True)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2
+      },
+      "name": "P(rel=2)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "P(rel=2)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "P(rel=2,judged_only=True)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3
+      },
+      "name": "P(rel=3)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "P(rel=3)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "P(rel=3,judged_only=True)@1"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10
+      },
+      "name": "P@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "P@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "P(judged_only=True)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1
+      },
+      "name": "P@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "P@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "P(judged_only=True)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2
+      },
+      "name": "P(rel=2)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "P(rel=2)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "P(rel=2,judged_only=True)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3
+      },
+      "name": "P(rel=3)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "P(rel=3)@10"
+    },
+    {
+      "measure": "RankedPrecision",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "P(rel=3,judged_only=True)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1
+      },
+      "name": "R@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "judgedOnly": false
+      },
+      "name": "R@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "judgedOnly": true
+      },
+      "name": "R(judged_only=True)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1
+      },
+      "name": "R@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "R@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "R(judged_only=True)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2
+      },
+      "name": "R(rel=2)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "R(rel=2)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "R(rel=2,judged_only=True)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3
+      },
+      "name": "R(rel=3)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "R(rel=3)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 1,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "R(rel=3,judged_only=True)@1"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10
+      },
+      "name": "R@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "judgedOnly": false
+      },
+      "name": "R@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "judgedOnly": true
+      },
+      "name": "R(judged_only=True)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1
+      },
+      "name": "R@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": false
+      },
+      "name": "R@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 1,
+        "judgedOnly": true
+      },
+      "name": "R(judged_only=True)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2
+      },
+      "name": "R(rel=2)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": false
+      },
+      "name": "R(rel=2)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 2,
+        "judgedOnly": true
+      },
+      "name": "R(rel=2,judged_only=True)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3
+      },
+      "name": "R(rel=3)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": false
+      },
+      "name": "R(rel=3)@10"
+    },
+    {
+      "measure": "RankedRecall",
+      "options": {
+        "k": 10,
+        "relevanceLevel": 3,
+        "judgedOnly": true
+      },
+      "name": "R(rel=3,judged_only=True)@10"
+    },
+    {
+      "measure": "Unjudged",
+      "options": {
+        "k": 1
+      },
+      "name": "Unjudged@1"
+    },
+    {
+      "measure": "Unjudged",
+      "options": {
+        "k": 10
+      },
+      "name": "Unjudged@10"
+    }
+  ]
+}

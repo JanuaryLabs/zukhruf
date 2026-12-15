@@ -1,7 +1,8 @@
 import { SampleAveraged } from '../scorers/sample-averaged.ts';
-import type { Scorer } from '../scorers/scorer.ts';
+import { byName } from '../scoring/by-name.ts';
 import { ScorerSet } from '../scoring/scorer-set.ts';
 import { Totals } from '../scoring/totals.ts';
+import type { Measure } from './measure.ts';
 import type { QrelsCase } from './qrels-case.ts';
 import { RankingComparer } from './ranking-comparer.ts';
 import type { Ranking } from './ranking.ts';
@@ -11,10 +12,12 @@ import { Run } from './run.ts';
 import type { TestCollection } from './test-collection.ts';
 
 /**
- * Scores runs on one test collection with named measures, as pytrec_eval's
- * `RelevanceEvaluator(qrels, measures).evaluate(run)` does. Every run is
- * scored on each query that the qrels judge, trec_eval's `-c`: a query that
- * the run lacks scores 0, so two runs compare paired.
+ * Scores runs on one test collection with a list of measures, each under its
+ * own name, as pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`
+ * and ir_measures' `evaluator(measures, qrels)` do. Every run is scored on each
+ * query that the qrels judge, trec_eval's `-c`: a query that the run lacks
+ * scores 0, so two runs compare paired. A list that names one measure twice is
+ * a RangeError.
  */
 export class RelevanceEvaluator {
   readonly #collection: TestCollection<unknown>;
@@ -22,15 +25,17 @@ export class RelevanceEvaluator {
 
   constructor(
     collection: TestCollection<unknown>,
-    measures: Readonly<Record<string, Scorer<Ranking>>>,
+    measures: readonly Measure[],
   ) {
     this.#collection = collection;
     this.#scorer = new ScorerSet(
       Object.fromEntries(
-        Object.entries(measures).map(([name, measure]) => [
-          name,
-          new SampleAveraged(measure, { whenEmpty: 0 }),
-        ]),
+        byName(measures)
+          .entries()
+          .map(([name, measure]) => [
+            name,
+            new SampleAveraged(measure, { whenEmpty: 0 }),
+          ]),
       ),
       { comparer: new RankingComparer() },
     );

@@ -9,23 +9,23 @@
 1. Keep the raw grades in the `QrelsCase`. Do not map them to 0 and 1.
 2. Give each binary measure the level its collection uses: `new ReciprocalRank({ relevanceLevel: 2 })`. A measure without one reads level 1, the default of trec_eval, pytrec_eval, ir_measures and ranx.
 3. Give `NormalizedDcg` no level. Its gain is the grade, at every level, as trec_eval's is.
-4. Put measures of different levels in one `ScorerSet`, under labels that name the level, as ir_measures writes them (`RR(rel=2)`).
+4. Put measures of different levels in one list. Each names its level, as ir_measures prints it (`RR(rel=2)`), so no label is written by hand.
 
 ## The program
 
 It scores the list `a, b, c` against the qrels `{ a: 1, b: 2, c: 3 }` with each binary measure at level 2, and nDCG@3, and prints the value of each.
 
 ```ts title="score-at-level-2.ts"
-import { Precision, Recall, type Scorer } from '@zukhruf/evals';
 import {
   AveragePrecision,
   BinaryPreference,
   HitRate,
   InferredAveragePrecision,
+  type Measure,
   NormalizedDcg,
   QrelsCase,
-  RankedMatches,
-  type Ranking,
+  RankedPrecision,
+  RankedRecall,
   RankingComparer,
   ReciprocalRank,
 } from '@zukhruf/evals/ranking';
@@ -43,22 +43,25 @@ const ranking = new RankingComparer().compare(
 );
 
 const relevanceLevel = 2;
-const measures: Record<string, Scorer<Ranking>> = {
-  'RR(rel=2)': new ReciprocalRank({ relevanceLevel }),
-  'P(rel=2)@1': new Precision(new RankedMatches({ k: 1, relevanceLevel })),
-  'P(rel=2)@3': new Precision(new RankedMatches({ k: 3, relevanceLevel })),
-  'R(rel=2)@1': new Recall(new RankedMatches({ k: 1, relevanceLevel })),
-  'R(rel=2)@3': new Recall(new RankedMatches({ k: 3, relevanceLevel })),
-  'Success(rel=2)@1': new HitRate({ k: 1, relevanceLevel }),
-  'Success(rel=2)@3': new HitRate({ k: 3, relevanceLevel }),
-  'AP(rel=2)': new AveragePrecision({ relevanceLevel }),
-  'Bpref(rel=2)': new BinaryPreference({ relevanceLevel }),
-  'infAP(rel=2)': new InferredAveragePrecision({ relevanceLevel }),
-  'nDCG@3': new NormalizedDcg({ k: 3 }),
-};
+// Each measure names itself, its level too, as ir_measures prints it.
+const measures: readonly Measure[] = [
+  new ReciprocalRank({ relevanceLevel }),
+  new RankedPrecision({ k: 1, relevanceLevel }),
+  new RankedPrecision({ k: 3, relevanceLevel }),
+  new RankedRecall({ k: 1, relevanceLevel }),
+  new RankedRecall({ k: 3, relevanceLevel }),
+  new HitRate({ k: 1, relevanceLevel }),
+  new HitRate({ k: 3, relevanceLevel }),
+  new AveragePrecision({ relevanceLevel }),
+  new BinaryPreference({ relevanceLevel }),
+  new InferredAveragePrecision({ relevanceLevel }),
+  new NormalizedDcg({ k: 3 }),
+];
 
-for (const [name, measure] of Object.entries(measures))
-  console.log(`${name.padEnd(17)} ${measure.score(ranking).value.toFixed(4)}`);
+for (const measure of measures)
+  console.log(
+    `${measure.name.padEnd(17)} ${measure.score(ranking).value.toFixed(4)}`,
+  );
 ```
 
 Output:

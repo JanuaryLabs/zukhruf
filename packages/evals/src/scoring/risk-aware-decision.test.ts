@@ -65,10 +65,10 @@ test('RiskAwareDecision decides one change against its baseline experiment, each
 
   const decision = new RiskAwareDecision({
     rule,
-    measures: {
-      recall: { higherIsBetter: true },
-      brier: { higherIsBetter: false },
-    },
+    measures: [
+      { name: 'recall', higherIsBetter: true },
+      { name: 'brier', higherIsBetter: false },
+    ],
     comparison,
   }).decide({
     baseline: { id: 'haiku', experiment: haiku },

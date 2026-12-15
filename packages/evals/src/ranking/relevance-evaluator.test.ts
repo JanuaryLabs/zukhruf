@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Precision, Recall } from '../index.ts';
 import {
   NormalizedDcg,
-  RankedMatches,
+  RankedPrecision,
+  RankedRecall,
   ReciprocalRank,
   RelevanceEvaluator,
   TestCollection,
@@ -31,11 +31,11 @@ const collection = (qrels: string, ignoreIdenticalIds: boolean) => {
   });
 };
 
-const measures = () => ({
-  'nDCG@3': new NormalizedDcg({ k: 3 }),
-  MRR: new ReciprocalRank(),
-  'P@2': new Precision(new RankedMatches({ k: 2 })),
-});
+const measures = () => [
+  new NormalizedDcg({ k: 3 }),
+  new ReciprocalRank(),
+  new RankedPrecision({ k: 2 }),
+];
 
 test("evaluate gives each judged query's value of each measure and their mean, as pytrec_eval 0.5.11 gives them", () => {
   const evaluator = new RelevanceEvaluator(
@@ -61,7 +61,7 @@ test("evaluate gives each judged query's value of each measure and their mean, a
         ]),
       ],
       [
-        'MRR',
+        'RR',
         new Map([
           ['q1', 0.5],
           ['q2', 0.5],
@@ -77,7 +77,7 @@ test("evaluate gives each judged query's value of each measure and their mean, a
     ]),
     meanScores: new Map([
       ['nDCG@3', 0.6503007850328437],
-      ['MRR', 0.5],
+      ['RR', 0.5],
       ['P@2', 0.5],
     ]),
   });
@@ -97,7 +97,7 @@ test('evaluate scores a judged query that the run lacks 0, and counts it in the 
   );
 
   assert.deepEqual(
-    evaluation.scores.get('MRR'),
+    evaluation.scores.get('RR'),
     new Map([
       ['q1', 0.5],
       ['q2', 0.5],
@@ -132,7 +132,7 @@ void test.each(
     test(`evaluate on a collection with ignoreIdenticalIds ${flag} ${effect}`, () => {
       const evaluator = new RelevanceEvaluator(
         collection('q1 0 a 1\nq1 0 q2 1\nq2 0 b 1\n', flag),
-        { MRR: new ReciprocalRank() },
+        [new ReciprocalRank()],
       );
 
       const evaluation = evaluator.evaluate(
@@ -142,14 +142,14 @@ void test.each(
         ),
       );
 
-      assert.deepEqual(evaluation.scores.get('MRR'), new Map(mrr));
+      assert.deepEqual(evaluation.scores.get('RR'), new Map(mrr));
     }),
 );
 
 test('evaluate scores a measure of a judged query with no relevant document 0, as trec_eval does', () => {
   const evaluator = new RelevanceEvaluator(
     collection('q1 0 a 1\nq2 0 b 0\n', false),
-    { 'R@10': new Recall(new RankedMatches({ k: 10 })) },
+    [new RankedRecall({ k: 10 })],
   );
 
   const evaluation = evaluator.evaluate(
@@ -183,7 +183,7 @@ test("evaluate on a collection with ignoreIdenticalIds scores a run whose every 
   assert.deepEqual(evaluation, {
     run: 'self',
     scores: new Map(
-      ['nDCG@3', 'MRR', 'P@2'].map((name) => [
+      ['nDCG@3', 'RR', 'P@2'].map((name) => [
         name,
         new Map([
           ['q1', 0],
@@ -193,7 +193,7 @@ test("evaluate on a collection with ignoreIdenticalIds scores a run whose every 
     ),
     meanScores: new Map([
       ['nDCG@3', 0],
-      ['MRR', 0],
+      ['RR', 0],
       ['P@2', 0],
     ]),
   });
@@ -212,7 +212,7 @@ test('evaluate scores a run that answered no query 0 on each judged query, as py
   assert.deepEqual(evaluation, {
     run: 'trigram',
     scores: new Map(
-      ['nDCG@3', 'MRR', 'P@2'].map((name) => [
+      ['nDCG@3', 'RR', 'P@2'].map((name) => [
         name,
         new Map([
           ['q1', 0],
@@ -222,7 +222,7 @@ test('evaluate scores a run that answered no query 0 on each judged query, as py
     ),
     meanScores: new Map([
       ['nDCG@3', 0],
-      ['MRR', 0],
+      ['RR', 0],
       ['P@2', 0],
     ]),
   });
@@ -237,7 +237,7 @@ test("the mean of evaluate is CPython's sum over the queries, and the all line o
         .join(''),
       false,
     ),
-    { 'P@10': new Precision(new RankedMatches({ k: 10 })) },
+    [new RankedPrecision({ k: 10 })],
   );
   const lines = (query: string, hits: number) =>
     relevant
@@ -256,4 +256,18 @@ test("the mean of evaluate is CPython's sum over the queries, and the all line o
     new TrecRes().stringify(evaluation),
     /^P@10\tall\t0\.20000000000000004$/m,
   );
+});
+
+test('a list that names one measure twice is refused with the name it repeats', () => {
+  const twice = () =>
+    new RelevanceEvaluator(collection('q1 0 a 1\n', false), [
+      new NormalizedDcg({ k: 10 }),
+      new ReciprocalRank(),
+      new NormalizedDcg({ k: 10, judgedOnly: false }),
+    ]);
+
+  assert.throws(twice, {
+    name: 'RangeError',
+    message: 'A list of measures names each measure once; named again: nDCG@10',
+  });
 });

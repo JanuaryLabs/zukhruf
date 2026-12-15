@@ -25,20 +25,20 @@ const line = (section: Cutoffs<string, Weighted>) => {
 };
 
 const baseline = log('haiku', {
-  a: { recall_at_1: new Ratio(0, 2), recall_at_5: new Ratio(1, 2) },
-  b: { recall_at_1: new Ratio(1, 3), recall_at_5: new Ratio(2, 3) },
-  c: { recall_at_1: new Ratio(1, 1), recall_at_5: new Ratio(1, 1) },
+  a: { 'R@1': new Ratio(0, 2), 'R@5': new Ratio(1, 2) },
+  b: { 'R@1': new Ratio(1, 3), 'R@5': new Ratio(2, 3) },
+  c: { 'R@1': new Ratio(1, 1), 'R@5': new Ratio(1, 1) },
 });
 const change = log('deepseek', {
-  a: { recall_at_1: new Ratio(1, 2), recall_at_5: new Ratio(2, 2) },
-  b: { recall_at_1: new Ratio(0, 3), recall_at_5: new Ratio(3, 3) },
-  c: { recall_at_1: new Ratio(1, 1), recall_at_5: new Ratio(1, 1) },
+  a: { 'R@1': new Ratio(1, 2), 'R@5': new Ratio(2, 2) },
+  b: { 'R@1': new Ratio(0, 3), 'R@5': new Ratio(3, 3) },
+  c: { 'R@1': new Ratio(1, 1), 'R@5': new Ratio(1, 1) },
 });
 
 test('each point of a pair is the total of its run at its cut-off with the bootstrap interval, drawn run by run, baseline first', () => {
   const expected = seeded(7);
   const points = [baseline, change].map((run) =>
-    ['recall_at_1', 'recall_at_5'].map((name) => {
+    ['R@1', 'R@5'].map((name) => {
       const interval = expected.interval(run.experiment(), name);
       assert.ok(interval !== undefined);
       return {
@@ -49,7 +49,7 @@ test('each point of a pair is the total of its run at its cut-off with the boots
   );
 
   const section = new Cutoffs(new RunPair(baseline, change), {
-    score: 'recall',
+    score: 'R',
     cutoffs: [1, 5],
     bootstrap: seeded(7),
   });
@@ -69,11 +69,11 @@ test('each point of a pair is the total of its run at its cut-off with the boots
 test('the table has a row for each cut-off in the order given and a column for each run', () => {
   // One test: every resample is [a], so the interval of a value v is [v, v].
   const one = log('haiku', {
-    a: { recall_at_1: new Ratio(1, 4), recall_at_10: new Ratio(3, 4) },
+    a: { 'R@1': new Ratio(1, 4), 'R@10': new Ratio(3, 4) },
   });
 
   const section = new Cutoffs(one, {
-    score: 'recall',
+    score: 'R',
     cutoffs: [10, 1],
     bootstrap: seeded(1),
   });
@@ -101,53 +101,53 @@ void test.each(
       name: 'one run reads its first and last cut-off',
       input: log('haiku', {
         a: {
-          recall_at_1: new Ratio(1, 4),
-          recall_at_5: new Ratio(2, 4),
-          recall_at_10: new Ratio(3, 4),
+          'R@1': new Ratio(1, 4),
+          'R@5': new Ratio(2, 4),
+          'R@10': new Ratio(3, 4),
         },
       }),
       cutoffs: [1, 5, 10],
       claim:
-        'recall goes from 0.250 [0.250, 0.250] at @1 to 0.750 [0.750, 0.750] at @10 on haiku',
+        'R goes from 0.250 [0.250, 0.250] at @1 to 0.750 [0.750, 0.750] at @10 on haiku',
     },
     {
       name: 'one run with a value at one cut-off only names it',
       input: log('haiku', {
-        a: { recall_at_1: new Ratio(0, 0), recall_at_5: new Ratio(2, 4) },
+        a: { 'R@1': new Ratio(0, 0), 'R@5': new Ratio(2, 4) },
       }),
       cutoffs: [1, 5],
       claim:
-        'recall has a value at one cut-off only on haiku: 0.500 [0.500, 0.500] at @5',
+        'R has a value at one cut-off only on haiku: 0.500 [0.500, 0.500] at @5',
     },
     {
       name: 'one run with no value at any cut-off says so',
-      input: log('haiku', { a: { recall_at_1: new Ratio(0, 0) } }),
+      input: log('haiku', { a: { 'R@1': new Ratio(0, 0) } }),
       cutoffs: [1],
-      claim: 'recall has no value at any cut-off on haiku',
+      claim: 'R has no value at any cut-off on haiku',
     },
     {
       name: 'a pair counts the cut-offs where the change is higher and lower, and reads the last',
       input: new RunPair(
         log('haiku', {
           a: {
-            recall_at_1: new Ratio(2, 4),
-            recall_at_3: new Ratio(2, 4),
-            recall_at_5: new Ratio(2, 4),
-            recall_at_10: new Ratio(2, 4),
+            'R@1': new Ratio(2, 4),
+            'R@3': new Ratio(2, 4),
+            'R@5': new Ratio(2, 4),
+            'R@10': new Ratio(2, 4),
           },
         }),
         log('deepseek', {
           a: {
-            recall_at_1: new Ratio(1, 4),
-            recall_at_3: new Ratio(2, 4),
-            recall_at_5: new Ratio(3, 4),
-            recall_at_10: new Ratio(4, 4),
+            'R@1': new Ratio(1, 4),
+            'R@3': new Ratio(2, 4),
+            'R@5': new Ratio(3, 4),
+            'R@10': new Ratio(4, 4),
           },
         }),
       ),
       cutoffs: [1, 3, 5, 10],
       claim:
-        'deepseek has a higher recall than haiku at 2 of 4 cut-offs and a lower one at 1; at @10, 1.000 [1.000, 1.000] against 0.500 [0.500, 0.500]',
+        'deepseek has a higher R than haiku at 2 of 4 cut-offs and a lower one at 1; at @10, 1.000 [1.000, 1.000] against 0.500 [0.500, 0.500]',
     },
     {
       name: 'a pair over thousands of cut-offs counts them with a thousands separator',
@@ -155,7 +155,7 @@ void test.each(
         log('haiku', {
           a: Object.fromEntries(
             Array.from({ length: 2100 }, (_, at) => [
-              `recall_at_${at + 1}`,
+              `R@${at + 1}`,
               new Ratio(2, 4),
             ]),
           ),
@@ -163,7 +163,7 @@ void test.each(
         log('deepseek', {
           a: Object.fromEntries(
             Array.from({ length: 2100 }, (_, at) => [
-              `recall_at_${at + 1}`,
+              `R@${at + 1}`,
               new Ratio(at < 1050 ? 3 : 1, 4),
             ]),
           ),
@@ -171,36 +171,36 @@ void test.each(
       ),
       cutoffs: Array.from({ length: 2100 }, (_, at) => at + 1),
       claim:
-        'deepseek has a higher recall than haiku at 1,050 of 2,100 cut-offs and a lower one at 1,050; at @2100, 0.250 [0.250, 0.250] against 0.500 [0.500, 0.500]',
+        'deepseek has a higher R than haiku at 1,050 of 2,100 cut-offs and a lower one at 1,050; at @2100, 0.250 [0.250, 0.250] against 0.500 [0.500, 0.500]',
     },
     {
       name: 'a pair leaves out a cut-off where a run has no value',
       input: new RunPair(
         log('haiku', {
-          a: { recall_at_1: new Ratio(0, 0), recall_at_5: new Ratio(3, 4) },
+          a: { 'R@1': new Ratio(0, 0), 'R@5': new Ratio(3, 4) },
         }),
         log('deepseek', {
-          a: { recall_at_1: new Ratio(1, 4), recall_at_5: new Ratio(1, 4) },
+          a: { 'R@1': new Ratio(1, 4), 'R@5': new Ratio(1, 4) },
         }),
       ),
       cutoffs: [1, 5],
       claim:
-        'deepseek has a higher recall than haiku at 0 of 1 cut-offs and a lower one at 1; at @5, 0.250 [0.250, 0.250] against 0.750 [0.750, 0.750]',
+        'deepseek has a higher R than haiku at 0 of 1 cut-offs and a lower one at 1; at @5, 0.250 [0.250, 0.250] against 0.750 [0.750, 0.750]',
     },
     {
       name: 'a pair with no cut-off valued in both runs says so',
       input: new RunPair(
-        log('haiku', { a: { recall_at_1: new Ratio(0, 0) } }),
-        log('deepseek', { a: { recall_at_1: new Ratio(1, 4) } }),
+        log('haiku', { a: { 'R@1': new Ratio(0, 0) } }),
+        log('deepseek', { a: { 'R@1': new Ratio(1, 4) } }),
       ),
       cutoffs: [1],
-      claim: 'No cut-off has a value of recall on both haiku and deepseek',
+      claim: 'No cut-off has a value of R on both haiku and deepseek',
     },
   ],
   ({ name, input, cutoffs, claim }) =>
     test(`the claim: ${name}`, () => {
       const section = new Cutoffs(input, {
-        score: 'recall',
+        score: 'R',
         cutoffs,
         bootstrap: seeded(3),
       });
@@ -219,10 +219,10 @@ void test.each(
     {
       name: 'the change',
       input: new RunPair(
-        log('haiku', { a: { ndcg_at_1: new Ratio(1, 1) } }),
-        log('deepseek', { a: { recall_at_1: new Ratio(1, 1) } }),
+        log('haiku', { a: { 'nDCG@1': new Ratio(1, 1) } }),
+        log('deepseek', { a: { 'R@1': new Ratio(1, 1) } }),
       ),
-      score: 'ndcg',
+      score: 'nDCG',
     },
   ],
   ({ name, input, score }) =>
@@ -231,7 +231,7 @@ void test.each(
         () => new Cutoffs(input, { score, cutoffs: [1], bootstrap: seeded(1) }),
         {
           name: 'Error',
-          message: `No scorecard of the experiment gave a ratio named "${score}_at_1"`,
+          message: `No scorecard of the experiment gave a ratio named "${score}@1"`,
         },
       );
     }),
@@ -241,14 +241,13 @@ test('a cut-off that no run gives is an Error, as Experiment#total throws', () =
   assert.throws(
     () =>
       new Cutoffs(baseline, {
-        score: 'recall',
+        score: 'R',
         cutoffs: [1, 10],
         bootstrap: seeded(1),
       }),
     {
       name: 'Error',
-      message:
-        'No scorecard of the experiment gave a ratio named "recall_at_10"',
+      message: 'No scorecard of the experiment gave a ratio named "R@10"',
     },
   );
 });
@@ -266,7 +265,7 @@ void test.each(
       assert.throws(
         () =>
           new Cutoffs(baseline, {
-            score: 'recall',
+            score: 'R',
             cutoffs,
             bootstrap: seeded(1),
           }),

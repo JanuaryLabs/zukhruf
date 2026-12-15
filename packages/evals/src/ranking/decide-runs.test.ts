@@ -23,13 +23,13 @@ const runScores = (
   ),
 });
 
-const directions = {
-  'nDCG@10': { higherIsBetter: true },
-  'P@10': { higherIsBetter: true },
-  'S@5': { higherIsBetter: true },
-  MRR: { higherIsBetter: true },
-  latency: { higherIsBetter: false },
-};
+const directions = [
+  { name: 'nDCG@10', higherIsBetter: true },
+  { name: 'P@10', higherIsBetter: true },
+  { name: 'S@5', higherIsBetter: true },
+  { name: 'MRR', higherIsBetter: true },
+  { name: 'latency', higherIsBetter: false },
+];
 
 const declared = (rule: DecisionRule) => ({
   name: 'dense-over-bm25',
@@ -339,14 +339,14 @@ const guarded = (g1: (at: number) => number) => {
     }),
   ];
 };
-const guardrailDirections = {
-  'nDCG@10': { higherIsBetter: true },
-  G1: { higherIsBetter: true },
-  G2: { higherIsBetter: true },
-  G3: { higherIsBetter: true },
-  G4: { higherIsBetter: true },
-  G5: { higherIsBetter: true },
-};
+const guardrailDirections = [
+  { name: 'nDCG@10', higherIsBetter: true },
+  { name: 'G1', higherIsBetter: true },
+  { name: 'G2', higherIsBetter: true },
+  { name: 'G3', higherIsBetter: true },
+  { name: 'G4', higherIsBetter: true },
+  { name: 'G5', higherIsBetter: true },
+];
 const fiveGuardrails = (['G1', 'G2', 'G3', 'G4', 'G5'] as const).map(
   (measure) => ({ measure, margin: { absolute: 1 } }),
 );
@@ -433,7 +433,7 @@ void test.each(
       const result = decideRuns(
         declared({ success: ['measure'], guardrails: [], secondaries: [] }),
         [bm25, dense],
-        { measure: { higherIsBetter } },
+        [{ name: 'measure', higherIsBetter }],
       );
 
       const [success] = result.measures;
@@ -553,3 +553,24 @@ void test.each(
       );
     }),
 );
+
+test('decideRuns refuses measures that name one score twice with a RangeError that names it', () => {
+  const twice = [...directions, { name: 'latency', higherIsBetter: true }];
+  const scores = ['bm25', 'dense'].map((run) =>
+    runScores(run, 3, { 'nDCG@10': () => 0.5 }),
+  );
+
+  assert.throws(
+    () =>
+      decideRuns(
+        declared({ success: ['nDCG@10'], guardrails: [], secondaries: [] }),
+        scores,
+        twice,
+      ),
+    {
+      name: 'RangeError',
+      message:
+        'A list of measures names each measure once; named again: latency',
+    },
+  );
+});

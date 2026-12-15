@@ -42,10 +42,10 @@ const sparse = runScores(
   [0.1, 0.1, 0, 0.3, 0.2, 0.1, 0.2, 0.4, 0, 0.1],
   [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
 );
-const measures = {
-  'nDCG@10': { higherIsBetter: true },
-  MRR: { higherIsBetter: true },
-};
+const measures = [
+  { name: 'nDCG@10', higherIsBetter: true },
+  { name: 'MRR', higherIsBetter: true },
+];
 const coverage = { k: 10, unjudged: { bm25: 0, dense: 0.1, sparse: 0.2 } };
 
 test('compareRuns passes the primary measure of a change that is better on it, and tests its secondary measures in the family', () => {
@@ -316,7 +316,7 @@ void test.each(
     {
       refusal: 'a measure of the design with no direction',
       scores: [bm25, dense],
-      measures: { 'nDCG@10': { higherIsBetter: true } },
+      measures: [{ name: 'nDCG@10', higherIsBetter: true }],
       coverage,
       message:
         'bm25-vs-dense compares MRR, and no measure is of it; measures: nDCG@10',
@@ -428,7 +428,7 @@ void test.each(
     {
       refusal: 'a measure of the design with no direction',
       scores: [bm25, dense, sparse],
-      measures: { 'nDCG@10': { higherIsBetter: true } },
+      measures: [{ name: 'nDCG@10', higherIsBetter: true }],
       coverage,
       message: 'all compares MRR, and no measure is of it; measures: nDCG@10',
     },
@@ -597,4 +597,13 @@ test('the resamples of the declaration are the resamples of its verdicts, so two
   };
 
   assert.notDeepEqual(interval(50), interval(200));
+});
+
+test('compareRuns refuses measures that name one score twice with a RangeError that names it', () => {
+  const twice = [...measures, { name: 'MRR', higherIsBetter: false }];
+
+  assert.throws(() => compareRuns(manyToOne, [bm25, dense], twice, coverage), {
+    name: 'RangeError',
+    message: 'A list of measures names each measure once; named again: MRR',
+  });
 });

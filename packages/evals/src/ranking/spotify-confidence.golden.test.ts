@@ -64,7 +64,7 @@ void test.each(cases, (fixture) =>
         runScores('baseline', fixture.baseline),
         runScores('change', fixture.change),
       ],
-      { guarded: { higherIsBetter: fixture.preference === 'increase' } },
+      [{ name: 'guarded', higherIsBetter: fixture.preference === 'increase' }],
     );
 
     const [guardrail] = result.measures;

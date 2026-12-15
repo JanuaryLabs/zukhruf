@@ -320,7 +320,7 @@ How one file of qrels, of a run or of its scores is written: a Strategy with `pa
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:
-The scorer of runs on one test collection with named measures, pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`. `RelevanceEvaluator` holds the collection and the measures, and `evaluate(run)` gives the run scores and the mean of each measure (`meanScores`, ranx's `run.mean_scores`, through `Totals`). It scores each judged query, a query that the run lacks as 0 (trec_eval's `-c`), and drops a query's own document first when the collection sets `ignoreIdenticalIds` (ranking ADR 0016).
+The scorer of runs on one test collection with a list of measures, each under its own name, pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`. `RelevanceEvaluator` holds the collection and the measures, refuses a list that names one twice, and `evaluate(run)` gives the run scores and the mean of each measure (`meanScores`, ranx's `run.mean_scores`, through `Totals`). It scores each judged query, a query that the run lacks as 0 (trec_eval's `-c`), and drops a query's own document first when the collection sets `ignoreIdenticalIds` (ranking ADR 0016).
 _Avoid_: run scorer, evaluator alone (pytrec_eval's full name says what it evaluates)
 
 **Run scores**:
@@ -332,7 +332,7 @@ The scorecards of a run's scores: one for each query, each measure a `Ratio(valu
 _Avoid_: scores log (the run log is the host's; `RunScorecards` gives its samples)
 
 **Run comparison**:
-The paired comparison of runs from their run scores, ranx's `compare(qrels, runs, metrics, stat_test)`: `compareRuns` compares the design's runs on the design's measures, many-to-one or all-pairs, with one `PairedComparison` of the declaration's resamples whose stream is seeded by the declaration's seed and the names of each verdict, and gives a `ComparisonResult` with the declaration and each run's coverage. It asks the design's strategy, and has no branch on the design's kind (#8245). The runs hold the same queries for each compared measure (ranking ADR 0017).
+The paired comparison of runs from their run scores, ranx's `compare(qrels, runs, metrics, stat_test)`: `compareRuns` compares the design's runs on the design's measures, each in the direction of the score of its name (`{ name, higherIsBetter }`, such as a `Measure`), many-to-one or all-pairs, with one `PairedComparison` of the declaration's resamples whose stream is seeded by the declaration's seed and the names of each verdict, and gives a `ComparisonResult` with the declaration and each run's coverage. It asks the design's strategy, and has no branch on the design's kind (#8245). The runs hold the same queries for each compared measure (ranking ADR 0017).
 _Avoid_: report (a page of `./report`; ranx names its result `Report`)
 
 **Verdicts JSON**:
@@ -349,8 +349,12 @@ Each compared run's unjudged@k (trec_eval's `unj`), by its name, with k the dept
 **Ranking**:
 One ranked list compared with the qrels of its query: the document id at each rank (`ids`) and its grade (`grades`, undefined for a document that the qrels do not hold), the query's qrels (`qrels`), the relevant and the judged nonrelevant documents of the qrels, and the ideal grades. `RankingComparer` gives it, and each measure of `./ranking` reads it; a host's measure reads `ids` for a fact of a document beside its grade, such as a passage's source.
 
+**Measure**:
+A scorer of ranked lists that owns its name: `Measure`, a `Scorer<Ranking>` with a `name`. Each measure of `./ranking` prints the name that ir_measures 0.4.3 prints for it, from its options: the measure's own name, never an alias (`RR`, not `MRR`), each param that differs from its default in parentheses, `rel` before `judged_only`, then `@` and its cutoff (`Success(rel=2)@5`); the type of the name is that string. A measure prints its name, in its type and at runtime, from the options that it reads and no other, and an option that it does not read does not compile. `Unjudged@k` has no ir_measures measure and is a name of its own in the same grammar. A host's measure implements `Measure` with a name in that grammar (ranking ADR 0020).
+_Avoid_: label, metric name (the measure names itself; a host never names it by hand)
+
 **Cutoff**:
-The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure: `ndcg_cut_10`.
+The number k of the first ranks that a measure reads, such as nDCG@10. A cutoff is a whole number of 1 or more. A cutoff beyond the end of a list reads the whole list. `AveragePrecision` and `ReciprocalRank` with no cutoff read the whole list. trec_eval writes it after the measure, `ndcg_cut_10`; ir_measures and the name of a measure after `@`, `nDCG@10`.
 
 **Relevance level**:
 The lowest grade that a binary measure reads as relevant: trec_eval's `-l`, ir_measures' `rel`. It is an option of each binary measure, `relevanceLevel`, a whole number of 1 or more; a measure without one reads 1, trec_eval's and pytrec_eval's default (ranking ADR 0005). nDCG and `Unjudged` take no level: nDCG reads the grades.

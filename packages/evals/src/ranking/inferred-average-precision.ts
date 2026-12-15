@@ -1,9 +1,20 @@
 import { Ratio } from '../aggregation/ratio.ts';
-import type { Scorer } from '../scorers/scorer.ts';
+import {
+  type Measure,
+  type MeasureName,
+  type OnlyOptions,
+  irMeasuresName,
+} from './measure.ts';
 import { type Ranking, isRelevant, relevanceLevel } from './ranking.ts';
 
 // INFAP_EPSILON of trec_eval.h.
 const EPSILON = 0.00001;
+
+// The options that InferredAveragePrecision reads: its relevance level only. It has
+// no cut-off and no judged-only flag.
+export type InferredAveragePrecisionOptions = {
+  readonly relevanceLevel?: number;
+};
 
 // trec_eval's infAP (m_infap.c; Yilmaz and Aslam, CIKM 2006): average
 // precision estimated from a pool that was judged by a random sample. A
@@ -14,15 +25,19 @@ const EPSILON = 0.00001;
 // judgment pool"). Of the relevant documents of the qrels; a query with no
 // relevant document gives Ratio(0, 0). A document is relevant from a grade
 // of relevanceLevel (trec_eval's -l, 1 by default), and a judged document
-// below it is nonrelevant (m_infap.c).
-export class InferredAveragePrecision implements Scorer<Ranking> {
+// below it is nonrelevant (m_infap.c). Its name is ir_measures': infAP,
+// infAP(rel=2).
+export class InferredAveragePrecision<
+  const O extends InferredAveragePrecisionOptions = Record<never, never>,
+> implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
   readonly higherIsBetter = true;
+  readonly name: MeasureName<'infAP', O, 'relevanceLevel'>;
   readonly #level: number;
 
-  constructor({
-    relevanceLevel: level = 1,
-  }: { readonly relevanceLevel?: number } = {}) {
-    this.#level = relevanceLevel(level);
+  constructor(given?: OnlyOptions<O, InferredAveragePrecisionOptions>) {
+    const options: O | undefined = given;
+    this.#level = relevanceLevel(options?.relevanceLevel ?? 1);
+    this.name = irMeasuresName('infAP', options, ['relevanceLevel']);
   }
 
   score(ranking: Ranking): Ratio {

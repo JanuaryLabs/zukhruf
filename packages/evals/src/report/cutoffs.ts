@@ -22,9 +22,11 @@ const shown = ({ value, ends }: Numbers) => withEnds(value, ends);
 
 // How does a score grow as a reader reads further down the list? A line with
 // one step for each cut-off k, labelled "@k", and one series for each run, the
-// baseline first, whose value at a step is the run's total of
-// `${score}_at_${k}` with its interval, as trec_eval prints a measure at each
-// cut-off. The value is Experiment#total and the interval Bootstrap's
+// baseline first, whose value at a step is the run's total of `${score}@${k}`
+// with its interval, as trec_eval prints a measure at each cut-off. The name
+// at a cut-off is ir_measures' `measure@k`, the name that each measure of
+// ./ranking prints: R@10 for new RankedRecall({ k: 10 }). The value is
+// Experiment#total and the interval Bootstrap's
 // (measure), drawn run by run and cut-off by cut-off, so the bootstrap keeps
 // its state across the calls. A cut-off where a run has no value is a gap in
 // its series. The claim says no more than its numbers (report ADR 0002, report
@@ -41,8 +43,8 @@ export class Cutoffs<Answer, C extends Weighted> implements Section {
       cutoffs,
       bootstrap,
     }: {
-      // The name of the score before its cut-off, such as recall for
-      // recall_at_10.
+      // The name of the score before its cut-off, as ir_measures prints it,
+      // such as R for R@10 or Success(rel=2) for Success(rel=2)@5.
       readonly score: string;
       // The k of each step, in the order they are drawn, such as MTEB's
       // 1, 3, 5, 10, 20, 100, 1000.
@@ -57,7 +59,7 @@ export class Cutoffs<Answer, C extends Weighted> implements Section {
       throw new RangeError(
         `A cut-off is a positive whole number, not ${wrong.join(', ')}`,
       );
-    const names = cutoffs.map((k) => `${score}_at_${k}`);
+    const names = cutoffs.map((k) => `${score}@${k}`);
     // Experiment#total throws for a score that no sample of a run gives, as in
     // Summary and Trend, so a misspelt score or a cut-off that the scorers do
     // not give is an error, not a line of gaps.

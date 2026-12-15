@@ -50,11 +50,11 @@ const decided = (): DecisionResult =>
         MRR: (at) => ((at + 1) % 3) / 4,
       }),
     ],
-    {
-      'nDCG@10': { higherIsBetter: true },
-      latency: { higherIsBetter: false },
-      MRR: { higherIsBetter: true },
-    },
+    [
+      { name: 'nDCG@10', higherIsBetter: true },
+      { name: 'latency', higherIsBetter: false },
+      { name: 'MRR', higherIsBetter: true },
+    ],
   );
 
 test('JsonDecision reads back the decision that it writes, and writes the same bytes again', () => {

@@ -19,6 +19,8 @@ import {
   NormalizedDcg,
   QrelsCase,
   RankedMatches,
+  RankedPrecision,
+  RankedRecall,
   type Ranking,
   RankingComparer,
   ReciprocalRank,
@@ -667,3 +669,29 @@ void test.each(
       assert.equal(scorer.higherIsBetter, higherIsBetter);
     }),
 );
+
+test('RankedPrecision and RankedRecall score as Precision and Recall over RankedMatches with the same k, relevance level and judged-only flag', () => {
+  const options = { k: 3, relevanceLevel: 2, judgedOnly: true } as const;
+  const scored = ratios(
+    {
+      'P(rel=2,judged_only=True)@3': new RankedPrecision(options),
+      'R(rel=2,judged_only=True)@3': new RankedRecall(options),
+      precision: new Precision(new RankedMatches(options)),
+      recall: new Recall(new RankedMatches(options)),
+    },
+    ['one', 'uno', 'negative', 'unpooled', 'two'],
+    { one: 1, uno: 1, negative: -1, zero: 0, two: 2 },
+  );
+
+  // The condensed list is one, uno, two, and only two is relevant at level 2:
+  // 1 of k = 3, and 1 of the 1 relevant document of the qrels. Without the
+  // level, one and uno count too (3 of 3, and 3 of 3); without the flag, the
+  // first 3 ranks, one, uno and negative, hold no document of grade 2 (0 of
+  // 3, and 0 of 1); without both, one and uno (2 of 3, and 2 of 3).
+  assert.deepEqual(Object.fromEntries(scored), {
+    'P(rel=2,judged_only=True)@3': new Ratio(1, 3),
+    'R(rel=2,judged_only=True)@3': new Ratio(1, 1),
+    precision: new Ratio(1, 3),
+    recall: new Ratio(1, 1),
+  });
+});

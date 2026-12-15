@@ -51,7 +51,7 @@ export class TestScores<Answer, C extends Weighted> implements Section {
     {
       score,
     }: {
-      // The name of one score, such as ndcg_at_10.
+      // The name of one score, such as nDCG@10.
       readonly score: string;
     },
   ) {

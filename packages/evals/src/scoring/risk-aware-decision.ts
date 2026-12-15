@@ -1,5 +1,7 @@
 import type { ConfidenceInterval } from '@zukhruf/statistics';
 
+import { byName } from './by-name.ts';
+import type { Score } from './many-to-one-verdicts.ts';
 import {
   ALPHA,
   type Drawn,
@@ -269,16 +271,15 @@ const worseThanBaseline = (
  * other measures of the rule (#8224); only the number of success measures sets
  * the level of a superiority test.
  *
- * A measure named twice in the rule, a margin that is not a finite number
- * above 0, a relative margin of a measure whose baseline mean is not above 0,
- * and two experiments with one id are a RangeError; a measure with no
- * direction is a TypeError.
+ * Each measure takes the direction of the score of `measures` that has its
+ * name. A measure named twice in the rule or in `measures`, a margin that is
+ * not a finite number above 0, a relative margin of a measure whose baseline
+ * mean is not above 0, and two experiments with one id are a RangeError; a
+ * measure of the rule that no score names is a TypeError.
  */
 export class RiskAwareDecision {
   readonly #rule: DecisionRule;
-  readonly #measures: Readonly<
-    Record<string, { readonly higherIsBetter: boolean }>
-  >;
+  readonly #measures: ReadonlyMap<string, Score>;
   readonly #comparison: PairedComparison;
 
   constructor({
@@ -287,9 +288,7 @@ export class RiskAwareDecision {
     comparison,
   }: {
     readonly rule: DecisionRule;
-    readonly measures: Readonly<
-      Record<string, { readonly higherIsBetter: boolean }>
-    >;
+    readonly measures: readonly Score[];
     readonly comparison: PairedComparison;
   }) {
     const names = [
@@ -309,13 +308,14 @@ export class RiskAwareDecision {
           `The margin of ${measure} is a finite number above 0, not ${value}`,
         );
     }
-    const directionless = names.filter((name) => !(name in measures));
+    const named = byName(measures);
+    const directionless = names.filter((name) => !named.has(name));
     if (directionless.length > 0)
       throw new TypeError(
-        `A decision reads each measure in its direction; no direction is of ${directionless.join(', ')}; directions: ${Object.keys(measures).join(', ')}`,
+        `A decision reads each measure in its direction; no direction is of ${directionless.join(', ')}; directions: ${[...named.keys()].join(', ')}`,
       );
     this.#rule = rule;
-    this.#measures = measures;
+    this.#measures = named;
     this.#comparison = comparison;
   }
 
@@ -440,7 +440,7 @@ export class RiskAwareDecision {
   }
 
   #higherIsBetter(measure: string): boolean {
-    const direction = this.#measures[measure];
+    const direction = this.#measures.get(measure);
     if (direction === undefined)
       throw new TypeError(`No direction is of ${measure}`);
     return direction.higherIsBetter;

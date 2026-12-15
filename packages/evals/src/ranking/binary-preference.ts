@@ -1,11 +1,20 @@
 import { Ratio } from '../aggregation/ratio.ts';
-import type { Scorer } from '../scorers/scorer.ts';
+import {
+  type Measure,
+  type MeasureName,
+  type OnlyOptions,
+  irMeasuresName,
+} from './measure.ts';
 import {
   type Ranking,
   isJudged,
   isRelevant,
   relevanceLevel,
 } from './ranking.ts';
+
+// The options that BinaryPreference reads: its relevance level only. It has
+// no cut-off and no judged-only flag.
+export type BinaryPreferenceOptions = { readonly relevanceLevel?: number };
 
 // trec_eval's bpref (m_bpref.c; Buckley and Voorhees, SIGIR 2004): for each
 // relevant document of the list, 1 - min(n, R) / min(N, R), where n is the
@@ -15,15 +24,18 @@ import {
 // with no relevant document gives Ratio(0, 0). A document is relevant from a
 // grade of relevanceLevel (trec_eval's -l, 1 by default), and a judged
 // document below it is nonrelevant, so N is the grades 0 to level - 1
-// (m_bpref.c).
-export class BinaryPreference implements Scorer<Ranking> {
+// (m_bpref.c). Its name is ir_measures': Bpref, Bpref(rel=2).
+export class BinaryPreference<
+  const O extends BinaryPreferenceOptions = Record<never, never>,
+> implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
   readonly higherIsBetter = true;
+  readonly name: MeasureName<'Bpref', O, 'relevanceLevel'>;
   readonly #level: number;
 
-  constructor({
-    relevanceLevel: level = 1,
-  }: { readonly relevanceLevel?: number } = {}) {
-    this.#level = relevanceLevel(level);
+  constructor(given?: OnlyOptions<O, BinaryPreferenceOptions>) {
+    const options: O | undefined = given;
+    this.#level = relevanceLevel(options?.relevanceLevel ?? 1);
+    this.name = irMeasuresName('Bpref', options, ['relevanceLevel']);
   }
 
   score(ranking: Ranking): Ratio {

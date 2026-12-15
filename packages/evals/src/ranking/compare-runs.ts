@@ -1,3 +1,4 @@
+import { byName } from '../scoring/by-name.ts';
 import type { Score } from '../scoring/many-to-one-verdicts.ts';
 import type {
   AllPairsDesign,
@@ -34,18 +35,21 @@ import type { RunScores } from './run-scores.ts';
  * second.
  *
  * The verdicts are of the design's runs, each found by `RunScores.run`, on the
- * design's measures only, each in the direction that `measures` gives it, with
- * the coverage of the design's runs in its order. A design's run with no
- * scores or no coverage, a design's measure with no direction or that a run's
- * scores lack, and a query that one run holds for a measure and another does
- * not, are each a TypeError that names them.
+ * design's measures only, each in the direction of the score of `measures`
+ * that has its name (a `Measure` of ./ranking is such a score), with the
+ * coverage of the design's runs in its order. A design's run with no scores or
+ * no coverage, a design's measure that no score of `measures` names or that a
+ * run's scores lack, and a query that one run holds for a measure and another
+ * does not, are each a TypeError that names them; `measures` naming one score
+ * twice is a RangeError.
  */
 export function compareRuns(
   declared: Declared & { readonly design: ManyToOneDesign | AllPairsDesign },
   scores: readonly RunScores[],
-  measures: Readonly<Record<string, { readonly higherIsBetter: boolean }>>,
+  measures: readonly Score[],
   coverage: Coverage,
 ): ComparisonResult {
+  const named = byName(measures);
   const comparison = seededComparison(declared.test);
   const design = ComparisonDesign.from(declared.design);
   const covered: Coverage = {
@@ -68,10 +72,10 @@ export function compareRuns(
     design.measures,
   );
   const score = (name: string): Score => {
-    const measure = measures[name];
+    const measure = named.get(name);
     if (measure === undefined)
       throw new TypeError(
-        `${declared.comparison} compares ${name}, and no measure is of it; measures: ${Object.keys(measures).join(', ')}`,
+        `${declared.comparison} compares ${name}, and no measure is of it; measures: ${[...named.keys()].join(', ')}`,
       );
     return { name, higherIsBetter: measure.higherIsBetter };
   };

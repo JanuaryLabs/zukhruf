@@ -1,8 +1,8 @@
 # Recipe: Decide whether a change ships
 
-**Use case.** You picked a change on a dev split, and now you confirm it once against the baseline on a held-out split. Before you score that split, you state the rule: the change must improve nDCG@10, must not make the latency worse by more than 5% of the baseline's, and reports MRR. Then the scores give `ship` or `dont-ship`, with the reason of each measure, and a file that a later step reads back.
+**Use case.** You picked a change on a dev split, and now you confirm it once against the baseline on a held-out split. Before you score that split, you state the rule: the change must improve nDCG@10, must not make the latency worse by more than 5% of the baseline's, and reports RR. Then the scores give `ship` or `dont-ship`, with the reason of each measure, and a file that a later step reads back.
 
-**What you need.** Each run's per-query scores (`RunScores`, such as `TrecRes` reads them), the direction of each measure (its scorer's `higherIsBetter`), `decideRuns` and `JsonDecision` of `./ranking`, and the resamples and the seed of the test.
+**What you need.** Each run's per-query scores (`RunScores`, such as `TrecRes` reads them), the score of each measure, `{ name, higherIsBetter }` (the list of `Measure`s that scored the runs is one), `decideRuns` and `JsonDecision` of `./ranking`, and the resamples and the seed of the test.
 
 ## The steps
 
@@ -38,12 +38,12 @@ const runScores = (
 const bm25 = runScores('bm25', {
   'nDCG@10': [0.2, 0.3, 0.1, 0.5, 0.4, 0.2, 0.3, 0.6, 0.1, 0.2, 0.4, 0.3],
   latency: [110, 95, 130, 105, 120, 100, 90, 115, 125, 100, 105, 110],
-  MRR: [0.5, 0.25, 0.5, 1, 0.5, 0.2, 0.25, 1, 0.1, 0.5, 1, 0.5],
+  RR: [0.5, 0.25, 0.5, 1, 0.5, 0.2, 0.25, 1, 0.1, 0.5, 1, 0.5],
 });
 const dense = runScores('dense', {
   'nDCG@10': [0.5, 0.6, 0.4, 0.7, 0.6, 0.5, 0.6, 0.8, 0.4, 0.5, 0.6, 0.4],
   latency: [108, 97, 128, 108, 118, 104, 89, 113, 127, 101, 104, 112],
-  MRR: [1, 0.5, 0.5, 1, 1, 0.5, 0.5, 1, 0.5, 1, 1, 0.5],
+  RR: [1, 0.5, 0.5, 1, 1, 0.5, 0.5, 1, 0.5, 1, 1, 0.5],
 });
 
 const result = decideRuns(
@@ -55,16 +55,16 @@ const result = decideRuns(
     rule: {
       success: ['nDCG@10'],
       guardrails: [{ measure: 'latency', margin: { relative: 0.05 } }],
-      secondaries: ['MRR'],
+      secondaries: ['RR'],
     },
     test: { resamples: 2000, seed: 42 },
   },
   [bm25, dense],
-  {
-    'nDCG@10': { higherIsBetter: true },
-    latency: { higherIsBetter: false },
-    MRR: { higherIsBetter: true },
-  },
+  [
+    { name: 'nDCG@10', higherIsBetter: true },
+    { name: 'latency', higherIsBetter: false },
+    { name: 'RR', higherIsBetter: true },
+  ],
 );
 
 console.log(`${result.change} against ${result.baseline}: ${result.decision}`);
@@ -98,7 +98,7 @@ Output:
 dense against bm25: ship
   success nDCG@10: won, difference 0.2500, superiority {"level":0.95,"threshold":0,"low":0.21666666666666667}
   guardrail latency: safe, difference 0.3333, non-inferiority {"level":0.95,"threshold":5.4375,"high":1.4166666666666714}
-  secondary MRR: reported, difference 0.2250, interval {"level":0.95,"low":0.10416666666666674,"high":0.3375}
+  secondary RR: reported, difference 0.2250, interval {"level":0.95,"low":0.10833333333333339,"high":0.33749999999999997}
 true
 ```
 
@@ -106,7 +106,7 @@ true
 
 - **nDCG@10 won.** Its superiority test is one-sided at 1 − 0.05 / 1, one success measure: the 5% quantile of the bootstrap differences, 0.2167, lies above 0. With two success measures each would be tested at 1 − 0.025 (Bonferroni).
 - **The latency is safe.** Lower is better, so its non-inferiority test reads the 95% quantile of change − baseline, 1.42 ms, against +5% of the baseline's mean of 108.75 ms, 5.44 ms. It is below, and the change is not worse beyond chance either, so the guardrail holds.
-- **MRR is reported, and does not decide.** It carries its difference and its two-sided 95% interval.
+- **RR is reported, and does not decide.** It carries its difference and its two-sided 95% interval.
 - **The decision is `ship`**: a success measure won, every guardrail is safe and no success measure lost ([ADR 0020](../adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
 
 ## Things to know

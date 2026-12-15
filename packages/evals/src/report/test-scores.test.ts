@@ -17,9 +17,7 @@ const log = (label: string, tests: Epochs) =>
       createdAt: new Date('2026-11-30T12:00:00Z'),
     },
     Object.entries(tests).flatMap(([id, ratios]) =>
-      ratios.map((ratio, epoch) =>
-        sample(id, { ndcg_at_10: ratio }, { epoch }),
-      ),
+      ratios.map((ratio, epoch) => sample(id, { 'nDCG@10': ratio }, { epoch })),
     ),
   );
 
@@ -51,7 +49,7 @@ test('the rows go from the largest gain to the largest loss, ties by test id, an
         z: [new Ratio(1, 8)],
       },
     ),
-    { score: 'ndcg_at_10' },
+    { score: 'nDCG@10' },
   );
 
   assert.deepEqual(heatmap(section).rows, ['a', 'b', 'd', 'e', 'y', 'c', 'z']);
@@ -63,7 +61,7 @@ test('the columns are the baseline and the change, and each cell is the mean of 
       { a: [new Ratio(1, 4), new Ratio(3, 4)], b: [new Ratio(0, 0)] },
       { a: [new Ratio(1, 1), new Ratio(1, 1)], b: [new Ratio(1, 4)] },
     ),
-    { score: 'ndcg_at_10' },
+    { score: 'nDCG@10' },
   );
 
   assert.deepEqual(
@@ -93,13 +91,13 @@ test('a test whose epochs give no ratio of the score has an empty cell, not 0', 
           createdAt: new Date(),
         },
         [
-          sample('a', { ndcg_at_10: new Ratio(1, 2) }),
-          sample('b', { recall_at_10: new Ratio(1, 2) }),
+          sample('a', { 'nDCG@10': new Ratio(1, 2) }),
+          sample('b', { 'R@10': new Ratio(1, 2) }),
         ],
       ),
       log('deepseek', eighths({ a: 4, b: 4 })),
     ),
-    { score: 'ndcg_at_10' },
+    { score: 'nDCG@10' },
   );
 
   assert.deepEqual(heatmap(section).values, [
@@ -114,7 +112,7 @@ test('the table gives each row with its values and its move, a dash where a valu
       { ...eighths({ a: 2, b: 4 }), c: [new Ratio(0, 0)] },
       eighths({ a: 4, b: 1, c: 8 }),
     ),
-    { score: 'ndcg_at_10' },
+    { score: 'nDCG@10' },
   );
 
   assert.deepEqual(
@@ -142,7 +140,7 @@ void test.each(
       baseline: eighths({ a: 1, b: 2, c: 3, d: 4 }),
       change: eighths({ a: 2, b: 3, c: 1, d: 4 }),
       claim:
-        'deepseek scores higher than haiku on ndcg_at_10 on 2 of 4 tests, lower on 1 and the same on 1',
+        'deepseek scores higher than haiku on nDCG@10 on 2 of 4 tests, lower on 1 and the same on 1',
     },
     {
       // mteb's view counted a move under 0.0005 as a tie; a move of 1/10000
@@ -151,7 +149,7 @@ void test.each(
       baseline: { a: [new Ratio(5000, 10000)] },
       change: { a: [new Ratio(5001, 10000)] },
       claim:
-        'deepseek scores higher than haiku on ndcg_at_10 on 1 of 1 test, lower on 0 and the same on 0',
+        'deepseek scores higher than haiku on nDCG@10 on 1 of 1 test, lower on 0 and the same on 0',
     },
     {
       name: 'tests without a value in both runs are counted apart, not as the same',
@@ -162,7 +160,7 @@ void test.each(
       },
       change: eighths({ a: 1, b: 2, c: 3 }),
       claim:
-        'deepseek scores higher than haiku on ndcg_at_10 on 0 of 1 test, lower on 0 and the same on 1; 2 tests have no value in both runs',
+        'deepseek scores higher than haiku on nDCG@10 on 0 of 1 test, lower on 0 and the same on 1; 2 tests have no value in both runs',
     },
     {
       name: 'thousands of tests are counted with a thousands separator',
@@ -190,19 +188,19 @@ void test.each(
         ]),
       ),
       claim:
-        'deepseek scores higher than haiku on ndcg_at_10 on 1,100 of 3,160 tests, lower on 1,050 and the same on 1,010; 1,001 tests have no value in both runs',
+        'deepseek scores higher than haiku on nDCG@10 on 1,100 of 3,160 tests, lower on 1,050 and the same on 1,010; 1,001 tests have no value in both runs',
     },
     {
       name: 'no test with a value in both runs',
       baseline: { a: [new Ratio(0, 0)] },
       change: eighths({ a: 1 }),
-      claim: 'No test has a value of ndcg_at_10 in both runs',
+      claim: 'No test has a value of nDCG@10 in both runs',
     },
   ],
   ({ name, baseline, change, claim }) =>
     test(`the claim: ${name}`, () => {
       const section = new TestScores(pairOf(baseline, change), {
-        score: 'ndcg_at_10',
+        score: 'nDCG@10',
       });
 
       assert.equal(section.claim, claim);
@@ -225,11 +223,11 @@ void test.each(
             label: 'haiku',
             createdAt: new Date(),
           },
-          [sample('a', { recall_at_10: new Ratio(1, 2) })],
+          [sample('a', { 'R@10': new Ratio(1, 2) })],
         ),
         log('deepseek', eighths({ a: 1 })),
       ),
-      score: 'recall_at_10',
+      score: 'R@10',
     },
   ],
   ({ name, pair, score }) =>
