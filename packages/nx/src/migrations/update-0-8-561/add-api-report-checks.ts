@@ -1,4 +1,4 @@
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 
 import {
   ChangeType,
@@ -7,10 +7,10 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  globAsync,
   logger,
   readJson,
   updateJson,
+  visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
@@ -82,7 +82,7 @@ export default async function addApiReportChecks(tree: Tree): Promise<void> {
 
   if (changed) await formatFiles(tree);
 
-  const published = await publishedPackages(tree);
+  const published = publishedPackages(tree);
   if (registered && published.length > 0) {
     logger.warn(
       `${name}: ${published.join(', ')} ${published.length === 1 ? 'is' : 'are'} published, and the pre-push Build now checks the API report of each; run npx nx run-many -t api-report:update and commit the etc/*.api.md files before the next push (ADR 0034).`,
@@ -188,9 +188,16 @@ function buildEdit(
  * an `exports` entry with a `types` declaration file: the projects that get
  * an api-report target.
  */
-async function publishedPackages(tree: Tree): Promise<string[]> {
-  return (await globAsync(tree, ['**/package.json']))
-    .filter((path) => dirname(path) !== '.')
+function publishedPackages(tree: Tree): string[] {
+  // The tree's own walk, not globAsync: globAsync reads the disk through nx's
+  // workspace context, which finds nothing in a tree whose root is not on
+  // disk and misses files a tree holds only in memory.
+  const manifests: string[] = [];
+  visitNotIgnoredFiles(tree, '', (path) => {
+    if (basename(path) === 'package.json' && dirname(path) !== '.')
+      manifests.push(path);
+  });
+  return manifests
     .map((path) => readJson<Manifest>(tree, path))
     .filter((manifest) => typesEntries(manifest).length > 0)
     .map((manifest) => String(manifest.name))
