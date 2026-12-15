@@ -710,7 +710,7 @@ With `ControlMaster` and `ControlPath`, the clients share one SSH connection ([S
 
 ## Parse a host
 
-A program that opens its own SSH connection to an engine host needs the host in two parts. `ssh` takes the destination, and OpenSSH refuses a path in an `ssh://` destination. The engine socket is the path. `parseHost(host)` splits the host as the client and the connection helper of the Docker CLI split it (`src/host.ts`, 71eed15b). `@zukhruf/testing` uses it to give `ssh -G` the destination of an `ssh://` host (`src/docker/host.ts`, `src/scripts/docker-global-setup.ts`).
+A program that opens its own SSH connection to an engine host needs the host in two parts. `ssh` takes the destination, and OpenSSH refuses a path in an `ssh://` destination. The engine socket is the path. `parseHost(host)` splits the host as the client and the connection helper of the Docker CLI split it (`src/host.ts`, 71eed15b). `@zukhruf/testing` uses it to give `ssh -G` the destination of an `ssh://` host (`src/docker/host.ts`).
 
 The result is a `ParsedHost`. Its `kind` is `'unix'`, `'npipe'` or `'ssh'`. An `ssh://` host gives an `SshHost`, whose `socketPath` is `undefined` when the host has no path: then the Docker CLI on the server selects the engine socket. A host that is not `unix://`, `npipe://` or `ssh://`, such as `tcp://`, throws `UnsupportedHostError` (`src/errors.ts`):
 

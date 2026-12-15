@@ -1080,7 +1080,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0002](./docs/adr/0002-each-area-has-its-own-import-path.md): each area has its own import path.
 - [ADR 0004](./docs/adr/0004-a-servers-handler-is-a-node-request-listener.md): a server's handler is a Node.js request listener (superseded by net ADR 0006).
 - [ADR 0005](./docs/adr/0005-a-background-server-owns-its-connections.md): a background server owns its connections (superseded by ADR 0009).
-- [ADR 0006](./docs/adr/0006-a-killed-run-is-cleaned-by-nodes-global-setup-and-teardown.md): a killed run is cleaned by Node's global setup and teardown (superseded in part by ADR 0020 and ADR 0048).
+- [ADR 0006](./docs/adr/0006-a-killed-run-is-cleaned-by-nodes-global-setup-and-teardown.md): a killed run is cleaned by Node's global setup and teardown (superseded by ADR 0048).
 - [ADR 0007](./docs/adr/0007-a-database-fixture-takes-the-environment.md): a database fixture takes the environment.
 - [ADR 0009](./docs/adr/0009-a-test-never-changes-the-environment-of-its-process.md): a test never changes the environment of its process.
 - [ADR 0010](./docs/adr/0010-the-msw-area-is-always-strict-and-records-each-request.md): the msw area is always strict and records each request (superseded in part by ADR 0029).
