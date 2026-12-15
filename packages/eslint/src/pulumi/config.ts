@@ -6,6 +6,7 @@ const rules = { 'require-server-replace-guard': requireServerReplaceGuard };
 
 export const pulumi: Concept = {
   name: 'pulumi',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/pulumi/plugins', plugins },

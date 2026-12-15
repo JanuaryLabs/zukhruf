@@ -3,6 +3,7 @@ import packageJson from 'eslint-plugin-package-json';
 import * as jsonc from 'jsonc-eslint-parser';
 
 import { PACKAGE_JSON } from '../files.ts';
+import type { Namespace } from '../presets.ts';
 import dependencyChecks from './dependency-checks.ts';
 import noGlobstarWorkspace from './no-globstar-workspace.ts';
 import noGrabBagPackage from './no-grab-bag-package.ts';
@@ -29,7 +30,10 @@ const configs: Record<string, Linter.Config[]> = {};
  * Vitest.
  */
 const plugin = {
-  meta: { name: '@zukhruf/eslint/nx/manifest', namespace: 'manifest' },
+  meta: {
+    name: '@zukhruf/eslint/nx/manifest',
+    namespace: 'manifest' satisfies Namespace,
+  },
   rules: {
     'dependency-checks': dependencyChecks,
     'no-globstar-workspace': noGlobstarWorkspace,

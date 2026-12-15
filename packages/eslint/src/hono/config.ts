@@ -12,6 +12,7 @@ const rules = {
 
 export const hono: Concept = {
   name: 'hono',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/hono/plugins', plugins },

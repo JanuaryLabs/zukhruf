@@ -18,6 +18,7 @@ import {
 } from '../files.ts';
 import { dependencyPolicy } from '../nx-policy/dependency-policy.ts';
 import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
+import type { Namespace } from '../presets.ts';
 import { inIsland, inLibrary } from './island-scope.ts';
 import jsdomVirtualConsole from './jsdom-virtual-console.ts';
 import noAmbientTime from './no-ambient-time.ts';
@@ -59,7 +60,7 @@ const configs: Record<string, Linter.Config[]> = {};
  * library code: the Nx CLI runs it as part of its own program.
  */
 const plugin = {
-  meta: { name: '@zukhruf/eslint/nx', namespace: 'island' },
+  meta: { name: '@zukhruf/eslint/nx', namespace: 'island' satisfies Namespace },
   rules,
   configs,
 } satisfies ESLint.Plugin;

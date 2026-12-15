@@ -1,5 +1,7 @@
 import type { ESLint, Linter, Rule } from 'eslint';
 
+import type { Applies } from './presets.ts';
+
 /**
  * One concern the package lints (React Router links, Hono routes, …): its
  * rules and the config that turns them on. A consumer picks concerns by config
@@ -8,6 +10,8 @@ import type { ESLint, Linter, Rule } from 'eslint';
 export interface Concept {
   /** The config's name; consumers extend `zukhruf/<name>`. */
   readonly name: string;
+  /** Whether the config covers each file of its kind or the place a host gives it. */
+  readonly applies: Applies;
   readonly rules: Readonly<Record<string, Rule.RuleModule>>;
   /**
    * Builds the config. Its first object registers `plugins` with no `files`, so

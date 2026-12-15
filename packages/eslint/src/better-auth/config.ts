@@ -10,6 +10,7 @@ const rules = {
 
 export const betterAuth: Concept = {
   name: 'better-auth',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/better-auth/plugins', plugins },

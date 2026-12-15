@@ -17,6 +17,7 @@ const rules = {
  */
 export const env: Concept = {
   name: 'env',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/env/plugins', plugins },

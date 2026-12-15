@@ -9,6 +9,7 @@ import {
   TESTS,
   TEST_SUPPORT,
 } from '../files.ts';
+import type { Namespace } from '../presets.ts';
 import noCompactNotation from './no-compact-notation.ts';
 import noMissingConsole from './no-missing-console.ts';
 
@@ -26,7 +27,10 @@ const configs: Record<string, Linter.Config[]> = {};
  * scripts run in Node, so they are left alone.
  */
 const plugin = {
-  meta: { name: '@zukhruf/eslint/react-native', namespace: 'hermes' },
+  meta: {
+    name: '@zukhruf/eslint/react-native',
+    namespace: 'hermes' satisfies Namespace,
+  },
   rules,
   configs,
 } satisfies ESLint.Plugin;

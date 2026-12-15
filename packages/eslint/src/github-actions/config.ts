@@ -13,6 +13,7 @@ const rules = {
 /** GitHub Actions workflows and actions: how a job sets up the workspace and how many tasks Nx runs. */
 export const githubActions: Concept = {
   name: 'github-actions',
+  applies: 'everywhere',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/github-actions/plugins', plugins },

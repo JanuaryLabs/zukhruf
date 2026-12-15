@@ -13,6 +13,7 @@ const rules = {
 
 export const reactRouter: Concept = {
   name: 'react-router',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/react-router/plugins', plugins },

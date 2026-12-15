@@ -1,20 +1,19 @@
 import type { ESLint, Linter } from 'eslint';
 
 import manifest from '../../package.json' with { type: 'json' };
+import { concepts } from '../plugin.ts';
+import { type Applies, RECOMMENDED } from '../presets.ts';
 import { isRecord } from '../unknown-values.ts';
 
-// The presets that apply to every file of their kind. A host says where a
-// preset of a place applies (modern-node, zukhruf/env, zukhruf/shadcn, …), but
-// never where one of these applies (docs/adr/0021, step 5).
-const PRESETS_OF_EVERY_FILE = [
-  'zukhruf/base',
-  'zukhruf/tests',
-  'zukhruf/nx-project-json',
-  'zukhruf/tsconfig',
-  'zukhruf/github-actions',
-  'island/recommended',
-  'manifest/recommended',
-];
+// Where each preset applies, by `<namespace>/<config>`. A host says where a
+// preset applies `by-place`, but never where one applies `everywhere`
+// (docs/adr/0021, step 5).
+const APPLIES: ReadonlyMap<string, Applies> = new Map([
+  ...concepts.map(({ name, applies }) => [`zukhruf/${name}`, applies] as const),
+  ...Object.entries(RECOMMENDED).map(
+    ([namespace, applies]) => [`${namespace}/recommended`, applies] as const,
+  ),
+]);
 
 /** A block of a config of the package, as the package ships it. */
 interface ShippedBlock {
@@ -128,10 +127,7 @@ export class PackagePresets {
     const shipped = segments(block)
       .map((segment) => this.#shipped.get(segment))
       .find((found) => found !== undefined);
-    if (
-      shipped === undefined ||
-      !PRESETS_OF_EVERY_FILE.includes(shipped.preset)
-    )
+    if (shipped === undefined || APPLIES.get(shipped.preset) !== 'everywhere')
       return undefined;
     const globs = [
       ...new Set([

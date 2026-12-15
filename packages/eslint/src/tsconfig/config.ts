@@ -13,6 +13,7 @@ const rules = {
 /** tsconfig files: compiler options that cross a project boundary or declare globals. */
 export const tsconfig: Concept = {
   name: 'tsconfig',
+  applies: 'everywhere',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/tsconfig/plugins', plugins },

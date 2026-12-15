@@ -85,6 +85,7 @@ const rules = {
  */
 export const base: Concept = {
   name: 'base',
+  applies: 'everywhere',
   rules,
   config: (plugins) =>
     defineConfig(

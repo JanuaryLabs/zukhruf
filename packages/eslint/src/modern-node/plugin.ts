@@ -4,6 +4,7 @@ import unicorn from 'eslint-plugin-unicorn';
 import { defineConfig } from 'eslint/config';
 
 import { SOURCE, TYPESCRIPT } from '../files.ts';
+import type { Namespace } from '../presets.ts';
 import cryptoHash from './crypto-hash.ts';
 import parseArgs from './parse-args.ts';
 import timersPromisesSetImmediate from './timers-promises-set-immediate.ts';
@@ -21,7 +22,10 @@ const configs: Record<string, Linter.Config[]> = {};
  * replace. A new check joins this namespace (ADR 0008).
  */
 const plugin = {
-  meta: { name: '@zukhruf/eslint/modern-node', namespace: 'modern-node' },
+  meta: {
+    name: '@zukhruf/eslint/modern-node',
+    namespace: 'modern-node' satisfies Namespace,
+  },
   rules,
   configs,
 } satisfies ESLint.Plugin;

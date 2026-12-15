@@ -13,6 +13,7 @@ const rules = {
 /** Code that reports what happened: fallbacks, id matching, log event names. */
 export const diagnostics: Concept = {
   name: 'diagnostics',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/diagnostics/plugins', plugins },

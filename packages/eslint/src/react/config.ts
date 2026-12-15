@@ -22,6 +22,7 @@ const rules = {
 /** React components built from @zukhruf/shadcn, shadcn/ui on Base UI. */
 export const shadcn: Concept = {
   name: 'shadcn',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     // The setting has no `files`, so `zukhruf/require-shadcn-config` of `base`

@@ -10,6 +10,7 @@ import { githubActions } from './github-actions/config.ts';
 import { hono } from './hono/config.ts';
 import { nxProjectJson } from './nx-project/config.ts';
 import { packagedApp } from './packaged-app/config.ts';
+import type { Namespace } from './presets.ts';
 import { pulumi } from './pulumi/config.ts';
 import { reactRouter } from './react-router/config.ts';
 import { shadcn } from './react/config.ts';
@@ -17,7 +18,8 @@ import { tailwindRules } from './tailwind/rules.ts';
 import { tests } from './test-files/config.ts';
 import { tsconfig } from './tsconfig/config.ts';
 
-const concepts: Concept[] = [
+/** The concepts of zukhruf: each is the config `zukhruf/<name>`. */
+export const concepts: readonly Concept[] = [
   base,
   tests,
   diagnostics,
@@ -39,7 +41,7 @@ const plugin = {
   meta: {
     name: '@zukhruf/eslint',
     version: manifest.version,
-    namespace: 'zukhruf',
+    namespace: 'zukhruf' satisfies Namespace,
   },
   rules: {
     ...Object.fromEntries(

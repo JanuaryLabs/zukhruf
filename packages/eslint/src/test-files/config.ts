@@ -44,6 +44,7 @@ const rules = {
 
 export const tests: Concept = {
   name: 'tests',
+  applies: 'everywhere',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/tests/plugins', plugins },

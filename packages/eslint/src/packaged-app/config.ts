@@ -7,6 +7,7 @@ const rules = { 'no-bare-spawn': noBareSpawn };
 /** An app installed and launched outside a terminal, which gets the OS's minimal PATH. */
 export const packagedApp: Concept = {
   name: 'packaged-app',
+  applies: 'by-place',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/packaged-app/plugins', plugins },

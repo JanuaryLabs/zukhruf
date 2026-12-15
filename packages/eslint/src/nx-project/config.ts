@@ -37,6 +37,7 @@ const rules = {
  */
 export const nxProjectJson: Concept = {
   name: 'nx-project-json',
+  applies: 'everywhere',
   rules,
   config: (plugins) => [
     { name: 'zukhruf/nx-project-json/plugins', plugins },

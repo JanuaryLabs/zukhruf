@@ -211,73 +211,96 @@ describe('zukhruf-eslint-overrides', () => {
     );
   });
 
-  test('a host that scopes a preset of every file to some of its files is a finding', async () => {
+  void test.each(
+    [
+      {
+        preset: 'zukhruf/base',
+        scope: "files: ['packages/app/src/only/**']",
+        glob: 'packages/app/src/only/**',
+        files: { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+      },
+      {
+        preset: 'zukhruf/base',
+        scope: "files: ['**/src/only/**']",
+        glob: '**/src/only/**',
+        files: { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+      },
+      {
+        preset: 'zukhruf/base',
+        scope: "ignores: ['**/legacy/**']",
+        glob: '**/legacy/**',
+        files: {
+          'src/legacy/a.ts': 'export {};\n',
+          'src/b.ts': 'export {};\n',
+        },
+      },
+      {
+        preset: 'island/recommended',
+        scope: "files: ['packages/app/src/only/**']",
+        glob: 'packages/app/src/only/**',
+        files: { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+      },
+      {
+        preset: 'island/recommended',
+        scope: "ignores: ['**/legacy/**']",
+        glob: '**/legacy/**',
+        files: {
+          'src/legacy/a.ts': 'export {};\n',
+          'src/b.ts': 'export {};\n',
+        },
+      },
+      {
+        preset: 'manifest/recommended',
+        scope: "files: ['packages/app/*']",
+        glob: 'packages/app/*',
+        files: { 'src/a.ts': 'export {};\n' },
+      },
+      {
+        preset: 'manifest/recommended',
+        scope: "ignores: ['**/legacy/**']",
+        glob: '**/legacy/**',
+        files: { 'src/a.ts': 'export {};\n' },
+      },
+    ],
+    ({ preset, scope, glob, files }) =>
+      test(`a host that scopes ${preset}, a preset of every file, with ${scope} is a finding`, async () => {
+        // Arrange
+        const [namespace] = preset.split('/');
+        await using fixture = await workspace(
+          `{ ${scope}, plugins: { ${namespace} }, extends: ['${preset}'] }`,
+          files,
+        );
+
+        // Act
+        const { exitCode, lines } = await overrides(fixture.root);
+
+        // Assert
+        assert.equal(exitCode, 1);
+        assert.deepEqual(
+          lines.map((line) => line.replaceAll(/\d+/g, 'N')),
+          [
+            `eslint.config.mjs: ${preset}, a preset of every file, is scoped to ${glob} in N blocks, e.g. block N "UserConfig[N] > ${preset}[N]"`,
+          ],
+        );
+      }),
+  );
+
+  test('a host that scopes hermes/recommended, a preset of a place, to some of its files has no finding', async () => {
     // Arrange
     await using fixture = await workspace(
       `{
-         files: ['packages/app/src/only/**'],
-         plugins: { zukhruf },
-         extends: ['zukhruf/base'],
+         files: ['packages/app/src/mobile/**'],
+         plugins: { hermes },
+         extends: ['hermes/recommended'],
        }`,
-      { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
+      { 'src/mobile/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
     );
 
     // Act
     const { exitCode, lines } = await overrides(fixture.root);
 
     // Assert
-    assert.equal(exitCode, 1);
-    assert.equal(lines.length, 1);
-    assert.match(
-      lines[0] ?? '',
-      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to packages\/app\/src\/only\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
-    );
-  });
-
-  test('a host that scopes a preset of every file with a glob of every folder is a finding', async () => {
-    // Arrange
-    await using fixture = await workspace(
-      `{
-         files: ['**/src/only/**'],
-         plugins: { zukhruf },
-         extends: ['zukhruf/base'],
-       }`,
-      { 'src/only/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
-    );
-
-    // Act
-    const { exitCode, lines } = await overrides(fixture.root);
-
-    // Assert
-    assert.equal(exitCode, 1);
-    assert.equal(lines.length, 1);
-    assert.match(
-      lines[0] ?? '',
-      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to \*\*\/src\/only\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
-    );
-  });
-
-  test('a host that ignores some files in the block that extends a preset of every file is a finding', async () => {
-    // Arrange
-    await using fixture = await workspace(
-      `{
-         ignores: ['**/legacy/**'],
-         plugins: { zukhruf },
-         extends: ['zukhruf/base'],
-       }`,
-      { 'src/legacy/a.ts': 'export {};\n', 'src/b.ts': 'export {};\n' },
-    );
-
-    // Act
-    const { exitCode, lines } = await overrides(fixture.root);
-
-    // Assert
-    assert.equal(exitCode, 1);
-    assert.equal(lines.length, 1);
-    assert.match(
-      lines[0] ?? '',
-      /^eslint\.config\.mjs: zukhruf\/base, a preset of every file, is scoped to \*\*\/legacy\/\*\* in \d+ blocks, e\.g\. block \d+ "UserConfig\[0\] > zukhruf\/base\[\d+\]"$/,
-    );
+    assert.deepEqual({ exitCode, lines }, { exitCode: 0, lines: [] });
   });
 
   test('a package outside zukhruf that takes the name of a package of zukhruf is a finding', async () => {
