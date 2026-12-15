@@ -24,13 +24,13 @@ import {
 } from '@zukhruf/evals';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
-// The nDCG@10 of bm25 on 12 tests. Its MRR@10 is 0.1 above it.
+// The nDCG@10 of bm25 on 12 tests. Its RR@10 is 0.1 above it.
 const bm25 = [0.4, 0.6, 0.3, 0.5, 0.7, 0.2, 0.45, 0.55, 0.35, 0.65, 0.25, 0.5];
 
 // Each experiment holds a score per test as Ratio(value, 1), so its ratio of
 // sums is the mean over the tests. A change moves each score of bm25 on each
 // test.
-const experiment = (ndcgMove: number, mrrMove: number) => {
+const experiment = (ndcgMove: number, rrMove: number) => {
   const result = new Experiment();
   for (const [index, ndcg] of bm25.entries())
     result.add(
@@ -38,7 +38,7 @@ const experiment = (ndcgMove: number, mrrMove: number) => {
       {
         ratios: new Map([
           ['nDCG@10', new Ratio(ndcg + ndcgMove, 1)],
-          ['MRR@10', new Ratio(ndcg + 0.1 + mrrMove, 1)],
+          ['RR@10', new Ratio(ndcg + 0.1 + rrMove, 1)],
         ]),
       },
       1,
@@ -57,7 +57,7 @@ const stream = () => {
 
 const verdicts = new ManyToOneVerdicts({
   primary: { name: 'nDCG@10', higherIsBetter: true },
-  secondaries: [{ name: 'MRR@10', higherIsBetter: true }],
+  secondaries: [{ name: 'RR@10', higherIsBetter: true }],
   comparison: new PairedComparison({
     nResamples: 2000,
     stream,
@@ -91,17 +91,17 @@ Output:
 
 ```
 unicode61 against bm25 (family 2, gate open): better, simultaneous {"bounds":"low","low":0}
-  MRR@10: better, p 0.0010, adjusted p 0.0020, simultaneous {"bounds":"low","low":0}
+  RR@10: better, p 0.0010, adjusted p 0.0020, simultaneous {"bounds":"low","low":0}
 porter against bm25 (family 2, gate closed): worse, simultaneous {"bounds":"high","high":0}
-  MRR@10: inconclusive, p 0.0010, adjusted p 1.0000, simultaneous {"bounds":"none"}
+  RR@10: inconclusive, p 0.0010, adjusted p 1.0000, simultaneous {"bounds":"none"}
 ```
 
 ## What the output shows
 
 - **The family is 2 changes.** Each primary score starts with 0.05 / 2. unicode61 rises by 0.1 on each of the 12 tests. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them. Almost no resample is as extreme as the observed difference, so p is close to its least value, 2 / 2001, and it is better.
-- **unicode61's gate is open**, so MRR@10 is tested with the weight that nDCG@10 passed on to it: better.
-- **porter falls on nDCG@10**: worse. A worse primary score hands its weight to the other changes' primary scores and none to its own secondary scores, so MRR@10, which rises by 0.1 on each test and has a raw p of 0.0010, has an adjusted p of 1: inconclusive. Before #7746 that score read "better" beside a worse primary score.
-- **Each tested score has a simultaneous interval that agrees with its verdict** ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). A score that passes has the half-line from 0 on the side of its change − baseline: unicode61's two scores [0, ∞), porter's nDCG@10 (−∞, 0]. porter's MRR@10 never got weight, so its interval has no bound. A score that does not pass and holds weight gets the bootstrap interval at its share of 0.05, such as `{"bounds":"both","level":0.975,…}`. A non-inferiority rule ("the change loses at most δ") reads this interval, never `verdict.difference`, which is the marginal 95% interval of the score alone. A score that passes gives only its side of 0, no margin. The intervals target a joint coverage of 0.95; Strassburger and Bretz (2008) prove it for gMCP's one-sided form, not for this two-sided adaptation.
+- **unicode61's gate is open**, so RR@10 is tested with the weight that nDCG@10 passed on to it: better.
+- **porter falls on nDCG@10**: worse. A worse primary score hands its weight to the other changes' primary scores and none to its own secondary scores, so RR@10, which rises by 0.1 on each test and has a raw p of 0.0010, has an adjusted p of 1: inconclusive. Before #7746 that score read "better" beside a worse primary score.
+- **Each tested score has a simultaneous interval that agrees with its verdict** ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). A score that passes has the half-line from 0 on the side of its change − baseline: unicode61's two scores [0, ∞), porter's nDCG@10 (−∞, 0]. porter's RR@10 never got weight, so its interval has no bound. A score that does not pass and holds weight gets the bootstrap interval at its share of 0.05, such as `{"bounds":"both","level":0.975,…}`. A non-inferiority rule ("the change loses at most δ") reads this interval, never `verdict.difference`, which is the marginal 95% interval of the score alone. A score that passes gives only its side of 0, no margin. The intervals target a joint coverage of 0.95; Strassburger and Bretz (2008) prove it for gMCP's one-sided form, not for this two-sided adaptation.
 
 ## Things to know
 

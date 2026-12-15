@@ -20,19 +20,12 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  Precision,
-  RunLog,
-  SampleAveraged,
-  type Scorer,
-  ScorerSet,
-} from '@zukhruf/evals';
+import { RunLog, SampleAveraged, ScorerSet } from '@zukhruf/evals';
 import {
   AveragePrecision,
   NormalizedDcg,
   Qrels,
-  RankedMatches,
-  type Ranking,
+  RankedPrecision,
   RankingComparer,
   ReciprocalRank,
   Run,
@@ -99,15 +92,20 @@ const ranked = new TrecRun().parse(
   { name: 'bm25' },
 );
 
-const mean = (scorer: Scorer<Ranking>) =>
-  new SampleAveraged(scorer, { whenEmpty: 0 });
+// Each measure names itself, as ir_measures prints it: nDCG@10, P@2, AP, RR.
+const measures = [
+  new NormalizedDcg({ k: 10 }),
+  new RankedPrecision({ k: 2 }),
+  new AveragePrecision(),
+  new ReciprocalRank(),
+];
 const scorer = new ScorerSet(
-  {
-    'nDCG@10': mean(new NormalizedDcg({ k: 10 })),
-    'P@2': mean(new Precision(new RankedMatches({ k: 2 }))),
-    MAP: mean(new AveragePrecision()),
-    MRR: mean(new ReciprocalRank()),
-  },
+  Object.fromEntries(
+    measures.map((measure) => [
+      measure.name,
+      new SampleAveraged(measure, { whenEmpty: 0 }),
+    ]),
+  ),
   { comparer: new RankingComparer() },
 );
 
@@ -121,8 +119,8 @@ for (const queries of ['intersection', 'complete'] as const) {
     new RunSamples(ranked, { qrels: judged, scorer, queries }),
   );
   const experiment = log.experiment();
-  const means = ['nDCG@10', 'P@2', 'MAP', 'MRR'].map(
-    (name) => `${name} ${experiment.total(name).value.toFixed(4)}`,
+  const means = measures.map(
+    ({ name }) => `${name} ${experiment.total(name).value.toFixed(4)}`,
   );
   console.log(
     `${queries.padEnd(12)} ${log.samples.length} queries  ${means.join('  ')}`,
@@ -140,8 +138,8 @@ q2 Q0 d5 1 7 bm25
 q2 Q0 d4 2 7 bm25
 q2 Q0 d8 3 3 bm25
 
-intersection 2 queries  nDCG@10 0.8801  P@2 0.7500  MAP 0.9167  MRR 1.0000
-complete     3 queries  nDCG@10 0.5867  P@2 0.5000  MAP 0.6111  MRR 0.6667
+intersection 2 queries  nDCG@10 0.8801  P@2 0.7500  AP 0.9167  RR 1.0000
+complete     3 queries  nDCG@10 0.5867  P@2 0.5000  AP 0.6111  RR 0.6667
 ```
 
 trec_eval at 5a3423cf gives the same means for the two files the program wrote: `ndcg_cut_10` 0.8801, `P_2` 0.7500, `map` 0.9167 and `recip_rank` 1.0000 over 2 queries without `-c`, and 0.5867, 0.5000, 0.6111 and 0.6667 over 3 queries with `-c`.
@@ -149,7 +147,7 @@ trec_eval at 5a3423cf gives the same means for the two files the program wrote: 
 ## What the output shows
 
 - `d4` and `d5` of `q2` tie on the score 7, and the run file puts `d5` first: trec_eval breaks a tie by the greater id ([ranking ADR 0007](../adr/ranking/0007-trec-files-are-read-as-trec-eval-reads-them.md), rule 9). The rank column is the place in that order, and a reader ignores it.
-- The run holds no line for `q3`. `'intersection'` scores the 2 queries that both files hold. `'complete'` scores the 3 queries of the qrels, and `q3` gives each measure 0. One run and one qrels give MAP 0.9167 or 0.6111, with no error either way.
+- The run holds no line for `q3`. `'intersection'` scores the 2 queries that both files hold. `'complete'` scores the 3 queries of the qrels, and `q3` gives each measure 0. One run and one qrels give AP 0.9167 or 0.6111, with no error either way.
 
 ## Things to know
 
