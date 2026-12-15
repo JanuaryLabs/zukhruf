@@ -71,9 +71,17 @@ tfplan
 ${infraRoot}/src/terraform.tfstate
 `;
 
-// The provider caches that tofu init writes stay out of the image's build
-// context, which is the workspace root.
+// The image's build context is the workspace root, and the backend's
+// Dockerfile copies all of it into the build stage and its cache. The
+// provider caches that tofu init writes stay out, and so do the state, its
+// PLAINTEXT backups and lock info, the tfvars that can carry secrets and the
+// saved plan. infra/ itself stays in: npm ci needs each workspace manifest.
 export const dockerignore = `**/.terraform
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars
+**/*.tfvars.json
+**/tfplan
 `;
 
 // tofu-apply.yml commits the reconciled state after the deploy run that

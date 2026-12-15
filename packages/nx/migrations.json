@@ -129,6 +129,11 @@
       "version": "0.8.531",
       "description": "The library generator writes the library's own eslint.config.mjs, which spreads the root config and its modernNodeRecommended, because the root applies Modern Node to config files only and no rule of it reached a library's source: each project with a project.json of projectType library beside a tsconfig.lib.json, as the library generator leaves it, gets that file when it has no eslint.config of its own; a tsconfig.lib.json that names the DOM or JSX is browser code and gets none, and a root eslint.config.mjs that exports no modernNodeRecommended writes nothing and is logged.",
       "implementation": "./dist/migrations/update-0-8-531/add-library-eslint-config.js"
+    },
+    "add-opentofu-dockerignore": {
+      "version": "0.8.539",
+      "description": "The backend image builds with the workspace root as its context and copies all of it into the build stage, so dokploy's .dockerignore now leaves out the OpenTofu state, its plaintext backups and lock info, tfvars and the saved plan beside the provider caches (#5965): in a repo whose infra project has the compose.dokploy.yml that dokploy writes, the root .dockerignore gets **/*.tfstate, **/*.tfstate.*, **/*.tfvars, **/*.tfvars.json and **/tfplan, and **/.terraform for a repo set up before dokploy wrote it, each only when missing; infra/ itself stays in the context, and a repo without that file stays as it is.",
+      "implementation": "./dist/migrations/update-0-8-539/add-opentofu-dockerignore.js"
     }
   },
   "packageJsonUpdates": {
