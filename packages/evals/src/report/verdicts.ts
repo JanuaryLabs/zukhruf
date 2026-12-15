@@ -16,6 +16,8 @@ import {
   fixed,
   kept,
   plain,
+  signed,
+  simultaneous,
   total,
   verdictCells,
 } from './data-tables.ts';
@@ -34,6 +36,12 @@ const corrected = (family: number) =>
 const scores = (size: number) =>
   size === 1 ? 'the other score is' : `the other ${count(size)} scores are`;
 
+// The observed difference of a tested score with its simultaneous interval,
+// such as +0.024, simultaneous [+0.001, +0.049] at 97.5%: the interval that
+// agrees with the verdict of the family (ADR 0019).
+const differenceIn = (entry: AdjustedVerdict) =>
+  `${signed(entry.verdict.difference.observed)}, simultaneous ${simultaneous(entry.simultaneous)}`;
+
 const ledOf = (
   { primary, family }: ChangeVerdicts,
   { baseline, change }: Labels,
@@ -42,8 +50,8 @@ const ledOf = (
   if (primary.result === 'untested')
     return `${name} is untested: no resample gave it a whole in both runs`;
   if (primary.result === 'inconclusive')
-    return `No difference beyond chance on ${name}${corrected(family)} (${difference(primary.verdict)})`;
-  return `${change} is ${primary.result} than ${baseline} beyond chance on ${name}${corrected(family)}: ${difference(primary.verdict)}`;
+    return `No difference beyond chance on ${name}${corrected(family)} (${differenceIn(primary)})`;
+  return `${change} is ${primary.result} than ${baseline} beyond chance on ${name}${corrected(family)}: ${differenceIn(primary)}`;
 };
 
 const claimOf = (verdicts: ChangeVerdicts, labels: Labels): string => {
@@ -77,8 +85,11 @@ const claimOf = (verdicts: ChangeVerdicts, labels: Labels): string => {
 // verdicts, and a pair of other ids is a RangeError. The claim leads with the primary score,
 // naming the change and the baseline by their labels when it is better or
 // worse and the family when it holds more than one change, and counts the
-// secondary scores (report ADR 0002). An untested score, as Summary shows a
-// bar it could not test, has a row with no difference and no p.
+// secondary scores (report ADR 0002); its interval is the primary score's
+// simultaneous interval, which agrees with the verdict of the family, where
+// the marginal one may not (ADR 0019). Each row shows both intervals. An
+// untested score, as Summary shows a bar it could not test, has a row with no
+// difference and no p.
 export class Verdicts<Answer, C extends Weighted> implements Section {
   readonly id = 'verdicts';
   readonly claim: string;
@@ -106,8 +117,9 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
               plain(`${difference(entry.verdict)}${kept(entry.verdict)}`),
               plain(fixed(entry.verdict.p)),
               plain(fixed(entry.adjusted)),
+              plain(simultaneous(entry.simultaneous)),
             ]
-          : [plain('—'), plain('—'), plain('—')]),
+          : [plain('—'), plain('—'), plain('—'), plain('—')]),
         verdictCells[entry.result],
       ];
     };
@@ -121,9 +133,10 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
           'score',
           'baseline',
           'change',
-          'difference',
+          'difference, marginal interval',
           'p',
           'adjusted p',
+          'simultaneous interval',
           'verdict',
         ],
         [row(verdicts.primary), ...verdicts.secondaries.map(row)],

@@ -1,5 +1,7 @@
 # Two runs are compared by a paired bootstrap over their tests
 
+Changed 2026-12-15 (#8363) for point 9: `PairedComparison` takes a `PercentileInterval`, where it took any `ConfidenceIntervalMethod`, so that a family can cut the same quantile method again at the local level of each score (`PercentileInterval#atAlpha`; [ADR 0019](./0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). `Bootstrap` still takes any `ConfidenceIntervalMethod`.
+
 Superseded in part on 2026-12-14 (#8224) for point 9. The generator stays an input, but each verdict draws from its own stream: `PairedComparison` takes `stream`, which gives the stream of one verdict by the ids of its two experiments and its name, where it took one `randomIndex` for all its verdicts ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)). The order of the calls is no longer the order of the draws.
 
 Changed 2026-12-10, #7501 step 0: Run is Experiment. The scorecard class `Run` is `Experiment`, Braintrust's and LangSmith's word for one scored pass over a dataset, so that "run" can mean the TREC run (ranking ADR 0009). `IdentifiedRun` is `IdentifiedExperiment`, whose field is `experiment`, `RunLog#run()` is `RunLog#experiment()`, and `src/scoring/run.ts` is `src/scoring/experiment.ts`. The text below keeps the names of its date.

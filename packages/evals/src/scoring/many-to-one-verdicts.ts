@@ -2,13 +2,19 @@ import { GraphicalBonferroni } from '@zukhruf/statistics';
 
 import {
   ALPHA,
+  type Drawn,
   type IdentifiedExperiment,
   type PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
-  type Verdict,
   resultOf,
 } from './paired-comparison.ts';
+import {
+  type HalfLineInterval,
+  type TwoSidedInterval,
+  halfLineInterval,
+  twoSidedInterval,
+} from './simultaneous-interval.ts';
 
 // A score and its direction, as PairedComparison.verdict reads them.
 export type Score = {
@@ -18,15 +24,25 @@ export type Score = {
 
 type Decided = TestedVerdict['result'];
 
-// A tested verdict, the adjusted p of the graph, and the result of the
-// graph's test at 0.05: inconclusive when it does not reject the score, else
-// better or worse by the sign of the observed difference.
-// verdict.p and verdict.result stay the raw ones of PairedComparison.
-export type AdjustedVerdict<R extends Decided = Decided> = {
-  readonly verdict: TestedVerdict;
-  readonly adjusted: number;
-  readonly result: R;
-};
+// A tested verdict, the adjusted p of the graph, the result of the graph's
+// test at 0.05: inconclusive when it does not reject the score, else better
+// or worse by the sign of the observed difference, and the simultaneous
+// interval of change − baseline in the graph, which never contradicts the
+// result (ADR 0019): a decided result, which the graph rejected, has a
+// half-line from 0, and an inconclusive one an interval at its local level
+// or none. verdict.p, verdict.result and verdict.difference, the marginal
+// interval, stay the raw ones of PairedComparison. One type for each result,
+// so a check of result also narrows simultaneous.
+export type AdjustedVerdict<R extends Decided = Decided> = R extends Decided
+  ? {
+      readonly verdict: TestedVerdict;
+      readonly adjusted: number;
+      readonly result: R;
+      readonly simultaneous: R extends 'inconclusive'
+        ? TwoSidedInterval
+        : HalfLineInterval;
+    }
+  : never;
 
 // An untested score (PairedComparison says when): no p, no adjusted p.
 export type UntestedScore = {
@@ -74,16 +90,19 @@ export type ChangeVerdicts = OpenGate | ClosedGate;
 // graphicalMCP decides), so a verdict reads rejected, not adjusted ≤ 0.05.
 const EPSILON = 2 ** -20;
 
-// A score of a change and its verdict.
-type Scored = { readonly score: Score; readonly verdict: Verdict };
+// A score of a change and its verdict, as drawn.
+type Scored = { readonly score: Score; readonly drawn: Drawn };
 
 // The verdicts of one change, as drawn: its primary score, then each of its
 // secondary scores in their order.
-type Drawn = {
+type DrawnChange = {
   readonly change: IdentifiedExperiment;
   readonly primary: Scored;
   readonly secondaries: readonly Scored[];
 };
+
+// A tested score as drawn.
+export type TestedDrawn = Extract<Drawn, { readonly cut: unknown }>;
 
 // A hypothesis of the graph: a tested score of a change.
 type Node = {
@@ -93,9 +112,38 @@ type Node = {
   readonly verdict: TestedVerdict;
 };
 
-// The adjusted p of a tested score in the graph, and whether the graph's test
-// at 0.05 rejects it.
-type Tested = { readonly adjusted: number; readonly rejected: boolean };
+// The adjusted p of a tested score in a graph, whether the graph's test at
+// 0.05 rejects it, and its local level α_j (GraphicalBonferroni#test's
+// levels).
+export type Tested = {
+  readonly adjusted: number;
+  readonly rejected: boolean;
+  readonly alpha: number;
+};
+
+// A score that is not a node of the graph, because its change's primary
+// score is untested: it never gets weight.
+export const outside: Tested = { adjusted: 1, rejected: false, alpha: 0 };
+
+// The adjusted verdict of a tested score from its test in the graph: the
+// result in the direction of the score, and the simultaneous interval that
+// goes with it (ADR 0019).
+export const adjustedVerdict = (
+  { verdict, cut }: TestedDrawn,
+  { adjusted, rejected, alpha }: Tested,
+  higherIsBetter: boolean,
+): AdjustedVerdict => {
+  const { observed } = verdict.difference;
+  const result = resultOf(rejected, observed, higherIsBetter);
+  return result === 'inconclusive'
+    ? {
+        verdict,
+        adjusted,
+        result,
+        simultaneous: twoSidedInterval(alpha, cut),
+      }
+    : { verdict, adjusted, result, simultaneous: halfLineInterval(observed) };
+};
 
 const decided = (
   {
@@ -138,7 +186,7 @@ const adjustedOf = (
       return last ? others(m === 1 ? 1 : EPSILON)(to) : 0;
     });
   });
-  const { adjusted, rejected } = new GraphicalBonferroni({
+  const { adjusted, rejected, levels } = new GraphicalBonferroni({
     weights: nodes.map(({ primary }) => (primary ? 1 / k : 0)),
     transitions,
   }).test(
@@ -150,7 +198,11 @@ const adjustedOf = (
       ({ verdict }, at) =>
         [
           verdict,
-          { adjusted: adjusted[at] ?? 1, rejected: rejected[at] ?? false },
+          {
+            adjusted: adjusted[at] ?? 1,
+            rejected: rejected[at] ?? false,
+            alpha: levels[at] ?? 0,
+          },
         ] as const,
     ),
   );
@@ -209,35 +261,42 @@ export class ManyToOneVerdicts {
     }
     const draw = (change: IdentifiedExperiment, score: Score): Scored => ({
       score,
-      verdict: this.#comparison.verdict(baseline, change, score.name, {
+      drawn: this.#comparison.draw(baseline, change, score.name, {
         higherIsBetter: score.higherIsBetter,
       }),
     });
-    const drawn = (change: IdentifiedExperiment): Drawn => ({
+    const drawn = (change: IdentifiedExperiment): DrawnChange => ({
       change,
       primary: draw(change, this.#primary),
       secondaries: this.#secondaries.map((score) => draw(change, score)),
     });
     const [head, ...tail] = changes;
-    const all: readonly [Drawn, ...Drawn[]] = [drawn(head), ...tail.map(drawn)];
+    const all: readonly [DrawnChange, ...DrawnChange[]] = [
+      drawn(head),
+      ...tail.map(drawn),
+    ];
     const nodes = all.flatMap(({ primary, secondaries }, change): Node[] =>
-      primary.verdict.result === 'untested'
-        ? []
-        : [primary, ...secondaries].flatMap(({ score, verdict }, at) =>
-            verdict.result === 'untested'
-              ? []
-              : [{ change, primary: at === 0, score, verdict }],
-          ),
+      'cut' in primary.drawn
+        ? [primary, ...secondaries].flatMap(({ score, drawn }, at) =>
+            'cut' in drawn
+              ? [{ change, primary: at === 0, score, verdict: drawn.verdict }]
+              : [],
+          )
+        : [],
     );
     const adjusted = adjustedOf(nodes);
     const family = nodes.filter(({ primary }) => primary).length;
-    const of = (verdict: TestedVerdict): Tested =>
-      adjusted.get(verdict) ?? { adjusted: 1, rejected: false };
+    const adjustedScore = (score: Score, drawn: TestedDrawn): AdjustedVerdict =>
+      adjustedVerdict(
+        drawn,
+        adjusted.get(drawn.verdict) ?? outside,
+        score.higherIsBetter,
+      );
     const verdictsOf = ({
       change,
-      primary: { score, verdict: primary },
+      primary: { score, drawn: primary },
       secondaries,
-    }: Drawn): ChangeVerdicts => {
+    }: DrawnChange): ChangeVerdicts => {
       const ids = { baseline: baseline.id, change: change.id, family };
       // A closed gate's secondary score gets weight only after its primary
       // score, which the graph does not reject, or never; the sweep's running
@@ -246,46 +305,37 @@ export class ManyToOneVerdicts {
       // primary score is untested has no node in the graph, so its secondary
       // scores have an adjusted p of 1.
       const closed = secondaries.map(
-        ({ verdict }): AdjustedVerdict<'inconclusive'> | UntestedScore =>
-          verdict.result === 'untested'
-            ? { verdict, result: 'untested' }
-            : {
-                verdict,
-                adjusted: of(verdict).adjusted,
-                result: 'inconclusive',
-              },
+        ({ drawn }): AdjustedVerdict<'inconclusive'> | UntestedScore => {
+          if (!('cut' in drawn))
+            return { verdict: drawn.verdict, result: 'untested' };
+          const tested = adjusted.get(drawn.verdict) ?? outside;
+          return {
+            verdict: drawn.verdict,
+            adjusted: tested.adjusted,
+            result: 'inconclusive',
+            simultaneous: twoSidedInterval(tested.alpha, drawn.cut),
+          };
+        },
       );
-      if (primary.result === 'untested')
+      if (!('cut' in primary))
         return {
           ...ids,
           gate: 'closed',
-          primary: { verdict: primary, result: 'untested' },
+          primary: { verdict: primary.verdict, result: 'untested' },
           secondaries: closed,
         };
-      const { adjusted: value, rejected } = of(primary);
-      const result = decided({ score, verdict: primary }, rejected);
-      if (result !== 'better')
-        return {
-          ...ids,
-          gate: 'closed',
-          primary: { verdict: primary, adjusted: value, result },
-          secondaries: closed,
-        };
+      const head = adjustedScore(score, primary);
+      if (head.result !== 'better')
+        return { ...ids, gate: 'closed', primary: head, secondaries: closed };
       return {
         ...ids,
         gate: 'open',
-        primary: { verdict: primary, adjusted: value, result },
+        primary: head,
         secondaries: secondaries.map(
-          ({ score: secondary, verdict }): SecondaryVerdict => {
-            if (verdict.result === 'untested')
-              return { verdict, result: 'untested' };
-            const tested = of(verdict);
-            return {
-              verdict,
-              adjusted: tested.adjusted,
-              result: decided({ score: secondary, verdict }, tested.rejected),
-            };
-          },
+          ({ score: secondary, drawn }): SecondaryVerdict =>
+            'cut' in drawn
+              ? adjustedScore(secondary, drawn)
+              : { verdict: drawn.verdict, result: 'untested' },
         ),
       };
     };

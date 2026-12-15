@@ -28,6 +28,7 @@ export {
 } from './scoring/run-log.ts';
 export {
   type Compared,
+  type Drawn,
   type IdentifiedExperiment,
   PairedComparison,
   type TestedVerdict,
@@ -49,6 +50,11 @@ export {
   AllPairsVerdicts,
   type PairVerdict,
 } from './scoring/all-pairs-verdicts.ts';
+export type {
+  HalfLineInterval,
+  SimultaneousInterval,
+  TwoSidedInterval,
+} from './scoring/simultaneous-interval.ts';
 export {
   Bars,
   type Cell,

@@ -105,14 +105,16 @@ Output:
 | unicode61 | 0.561   | bm25        |
 | porter    | 0.563   | bm25        |
 
-| run       | against   | difference               | p     | Holm-adjusted p | verdict       |
-| --------- | --------- | ------------------------ | ----- | --------------- | ------------- |
-| unicode61 | bm25      | +0.089 \[+0.085, +0.093] | 0.001 | 0.003           | ✓ better      |
-| porter    | bm25      | +0.091 \[+0.078, +0.103] | 0.001 | 0.003           | ✓ better      |
-| porter    | unicode61 | +0.002 \[-0.009, +0.012] | 0.927 | 0.927           | no difference |
+| run       | against   | difference, marginal interval | p     | Holm-adjusted p | simultaneous interval    | verdict       |
+| --------- | --------- | ----------------------------- | ----- | --------------- | ------------------------ | ------------- |
+| unicode61 | bm25      | +0.089 \[+0.085, +0.093]      | 0.001 | 0.003           | \[0, ∞)                  | ✓ better      |
+| porter    | bm25      | +0.091 \[+0.078, +0.103]      | 0.001 | 0.003           | \[0, ∞)                  | ✓ better      |
+| porter    | unicode61 | +0.002 \[-0.009, +0.012]      | 0.927 | 0.927           | \[-0.009, +0.012] at 95% | no difference |
 ```
 
 ## What the output shows
+
+- **Each pair has two intervals.** The marginal interval is of the pair alone, at 95%. The simultaneous interval agrees with the Holm family's verdict ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)): a pair that passes has the half-line from 0 on its side, [0, ∞), and porter against unicode61, which does not pass, holds all of 0.05 once the two others have left the Holm graph, so its interval is cut at 95% too. Its intervals target a joint coverage of 0.95; that is proven for gMCP's one-sided form, not for this two-sided adaptation.
 
 - **The family is 3 pairs.** Holm corrects the three p-values together; the claim says "corrected for 3 pairs".
 - **unicode61 and porter are each better than bm25.** Each rises on every query. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them, and almost no resample is as extreme as the observed difference: p is close to its least value, 2 / 2001, and the adjusted p stays below 0.05. The first table lists bm25 under "better than" in both rows.

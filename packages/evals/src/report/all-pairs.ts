@@ -13,6 +13,7 @@ import {
   fixed,
   kept,
   plain,
+  simultaneous,
   total,
   verdictCells,
 } from './data-tables.ts';
@@ -30,7 +31,9 @@ const pairs = (size: number) => (size === 1 ? 'pair' : 'pairs');
 // id of a run of the verdicts, and logs whose pairs are not the verdicts' are
 // a RangeError. As ranx's compare report, a table gives each run's total and
 // the runs it is better than beyond chance; as PyTerrier's experiment with a
-// correction, a table gives each pair's difference, p and Holm-adjusted p.
+// correction, a table gives each pair's difference, p and Holm-adjusted p,
+// with the pair's marginal interval and its simultaneous interval in the Holm
+// graph (ADR 0019).
 // The claim names each run that is better than another, the family when it
 // holds more than one pair, and counts the pairs with no difference and the
 // untested pairs (report ADR 0002).
@@ -128,14 +131,23 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
             plain(`${difference(entry.verdict)}${kept(entry.verdict)}`),
             plain(fixed(entry.verdict.p)),
             plain(fixed(entry.adjusted)),
+            plain(simultaneous(entry.simultaneous)),
           ]
-        : [plain('—'), plain('—'), plain('—')]),
+        : [plain('—'), plain('—'), plain('—'), plain('—')]),
       verdictCells[entry.result],
     ];
     this.primitives = [
       new Table(['run', name, 'better than'], logs.map(runRow)),
       new Table(
-        ['run', 'against', 'difference', 'p', 'Holm-adjusted p', 'verdict'],
+        [
+          'run',
+          'against',
+          'difference, marginal interval',
+          'p',
+          'Holm-adjusted p',
+          'simultaneous interval',
+          'verdict',
+        ],
         rows.map(pairRow),
       ),
     ];

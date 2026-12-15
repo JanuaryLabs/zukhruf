@@ -11,6 +11,10 @@ import type {
   UntestedVerdict,
 } from '../scoring/paired-comparison.ts';
 import type {
+  HalfLineInterval,
+  TwoSidedInterval,
+} from '../scoring/simultaneous-interval.ts';
+import type {
   AllPairsResult,
   ComparisonResult,
   Coverage,
@@ -34,7 +38,12 @@ export class JsonVerdicts {
    * and a key that the format does not know left out. A value of another
    * shape, the gate's rules included (an open gate's primary verdict is
    * better; a closed gate's secondary verdicts are inconclusive or untested),
-   * is a SyntaxError that names its path, such as `$.verdicts[0].primary`.
+   * is a SyntaxError that names its path, such as `$.verdicts[0].primary`. A
+   * tested verdict with no simultaneous interval is a file written before
+   * verdicts had one (ADR 0019): a SyntaxError that says to compare the runs
+   * again. A better or worse verdict takes a half-line from 0, and an
+   * inconclusive one two bounds, low at most high, at a level in (0, 1), or
+   * none: another pairing is a SyntaxError.
    */
   parse(text: string): ComparisonResult {
     const root = object(JSON.parse(text), '$');
@@ -234,7 +243,7 @@ function scored<const R extends Decided>(
   value: unknown,
   at: string,
   results: readonly R[],
-): AdjustedVerdict<R> | UntestedScore {
+): Allowed<R> | UntestedScore {
   const score = object(value, at);
   if (score.result === 'untested') {
     const verdict = object(score.verdict, `${at}.verdict`);
@@ -249,17 +258,87 @@ function scored<const R extends Decided>(
   return adjusted(score, at, results);
 }
 
+// The adjusted verdicts whose result is one of R.
+type Allowed<R extends Decided> = Extract<
+  AdjustedVerdict,
+  { readonly result: R }
+>;
+
+const allowed = <R extends Decided>(
+  verdict: AdjustedVerdict,
+  results: readonly R[],
+): verdict is Allowed<R> => results.some((result) => result === verdict.result);
+
+// A tested score: its result one of those that its place allows, and its
+// simultaneous interval the kind that its result takes (ADR 0019).
 function adjusted<const R extends Decided>(
   value: unknown,
   at: string,
   results: readonly R[],
-): AdjustedVerdict<R> {
+): Allowed<R> {
   const score = object(value, at);
-  return {
-    verdict: tested(score.verdict, `${at}.verdict`),
-    adjusted: number(score.adjusted, `${at}.adjusted`),
-    result: oneOf(score.result, `${at}.result`, results),
-  };
+  const verdict = tested(score.verdict, `${at}.verdict`);
+  const adjustedP = number(score.adjusted, `${at}.adjusted`);
+  const result: Decided = oneOf(score.result, `${at}.result`, results);
+  const read: AdjustedVerdict =
+    result === 'inconclusive'
+      ? {
+          verdict,
+          adjusted: adjustedP,
+          result,
+          simultaneous: twoSided(score.simultaneous, `${at}.simultaneous`),
+        }
+      : {
+          verdict,
+          adjusted: adjustedP,
+          result,
+          simultaneous: halfLine(score.simultaneous, `${at}.simultaneous`),
+        };
+  // oneOf has read the result from results, so this holds.
+  if (!allowed(read, results))
+    throw refused(
+      `${at}.result`,
+      `one of ${results.map((each) => JSON.stringify(each)).join(', ')}`,
+      result,
+    );
+  return read;
+}
+
+function interval(value: unknown, at: string) {
+  if (value === undefined)
+    throw new SyntaxError(
+      `${at} of the verdicts JSON is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again`,
+    );
+  return object(value, at);
+}
+
+// The interval of an inconclusive score: two bounds, low at most high, at a
+// level above 0 and below 1, or none.
+function twoSided(value: unknown, at: string): TwoSidedInterval {
+  const read = interval(value, at);
+  const bounds = oneOf(read.bounds, `${at}.bounds`, ['both', 'none']);
+  if (bounds === 'none') return { bounds };
+  const level = number(read.level, `${at}.level`);
+  if (!(level > 0 && level < 1))
+    throw refused(`${at}.level`, 'a level above 0 and below 1', level);
+  const low = number(read.low, `${at}.low`);
+  const high = number(read.high, `${at}.high`);
+  if (!(low <= high))
+    throw refused(`${at}.high`, `a number at least low (${low})`, high);
+  return { bounds, level, low, high };
+}
+
+// The interval of a better or worse score: a half-line from 0.
+function halfLine(value: unknown, at: string): HalfLineInterval {
+  const read = interval(value, at);
+  const bounds = oneOf(read.bounds, `${at}.bounds`, ['low', 'high']);
+  if (bounds === 'low') return { bounds, low: zero(read.low, `${at}.low`) };
+  return { bounds, high: zero(read.high, `${at}.high`) };
+}
+
+function zero(value: unknown, at: string): 0 {
+  if (value !== 0) throw refused(at, '0', value);
+  return value;
 }
 
 function changeVerdicts(value: unknown, at: string): ChangeVerdicts {

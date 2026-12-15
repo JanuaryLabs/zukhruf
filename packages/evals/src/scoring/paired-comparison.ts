@@ -1,8 +1,9 @@
 import {
-  type ConfidenceIntervalMethod,
+  type ConfidenceInterval,
   DifferenceInterval,
   IidBootstrap,
   PairedPermutation,
+  type PercentileInterval,
 } from '@zukhruf/statistics';
 
 import { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
@@ -31,7 +32,9 @@ type Counts = {
 
 export type TestedVerdict = Counts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
-  // change − baseline: its observed value and its bootstrap interval.
+  // change − baseline: its observed value and its marginal bootstrap
+  // interval, at the level of the comparison's interval (95% in compareRuns),
+  // with no correction for the other verdicts of a family.
   readonly difference: DifferenceInterval;
   // The two-sided paired-permutation p of scipy's permutation_test, with no
   // correction. It is never 0.
@@ -43,6 +46,19 @@ export type TestedVerdict = Counts & {
 };
 
 export type UntestedVerdict = Counts & { readonly result: 'untested' };
+
+// A verdict as PairedComparison.draw gives it to a family (ManyToOneVerdicts,
+// AllPairsVerdicts). A tested one can cut its bootstrap distribution again at
+// another alpha, with the quantile method of the comparison's interval, for
+// the simultaneous interval of its hypothesis (ADR 0019). The distribution
+// stays in memory: the verdict, which a family returns and JsonVerdicts
+// writes, never holds it.
+export type Drawn =
+  | {
+      readonly verdict: TestedVerdict;
+      readonly cut: (alpha: number) => ConfidenceInterval;
+    }
+  | { readonly verdict: UntestedVerdict };
 
 // The level of every test of a comparison: at or below it a deciding p-value
 // counts.
@@ -158,7 +174,7 @@ const joinedTests = (
 // leaves untested draws nothing for the permutation test.
 export class PairedComparison {
   readonly #stream: (compared: Compared) => (n: number) => number;
-  readonly #interval: ConfidenceIntervalMethod;
+  readonly #interval: PercentileInterval;
   readonly #nResamples: number;
 
   constructor({
@@ -168,7 +184,7 @@ export class PairedComparison {
   }: {
     readonly nResamples: number;
     readonly stream: (compared: Compared) => (n: number) => number;
-    readonly interval: ConfidenceIntervalMethod;
+    readonly interval: PercentileInterval;
   }) {
     this.#stream = stream;
     this.#interval = interval;
@@ -179,8 +195,20 @@ export class PairedComparison {
     baseline: IdentifiedExperiment,
     change: IdentifiedExperiment,
     name: string,
-    { higherIsBetter }: { readonly higherIsBetter: boolean },
+    direction: { readonly higherIsBetter: boolean },
   ): Verdict {
+    return this.draw(baseline, change, name, direction).verdict;
+  }
+
+  // The verdict, and for a tested one the cut of its bootstrap distribution
+  // at any alpha: the percentile interval of the comparison's quantile method
+  // at alpha / 2 and 1 − alpha / 2 (PercentileInterval#atAlpha).
+  draw(
+    baseline: IdentifiedExperiment,
+    change: IdentifiedExperiment,
+    name: string,
+    { higherIsBetter }: { readonly higherIsBetter: boolean },
+  ): Drawn {
     const joined = joinedTests(baseline.experiment, change.experiment, name);
     const pairs = joined.map((test): Pair => ({
       baseline: testUnit(test.baseline, name),
@@ -200,7 +228,9 @@ export class PairedComparison {
       ties: signs.filter((sign) => sign === 0).length,
       tests: pairs.length,
     };
-    const untested: UntestedVerdict = { ...counts, result: 'untested' };
+    const untested = {
+      verdict: { ...counts, result: 'untested' },
+    } as const satisfies Drawn;
     if (pairs.length < 2) return untested;
     const randomIndex = this.#stream({
       baseline: baseline.id,
@@ -222,12 +252,19 @@ export class PairedComparison {
     if (permutation === undefined) return untested;
     const interval = this.#interval.of(distribution);
     return {
-      ...counts,
-      result: decide(permutation.p, observed, higherIsBetter),
-      difference: new DifferenceInterval(interval.low, interval.high, observed),
-      p: permutation.p,
-      resamples: distribution.length,
-      nResamples,
+      verdict: {
+        ...counts,
+        result: decide(permutation.p, observed, higherIsBetter),
+        difference: new DifferenceInterval(
+          interval.low,
+          interval.high,
+          observed,
+        ),
+        p: permutation.p,
+        resamples: distribution.length,
+        nResamples,
+      },
+      cut: (alpha) => this.#interval.atAlpha(alpha).of(distribution),
     };
   }
 }

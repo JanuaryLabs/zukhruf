@@ -36,7 +36,12 @@ const openGate = {
   change: 'dense',
   family: 1,
   gate: 'open',
-  primary: { verdict: tested, adjusted: 0.01, result: 'better' },
+  primary: {
+    verdict: tested,
+    adjusted: 0.01,
+    result: 'better',
+    simultaneous: { bounds: 'low', low: 0 },
+  },
   secondaries: [{ verdict: untested, result: 'untested' }],
 } as const;
 
@@ -75,6 +80,7 @@ const allPairs: AllPairsResult = {
           verdict: tested,
           adjusted: 0.03,
           result: 'better',
+          simultaneous: { bounds: 'low', low: 0 },
         },
         {
           first: 'bm25',
@@ -82,6 +88,12 @@ const allPairs: AllPairsResult = {
           verdict: { ...tested, result: 'worse' },
           adjusted: 0.03,
           result: 'inconclusive',
+          simultaneous: {
+            bounds: 'both',
+            level: 0.9833333333333333,
+            low: -0.01,
+            high: 0.22,
+          },
         },
         {
           first: 'dense',
@@ -93,6 +105,60 @@ const allPairs: AllPairsResult = {
     },
   ],
 };
+
+// A change worse beyond chance on its primary score, and its secondary score
+// behind the closed gate: a simultaneous interval bounded only at 0, and one
+// with no bound.
+const closedGate: ManyToOneResult = {
+  ...manyToOne,
+  verdicts: [
+    {
+      baseline: 'bm25',
+      change: 'dense',
+      family: 1,
+      gate: 'closed',
+      primary: {
+        verdict: {
+          ...tested,
+          result: 'worse',
+          difference: new DifferenceInterval(-0.2, -0.01, -0.1),
+        },
+        adjusted: 0.01,
+        result: 'worse',
+        simultaneous: { bounds: 'high', high: 0 },
+      },
+      secondaries: [
+        {
+          verdict: { ...tested, name: 'MRR', result: 'inconclusive' },
+          adjusted: 0.01,
+          result: 'inconclusive',
+          simultaneous: { bounds: 'none' },
+        },
+      ],
+    },
+  ],
+};
+
+// An all-pairs result whose one pair is tested, with the result and the
+// simultaneous interval of pair.
+const onePair = (pair: Readonly<Record<string, unknown>>) =>
+  JSON.stringify({
+    ...allPairs,
+    families: [
+      {
+        measure: 'nDCG@10',
+        pairs: [
+          {
+            first: 'bm25',
+            second: 'dense',
+            verdict: tested,
+            adjusted: 0.03,
+            ...pair,
+          },
+        ],
+      },
+    ],
+  });
 
 test('jsonVerdicts.stringify writes the settings, then the coverage, then the verdicts, as JSON with a 2-space indent and a newline', () => {
   const { coverage, verdicts: _verdicts, ...settings } = manyToOne;
@@ -168,6 +234,7 @@ void test.each(
   [
     { design: 'a many-to-one result', result: manyToOne },
     { design: 'an all-pairs result', result: allPairs },
+    { design: 'a many-to-one result with a closed gate', result: closedGate },
   ],
   ({ design, result }) =>
     test(`jsonVerdicts.parse reads back ${design} that stringify wrote, each difference a DifferenceInterval, and stringify writes the same bytes again`, () => {
@@ -272,6 +339,76 @@ void test.each(
       message:
         '$.verdicts[0].primary.verdict.difference of the verdicts JSON is an object, not undefined',
     },
+    {
+      refusal:
+        'a tested verdict with no simultaneous interval, as a file written before verdicts had one',
+      text: JSON.stringify({
+        ...manyToOne,
+        verdicts: [
+          {
+            ...openGate,
+            primary: { ...openGate.primary, simultaneous: undefined },
+          },
+        ],
+      }),
+      message:
+        '$.verdicts[0].primary.simultaneous of the verdicts JSON is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again',
+    },
+    {
+      refusal: 'an inconclusive pair whose interval has no high',
+      text: onePair({
+        result: 'inconclusive',
+        simultaneous: { bounds: 'both', level: 0.95, low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number, not undefined',
+    },
+    {
+      refusal: 'a better pair whose half-line starts at a number other than 0',
+      text: onePair({
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0.01 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.low of the verdicts JSON is 0, not 0.01',
+    },
+    {
+      refusal:
+        'a better pair with two bounds, which only an inconclusive pair has',
+      text: onePair({
+        result: 'better',
+        simultaneous: { bounds: 'both', level: 0.95, low: 0.01, high: 0.2 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.bounds of the verdicts JSON is one of "low", "high", not "both"',
+    },
+    {
+      refusal:
+        'an inconclusive pair with a half-line, which only a better or worse pair has',
+      text: onePair({
+        result: 'inconclusive',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.bounds of the verdicts JSON is one of "both", "none", not "low"',
+    },
+    {
+      refusal: 'an inconclusive pair whose low is above its high',
+      text: onePair({
+        result: 'inconclusive',
+        simultaneous: { bounds: 'both', level: 0.95, low: 0.2, high: 0.1 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number at least low (0.2), not 0.1',
+    },
+    ...[0, 1, 1.5].map((level) => ({
+      refusal: `an inconclusive pair at the level ${level}`,
+      text: onePair({
+        result: 'inconclusive',
+        simultaneous: { bounds: 'both', level, low: -0.1, high: 0.1 },
+      }),
+      message: `$.families[0].pairs[0].simultaneous.level of the verdicts JSON is a level above 0 and below 1, not ${level}`,
+    })),
     {
       refusal: 'a coverage that is not a number',
       text: JSON.stringify({

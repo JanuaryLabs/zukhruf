@@ -239,8 +239,14 @@ test('each row gives Experiment#total of each run and the numbers of its verdict
 
   assert.equal(verdicts.gate, 'open');
   assert.deepEqual(
-    rows.map((cells) => cells.slice(0, -1)),
+    rows.map((cells) => cells.slice(0, -2)),
     [verdicts.primary, ...verdicts.secondaries].map(row),
+  );
+  // recall is rejected and leaves the graph, and precision and f1, which are
+  // not, end with half of its weight each: 0.025, cut at 97.5%.
+  assert.deepEqual(
+    rows.map((cells) => cells.at(-2)),
+    ['[0, ∞)', '[-0.039, +0.273] at 97.5%', '[-0.114, +0.586] at 97.5%'],
   );
   assert.deepEqual(
     rows.map(([name]) => name),
@@ -263,9 +269,10 @@ test('the columns name each number, the difference is signed with its interval, 
       'score',
       'baseline',
       'change',
-      'difference',
+      'difference, marginal interval',
       'p',
       'adjusted p',
+      'simultaneous interval',
       'verdict',
     ],
     rows: [
@@ -276,6 +283,7 @@ test('the columns name each number, the difference is signed with its interval, 
         '+0.500 [-1.000, +0.500]',
         '1.000',
         '1.000',
+        '[-1.000, +0.500] at 95%',
         'no difference',
       ],
       [
@@ -285,6 +293,7 @@ test('the columns name each number, the difference is signed with its interval, 
         '-0.500 [-0.500, -0.500]',
         '0.002',
         '1.000',
+        '(−∞, ∞)',
         'no difference',
       ],
     ],
@@ -324,7 +333,7 @@ void test.each(
       );
 
       assert.deepEqual(
-        texts(section).rows.map(([score, , , , p, holm, verdict]) => [
+        texts(section).rows.map(([score, , , , p, holm, , verdict]) => [
           score,
           p,
           holm,
@@ -400,28 +409,28 @@ void test.each(
       scores: { values_f1: 'rises' },
       extreme: [0],
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞)',
     },
     {
       name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate',
       scores: { values_f1: 'falls', recall: 'rises', precision: 'rises' },
       extreme: [0, 0, 0],
       claim:
-        'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are not beyond chance: the primary score is worse',
+        'deepseek is worse than haiku beyond chance on values_f1: -0.500, simultaneous (−∞, 0]; the other 2 scores are not beyond chance: the primary score is worse',
     },
     {
       name: 'a primary score with no difference, and one secondary score behind its closed gate',
       scores: { values_f1: 'rises', recall: 'falls' },
       extreme: [499, 0],
       claim:
-        'No difference beyond chance on values_f1 (+0.500 [-1.000, +0.500]); the other score is not beyond chance: the primary score did not pass',
+        'No difference beyond chance on values_f1 (+0.500, simultaneous [-1.000, +0.500] at 95%); the other score is not beyond chance: the primary score did not pass',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores',
       scores: { values_f1: 'rises', recall: 'rises', precision: 'falls' },
       extreme: [0, 0, 499],
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better and 0 worse',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 2 scores, 1 better and 0 worse',
     },
     {
       name: 'an untested primary score, with no other score',
@@ -448,28 +457,28 @@ void test.each(
       scores: { values_f1: 'falls', recall: 'empty', precision: 'empty' },
       extreme: [0, 0, 0],
       claim:
-        'deepseek is worse than haiku beyond chance on values_f1: -0.500 [-0.500, -0.500]; the other 2 scores are untested',
+        'deepseek is worse than haiku beyond chance on values_f1: -0.500, simultaneous (−∞, 0]; the other 2 scores are untested',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores of which one is untested',
       scores: { values_f1: 'rises', recall: 'rises', precision: 'empty' },
       extreme: [0, 0, 0],
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 2 scores, 1 better, 0 worse and 1 untested',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 2 scores, 1 better, 0 worse and 1 untested',
     },
     {
       name: 'a primary score better beyond chance, and one other score that is untested',
       scores: { values_f1: 'rises', recall: 'empty' },
       extreme: [0, 0],
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other score is untested',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); the other score is untested',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores that are untested',
       scores: { values_f1: 'rises', recall: 'empty', precision: 'empty' },
       extreme: [0, 0, 0],
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; the other 2 scores are untested',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); the other 2 scores are untested',
     },
   ] as const,
   ({ name, scores, extreme, claim }) =>
@@ -518,7 +527,7 @@ void test.each(
       rising: ['recall'],
       comparison: () => scripted(0, 0),
       claim:
-        'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 1,201 scores, 1 better, 0 worse and 1,200 untested',
+        'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 1,201 scores, 1 better, 0 worse and 1,200 untested',
     },
   ] as const,
   ({ name, primary, rising, comparison, claim }) =>
@@ -559,6 +568,7 @@ test('the row of an untested score has its totals of no whole, no difference and
       { text: '—', tone: 'neutral' },
       { text: '—', tone: 'neutral' },
       { text: '—', tone: 'neutral' },
+      { text: '—', tone: 'neutral' },
       { text: 'untested', tone: 'neutral' },
     ],
     [
@@ -568,6 +578,7 @@ test('the row of an untested score has its totals of no whole, no difference and
       { text: '+0.500 [+0.500, +0.500]', tone: 'neutral' },
       { text: '0.040', tone: 'neutral' },
       { text: '0.040', tone: 'neutral' },
+      { text: '[0, ∞)', tone: 'neutral' },
       { text: 'better', tone: 'good' },
     ],
   ]);
@@ -593,7 +604,7 @@ test('verdicts render as HTML and Markdown with their claim and with no NaN', ()
       html: { claim: true, nan: false },
       markdown: {
         heading:
-          'deepseek is better than haiku beyond chance on values_f1: +0.500 [+0.500, +0.500]; of the other 1 score, 0 better and 0 worse',
+          'deepseek is better than haiku beyond chance on values_f1: +0.500, simultaneous [0, ∞); of the other 1 score, 0 better and 0 worse',
         nan: false,
       },
     },
@@ -651,7 +662,7 @@ test('the claim names the family when it holds more than one change', () => {
 
   assert.equal(
     new Verdicts(pair, { verdicts }).claim,
-    'deepseek is better than haiku beyond chance on values_f1, corrected for 3 changes: +0.500 [+0.500, +0.500]; of the other 1 score, 1 better and 0 worse',
+    'deepseek is better than haiku beyond chance on values_f1, corrected for 3 changes: +0.500, simultaneous [0, ∞); of the other 1 score, 1 better and 0 worse',
   );
 });
 

@@ -1,5 +1,7 @@
 # Many changes are compared with one baseline as one family, whose secondary scores wait for their primary
 
+Changed 2026-12-15 (#8363): each tested score of both families also carries a simultaneous interval, compatible with the graph that decides it, and `AllPairsVerdicts` runs its Holm family as the Holm graph of `GraphicalBonferroni`, with Holm's decisions ([ADR 0019](./0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). The procedures of this ADR do not change.
+
 Changed 2026-12-14 (#8245): `ManyToOneVerdicts` and `AllPairsVerdicts` stay the two families of this ADR, unchanged. Each declared design of a run comparison is a Strategy that composes one of them with its `PairedComparison` (`ComparisonDesign` of `./ranking`, [ranking ADR 0017](./ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)), so `compareRuns` asks the design and never reads its kind.
 
 Superseded in part on 2026-12-14 (#8224) for point 9. Each score of each change draws from its own stream, which `PairedComparison` asks for by the ids of the baseline and the change and the name of the score ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)). So the order of the scores and the changes, and which other scores and changes a family declares, move no verdict; `AllPairsVerdicts` does the same for each pair.

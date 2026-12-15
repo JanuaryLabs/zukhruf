@@ -86,16 +86,57 @@ test('the pairs of three experiments, in the order of the experiments, are one H
     ],
   );
   assert.deepEqual(
-    verdicts.map((verdict) => ({
-      verdict: verdict.verdict,
-      adjusted: 'adjusted' in verdict ? verdict.adjusted : undefined,
-    })),
-    alone.map((verdict, at) => ({ verdict, adjusted: adjusted[at] })),
+    verdicts.map(({ verdict }) => verdict),
+    alone,
   );
+  // The Holm graph decides as Holm and its adjusted p lies within 4 machine
+  // epsilons of Holm's, not on its last bit (statistics ADR 0004).
+  for (const [at, verdict] of verdicts.entries()) {
+    const holm = adjusted[at] ?? Number.NaN;
+    assert.ok('adjusted' in verdict);
+    assert.ok(
+      Math.abs(verdict.adjusted - holm) <= 4 * Number.EPSILON * holm,
+      `${verdict.adjusted} and Holm's ${holm} differ by more than 4 epsilons`,
+    );
+    assert.equal(verdict.result !== 'inconclusive', holm <= 0.05);
+  }
   assert.deepEqual(
     alone.map(({ result }) => result),
     ['better', 'better', 'inconclusive'],
   );
+});
+
+test('the pair that the Holm graph rejects leaves it with local level 0, so its simultaneous interval is bounded at 0 only; the two others end with 0.025 each and are cut at 0.025', () => {
+  const experiments = experimentsOf();
+  const raw = comparison();
+  const alone = [
+    raw.draw(experiments[0], experiments[1], 'ndcg', { higherIsBetter: true }),
+    raw.draw(experiments[0], experiments[2], 'ndcg', { higherIsBetter: true }),
+    raw.draw(experiments[1], experiments[2], 'ndcg', { higherIsBetter: true }),
+  ];
+  const cutAt = (at: number, alpha: number) => {
+    const drawn = alone[at];
+    assert.ok(drawn !== undefined && 'cut' in drawn);
+    const { low, high } = drawn.cut(alpha);
+    return { low, high };
+  };
+
+  const verdicts = new AllPairsVerdicts({
+    score: higher('ndcg'),
+    comparison: comparison(),
+  }).verdicts(experiments);
+
+  assert.deepEqual(
+    verdicts.map((verdict) =>
+      'adjusted' in verdict ? [verdict.result, verdict.simultaneous] : [],
+    ),
+    [
+      ['inconclusive', { bounds: 'both', level: 0.975, ...cutAt(0, 0.025) }],
+      ['better', { bounds: 'low', low: 0 }],
+      ['inconclusive', { bounds: 'both', level: 0.975, ...cutAt(2, 0.025) }],
+    ],
+  );
+  assert.notDeepEqual(cutAt(0, 0.025), cutAt(0, 0.05));
 });
 
 void test.each(

@@ -30,6 +30,22 @@ export class PercentileInterval implements ConfidenceIntervalMethod {
     return this.#high - this.#low;
   }
 
+  // The percentile interval of the same quantile method at the level
+  // 1 − alpha, with alpha / 2 in each tail, as scipy.stats.bootstrap cuts its
+  // percentile interval of confidence_level 1 − alpha: the interval of one
+  // hypothesis at its local level, such as a simultaneous interval of a graph
+  // (ADR 0007). It takes alpha, not the level, so that alpha 0.05 gives the
+  // quantiles 0.025 and 0.975 to the last bit. alpha is from 0 to 1.
+  atAlpha(alpha: number): PercentileInterval {
+    if (!(alpha >= 0 && alpha <= 1))
+      throw new RangeError(`Alpha is from 0 to 1, not ${alpha}`);
+    return new PercentileInterval({
+      low: alpha / 2,
+      high: 1 - alpha / 2,
+      method: this.#method,
+    });
+  }
+
   of(distribution: readonly number[]): ConfidenceInterval {
     const sorted = distribution.toSorted((a, b) => a - b);
     return new ConfidenceInterval(

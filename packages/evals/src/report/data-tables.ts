@@ -3,6 +3,7 @@ import {
   type Ends,
   type Experiment,
   type Mark,
+  type SimultaneousInterval,
   type TestedVerdict,
   type Tone,
   count,
@@ -82,11 +83,21 @@ export const verdictCells: Readonly<
   untested: { text: 'untested', tone: 'neutral' },
 };
 
-// The paired difference of a verdict with its interval, such as
+// The paired difference of a verdict with its marginal interval, such as
 // +0.024 [+0.004, +0.046].
 export const difference = ({
   difference: { observed, low, high },
 }: TestedVerdict) => `${signed(observed)} [${signed(low)}, ${signed(high)}]`;
+
+// The simultaneous interval of a verdict in its family (ADR 0019), such as
+// [+0.001, +0.049] at 97.5%, or [0, ∞) when its local level is 0.
+export const simultaneous = (interval: SimultaneousInterval) => {
+  if (interval.bounds === 'low') return '[0, ∞)';
+  if (interval.bounds === 'high') return '(−∞, 0]';
+  if (interval.bounds === 'none') return '(−∞, ∞)';
+  const { low, high, level } = interval;
+  return `[${signed(low)}, ${signed(high)}] at ${percent(level)}`;
+};
 
 // The total of a score on a run; a total of no whole has no value, where
 // Ratio.value would show SOB's 0 (#6267).

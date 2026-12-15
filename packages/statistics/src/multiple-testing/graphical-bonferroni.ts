@@ -88,7 +88,7 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
   // updates the graph. A hypothesis whose weight is 0 has p / w = Infinity,
   // also when p is 0, so its adjusted p-value is 1 until it gets weight.
   adjust(pValues: readonly number[]): number[] {
-    return this.#sweep(pValues).map((p) => Math.min(p, 1));
+    return this.#sweep(pValues).adjusted.map((p) => Math.min(p, 1));
   }
 
   // The decision of graph_test_shortcut of graphicalMCP 0.3.1 at the level
@@ -100,20 +100,40 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
   // theory can come out a few ulps above it, and it is still rejected
   // (graphicalMCP, graph_test_closure.R:315-319; ADR 0004). alpha is checked
   // as graphicalMCP checks it: from 0 to 1, after the p-values.
+  //
+  // levels[i] is the local level of hypothesis i, as simConfint of gMCP 0.8-17
+  // takes it for its simultaneous confidence intervals (Strassburger and Bretz
+  // 2008; ADR 0007): alpha times the weight of i in the graph after the
+  // rejected hypotheses leave it, or in the first graph when every hypothesis
+  // is rejected. A rejected hypothesis has left the graph, so its level is 0
+  // unless all are rejected. The rejected hypotheses leave in the order of the
+  // sweep; gMCP takes them in its own order, so a level can differ from
+  // gMCP's in its last bits.
   test(
     pValues: readonly number[],
     { alpha }: { readonly alpha: number },
-  ): { adjusted: number[]; rejected: boolean[] } {
-    const uncapped = this.#sweep(pValues);
+  ): { adjusted: number[]; rejected: boolean[]; levels: number[] } {
+    const { adjusted: uncapped, order } = this.#sweep(pValues);
     if (!(alpha >= 0 && alpha <= 1))
       throw new RangeError(`Alpha is from 0 to 1, not ${alpha}`);
+    const rejected = uncapped.map((p) => roundTo10Decimals(p) <= alpha);
+    let weights = this.#weights;
+    let transitions = this.#transitions;
+    const leaving = rejected.every(Boolean)
+      ? []
+      : order.filter((hypothesis) => rejected[hypothesis]);
+    for (const hypothesis of leaving)
+      [weights, transitions] = deleted(weights, transitions, hypothesis);
     return {
       adjusted: uncapped.map((p) => Math.min(p, 1)),
-      rejected: uncapped.map((p) => roundTo10Decimals(p) <= alpha),
+      rejected,
+      levels: weights.map((weight) => weight * alpha),
     };
   }
 
-  #sweep(pValues: readonly number[]): number[] {
+  // The uncapped adjusted p-value of each hypothesis, and the hypotheses in
+  // the order that the sweep deletes them.
+  #sweep(pValues: readonly number[]): { adjusted: number[]; order: number[] } {
     const n = this.#weights.length;
     if (pValues.length !== n)
       throw new RangeError(
@@ -128,6 +148,7 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
     let transitions = this.#transitions;
     const left = new Set(pValues.keys());
     const adjusted: number[] = Array.from({ length: n });
+    const order: number[] = [];
     let running = 0;
     while (left.size > 0) {
       let chosen = -1;
@@ -145,10 +166,11 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
       }
       running = Math.max(running, smallest);
       adjusted[chosen] = running;
+      order.push(chosen);
       left.delete(chosen);
       [weights, transitions] = deleted(weights, transitions, chosen);
     }
-    return adjusted;
+    return { adjusted, order };
   }
 }
 

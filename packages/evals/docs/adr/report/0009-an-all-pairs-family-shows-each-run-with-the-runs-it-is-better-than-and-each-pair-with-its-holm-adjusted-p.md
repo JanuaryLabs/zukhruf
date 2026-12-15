@@ -1,5 +1,7 @@
 # An all-pairs family shows each run with the runs it is better than, and each pair with its Holm-adjusted p
 
+Changed 2026-12-15 (#8363): the table of pairs also shows each pair's simultaneous interval in the Holm graph, after the Holm-adjusted p, and its difference column is labelled "difference, marginal interval" ([core ADR 0019](../0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)).
+
 Status: accepted (2026-12-10, #7795). Built in `src/report/all-pairs.ts`.
 
 Decision-makers: the zukhruf implementer session of #7795 decided the shape from the source of ranx and PyTerrier below; the main session reviews it.

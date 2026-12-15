@@ -5,6 +5,7 @@ import { defaultRng } from '@zukhruf/random';
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
+  type AdjustedVerdict,
   type ChangeVerdicts,
   type ClosedGate,
   Experiment,
@@ -1002,7 +1003,7 @@ void test.each(
     }),
 );
 
-test('the types refuse an open gate that is not better, a closed gate with a better secondary score, and no change', () => {
+test('the types refuse an open gate that is not better, a closed gate with a better secondary score, no change, and a result with the interval of another result', () => {
   const { baseline, changes } = experiments({
     primary: 'rises',
     secondary: 'rises',
@@ -1018,7 +1019,21 @@ test('the types refuse an open gate that is not better, a closed gate with a bet
   assert.ok(open.gate === 'open');
   // Never called: the typecheck of the project reads these lines.
   const illegal = () => {
-    const inconclusive = { ...open.primary, result: 'inconclusive' as const };
+    const inconclusive = {
+      ...open.primary,
+      result: 'inconclusive' as const,
+      simultaneous: { bounds: 'none' as const },
+    };
+    const bounded: AdjustedVerdict<'better'> = {
+      ...open.primary,
+      // @ts-expect-error A better score has a half-line from 0, not two bounds.
+      simultaneous: { bounds: 'both', level: 0.95, low: 0.1, high: 0.2 },
+    };
+    const halfLine: AdjustedVerdict<'inconclusive'> = {
+      ...inconclusive,
+      // @ts-expect-error An inconclusive score has no half-line from 0.
+      simultaneous: { bounds: 'low', low: 0 },
+    };
     // @ts-expect-error An open gate's primary score is better.
     const notBetter: OpenGate = { ...open, primary: inconclusive };
     // @ts-expect-error A closed gate holds no secondary score that is better.
@@ -1029,7 +1044,228 @@ test('the types refuse an open gate that is not better, a closed gate with a bet
     };
     // @ts-expect-error A comparison has one change at least.
     const none = many.verdicts({ baseline, changes: [] });
-    return [notBetter, tested, none];
+    return [bounded, halfLine, notBetter, tested, none];
   };
   assert.equal(typeof illegal, 'function');
+});
+
+// A paired comparison of 81 resamples for each verdict whose bootstrap and
+// permutation test are scripted apart, in the order of the verdicts: the
+// first bootstrap[i] resamples of the i-th verdict draw [a, a, c, …, k] and
+// the others [a, b, c, …, k], and its first permutation[i] resamples swap no
+// pair and the others swap every pair, so p is 2 · (permutation[i] + 1) / 82.
+// For a score that rises, [a, a] gives −1 and [a, b] gives +0.5. With 81
+// resamples the linear quantile 0.025 reads the sorted index 2 and 0.0125
+// reads index 1, so the cut at alpha 0.025 reads a resample that the cut at
+// 0.05 does not.
+const apart = (
+  ...verdicts: readonly { bootstrap: number; permutation: number }[]
+) => {
+  let drawn = 0;
+  return new PairedComparison({
+    nResamples: 81,
+    stream: () => {
+      const { bootstrap = 0, permutation = 0 } = verdicts[drawn] ?? {};
+      drawn += 1;
+      let indices = 0;
+      let swaps = 0;
+      return (n) => {
+        if (n === tests.length) {
+          const position = indices % tests.length;
+          const resample = Math.floor(indices / tests.length);
+          indices += 1;
+          if (position !== 1) return position;
+          return resample < bootstrap ? 0 : 1;
+        }
+        const resample = Math.floor(swaps / tests.length);
+        swaps += 1;
+        return resample < permutation ? 0 : 1;
+      };
+    },
+    interval: new PercentileInterval({
+      low: 0.025,
+      high: 0.975,
+      method: new Linear(),
+    }),
+  });
+};
+
+test('one change and one score: its local level is 0.05, so its simultaneous interval is its marginal 95% interval', () => {
+  const { baseline, changes } = experiments({ primary: 'rises' });
+
+  const [{ primary }] = new ManyToOneVerdicts({
+    primary: higher('primary'),
+    secondaries: [],
+    comparison: apart({ bootstrap: 10, permutation: 40 }),
+  }).verdicts({ baseline, changes });
+
+  assert.ok('adjusted' in primary);
+  const { low, high } = primary.verdict.difference;
+  assert.deepEqual(
+    { result: primary.result, simultaneous: primary.simultaneous },
+    {
+      result: 'inconclusive',
+      simultaneous: { bounds: 'both', level: 0.95, low, high },
+    },
+  );
+  assert.deepEqual([low, high], [-1, 0.5]);
+});
+
+// A score that rises has change − baseline +0.5, one that falls −0.5. Its
+// result reads the sign in the direction of the score; its half-line reads
+// the sign of change − baseline alone.
+void test.each(
+  [
+    {
+      movement: 'rises',
+      higherIsBetter: true,
+      result: 'better',
+      bounds: { bounds: 'low', low: 0 },
+    },
+    {
+      movement: 'rises',
+      higherIsBetter: false,
+      result: 'worse',
+      bounds: { bounds: 'low', low: 0 },
+    },
+    {
+      movement: 'falls',
+      higherIsBetter: true,
+      result: 'worse',
+      bounds: { bounds: 'high', high: 0 },
+    },
+    {
+      movement: 'falls',
+      higherIsBetter: false,
+      result: 'better',
+      bounds: { bounds: 'high', high: 0 },
+    },
+  ] as const,
+  ({ movement, higherIsBetter, result, bounds }) =>
+    test(`a rejected score that ${movement}, ${higherIsBetter ? 'higher' : 'lower'} better, reads ${result} with the half-line ${bounds.bounds === 'low' ? '[0, ∞)' : '(−∞, 0]'}, as gMCP's interval function gives it also when every score is rejected, and its marginal interval stays as drawn`, () => {
+      const { baseline, changes } = experiments({ primary: movement });
+
+      const [{ primary }] = new ManyToOneVerdicts({
+        primary: { name: 'primary', higherIsBetter },
+        secondaries: [],
+        comparison: apart({ bootstrap: 10, permutation: 0 }),
+      }).verdicts({ baseline, changes });
+
+      // p is 2 / 82, rejected, and the only score: every score is rejected.
+      assert.ok('adjusted' in primary);
+      assert.deepEqual(
+        {
+          result: primary.result,
+          marginal: [
+            primary.verdict.difference.low,
+            primary.verdict.difference.high,
+          ],
+          simultaneous: primary.simultaneous,
+        },
+        {
+          result,
+          // [a, a] gives −1 for a score that rises and +1 for one that falls.
+          marginal: movement === 'rises' ? [-1, 0.5] : [-0.5, 1],
+          simultaneous: bounds,
+        },
+      );
+    }),
+);
+
+test('two changes that are not rejected each hold half of 0.05 at the end, so their simultaneous interval is cut at 0.025 and is wider than the marginal one', () => {
+  const { baseline, changes } = experiments(
+    { primary: 'rises' },
+    { primary: 'rises' },
+  );
+
+  const verdicts = new ManyToOneVerdicts({
+    primary: higher('primary'),
+    secondaries: [],
+    comparison: apart(
+      { bootstrap: 2, permutation: 40 },
+      { bootstrap: 2, permutation: 40 },
+    ),
+  }).verdicts({ baseline, changes });
+
+  assert.deepEqual(
+    verdicts.map(({ primary }) =>
+      'adjusted' in primary
+        ? {
+            result: primary.result,
+            marginal: [
+              primary.verdict.difference.low,
+              primary.verdict.difference.high,
+            ],
+            simultaneous: primary.simultaneous,
+          }
+        : undefined,
+    ),
+    Array.from({ length: 2 }, () => ({
+      result: 'inconclusive',
+      marginal: [0.5, 0.5],
+      simultaneous: { bounds: 'both', level: 0.975, low: -1, high: 0.5 },
+    })),
+  );
+});
+
+test('a rejected score that leaves the graph before the others has local level 0: its simultaneous interval is bounded at 0 only, and the score that gets its weight is cut at 0.05', () => {
+  const { baseline, changes } = experiments(
+    { primary: 'falls' },
+    { primary: 'falls' },
+  );
+
+  const verdicts = new ManyToOneVerdicts({
+    primary: higher('primary'),
+    secondaries: [],
+    comparison: apart(
+      { bootstrap: 0, permutation: 0 },
+      { bootstrap: 10, permutation: 40 },
+    ),
+  }).verdicts({ baseline, changes });
+
+  assert.deepEqual(
+    verdicts.map(({ primary }) => [
+      primary.result,
+      'adjusted' in primary ? primary.simultaneous : undefined,
+    ]),
+    [
+      ['worse', { bounds: 'high', high: 0 }],
+      // A score that falls draws +1 from [a, a] and −0.5 from [a, b].
+      ['inconclusive', { bounds: 'both', level: 0.95, low: -0.5, high: 1 }],
+    ],
+  );
+});
+
+test('a secondary score behind a closed gate never gets weight: its simultaneous interval has no bound', () => {
+  const { baseline, changes } = experiments({
+    primary: 'flat',
+    secondary: 'rises',
+  });
+
+  const [verdicts] = new ManyToOneVerdicts({
+    primary: higher('primary'),
+    secondaries: [higher('secondary')],
+    comparison: apart(
+      { bootstrap: 0, permutation: 0 },
+      { bootstrap: 0, permutation: 0 },
+    ),
+  }).verdicts({ baseline, changes });
+
+  assert.deepEqual(
+    {
+      gate: verdicts.gate,
+      primary:
+        'adjusted' in verdicts.primary
+          ? verdicts.primary.simultaneous
+          : undefined,
+      secondaries: verdicts.secondaries.map((entry) =>
+        'adjusted' in entry ? [entry.result, entry.simultaneous] : undefined,
+      ),
+    },
+    {
+      gate: 'closed',
+      primary: { bounds: 'both', level: 0.95, low: 0, high: 0 },
+      secondaries: [['inconclusive', { bounds: 'none' }]],
+    },
+  );
 });

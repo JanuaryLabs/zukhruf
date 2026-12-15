@@ -6,6 +6,18 @@
 # statsmodels do (ADR 0004), so the script writes pmin(adjusted_p, 1). Below 1
 # the two caps give the same value.
 #
+# Each case also has the local level of each hypothesis, as simConfint of
+# gMCP 0.8-17 (R/graphMCP.R) takes it for its simultaneous confidence
+# intervals (ADR 0007): alpha times the weights of gMCP's final graph,
+# getWeights(gMCP(graph, p, alpha)), or of its first graph when every
+# hypothesis is rejected. gMCP rejects as graphicalMCP does in all cases but
+# two, where gMCP rejects more: it rejects a p of 0 at a weight of 0 (p <= w *
+# alpha), and it decides with the tolerance of all.equal, so it rejects
+# 0.0500000004 at 0.05. In those two cases the level is of the graph that
+# gMCP's own rejectNode makes from graphicalMCP's rejected hypotheses, in
+# their order, so each level goes with the rejections of the fixture. Any
+# other case where the two disagree stops the script.
+#
 # The cases:
 # - the published examples: the shortcut-testing, introduction and
 #   closed-testing vignettes, the example of the graph_test_shortcut help page,
@@ -24,25 +36,50 @@
 #
 # Each number is written with 17 significant digits, so JSON.parse reads the
 # same double that R used. Never edit expected.json by hand: run this script
-# again. It needs R and graphicalMCP 0.3.1, with matrixStats and mvtnorm, in a
-# user library:
+# again. It needs R, gMCP 0.8-17 from Nix, and graphicalMCP 0.3.1, with
+# matrixStats and mvtnorm, in a user library:
 #
-#   R_LIBS_USER=~/.local/share/R/library nix shell nixpkgs#R --command \
-#     Rscript packages/statistics/src/fixtures/graphical-bonferroni/generate.R
+#   R_LIBS_USER=~/.local/share/R/library nix-shell -p R rPackages.gMCP --run \
+#     'Rscript packages/statistics/src/fixtures/graphical-bonferroni/generate.R'
 #
 # The library was made with install.packages(c("matrixStats", "mvtnorm")) from
 # CRAN and install.packages("graphicalMCP_0.3.1.tar.gz", repos = NULL) from
-# https://cran.r-project.org/src/contrib/Archive/graphicalMCP/.
+# https://cran.r-project.org/src/contrib/Archive/graphicalMCP/. gMCP is not
+# attached: its fallback and others would hide graphicalMCP's.
 library(graphicalMCP)
 
 if (packageVersion("graphicalMCP") != "0.3.1") {
   stop("This fixture is made with graphicalMCP 0.3.1, not ", packageVersion("graphicalMCP"))
+}
+if (packageVersion("gMCP") != "0.8.17") {
+  stop("This fixture is made with gMCP 0.8-17, not ", packageVersion("gMCP"))
+}
+
+# The local levels of simConfint of gMCP 0.8-17 (R/graphMCP.R): alpha times
+# the weights of the final graph, or of the first one when every hypothesis is
+# rejected.
+levels_of <- function(name, hypotheses, transitions, p, alpha, rejected) {
+  graph <- gMCP::matrix2graph(transitions, hypotheses)
+  result <- gMCP::gMCP(graph, p, alpha = alpha)
+  if (all(rejected)) return(unname(gMCP::getWeights(graph)) * alpha)
+  if (identical(unname(gMCP::getRejected(result)), rejected)) {
+    return(unname(gMCP::getWeights(result)) * alpha)
+  }
+  if (!(name %in% c("evals: bootstrap p-values of 0 and 1", "alpha: 4e-10 above alpha"))) {
+    stop("gMCP and graphicalMCP reject other hypotheses in \"", name, "\"")
+  }
+  final <- graph
+  for (hypothesis in which(rejected)) {
+    final <- gMCP::rejectNode(final, paste0("H", hypothesis))
+  }
+  unname(gMCP::getWeights(final)) * alpha
 }
 
 cases <- list()
 add <- function(name, hypotheses, transitions, p, alpha = 0.025) {
   graph <- graph_create(hypotheses, transitions)
   outputs <- graph_test_shortcut(graph, p, alpha)$outputs
+  rejected <- unname(outputs$rejected)
   cases[[length(cases) + 1]] <<- list(
     case = name,
     weights = unname(graph$hypotheses),
@@ -50,7 +87,10 @@ add <- function(name, hypotheses, transitions, p, alpha = 0.025) {
     p = p,
     adjusted = pmin(unname(outputs$adjusted_p), 1),
     alpha = alpha,
-    rejected = unname(outputs$rejected)
+    rejected = rejected,
+    levels = levels_of(
+      name, unname(graph$hypotheses), unname(graph$transitions), p, alpha, rejected
+    )
   )
 }
 add_graph <- function(name, graph, p, alpha = 0.025) {
@@ -319,7 +359,8 @@ case_json <- function(case) {
     "   \"p\": ", vector_json(case$p), ",\n",
     "   \"adjusted\": ", vector_json(case$adjusted), ",\n",
     "   \"alpha\": ", number(case$alpha), ",\n",
-    "   \"rejected\": [", paste(tolower(case$rejected), collapse = ", "), "]\n",
+    "   \"rejected\": [", paste(tolower(case$rejected), collapse = ", "), "],\n",
+    "   \"levels\": ", vector_json(case$levels), "\n",
     "  }"
   )
 }
@@ -331,7 +372,8 @@ writeLines(
     paste0(
       " \"generator\": ",
       string_json(sprintf(
-        "graphicalMCP %s, %s", packageVersion("graphicalMCP"), R.version.string
+        "graphicalMCP %s, gMCP %s, %s",
+        packageVersion("graphicalMCP"), packageVersion("gMCP"), R.version.string
       )),
       ","
     ),

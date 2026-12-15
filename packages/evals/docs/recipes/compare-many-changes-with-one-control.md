@@ -78,11 +78,11 @@ const verdicts = new ManyToOneVerdicts({
 for (const change of verdicts) {
   const { primary } = change;
   console.log(
-    `${change.change} against ${change.baseline} (family ${change.family}, gate ${change.gate}): ${primary.result}`,
+    `${change.change} against ${change.baseline} (family ${change.family}, gate ${change.gate}): ${primary.result}${primary.result === 'untested' ? '' : `, simultaneous ${JSON.stringify(primary.simultaneous)}`}`,
   );
   for (const secondary of change.secondaries)
     console.log(
-      `  ${secondary.verdict.name}: ${secondary.result}${secondary.result === 'untested' ? '' : `, p ${secondary.verdict.p.toFixed(4)}, adjusted p ${secondary.adjusted.toFixed(4)}`}`,
+      `  ${secondary.verdict.name}: ${secondary.result}${secondary.result === 'untested' ? '' : `, p ${secondary.verdict.p.toFixed(4)}, adjusted p ${secondary.adjusted.toFixed(4)}, simultaneous ${JSON.stringify(secondary.simultaneous)}`}`,
     );
 }
 ```
@@ -90,10 +90,10 @@ for (const change of verdicts) {
 Output:
 
 ```
-unicode61 against bm25 (family 2, gate open): better
-  MRR@10: better, p 0.0010, adjusted p 0.0020
-porter against bm25 (family 2, gate closed): worse
-  MRR@10: inconclusive, p 0.0010, adjusted p 1.0000
+unicode61 against bm25 (family 2, gate open): better, simultaneous {"bounds":"low","low":0}
+  MRR@10: better, p 0.0010, adjusted p 0.0020, simultaneous {"bounds":"low","low":0}
+porter against bm25 (family 2, gate closed): worse, simultaneous {"bounds":"high","high":0}
+  MRR@10: inconclusive, p 0.0010, adjusted p 1.0000, simultaneous {"bounds":"none"}
 ```
 
 ## What the output shows
@@ -101,6 +101,7 @@ porter against bm25 (family 2, gate closed): worse
 - **The family is 2 changes.** Each primary score starts with 0.05 / 2. unicode61 rises by 0.1 on each of the 12 tests. 2^12 swap patterns are more than 2000 resamples, so the paired permutation test draws them. Almost no resample is as extreme as the observed difference, so p is close to its least value, 2 / 2001, and it is better.
 - **unicode61's gate is open**, so MRR@10 is tested with the weight that nDCG@10 passed on to it: better.
 - **porter falls on nDCG@10**: worse. A worse primary score hands its weight to the other changes' primary scores and none to its own secondary scores, so MRR@10, which rises by 0.1 on each test and has a raw p of 0.0010, has an adjusted p of 1: inconclusive. Before #7746 that score read "better" beside a worse primary score.
+- **Each tested score has a simultaneous interval that agrees with its verdict** ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). A score that passes has the half-line from 0 on the side of its change − baseline: unicode61's two scores [0, ∞), porter's nDCG@10 (−∞, 0]. porter's MRR@10 never got weight, so its interval has no bound. A score that does not pass and holds weight gets the bootstrap interval at its share of 0.05, such as `{"bounds":"both","level":0.975,…}`. A non-inferiority rule ("the change loses at most δ") reads this interval, never `verdict.difference`, which is the marginal 95% interval of the score alone. A score that passes gives only its side of 0, no margin. The intervals target a joint coverage of 0.95; Strassburger and Bretz (2008) prove it for gMCP's one-sided form, not for this two-sided adaptation.
 
 ## Things to know
 

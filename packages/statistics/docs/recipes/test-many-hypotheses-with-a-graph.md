@@ -9,14 +9,20 @@
 1. Write the hypothesis weights: `weights[i]` is the share of alpha that hypothesis i holds at the start. Each is from 0 to 1, and they sum to at most 1.
 2. Write the transition weights as a matrix: `transitions[i][j]` is the share of the weight of hypothesis i that goes to hypothesis j when i is rejected. Each is from 0 to 1, each row sums to at most 1, and `transitions[i][i]` is 0.
 3. Make a `GraphicalBonferroni` with both. A graph out of these bounds throws a `RangeError`.
-4. Give the p-values, in the order of the weights, and alpha to `test`. It gives the adjusted p-values and which hypotheses are rejected at alpha, as `graph_test_shortcut` gives them.
+4. Give the p-values, in the order of the weights, and alpha to `test`. It gives the adjusted p-values and which hypotheses are rejected at alpha, as `graph_test_shortcut` gives them, and the local level of each hypothesis, as `simConfint` of gMCP 0.8-17 takes it for its simultaneous confidence intervals ([ADR 0007](../adr/0007-graphical-bonferroni-also-gives-the-local-levels-of-gmcps-simultaneous-confidence-intervals.md)).
+5. For an interval of a hypothesis that is not rejected, cut its bootstrap distribution at its local level with `PercentileInterval#atAlpha`.
 
 ## The program
 
 The graph of graphicalMCP's shortcut-testing vignette: two doses, each with a primary hypothesis (H1, H2) and a secondary one (H3, H4). Each primary hypothesis starts with half of alpha. A rejected primary hypothesis passes half its weight to the other primary hypothesis and half to its own secondary one. A rejected secondary hypothesis passes all its weight to the primary hypothesis of the other dose. For a comparison, the program also gives the Holm adjusted p-values of the same p-values.
 
 ```ts title="graph.ts"
-import { GraphicalBonferroni, Holm } from '@zukhruf/statistics';
+import {
+  GraphicalBonferroni,
+  Holm,
+  Linear,
+  PercentileInterval,
+} from '@zukhruf/statistics';
 
 // Two doses. H1 and H2 are the primary hypotheses, H3 and H4 the secondary
 // ones (graphicalMCP 0.3.1, shortcut-testing vignette).
@@ -30,24 +36,38 @@ const graph = new GraphicalBonferroni({
   ],
 });
 const p = [0.018, 0.01, 0.105, 0.006];
-const { adjusted, rejected } = graph.test(p, { alpha: 0.025 });
+const { adjusted, rejected, levels } = graph.test(p, { alpha: 0.025 });
 for (const [index, value] of adjusted.entries())
   console.log(
-    `H${index + 1}: p ${p[index]}, adjusted ${value}, rejected ${rejected[index]}`,
+    `H${index + 1}: p ${p[index]}, adjusted ${value}, rejected ${rejected[index]}, level ${levels[index]}`,
   );
 
 // The same p-values with Holm, which treats the four hypotheses alike.
 console.log('Holm:', new Holm().adjust(p));
+
+// H3 is not rejected: its interval at its local level, from a bootstrap
+// distribution of its effect, beside its marginal 95% interval.
+const effect = [0.4, -0.2, 0.1, 0.3, 0.05, -0.1, 0.25, 0.2, 0.15, 0, 0.35, 0.1];
+const percentile = new PercentileInterval({
+  low: 0.025,
+  high: 0.975,
+  method: new Linear(),
+});
+const level = levels[2] ?? 0;
+console.log('H3, marginal:', percentile.of(effect));
+console.log(`H3, at its level ${level}:`, percentile.atAlpha(level).of(effect));
 ```
 
 Output:
 
 ```
-H1: p 0.018, adjusted 0.023999999999999997, rejected true
-H2: p 0.01, adjusted 0.02, rejected true
-H3: p 0.105, adjusted 0.105, rejected false
-H4: p 0.006, adjusted 0.023999999999999997, rejected true
+H1: p 0.018, adjusted 0.023999999999999997, rejected true, level 0
+H2: p 0.01, adjusted 0.02, rejected true, level 0
+H3: p 0.105, adjusted 0.105, rejected false, level 0.025
+H4: p 0.006, adjusted 0.023999999999999997, rejected true, level 0
 Holm: [ 0.036, 0.03, 0.105, 0.024 ]
+H3, marginal: ConfidenceInterval { low: -0.17250000000000001, high: 0.38625 }
+H3, at its level 0.025: ConfidenceInterval { low: -0.18625, high: 0.39312500000000006 }
 ```
 
 graphicalMCP prints the same values to 3 digits: `0.024 0.020 0.105 0.024`.
@@ -56,6 +76,7 @@ graphicalMCP prints the same values to 3 digits: `0.024 0.020 0.105 0.024`.
 
 - **The graph rejects three hypotheses at 0.025, and Holm rejects one.** H2 has the smallest p / w: 0.01 / 0.5 = 0.02. When H2 is rejected, H1 holds 0.75 and H4 holds 0.25. H4 then has 0.006 / 0.25 = 0.024, and H1 has 0.018 / 0.75 = 0.024. Holm spreads alpha over all four hypotheses: H4 gets 0.006 · 4 = 0.024, but H2 gets 0.01 · 3 = 0.03 and H1 gets 0.018 · 2 = 0.036.
 - **The adjusted p-value of H4 is the running maximum.** Each adjusted p-value is the largest p / w met so far in the sweep, so it is never below the one before it.
+- **H3 holds all of alpha at the end.** H1, H2 and H4 are rejected and leave the graph, so their level is 0, and their weight has flowed to H3: its level is 0.025, the whole alpha. Its interval at that level is wider than its marginal one at 0.05. A rejected hypothesis's interval is bounded only at its null value, as gMCP's `c(mu, Inf)`; when every hypothesis is rejected, the levels are of the first graph.
 - **0.023999999999999997 is not 0.024.** The weight 0.75 comes from 0.5 + 0.5 · 0.5, and 0.018 / 0.75 rounds below 0.024. graphicalMCP gives the same bits.
 
 ## Things to know
