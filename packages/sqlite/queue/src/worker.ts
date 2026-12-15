@@ -1,13 +1,13 @@
 import {
   type Clock,
   type WipData,
-  type WorkOptions,
   type WorkerState,
   systemClock,
 } from 'pg-boss';
 
 import { Future } from '@zukhruf/async';
 
+import type { WorkOptions } from './job-queue.ts';
 import { Timers } from './timers.ts';
 
 // work()'s options as checkWorkArgs copies them, with the poll intervals it

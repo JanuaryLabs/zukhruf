@@ -9,7 +9,6 @@ import {
   type Clock,
   type ClockTimer,
   type CompleteOptions,
-  type FetchOptions,
   type FindJobsOptions,
   type Job,
   type JobAttempt,
@@ -29,7 +28,6 @@ import {
   type UpdateQueueOptions,
   type WipData,
   type WorkHandler,
-  type WorkOptions,
   policies,
   scheduleKinds,
   schedulePrecisions,
@@ -51,10 +49,12 @@ import { Database } from './database.ts';
 import { CurrentOperation } from './in-flight.ts';
 import { JobFetcher } from './job-fetcher.ts';
 import type {
+  FetchOptions,
   FoundJob,
   JobQueue,
   ListedQueue,
   StartOptions,
+  WorkOptions,
 } from './job-queue.ts';
 import { JobRows } from './job-rows.ts';
 import type { JobRow } from './job-rows.ts';
@@ -92,10 +92,12 @@ export { SqliteJobQueueWarning } from './sqlite-job-queue-warning.ts';
 export { TimekeeperWarning } from './timekeeper-warning.ts';
 
 export type {
+  FetchOptions,
   FoundJob,
   JobQueue,
   ListedQueue,
   StartOptions,
+  WorkOptions,
 } from './job-queue.ts';
 
 function toError(value: unknown): Error {
@@ -220,7 +222,6 @@ export class SqliteJobQueue
   // manager.js:228, 262: this instance's id, which a handler_overrun warning
   // names (12.38.0).
   readonly #instanceId = randomUUID();
-  readonly #warnedFetchOptions = new Set<string>();
   // pg-boss's notifier.available (node_modules/pg-boss/dist/notifier.js:29):
   // this instance listens from start() to stop() when useListenNotify is on.
   #notifier: NotifierPhase = { kind: 'unavailable' };
@@ -1537,8 +1538,6 @@ export class SqliteJobQueue
       burstWhenReadyExceeds,
       burstWhenBatchFull = false,
       includeMetadata = false,
-      priority,
-      orderByCreatedOn,
       heartbeatRefreshSeconds,
       minPriority,
       maxPriority,
@@ -1602,7 +1601,6 @@ export class SqliteJobQueue
             localGroupConcurrency == null
               ? undefined
               : this.#localGroups.atCapacity(name);
-          this.#warnDeprecatedFetchOptions({ priority, orderByCreatedOn });
           const now = this.#now();
           return LockWait.run(
             this.#activity,
@@ -1712,7 +1710,6 @@ export class SqliteJobQueue
   // is a Postgres connection.
   async fetch(name: string, options: FetchOptions = {}) {
     Attorney.checkFetchArgs(name, options);
-    this.#warnDeprecatedFetchOptions(options);
     const {
       batchSize,
       includeMetadata,
@@ -2082,25 +2079,6 @@ export class SqliteJobQueue
     }
     this.#queueCache.fill(queue);
     return queue;
-  }
-
-  // A DeprecationWarning, not a queue event, once per option per instance and
-  // only when the option is set to false (node_modules/pg-boss/dist/
-  // manager.js:161-167, 2073-2080).
-  #warnDeprecatedFetchOptions(options: {
-    priority?: boolean | undefined;
-    orderByCreatedOn?: boolean | undefined;
-  }): void {
-    for (const option of ['priority', 'orderByCreatedOn'] as const) {
-      if (options[option] === false && !this.#warnedFetchOptions.has(option)) {
-        this.#warnedFetchOptions.add(option);
-        process.emitWarning(
-          `${option}: false is deprecated and now ignored. Jobs are always fetched in priority and creation order. Remove it; it will be rejected in the next major.`,
-          'DeprecationWarning',
-          'PGBOSS_DEP_FETCH_SORT',
-        );
-      }
-    }
   }
 
   // Wakes every worker of a queue, busy ones included, so each fetches now

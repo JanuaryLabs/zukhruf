@@ -9,7 +9,6 @@ import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
 import { supervised } from '../testing/supervised.ts';
-import { WarningsHeardHere } from '../testing/warnings-heard-here.ts';
 import { ParityRun } from './backends.ts';
 import { Observe } from './observe.ts';
 import { Parity } from './parity.ts';
@@ -32,9 +31,6 @@ async function attempt(queue: JobQueue, name: string, n: number) {
 // What a fetch with options that the types refuse did.
 const refused = (queue: JobQueue, name: unknown, options?: unknown) =>
   outcome(() => Reflect.apply(queue.fetch, queue, [name, options]));
-
-const sortWarning =
-  'is deprecated and now ignored. Jobs are always fetched in priority and creation order. Remove it; it will be rejected in the next major.';
 
 describe('fetch()', () => {
   it('gives no job from an empty queue, then one job for each call, with the minimal fields and no signal', async () => {
@@ -107,12 +103,10 @@ describe('fetch()', () => {
         await queue.send('jobs', null, { id: id(n), priority });
       }
       await queue.send('jobs', null, { id: id(5), startAfter: 60 });
-      // The deprecated sort options change nothing.
-      const unsorted = { priority: false, orderByCreatedOn: false };
       return {
-        first: ids(await queue.fetch('jobs', { batchSize: 1, ...unsorted })),
+        first: ids(await queue.fetch('jobs', { batchSize: 1 })),
         second: ids(await queue.fetch('jobs', { batchSize: 2 })),
-        third: ids(await queue.fetch('jobs', { batchSize: 3, ...unsorted })),
+        third: ids(await queue.fetch('jobs', { batchSize: 3 })),
         fourth: ids(await queue.fetch('jobs', { batchSize: 3 })),
       };
     });
@@ -558,7 +552,6 @@ describe('fetch()', () => {
           batchSize: undefined,
         }),
         includeMetadata: await refused(queue, 'jobs', { includeMetadata: 1 }),
-        priority: await refused(queue, 'jobs', { priority: 1 }),
         ignoreStartAfter: await refused(queue, 'jobs', { ignoreStartAfter: 1 }),
         minPriority: await refused(queue, 'jobs', { minPriority: 1.5 }),
         maxPriority: await refused(queue, 'jobs', { maxPriority: null }),
@@ -575,54 +568,11 @@ describe('fetch()', () => {
       batchSizeFraction: 'AssertionError: batchSize must be an integer > 0',
       batchSizeUndefined: 'AssertionError: batchSize must be an integer > 0',
       includeMetadata: 'AssertionError: includeMetadata must be a boolean',
-      priority: 'AssertionError: priority must be a boolean',
       ignoreStartAfter: 'AssertionError: ignoreStartAfter must be a boolean',
       minPriority: 'AssertionError: minPriority must be an integer',
       maxPriority: 'AssertionError: maxPriority must be an integer',
       range: 'AssertionError: minPriority must be <= maxPriority',
       state: { state: 'created', retryCount: 0 },
-    });
-  });
-
-  it('warns one time for each deprecated sort option set to false, for fetch and work together', async () => {
-    const observed = await Parity.assertSame(async ({ queue, clock }) => {
-      const warnings: string[] = [];
-      const onWarning = (warning: Error) => {
-        if ('code' in warning && warning.code === 'PGBOSS_DEP_FETCH_SORT') {
-          warnings.push(warning.message);
-        }
-      };
-      return await WarningsHeardHere.run(onWarning, async () => {
-        await queue.start();
-        await queue.createQueue('jobs');
-        await queue.fetch('jobs', { priority: true, orderByCreatedOn: true });
-        const whenTrue = [...warnings];
-        await queue.fetch('jobs', { priority: false });
-        await queue.fetch('jobs', { priority: false, orderByCreatedOn: false });
-        // process.emitWarning delivers on the next tick.
-        await clock.tick(0);
-        const afterFetch = [...warnings];
-        await queue.work(
-          'jobs',
-          { priority: false, orderByCreatedOn: false },
-          async () => {},
-        );
-        await clock.tick(2000);
-        // process.emitWarning delivers on the next tick.
-        await clock.tick(0);
-        return { whenTrue, afterFetch, afterWork: warnings };
-      });
-    });
-
-    // manager.js:2073-2080, 2086.
-    const both = [
-      `priority: false ${sortWarning}`,
-      `orderByCreatedOn: false ${sortWarning}`,
-    ];
-    assert.deepStrictEqual(observed, {
-      whenTrue: [],
-      afterFetch: both,
-      afterWork: both,
     });
   });
 

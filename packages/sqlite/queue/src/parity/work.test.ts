@@ -32,7 +32,6 @@ describe('workers', () => {
       batchSizeZero: '{"batchSize":0}',
       batchSizeFraction: '{"batchSize":1.5}',
       includeMetadata: '{"includeMetadata":"yes"}',
-      priority: '{"priority":"yes"}',
       localConcurrencyZero: '{"localConcurrency":0}',
       localConcurrencyInfinite: '{"localConcurrency":1e400}',
       perJobResults: '{"perJobResults":"yes"}',
@@ -95,7 +94,6 @@ describe('workers', () => {
       batchSizeZero: rejects('batchSize must be an integer > 0'),
       batchSizeFraction: rejects('batchSize must be an integer > 0'),
       includeMetadata: rejects('includeMetadata must be a boolean'),
-      priority: rejects('priority must be a boolean'),
       localConcurrencyZero: rejects('localConcurrency must be an integer >= 1'),
       localConcurrencyInfinite: rejects(
         'localConcurrency must be an integer >= 1',

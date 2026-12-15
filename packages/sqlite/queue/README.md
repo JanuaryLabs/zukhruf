@@ -2,7 +2,7 @@
 
 A program sends jobs to a queue, and workers do the jobs later, also after the program restarts. [pg-boss](https://github.com/timgit/pg-boss) is a job queue that keeps its jobs in Postgres. A program that has no Postgres server, for example a desktop app or a CLI, cannot use it. This package keeps the jobs in one SQLite file through `node:sqlite`, and gives the API of pg-boss: the same method names, the same options, the same results and the same errors. The API is a declared subset of pg-boss: 19 methods of `PgBoss`.
 
-Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code.
+Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: an older release leaves a newer file alone ([ADR 0006](./docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), and `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -216,7 +216,6 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | `SqliteJobQueueWarning` | `ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD`    | `queue: <name>` and `worker: <id>`                                                   | At a stop, the fail of a worker's active jobs fails, and nothing listens for `'error'`. The `cause` is the failure of the fail.             |
 | `SqliteJobQueueWarning` | `ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW` | `queue: <name>` and `worker: <id>`                                                   | The same, and an `'error'` listener throws. The `cause` is what the listener threw.                                                         |
 | `TimekeeperWarning`     | `ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED`   | `schedule: <name>` and `key: <key>`, or `job: <id>` when the job's data is no object | A send-it job fails to forward an occurrence, and its `'error'` reaches no listener, or a listener throws. The send-it job still completes. |
-| `DeprecationWarning`    | `PGBOSS_DEP_FETCH_SORT`                     | none                                                                                 | A fetch gets `priority: false` or `orderByCreatedOn: false`. pg-boss's own code, once per option and instance.                              |
 
 ## The same concepts in other systems
 
@@ -228,10 +227,11 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 
 ## API
 
-The types that come from `pg-boss` (`Queue`, `SendOptions`, `Job`, `PgBossEventMap` and the others) are the types of pg-boss 12.39.0, as `src/job-queue.ts` and `src/index.ts` import them. pg-boss leaves `StartOptions` out of its exported types, so this package exports it, read off `PgBoss.start`.
+The types that come from `pg-boss` (`Queue`, `SendOptions`, `Job`, `PgBossEventMap` and the others) are the types of pg-boss 12.39.0, as `src/job-queue.ts` and `src/index.ts` import them. pg-boss leaves `StartOptions` out of its exported types, so this package exports it, read off `PgBoss.start`. The package exports `FetchOptions` and `WorkOptions`: pg-boss's types without `priority` and `orderByCreatedOn`, which pg-boss ignores since 12.30.0 and removes in its next major: jobs are always fetched in priority, then creation order. A call that names either option does not compile, and this package does not read them ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
 
 ```ts
 // The subset of PgBoss, in the types of pg-boss. A PgBoss satisfies it as is.
+// FetchOptions and WorkOptions omit priority and orderByCreatedOn.
 interface JobQueue {
   on(event: 'error', listener: (error: Error) => void): this;
   start(options?: StartOptions): Promise<this>;
@@ -453,6 +453,7 @@ class SqliteJobQueueThread
 - [0008 The engine runs in a thread of its own, and the handlers stay on the host](./docs/adr/0008-the-engine-runs-in-a-thread-of-its-own-and-the-handlers-stay-on-the-host.md)
 - [0009 A write that meets the lock of another process waits for it off the thread, until stop()](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md)
 - [0010 The host installs the tables, and start() only checks them](./docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md)
+- [0011 fetch() and work() take no sort options](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)
 
 ## Development
 

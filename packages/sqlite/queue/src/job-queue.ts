@@ -1,7 +1,6 @@
 import type {
   CommandResponse,
   CompleteOptions,
-  FetchOptions,
   FindJobsOptions,
   Job,
   JobAttempt,
@@ -9,6 +8,8 @@ import type {
   ListOptions,
   OffWorkOptions,
   PgBoss,
+  FetchOptions as PgBossFetchOptions,
+  WorkOptions as PgBossWorkOptions,
   Queue,
   QueuePolicy,
   QueueResult,
@@ -20,8 +21,15 @@ import type {
   StopOptions,
   UpdateQueueOptions,
   WorkHandler,
-  WorkOptions,
 } from 'pg-boss';
+
+// pg-boss's fetch and work options without the two sort options that it
+// ignores since 12.30.0 and removes in its next major (node_modules/pg-boss/
+// dist/types.d.ts:1067-1076): jobs are always fetched in priority, then
+// creation order (ADR 0011).
+type SortOptions = 'priority' | 'orderByCreatedOn';
+export type FetchOptions = Omit<PgBossFetchOptions, SortOptions>;
+export type WorkOptions = Omit<PgBossWorkOptions, SortOptions>;
 
 // pg-boss's JobWithMetadata with the fields its declaration marks non-null
 // but its runtime returns as null: the schema stores them in nullable columns
@@ -58,8 +66,9 @@ export type ListedQueue = Omit<
 };
 
 // The subset of pg-boss's PgBoss API (node_modules/pg-boss/dist/index.d.ts)
-// that SqliteJobQueue implements, in pg-boss's own types. A PgBoss instance
-// satisfies it as is. Job data is unknown: a caller validates what it reads.
+// that SqliteJobQueue implements, in pg-boss's own types but for the fetch and
+// work options above. A PgBoss instance satisfies it as is. Job data is
+// unknown: a caller validates what it reads.
 // pg-boss 12.39.0 declares StartOptions (dist/types.d.ts:1455) but leaves it
 // out of the root's exported types (dist/index.d.ts:128), so it is read off
 // start() itself.

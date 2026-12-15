@@ -11,7 +11,6 @@ import type {
   PgBossEventMap,
   SendOptions,
   WorkHandler,
-  WorkOptions,
 } from 'pg-boss';
 import { policies, scheduleKinds, scheduleMissedPolicies } from 'pg-boss';
 
@@ -20,6 +19,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import type { Activity } from './activity.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
+import type { WorkOptions } from './job-queue.ts';
 import { LockWait } from './lock-wait.ts';
 import { NaiveTimestamp } from './naive-timestamp.ts';
 import { Recurrence } from './recurrence.ts';

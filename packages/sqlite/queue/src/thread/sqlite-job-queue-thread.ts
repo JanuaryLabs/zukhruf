@@ -7,7 +7,6 @@ import {
   type Clock,
   type CommandResponse,
   type CompleteOptions,
-  type FetchOptions,
   type FindJobsOptions,
   type Job,
   type JobAttempt,
@@ -25,7 +24,6 @@ import {
   type UpdateQueueOptions,
   type WipData,
   type WorkHandler,
-  type WorkOptions,
   systemClock,
 } from 'pg-boss';
 
@@ -35,10 +33,12 @@ import { ConnectionLostError } from '@zukhruf/rpc';
 import { Attorney } from '../attorney.ts';
 import type { SqliteJobQueueSettings } from '../index.ts';
 import type {
+  FetchOptions,
   FoundJob,
   JobQueue,
   ListedQueue,
   StartOptions,
+  WorkOptions,
 } from '../job-queue.ts';
 import { Timers } from '../timers.ts';
 import { EngineThread, type ThreadHost } from './engine-thread.ts';

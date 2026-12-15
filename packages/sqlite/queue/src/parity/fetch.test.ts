@@ -3,63 +3,43 @@ import { describe, it } from 'node:test';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
-import { WarningsHeardHere } from '../testing/warnings-heard-here.ts';
 import { ParityRun } from './backends.ts';
 import { Parity } from './parity.ts';
 
 describe('fetch', () => {
-  it('takes jobs by priority then creation, ignoring the deprecated sort options and ignoreStartAfter', async () => {
+  it('takes jobs by priority then creation, ignoring ignoreStartAfter', async () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
-      const warnings: string[] = [];
-      const onWarning = (warning: Error) => {
-        if ('code' in warning && warning.code === 'PGBOSS_DEP_FETCH_SORT') {
-          warnings.push(warning.message);
-        }
-      };
-      return await WarningsHeardHere.run(onWarning, async () => {
-        await queue.start();
-        await queue.createQueue('jobs');
-        // Sent in this order, a millisecond apart: ids say nothing about it.
-        const sends: [number, number][] = [
-          [4, 0],
-          [3, 1],
-          [2, 0],
-          [1, 1],
-        ];
-        for (const [index, [n, priority]] of sends.entries()) {
-          await clock.setTime(Date.parse(ParityRun.start) + index);
-          await queue.send('jobs', null, { id: id(n), priority });
-        }
-        await queue.send('jobs', null, { id: id(5), startAfter: 60 });
+      await queue.start();
+      await queue.createQueue('jobs');
+      // Sent in this order, a millisecond apart: ids say nothing about it.
+      const sends: [number, number][] = [
+        [4, 0],
+        [3, 1],
+        [2, 0],
+        [1, 1],
+      ];
+      for (const [index, [n, priority]] of sends.entries()) {
+        await clock.setTime(Date.parse(ParityRun.start) + index);
+        await queue.send('jobs', null, { id: id(n), priority });
+      }
+      await queue.send('jobs', null, { id: id(5), startAfter: 60 });
 
-        const ran: string[] = [];
-        await queue.work(
-          'jobs',
-          { priority: false, orderByCreatedOn: false, ignoreStartAfter: true },
-          async ([job]) => {
-            ran.push(job?.id ?? '');
-          },
-        );
-        await flush(clock);
-        for (let polls = 0; polls < 6; polls++) {
-          await clock.tick(2000);
-          await flush(clock);
-        }
-        return { ran, warnings: warnings.sort() };
+      const ran: string[] = [];
+      await queue.work('jobs', { ignoreStartAfter: true }, async ([job]) => {
+        ran.push(job?.id ?? '');
       });
+      await flush(clock);
+      for (let polls = 0; polls < 6; polls++) {
+        await clock.tick(2000);
+        await flush(clock);
+      }
+      return ran;
     });
 
     // Always `ORDER BY priority desc, created_on` (node_modules/pg-boss/dist/
     // plans.js:2538-2561); work() never forwards ignoreStartAfter
-    // (manager.js:1227-1252) and warns once per deprecated sort option
-    // (manager.js:2073-2080).
-    assert.deepStrictEqual(observed, {
-      ran: [id(3), id(1), id(4), id(2)],
-      warnings: [
-        'orderByCreatedOn: false is deprecated and now ignored. Jobs are always fetched in priority and creation order. Remove it; it will be rejected in the next major.',
-        'priority: false is deprecated and now ignored. Jobs are always fetched in priority and creation order. Remove it; it will be rejected in the next major.',
-      ],
-    });
+    // (manager.js:1227-1252).
+    assert.deepStrictEqual(observed, [id(3), id(1), id(4), id(2)]);
   });
 
   it('takes only jobs within minPriority and maxPriority', async () => {
@@ -85,43 +65,31 @@ describe('fetch', () => {
     assert.deepStrictEqual(observed, [id(2), id(3)]);
   });
 
-  it('read the options once at work(), and warn only for a sort option set to false', async () => {
+  it('read the options once at work()', async () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
-      const warnings: string[] = [];
-      const onWarning = (warning: Error) => {
-        if ('code' in warning && warning.code === 'PGBOSS_DEP_FETCH_SORT') {
-          warnings.push(warning.message);
-        }
-      };
-      return await WarningsHeardHere.run(onWarning, async () => {
-        await queue.start();
-        await queue.createQueue('jobs');
-        for (const n of [1, 2, 3]) {
-          await queue.send('jobs', null, { id: id(n) });
-        }
-        const batches: number[] = [];
-        const options = {
-          batchSize: 1,
-          priority: true,
-          orderByCreatedOn: true,
-        };
-        await queue.work('jobs', options, async (jobs) => {
-          batches.push(jobs.length);
-        });
-        // Too late: pg-boss copied and destructured the options at work().
-        options.batchSize = 10;
-        await flush(clock);
-        for (let polls = 0; polls < 3; polls++) {
-          await clock.tick(2000);
-          await flush(clock);
-        }
-        return { batches, warnings };
+      await queue.start();
+      await queue.createQueue('jobs');
+      for (const n of [1, 2, 3]) {
+        await queue.send('jobs', null, { id: id(n) });
+      }
+      const batches: number[] = [];
+      const options = { batchSize: 1 };
+      await queue.work('jobs', options, async (jobs) => {
+        batches.push(jobs.length);
       });
+      // Too late: pg-boss copied and destructured the options at work().
+      options.batchSize = 10;
+      await flush(clock);
+      for (let polls = 0; polls < 3; polls++) {
+        await clock.tick(2000);
+        await flush(clock);
+      }
+      return batches;
     });
 
     // attorney.js:371 copies the options and manager.js:1181 destructures
-    // them; manager.js:2075 warns only for `=== false`.
-    assert.deepStrictEqual(observed, { batches: [1, 1, 1], warnings: [] });
+    // them.
+    assert.deepStrictEqual(observed, [1, 1, 1]);
   });
 
   it('hand a whole batch to the handler in one call', async () => {

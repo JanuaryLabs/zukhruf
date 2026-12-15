@@ -7,7 +7,6 @@ import type {
   StopOptions,
   Warning,
   WipData,
-  WorkOptions,
 } from 'pg-boss';
 
 import { type EncodedReason, ErrorCodec, isEncodedReason } from '@zukhruf/rpc';
@@ -19,7 +18,12 @@ import {
 
 import { DatabaseError } from '../database-error.ts';
 import type { SqliteJobQueueSettings } from '../index.ts';
-import type { FoundJob, ListedQueue, StartOptions } from '../job-queue.ts';
+import type {
+  FoundJob,
+  ListedQueue,
+  StartOptions,
+  WorkOptions,
+} from '../job-queue.ts';
 import { SqliteJobQueueWarning } from '../sqlite-job-queue-warning.ts';
 import { UnsupportedStartAfterError } from '../start-after.ts';
 import { TimekeeperWarning } from '../timekeeper-warning.ts';

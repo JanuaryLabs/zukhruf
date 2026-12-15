@@ -12,6 +12,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
+  type JobQueue,
   SqliteJobQueue,
   SqliteJobQueueWarning,
   TimekeeperWarning,
@@ -19,6 +20,7 @@ import {
 import { DateFollowsClock } from './testing/date-follows-clock.ts';
 import { id } from './testing/job-id.ts';
 import { ofWorker } from './testing/of-worker.ts';
+import type { SqliteJobQueueThread } from './thread/sqlite-job-queue-thread.ts';
 
 // Lets what a tick fired finish: SQLite's fetch waits one event-loop turn.
 async function settle(clock: TestClock) {
@@ -82,6 +84,54 @@ describe('SqliteJobQueue', () => {
     );
 
     assert.equal(replacementJobId, id(3));
+    await queue.stop({ graceful: true, close: true });
+  });
+
+  it('refuses in its types the two sort options that pg-boss deprecated, on fetch and on work, and takes the other options', async () => {
+    // typecheck proves the refusals: an @ts-expect-error that has no error
+    // fails it.
+    using database = open(':memory:');
+    SqliteJobQueue.install(database, { rows: 'keep' });
+    const queue = new SqliteJobQueue({ database });
+    const engines: JobQueue[] = [queue];
+    const illegal = engines.flatMap((engine) => [
+      // @ts-expect-error pg-boss always fetches in priority order.
+      () => engine.fetch('jobs', { priority: false }),
+      // @ts-expect-error pg-boss always fetches in creation order.
+      () => engine.fetch('jobs', { orderByCreatedOn: false }),
+      // @ts-expect-error pg-boss always fetches in priority order.
+      () => engine.work('jobs', { priority: false }, async () => {}),
+      // @ts-expect-error pg-boss always fetches in creation order.
+      () => engine.work('jobs', { orderByCreatedOn: false }, async () => {}),
+    ]);
+    const thread = (engine: SqliteJobQueueThread) => [
+      // @ts-expect-error pg-boss always fetches in priority order.
+      () => engine.fetch('jobs', { priority: false }),
+      // @ts-expect-error pg-boss always fetches in creation order.
+      () => engine.fetch('jobs', { orderByCreatedOn: false }),
+      // @ts-expect-error pg-boss always fetches in priority order.
+      () => engine.work('jobs', { priority: false }, async () => {}),
+      // @ts-expect-error pg-boss always fetches in creation order.
+      () => engine.work('jobs', { orderByCreatedOn: false }, async () => {}),
+    ];
+
+    await queue.start();
+    await queue.createQueue('jobs');
+    await queue.send('jobs', null, { id: id(1), priority: 1 });
+    const fetched = await queue.fetch('jobs', {
+      batchSize: 2,
+      includeMetadata: false,
+      ignoreStartAfter: true,
+      minPriority: 1,
+      maxPriority: 1,
+    });
+
+    assert.equal(illegal.length, 4);
+    assert.equal(typeof thread, 'function');
+    assert.deepEqual(
+      fetched.map((job) => job.id),
+      [id(1)],
+    );
     await queue.stop({ graceful: true, close: true });
   });
 

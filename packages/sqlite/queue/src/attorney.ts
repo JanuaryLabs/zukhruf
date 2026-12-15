@@ -193,7 +193,8 @@ export class Attorney {
   }
 
   // attorney.js:358-384. pg-boss checks a copy of the options and writes the
-  // poll intervals onto it; they are returned here instead.
+  // poll intervals onto it; they are returned here instead. Its check of
+  // `priority` (375) is left out: the option is gone (ADR 0011).
   static checkWorkArgs(
     name: unknown,
     args: readonly unknown[],
@@ -227,10 +228,6 @@ export class Attorney {
       'includeMetadata must be a boolean',
     );
     assert(
-      !('priority' in config) || typeof read('priority') === 'boolean',
-      'priority must be a boolean',
-    );
-    assert(
       !('localConcurrency' in config) ||
         (Number.isInteger(read('localConcurrency')) &&
           Number(read('localConcurrency')) >= 1),
@@ -254,7 +251,8 @@ export class Attorney {
   }
 
   // attorney.js:402-409. pg-boss does not check groupConcurrency or
-  // ignoreGroups here.
+  // ignoreGroups here. Its check of `priority` (406) is left out: the option
+  // is gone (ADR 0011).
   static checkFetchArgs(name: unknown, options: object): void {
     assert(name, 'missing queue name');
     const read = (key: string) => Attorney.#read(options, key);
@@ -267,10 +265,6 @@ export class Attorney {
       !('includeMetadata' in options) ||
         typeof read('includeMetadata') === 'boolean',
       'includeMetadata must be a boolean',
-    );
-    assert(
-      !('priority' in options) || typeof read('priority') === 'boolean',
-      'priority must be a boolean',
     );
     assert(
       !('ignoreStartAfter' in options) ||

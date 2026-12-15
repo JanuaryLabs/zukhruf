@@ -25,6 +25,11 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/parity/queue-stats.test.ts` and `src/parity/get-queues.test.ts`.
 - Same: the code. `fetchJobs` of `src/parity/touch.test.ts` checks a batch of ids and gives their attempts.
 
+**The four sends, a millisecond apart, whose order of priority differs from their order of creation, and a deferred fifth job.**
+
+- Places: the scenario of `fetch()` by priority, then by creation, in `src/parity/fetch-call.test.ts`, and the scenario of `work()` in the same order in `src/parity/fetch.test.ts` (ADR 0011 took out the sort options that told the two apart).
+- Same: the arrange step. Differs: `fetch-call.test.ts` sets the clock from `origin` and claims with `fetch()`; `fetch.test.ts` sets it from `ParityRun.start` and runs a worker with `ignoreStartAfter`.
+
 ## Same name, other knowledge
 
 These `outcome` functions look alike, but each compares a different result, so each stays in its test file.
@@ -59,10 +64,6 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 - Same: `cleanUpAfterFailure`, byte for byte.
 - Differs: this `cleanUpAfter` gives the value of its body, because `bareDatabase` gives PGlite's dump. Why a copy: Ezz chose it over public API in `@zukhruf/async` while two packages use it (2026-11-30).
 
-## Copied into `@zukhruf/election`
+## Copied into `@zukhruf/election` and `@zukhruf/mutex`
 
-**`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.**
-
-- Places: `src/testing/warnings-heard-here.ts` (the source, a3df9bd7), and file-level copies in `packages/election/src/leader-election.test.ts` and `packages/election/src/leader-selector.test.ts` (#6308), and in `packages/mutex/src/mutex/acquire-modes.test.ts` (#7033) and `packages/mutex/src/mutex-election.test.ts` (fc63a05e).
-- Same: the body, byte for byte. Differs: the copies are a `const` of their file, not an export, because a package exports no test support.
-- Why a copy: Ezz ruled on 2026-12-02 that no shared test API goes into `@zukhruf/testing` for these tests, the election ledger (`packages/election/docs/copied-code.md`, backlog #6918) counts its two places, and the mutex ledger (`packages/mutex/docs/copied-code.md`) its two (#7089). A fix here goes into the election files and the mutex files, and the commit names all five.
+**`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.** This package no longer has them. Their source, `src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448), when the tests of the `PGBOSS_DEP_FETCH_SORT` warning, its only users, went with that warning ([ADR 0011](./adr/0011-fetch-and-work-take-no-sort-options.md)). The four copies stay in `@zukhruf/election` (backlog #6918) and `@zukhruf/mutex` (#7089), and their ledgers record them.

@@ -3,7 +3,7 @@
 import { setImmediate } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 
-import type { Job, StopOptions, WorkOptions } from 'pg-boss';
+import type { Job, StopOptions } from 'pg-boss';
 
 import {
   Client,
@@ -14,7 +14,7 @@ import {
 } from '@zukhruf/rpc';
 
 import { SqliteJobQueue } from '../index.ts';
-import type { StartOptions } from '../job-queue.ts';
+import type { StartOptions, WorkOptions } from '../job-queue.ts';
 import { HostClock } from './host-clock.ts';
 import {
   type ClockKind,

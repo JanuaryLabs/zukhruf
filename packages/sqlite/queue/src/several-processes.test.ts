@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
-import { TestClock, type WorkOptions } from 'pg-boss';
+import { TestClock } from 'pg-boss';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -11,6 +11,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { SqliteJobQueue } from './index.ts';
+import type { WorkOptions } from './job-queue.ts';
 import { id } from './testing/job-id.ts';
 
 // Another process that opens the queue file and works one queue. It writes
