@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its fix-test step stops a `fix` commit that changes shipped source of a published package but stages no test of that package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, and `WorkflowChecks` lints the staged workflows, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its fix-test step stops a `fix` commit that changes shipped source of a published package but stages no test of that package. Its consumers step stops a commit that changes the public API of a published package unless a trailer names the agent-backlog items that it filed in the repos that use the package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -279,6 +279,7 @@ interface StagedCommit {
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   touches(globs: readonly string[]): Promise<boolean>;
+  gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
   snapshot(options: { readonly packages: true }): Promise<PackagedSnapshot>;
 }
@@ -372,6 +373,8 @@ interface ProcessResult {
 `tree.entries(globs?)` lists the tree entries, without folders. Each entry has its `path` and its `kind`: `file` (also an executable file), `link` or `submodule`. With `globs`, it lists only the paths that match one of them, as `path.matchesGlob` of Node matches them. `tree.read(path)` gives the content of an entry as UTF-8 text, or `undefined` when the tree has no file or link at `path`. The content of a link is the path that it points to, so a step that checks content reads only the entries of the kind `file`.
 
 `commit.changes()` gives the diff entries from the tree of `HEAD` to the staged tree. Each entry has its `path` and its `change`: `added`, `modified`, `deleted` or `type-changed`. An entry that is not deleted also has the `kind` of its new entry. A rename is a deleted entry and an added entry. A step that checks content skips the deleted entries. `commit.touches(globs)` says whether a diff entry matches one of the globs, and deleted entries count. Thus a commit that only deletes `package-lock.json` touches `package-lock.json`.
+
+`commit.gitCommonDirectory()` gives the common folder of the repo as a real path: the `.git` folder of its main checkout, which each worktree shares, so a step that asks a tool about the repo names it the same way from each checkout.
 
 This step reads a file that the commit need not change:
 
@@ -887,6 +890,7 @@ Git runs the commit-msg hook after you write the message, before git makes the c
 ```ts
 #!/usr/bin/env node
 import {
+  ConsumerItems,
   FixTest,
   NoAttributionTrailer,
   NoBreakingChange,
@@ -900,6 +904,7 @@ await commitMsg([
   new NoBreakingChange(),
   new ReleaseType(),
   new FixTest(),
+  new ConsumerItems(),
   new NoAttributionTrailer(),
 ]);
 ```
@@ -966,6 +971,23 @@ fix-test  a fix commit changes shipped source of @zukhruf/fs (src/temporary-file
 ```
 
 When several packages lack a test, the step writes one sentence for each. A package whose project has no `test` target cannot carry a test, so the step asks none of it and passes with a message that names it. A commit of another type passes, and so does a fix whose files no published package ships. The step parses the subject with the parser of the repo's own nx (`parseGitCommit`), and runs nx in a snapshot of the staged commit with its packages, so it needs `nx` in the repo.
+
+## Name the items of the consumers of an API change
+
+`ConsumerItems` stops a commit that changes the public API of a published package unless its message names, in a `Consumers` trailer, the agent-backlog item that the author filed in each repo that uses the package, so each consumer gets the migration as work ([ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md)). The public API of a package is its API Extractor report: `etc/<name>[.<subpath>].api.md` in the folder of its project, one for each entry point, as the `api-report` target of `@zukhruf/nx` writes it. A commit that adds, changes or deletes a report of a project in the repo's release group changes the API.
+
+```text
+consumers this commit changes the public API of @zukhruf/fs (packages/fs/etc/fs.api.md). File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124
+✖ commit stopped by the commit-msg hook
+```
+
+The trailer lists `<repo>#<id>` entries, separated by commas, such as `Consumers: meddit#8123, elt#8124`. Each id must be an item of agent-backlog, in the repo of that name, and that repo must not be the repo of the commit. `Consumers: none` says that no repo uses the change, and passes. The step cannot tell whether the list is complete: a package does not know its consumers. A wrong entry stops the commit with a sentence that names it:
+
+```text
+consumers this commit changes the public API of @zukhruf/fs (packages/fs/etc/fs.api.md). The trailer names elt#9999, which agent-backlog does not have. File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124
+```
+
+The other sentences are `The trailer names meddit#8124, whose item is in elt, not in meddit.`, `The trailer names zukhruf#8368, whose item is in this repo, not in a repo that uses the package.` and `The trailer names "elt 8124", which is not <repo>#<id>.` The step reads the items with `agent-backlog list --ids <ids> --json` in a snapshot of the staged commit, with the tool environment, so `AGENT_BACKLOG_URL` sends it to a server. When no `agent-backlog` is on the PATH, the step checks only the form of the trailer: an entry that is not `<repo>#<id>` still stops the commit, and a well-formed trailer passes with `the Consumers trailer names meddit#8123, elt#8124; no agent-backlog is on the PATH, so its items are not checked`. A commit that changes no report passes without nx; one that changes a report runs nx in a snapshot of the staged commit with its packages, so it needs `nx` in the repo.
 
 ## Keep attribution trailers out
 
@@ -1080,6 +1102,7 @@ class NxReleaseScope extends Step<CommitMsg> {} // name: 'scope'
 class NoBreakingChange extends Step<CommitMsg> {} // name: 'breaking'
 class ReleaseType extends Step<CommitMsg> {} // name: 'release-type'
 class FixTest extends Step<CommitMsg> {} // name: 'fix-test'
+class ConsumerItems extends Step<CommitMsg> {} // name: 'consumers'
 class NoAttributionTrailer extends Step<CommitMsg> {} // name: 'trailer'
 
 // The subjects. They are exported as types: the hook builds them.
@@ -1089,6 +1112,7 @@ interface StagedCommit {
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
   touches(globs: readonly string[]): Promise<boolean>;
+  gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
   snapshot(options: { readonly packages: true }): Promise<PackagedSnapshot>;
 }
@@ -1304,5 +1328,6 @@ function commitMsg(
 - [ADR 0010](./docs/adr/0010-an-opt-in-pre-commit-step-runs-the-tests-of-the-affected-projects.md): an opt-in pre-commit step runs the tests of the projects that the staged changes affect, in the snapshot of the staged commit.
 - [ADR 0011](./docs/adr/0011-a-commit-msg-step-reads-the-message-and-the-staged-commit.md): a commit-msg step reads the message and the staged commit.
 - [ADR 0012](./docs/adr/0012-a-staged-path-ships-when-nx-counts-it-as-a-build-input-of-a-release-project.md): a staged path ships when nx counts it as a build input of a release project.
+- [ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md): a commit that changes the public API of a published package names, in a trailer, the agent-backlog items of its consumers.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks. [Code copied from @zukhruf/nx](./docs/copied-from-nx.md) records the pin rule that `NewestRelease` copies.

@@ -97,6 +97,14 @@ export interface CommitMsg {
 export function commitMsg(steps: readonly Step<CommitMsg>[]): Promise<void>;
 
 // @public (undocumented)
+export class ConsumerItems extends Step<CommitMsg> {
+    // (undocumented)
+    readonly name = "consumers";
+    // (undocumented)
+    run(input: CommitMsg): Promise<Outcome>;
+}
+
+// @public (undocumented)
 export class DependencyChecks extends Step<Commit> {
     // (undocumented)
     readonly name = "dependencies";
@@ -388,6 +396,8 @@ export class StagedCommit {
     //
     // (undocumented)
     protected readonly git: Git;
+    // (undocumented)
+    gitCommonDirectory(): Promise<string>;
     // (undocumented)
     get installRoot(): string;
     // (undocumented)

@@ -1,88 +1,26 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { ReleaseType } from './release-type.ts';
-import { commitMsg } from './testing.ts';
-import { hookedGit, isolatedEnvironment } from './testing/hooked-repository.ts';
-import { toolPackages } from './testing/tool-packages.ts';
+import { releaseWorkspace } from './testing/release-workspace.ts';
 
-// An Nx workspace of npm with one package, @probe/fs, whose build reads each
-// file of the package but its tests. nx.json holds `release` as given, and
-// none when it is undefined. The base commit holds each file.
-async function workspace(
+// An Nx workspace of npm with one package, @probe/fs, with release as given.
+function workspace(
   top: string,
   { release, published }: { release?: object; published: boolean },
 ) {
-  const root = join(top, 'repo');
-  const environment = isolatedEnvironment(top);
-  const git = async (...args: string[]) => {
-    const run = await hookedGit(args, { cwd: root, env: environment });
-    assert.equal(run.code, 0, run.stderr);
-  };
-  const write = async (path: string, content: string) => {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), content);
-  };
-  await write('.gitignore', 'node_modules\n.nx\n');
-  await git('init', '--quiet');
-  await toolPackages(
-    root,
-    ['nx', '@nx', 'typescript'],
-    [{ folder: 'packages/fs', name: '@probe/fs' }],
-  );
-  await write(
-    'package.json',
-    '{ "name": "probe", "private": true, "type": "module", "workspaces": ["packages/*"] }\n',
-  );
-  await write(
-    'nx.json',
-    `${JSON.stringify({
-      ...(release === undefined ? {} : { release }),
-      namedInputs: {
-        production: ['{projectRoot}/**/*', '!{projectRoot}/**/*.test.ts'],
-      },
-      targetDefaults: { build: { inputs: ['production'] } },
-    })}\n`,
-  );
-  await write(
-    'packages/fs/package.json',
-    `${JSON.stringify({
-      name: '@probe/fs',
-      version: '0.0.0',
-      type: 'module',
-      private: !published,
-      nx: {
-        targets: {
-          build: {
-            executor: 'nx:run-commands',
-            options: { command: 'node --version' },
-          },
-        },
-      },
-    })}\n`,
-  );
-  await write('packages/fs/src/temporary-files.ts', 'export const a = 1;\n');
-  await write(
-    'packages/fs/src/temporary-files.test.ts',
-    "import './temporary-files.ts';\n",
-  );
-  await git('add', '--all');
-  await git('commit', '--quiet', '--no-verify', '-m', 'base');
-  // Stages a change to each path and runs the step on the staged commit
-  // with the message.
-  const commit = async (message: string, paths: readonly string[]) => {
-    for (const path of paths) await write(path, `// ${message}\n`);
-    await git('add', ...paths);
-    await writeFile(join(top, 'message'), `${message}\n`);
-    return commitMsg({ root, environment, file: join(top, 'message') }, [
-      new ReleaseType(),
-    ]);
-  };
-  return { commit };
+  return releaseWorkspace(top, {
+    steps: [new ReleaseType()],
+    release,
+    packages: [{ name: 'fs', private: !published, test: false }],
+    files: {
+      'packages/fs/src/temporary-files.ts': 'export const a = 1;\n',
+      'packages/fs/src/temporary-files.test.ts':
+        "import './temporary-files.ts';\n",
+    },
+  });
 }
 
 // The release config of zukhruf: the defaults of nx, and refactor and perf
@@ -103,9 +41,9 @@ test('a test commit that stages a shipped file is stopped, and the hook names th
   });
 
   // Act
-  const outcomes = await repo.commit('test(fs): the files are removed', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('test(fs): the files are removed', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(outcomes, [
@@ -126,9 +64,9 @@ test('a feat commit that stages a shipped file passes', async () => {
   });
 
   // Act
-  const outcomes = await repo.commit('feat(fs): the files are removed', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('feat(fs): the files are removed', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(
@@ -147,9 +85,9 @@ test('a breaking test commit that stages a shipped file passes, as nx release ma
   });
 
   // Act
-  const outcomes = await repo.commit('test(fs)!: the files are removed', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('test(fs)!: the files are removed', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(
@@ -168,9 +106,9 @@ test('a test commit that stages only a test file passes, as the package ships no
   });
 
   // Act
-  const outcomes = await repo.commit('test(fs): the files are removed', [
-    'packages/fs/src/temporary-files.test.ts',
-  ]);
+  const outcomes = await repo.commit('test(fs): the files are removed', {
+    changed: ['packages/fs/src/temporary-files.test.ts'],
+  });
 
   // Assert
   assert.deepEqual(
@@ -186,9 +124,9 @@ test('a test commit that stages a source file passes in a repo with no release c
   const repo = await workspace(top.path, { published: false });
 
   // Act
-  const outcomes = await repo.commit('test(fs): the files are removed', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('test(fs): the files are removed', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(
@@ -207,9 +145,9 @@ test('a refactor commit that stages a shipped file is stopped when the release c
   });
 
   // Act
-  const outcomes = await repo.commit('refactor(fs): the files move', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('refactor(fs): the files move', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(outcomes, [
@@ -230,9 +168,9 @@ test('a refactor commit that stages a shipped file passes when the release confi
   });
 
   // Act
-  const outcomes = await repo.commit('refactor(fs): the files move', [
-    'packages/fs/src/temporary-files.ts',
-  ]);
+  const outcomes = await repo.commit('refactor(fs): the files move', {
+    changed: ['packages/fs/src/temporary-files.ts'],
+  });
 
   // Assert
   assert.deepEqual(

@@ -1,4 +1,4 @@
-import { copyFile } from 'node:fs/promises';
+import { copyFile, realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -74,6 +74,21 @@ export class StagedCommit {
   // node_modules, so a step that checks the install reads it here.
   get installRoot(): string {
     return this.root;
+  }
+
+  // The common folder of the repo, a real path: the .git folder of its main
+  // checkout, which each worktree of the repo shares, so it names the repo
+  // whichever checkout commits.
+  async gitCommonDirectory(): Promise<string> {
+    return await realpath(
+      (
+        await this.git(
+          'rev-parse',
+          '--path-format=absolute',
+          '--git-common-dir',
+        )
+      ).trim(),
+    );
   }
 
   // The staged tree: the tree that `git write-tree` writes from the index of

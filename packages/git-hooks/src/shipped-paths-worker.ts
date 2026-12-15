@@ -4,11 +4,12 @@
 // workspace of the commit with the packages of the commit. The request file
 // holds the changed paths, as a JSON array; the result file gets the release
 // projects whose build reads one of them, with the source folder and the
-// changed tests of each, and the types that release, or null
-// when no release project ships one of them, as `shipped-paths.ts` reads it.
+// changed tests of each, the release projects with a changed API report, and
+// the types that release, or null when the repo releases nothing, as
+// `shipped-paths.ts` reads it.
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const {
@@ -127,40 +128,75 @@ for (const [task, reasons] of Object.entries(explanation?.affected ?? {})) {
     files.set(project, [...(files.get(project) ?? []), file]);
   }
 }
+// The changed API reports of each release project. API Extractor writes the
+// report of a package to the etc folder of the project by default, one
+// <name>[.<subpath>].api.md for each entry point, and the api-report target
+// of @zukhruf/nx keeps that folder. A report is no input of the build, so it
+// is matched by the root of its project.
+const reports = new Map<string, string[]>();
+for (const path of paths) {
+  const project = findProjectForPath(path, roots);
+  if (project === null || !released.has(project)) continue;
+  if (
+    !posix.matchesGlob(
+      posix.relative(projectNode(project).data.root, path),
+      'etc/*.api.md',
+    )
+  )
+    continue;
+  reports.set(project, [...(reports.get(project) ?? []), path]);
+}
+
 const shipped = inputs.build;
 const packages = await Promise.all(
-  [...shipped]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(async ([project, files]) => {
-      const node = graph.nodes[project];
-      if (node === undefined)
-        throw new TypeError(`the project graph has no ${project}`);
-      const { root } = node.data;
-      const manifest: unknown = JSON.parse(
-        await readFile(join(root, 'package.json'), 'utf8'),
-      );
-      if (
-        typeof manifest !== 'object' ||
-        manifest === null ||
-        !('name' in manifest) ||
-        typeof manifest.name !== 'string'
-      )
-        throw new TypeError(`the package.json of ${project} has no name`);
-      return {
-        project,
-        root,
-        packageName: manifest.name,
-        paths: [...new Set(files)].sort(),
-        sourceRoot: getProjectSourceRoot(node.data),
-        tests: projectHasTarget(node, 'test')
-          ? [...new Set(inputs.test.get(project) ?? [])]
-              .filter((path) => !files.includes(path))
-              .sort()
-          : null,
-      };
-    }),
+  [...shipped].sort(byProject).map(async ([project, files]) => {
+    const node = projectNode(project);
+    return {
+      ...(await releaseProject(project)),
+      paths: [...new Set(files)].sort(),
+      sourceRoot: getProjectSourceRoot(node.data),
+      tests: projectHasTarget(node, 'test')
+        ? [...new Set(inputs.test.get(project) ?? [])]
+            .filter((path) => !files.includes(path))
+            .sort()
+        : null,
+    };
+  }),
+);
+const apiReports = await Promise.all(
+  [...reports].sort(byProject).map(async ([project, files]) => ({
+    ...(await releaseProject(project)),
+    paths: [...new Set(files)].sort(),
+  })),
 );
 await writeFile(
   resultFile,
-  JSON.stringify(packages.length === 0 ? null : { releasingTypes, packages }),
+  JSON.stringify({ releasingTypes, packages, apiReports }),
 );
+
+function byProject([left]: [string, unknown], [right]: [string, unknown]) {
+  return left.localeCompare(right);
+}
+
+function projectNode(project: string) {
+  const node = graph.nodes[project];
+  if (node === undefined)
+    throw new TypeError(`the project graph has no ${project}`);
+  return node;
+}
+
+// A release project with its root and the name of its package on npm.
+async function releaseProject(project: string) {
+  const { root } = projectNode(project).data;
+  const manifest: unknown = JSON.parse(
+    await readFile(join(root, 'package.json'), 'utf8'),
+  );
+  if (
+    typeof manifest !== 'object' ||
+    manifest === null ||
+    !('name' in manifest) ||
+    typeof manifest.name !== 'string'
+  )
+    throw new TypeError(`the package.json of ${project} has no name`);
+  return { project, root, packageName: manifest.name };
+}

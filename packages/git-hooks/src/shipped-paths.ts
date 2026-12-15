@@ -15,14 +15,18 @@ export interface ShippedPaths {
   readonly packages: readonly [ShippedPackage, ...ShippedPackage[]];
 }
 
-// One project of the repo's nx release group, with the changed paths of the
-// commit that it ships, relative to the repo.
-export interface ShippedPackage {
+// One project of the repo's nx release group.
+export interface ReleaseProject {
   readonly project: string;
   // The folder of the project, relative to the repo.
   readonly root: string;
   // The name of the package on npm, from the package.json of the project.
   readonly packageName: string;
+}
+
+// One project of the repo's nx release group, with the changed paths of the
+// commit that it ships, relative to the repo.
+export interface ShippedPackage extends ReleaseProject {
   // Sorted.
   readonly paths: readonly string[];
   // The folder of the project's source, relative to the repo, as nx gives it:
@@ -33,6 +37,21 @@ export interface ShippedPackage {
   // does not, sorted, a deleted path too; null when the project has no test
   // target.
   readonly tests: readonly string[] | null;
+}
+
+// One project of the repo's nx release group, with the API reports that the
+// commit changes, adds or deletes: the files `<root>/etc/*.api.md` that API
+// Extractor writes, one for each entry point of the package, by path relative
+// to the repo, sorted.
+export interface ChangedApiReports extends ReleaseProject {
+  readonly paths: readonly [string, ...string[]];
+}
+
+// What the worker finds in the staged commit, when the repo releases.
+interface ReleaseChanges {
+  readonly releasingTypes: readonly string[];
+  readonly packages: readonly ShippedPackage[];
+  readonly apiReports: readonly ChangedApiReports[];
 }
 
 // The worker beside this module: a .ts file when the package runs from its
@@ -54,6 +73,29 @@ const worker = join(
 export async function shippedPaths(
   commit: StagedCommit,
 ): Promise<ShippedPaths | undefined> {
+  const changes = await releaseChanges(commit);
+  if (changes === undefined) return undefined;
+  const [first, ...rest] = changes.packages;
+  if (first === undefined) return undefined;
+  return { releasingTypes: changes.releasingTypes, packages: [first, ...rest] };
+}
+
+// The API reports of the repo's nx release group that the staged commit
+// changes, adds or deletes, grouped by project and sorted by it: none when the
+// repo releases nothing. No build reads a report, so a report belongs to the
+// release project whose root holds it, as nx finds the project of a path.
+export async function changedApiReports(
+  commit: StagedCommit,
+): Promise<readonly ChangedApiReports[]> {
+  return (await releaseChanges(commit))?.apiReports ?? [];
+}
+
+// What nx finds in the staged commit, in the snapshot of the commit with its
+// packages (ADR 0012), or undefined when the commit changes nothing or the
+// repo releases nothing.
+async function releaseChanges(
+  commit: StagedCommit,
+): Promise<ReleaseChanges | undefined> {
   const changes = await commit.changes();
   if (changes.length === 0) return undefined;
   const snapshot = await commit.snapshot({ packages: true });
@@ -68,16 +110,16 @@ export async function shippedPaths(
     throw new Error(
       `nx could not tell which staged paths a published package ships (exit ${run.status}):\n${run.stderr.trimEnd()}`,
     );
-  const shipped: unknown = JSON.parse(await readFile(result, 'utf8'));
-  if (shipped === null) return undefined;
-  if (!isShippedPaths(shipped))
+  const found: unknown = JSON.parse(await readFile(result, 'utf8'));
+  if (found === null) return undefined;
+  if (!isReleaseChanges(found))
     throw new TypeError(
-      `the worker wrote a result that is not known: ${JSON.stringify(shipped)}`,
+      `the worker wrote a result that is not known: ${JSON.stringify(found)}`,
     );
-  return shipped;
+  return found;
 }
 
-function isShippedPaths(value: unknown): value is ShippedPaths {
+function isReleaseChanges(value: unknown): value is ReleaseChanges {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -85,12 +127,14 @@ function isShippedPaths(value: unknown): value is ShippedPaths {
     isStrings(value.releasingTypes) &&
     'packages' in value &&
     Array.isArray(value.packages) &&
-    value.packages.length > 0 &&
-    value.packages.every(isShippedPackage)
+    value.packages.every(isShippedPackage) &&
+    'apiReports' in value &&
+    Array.isArray(value.apiReports) &&
+    value.apiReports.every(isChangedApiReports)
   );
 }
 
-function isShippedPackage(value: unknown): value is ShippedPackage {
+function isReleaseProject(value: unknown): value is ReleaseProject {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -99,7 +143,22 @@ function isShippedPackage(value: unknown): value is ShippedPackage {
     'root' in value &&
     typeof value.root === 'string' &&
     'packageName' in value &&
-    typeof value.packageName === 'string' &&
+    typeof value.packageName === 'string'
+  );
+}
+
+function isChangedApiReports(value: unknown): value is ChangedApiReports {
+  return (
+    isReleaseProject(value) &&
+    'paths' in value &&
+    isStrings(value.paths) &&
+    value.paths.length > 0
+  );
+}
+
+function isShippedPackage(value: unknown): value is ShippedPackage {
+  return (
+    isReleaseProject(value) &&
     'paths' in value &&
     isStrings(value.paths) &&
     'sourceRoot' in value &&
