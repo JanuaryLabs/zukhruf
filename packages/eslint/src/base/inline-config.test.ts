@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+
+import { describe, test } from '@zukhruf/parameterized-test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
@@ -71,4 +72,31 @@ describe('inline config', () => {
       },
     ]);
   });
+
+  void test.each(
+    [{ file: 'src/disabled.mjs' }, { file: 'src/disabled.js' }],
+    ({ file }) =>
+      test(`base reports a rule under a disable directive in ${file} and warns that the directive has no effect`, async () => {
+        // Arrange
+        await using fixture = await workspace({ [file]: disabled });
+
+        // Act
+        const findings = await lint(fixture.root, ['src']);
+
+        // Assert
+        assert.deepEqual(
+          findings.map(({ ruleId, line, message }) =>
+            ruleId === null ? { line, message } : { line, ruleId },
+          ),
+          [
+            {
+              line: 1,
+              message:
+                "'// eslint-disable-next-line zukhruf/no-process-global-write -- a reason' has no effect because you have 'noInlineConfig' setting in your config.",
+            },
+            { line: 2, ruleId: 'zukhruf/no-process-global-write' },
+          ],
+        );
+      }),
+  );
 });

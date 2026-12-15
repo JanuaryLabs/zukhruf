@@ -90,6 +90,14 @@ export const base: Concept = {
     defineConfig(
       { name: 'zukhruf/base/ignores', ignores: [...BUILD_OUTPUT, '**/.nx'] },
       {
+        // A directive, even with a reason, is a way around a rule: fix the code
+        // or the rule. ESLint then reports the rule again and warns that the
+        // comment has no effect. No `files`, so it holds in every file ESLint
+        // lints, JavaScript, JSON and YAML as well as TypeScript.
+        name: 'zukhruf/base/linter-options',
+        linterOptions: { noInlineConfig: true },
+      },
+      {
         // Plugins apply to every file, and each rule keeps its own scope, so a
         // repo can set a rule's options in a scope that this config skips.
         name: 'zukhruf/base/plugins',
@@ -168,10 +176,6 @@ export const base: Concept = {
           ],
           '@typescript-eslint/no-empty-interface': 'off',
         },
-        // A directive, even with a reason, is a way around a rule: fix the code
-        // or the rule. ESLint then reports the rule again and warns that the
-        // comment has no effect.
-        linterOptions: { noInlineConfig: true },
       },
       {
         name: 'zukhruf/base/imports',
