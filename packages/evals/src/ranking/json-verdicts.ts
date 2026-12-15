@@ -1,5 +1,6 @@
 import { DifferenceInterval } from '@zukhruf/statistics';
 
+import { isJsonObject } from '../json/is-json-object.ts';
 import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
 import type {
   AdjustedVerdict,
@@ -120,12 +121,8 @@ function refused(at: string, expected: string, value: unknown): SyntaxError {
 }
 
 function object(value: unknown, at: string): Readonly<Record<string, unknown>> {
-  if (!isObject(value)) throw refused(at, 'an object', value);
+  if (!isJsonObject(value)) throw refused(at, 'an object', value);
   return value;
-}
-
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function string(value: unknown, at: string): string {

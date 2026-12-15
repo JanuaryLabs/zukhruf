@@ -93,6 +93,23 @@ export type IdentifiedExperiment = {
   readonly experiment: Experiment;
 };
 
+// Each experiment of a comparison has its own id: the id names it in the
+// verdicts and in each verdict's stream. A RangeError names the first id seen
+// twice. ManyToOneVerdicts, AllPairsVerdicts and RiskAwareDecision check
+// their experiments with it; the package does not export it.
+export const assertOwnIds = (
+  experiments: Iterable<IdentifiedExperiment>,
+): void => {
+  const seen = new Set<string>();
+  for (const { id } of experiments) {
+    if (seen.has(id))
+      throw new RangeError(
+        `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
+      );
+    seen.add(id);
+  }
+};
+
 // What one verdict compares: the ids of its two experiments and its name.
 // PairedComparison gives it to its stream, which returns the random indices
 // that the verdict draws.

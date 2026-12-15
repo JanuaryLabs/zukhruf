@@ -1,5 +1,7 @@
 import { type Document, parseDocument } from 'yaml';
 
+import { isJsonObject } from '../json/is-json-object.ts';
+
 // A split name of Hugging Face datasets (datasets/naming.py:29): no dash.
 const SPLIT = /^\w+(\.\w+)*$/;
 
@@ -47,7 +49,7 @@ export class DatasetCard {
         { cause: error },
       );
     const data: unknown = front.toJS();
-    if (data !== null && !isObject(data))
+    if (data !== null && !isJsonObject(data))
       throw new TypeError(
         `The front matter of ${name} is a YAML mapping, not ${JSON.stringify(data)}`,
       );
@@ -85,7 +87,7 @@ export class DatasetCard {
       return new Map([['train', files]]);
     const splits = new Map<string, readonly string[]>();
     for (const file of files) {
-      if (!isObject(file) || Object.keys(file).length !== 2)
+      if (!isJsonObject(file) || Object.keys(file).length !== 2)
         throw this.#filesError(config, files);
       const { split, path } = file;
       if (typeof split !== 'string' || !SPLIT.test(split))
@@ -160,12 +162,12 @@ export class DatasetCard {
         `${this.#name} has the config "${config}" ${items.length} times`,
       );
     const [item] = items;
-    return isObject(item) ? item : undefined;
+    return isJsonObject(item) ? item : undefined;
   }
 
   #configName(config: unknown): string {
     // datasets/utils/metadata.py:148-152.
-    if (!isObject(config) || typeof config['config_name'] !== 'string')
+    if (!isJsonObject(config) || typeof config['config_name'] !== 'string')
       throw new TypeError(
         `Each config of ${this.#name} has a config_name, not ${JSON.stringify(config)}`,
       );
@@ -177,8 +179,4 @@ export class DatasetCard {
       `The data_files of the config "${config}" of ${this.#name} are a path, a list of paths or a list of { split, path }, not ${JSON.stringify(files)}`,
     );
   }
-}
-
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

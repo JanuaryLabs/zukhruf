@@ -12,13 +12,13 @@ import {
   toJsonParseValue,
 } from '@zukhruf/python';
 
+import { isJsonObject } from '../../json/is-json-object.ts';
 import type { JsonValue } from '../comparison/json-value.ts';
 import { draft07 } from './draft-07-schema.ts';
 import {
   draft202012,
   draft202012Vocabularies,
 } from './draft-2020-12-schema.ts';
-import { isRecord } from './is-record.ts';
 import { SchemaTypeWalk } from './schema-type-walk.ts';
 
 // The version of JSON Schema that reads a schema.
@@ -172,7 +172,7 @@ export class JsonSchema {
     );
     this.#validSchema =
       this.value instanceof Map &&
-      isRecord(schema) &&
+      isJsonObject(schema) &&
       JsonSchema.#metaSchemas[this.draft].validate(toJsonParseValue(this.value))
         .valid
         ? schema
@@ -226,7 +226,7 @@ export class JsonSchema {
   #lookupOf(
     schema: JsonParseValue,
   ): Readonly<Record<string, Schema | boolean>> {
-    const lookup: Record<string, Schema | boolean> = isRecord(schema)
+    const lookup: Record<string, Schema | boolean> = isJsonObject(schema)
       ? dereference(schema)
       : {};
     for (const meta of JsonSchema.#referencedMetaSchemas[this.draft])
@@ -281,7 +281,7 @@ export class JsonSchema {
     const copy = structuredClone(schema);
     const visit = (value: unknown): void => {
       if (Array.isArray(value)) value.forEach(visit);
-      if (!isRecord(value)) return;
+      if (!isJsonObject(value)) return;
       if (value['$dynamicRef'] === '#meta') {
         Reflect.deleteProperty(value, '$dynamicRef');
         Reflect.set(
@@ -308,7 +308,7 @@ export class JsonSchema {
     assertedFormats: readonly string[],
   ): T {
     const visit = (node: unknown): void => {
-      if (!isRecord(node)) return;
+      if (!isJsonObject(node)) return;
       const schema: SchemaObject = node;
       if (!assertedFormats.some((format) => schema['format'] === format))
         Reflect.deleteProperty(schema, 'format');
@@ -318,7 +318,7 @@ export class JsonSchema {
         if (Array.isArray(child)) {
           if (JsonSchema.#listKeywords.has(keyword)) child.forEach(visit);
         } else if (JsonSchema.#mapKeywords.has(keyword)) {
-          if (isRecord(child)) Object.values(child).forEach(visit);
+          if (isJsonObject(child)) Object.values(child).forEach(visit);
         } else if (JsonSchema.#schemaKeywords.has(keyword)) visit(child);
       }
     };

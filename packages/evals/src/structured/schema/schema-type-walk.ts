@@ -1,7 +1,7 @@
 import type { JsonData } from '@zukhruf/python';
 
+import { isJsonObject } from '../../json/is-json-object.ts';
 import type { Path, Step } from '../comparison/path.ts';
-import { isRecord } from './is-record.ts';
 import type { Draft } from './json-schema.ts';
 
 // The type names of JSON Schema (draft 7, validation section 6.1.1).
@@ -70,7 +70,7 @@ export class SchemaTypeWalk {
     followed: ReadonlySet<SchemaObject>,
   ): ReadonlySet<JsonType> {
     if (schema === true) return SchemaTypeWalk.#anyType;
-    if (!isRecord(schema)) return SchemaTypeWalk.#noType;
+    if (!isJsonObject(schema)) return SchemaTypeWalk.#noType;
     // Draft 7 ignores the other keywords of a schema that has a $ref
     // (draft-handrews-json-schema-01, section 8.3); 2020-12 applies them with
     // the $ref (core section 8.2.3.1). A $ref that names no schema allows no
@@ -195,10 +195,10 @@ export class SchemaTypeWalk {
   static #propertySchemas(schema: SchemaObject, name: string): unknown[] {
     const schemas: unknown[] = [];
     const properties = schema['properties'];
-    if (isRecord(properties) && Object.hasOwn(properties, name))
+    if (isJsonObject(properties) && Object.hasOwn(properties, name))
       schemas.push(properties[name]);
     const patterns = schema['patternProperties'];
-    if (isRecord(patterns))
+    if (isJsonObject(patterns))
       for (const [pattern, child] of Object.entries(patterns))
         if (SchemaTypeWalk.#matches(pattern, name)) schemas.push(child);
     if (schemas.length > 0) return schemas;

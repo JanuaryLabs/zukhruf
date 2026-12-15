@@ -13,10 +13,13 @@ export type {
 } from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
 export { ComparisonDesign, type Experiments } from './designs.ts';
+export { decideRuns } from './decide-runs.ts';
+export type { DecisionResult, DeclaredDecision } from './decision-result.ts';
 export { DepthPool } from './depth-pool.ts';
 export { HfDatasetLayout } from './hf-dataset-layout.ts';
 export { HitRate } from './hit-rate.ts';
 export { InferredAveragePrecision } from './inferred-average-precision.ts';
+export { JsonDecision } from './json-decision.ts';
 export { JsonQrels } from './json-qrels.ts';
 export { JsonVerdicts } from './json-verdicts.ts';
 export { JsonQrelsLayout } from './json-qrels-layout.ts';

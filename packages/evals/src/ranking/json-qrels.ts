@@ -1,3 +1,4 @@
+import { isJsonObject } from '../json/is-json-object.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import { Qrels } from './qrels.ts';
 
@@ -5,13 +6,13 @@ import { Qrels } from './qrels.ts';
 export class JsonQrels implements QrelsFormat {
   parse(text: string): Qrels {
     const value: unknown = JSON.parse(text);
-    if (!isObject(value))
+    if (!isJsonObject(value))
       throw new TypeError(
         `ranx's qrels JSON is an object of queries, not ${JSON.stringify(value)}`,
       );
     const grades = new Map<string, Map<string, number>>();
     for (const [query, documents] of Object.entries(value)) {
-      if (!isObject(documents))
+      if (!isJsonObject(documents))
         throw new TypeError(
           `The judgments of the query "${query}" are an object of documents, not ${JSON.stringify(documents)}`,
         );
@@ -38,8 +39,4 @@ export class JsonQrels implements QrelsFormat {
     );
     return `${JSON.stringify(object, null, 2)}\n`;
   }
-}
-
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

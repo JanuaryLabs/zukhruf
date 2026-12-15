@@ -1,3 +1,4 @@
+import { isJsonObject } from '../json/is-json-object.ts';
 import type { Comparer } from '../scoring/comparer.ts';
 import type { LabelCase } from './label-case.ts';
 import type { Label } from './label.ts';
@@ -42,8 +43,7 @@ export class ProbabilityComparer implements Comparer<
 
   static #entries(value: unknown): [Label, unknown][] {
     if (value instanceof Map) return [...value];
-    if (typeof value === 'object' && value !== null && !Array.isArray(value))
-      return Object.entries(value);
+    if (isJsonObject(value)) return Object.entries(value);
     throw new TypeError(
       `An actual answer is the probability of each label, as an object, not ${JSON.stringify(value)}`,
     );

@@ -187,6 +187,33 @@ A promptfoo result whose `failureReason` is `ResultFailureReason.ERROR`. promptf
 An answer that no assertion scored: promptfoo graded its result as failed with no named score, because an assertion threw or failed without a score. A thrown assertion is a defect of the scorer, not a failed call, so the score of its test is unknown, not the score of the answer null. promptfoo 0.126.0 writes a thrown assertion and one that returned `false` the same way, but for the reason, and `PromptfooSamples` refuses the run with an `UnscoredAnswerError` that holds each such test and epoch with promptfoo's reason (ADR 0009).
 _Avoid_: thrown assertion (the reader cannot tell a throw from a failure)
 
+**Decision**:
+Whether one change ships against its baseline, under a decision rule declared before the runs: `ship` or `dont-ship`, with the status of each measure as its reason. Spotify's risk-aware Decision Rule 2: ship when a success measure won (or the rule has none), every guardrail is safe and no success measure lost (ADR 0020). `RiskAwareDecision` decides it from the bootstrap distribution of `PairedComparison`.
+_Avoid_: verdict (a verdict is of one name; a decision reads many, each in its role), recommendation
+
+**Decision rule**:
+The roles of the measures of a decision, declared in advance: its success measures, its guardrails with their margins, and its secondary measures. It has a success measure or a guardrail. `DecisionRule`; the direction of each measure is its scorer's, never the rule's.
+_Avoid_: rule kind (a rule is roles, not a test name; the role says the test)
+
+**Success measure**:
+A measure that the change sets out to improve: Spotify's success metric, GrowthBook's goal metric. Each gets a superiority test, Bonferroni-corrected over the success measures; its status is won, lost or neutral.
+
+**Guardrail**:
+A measure that the change must not make worse by more than its margin, and is not trying to improve, such as a latency or a recall that a cheaper change keeps. Each gets a non-inferiority test at 0.05 with no correction; its status is safe, lost or neutral.
+_Avoid_: holdout (a population held back from a feature for months)
+
+**Margin**:
+The largest loss of a guardrail that a change may have and still ship, a finite number above 0: `{ absolute }` in the measure's units, or `{ relative }`, a share of the baseline's mean, which must be above 0, as Spotify's confidence reads its non-inferiority margin. The threshold of change − baseline is −margin where higher is better and +margin where lower is.
+
+**Superiority**:
+The one-sided test that the change is better than the baseline: the bound of change − baseline on the side of its direction lies beyond 0, at 1 − 0.05 / (the number of success measures). A success measure that passes it won.
+
+**Non-inferiority**:
+The one-sided test that the change is not worse than the baseline by more than the margin: the bound of change − baseline lies beyond −margin (or +margin where lower is better), at 0.95. A guardrail that passes it, and is not lost, is safe.
+
+**Deterioration**:
+The one-sided test that the change is worse than the baseline, of each success measure and guardrail, each at 0.05 over the number of success measures and guardrails (Bonferroni, Spotify's Prop 4.1). A measure that is worse beyond chance is lost, also a guardrail within its margin, and the decision is `dont-ship`.
+
 ### Classification
 
 **Label**:
@@ -311,6 +338,10 @@ _Avoid_: report (a page of `./report`; ranx names its result `Report`)
 **Verdicts JSON**:
 The text of a `ComparisonResult`, ranx's `Report.save`: the settings, then each run's coverage, then the verdicts or the families, with a 2-space indent and no time and no hash. `JsonVerdicts` parses and stringifies it; the file is the host's (ranking ADR 0017).
 _Avoid_: verdicts file (the file is the host's; `JsonVerdicts` gives its text)
+
+**Decision JSON**:
+The text of a `DecisionResult`: the declaration, the decision and each measure with its means, its one-sided bounds with their levels and thresholds, and its status. `JsonDecision` parses and stringifies it, and refuses a status or a decision that the bounds do not give; `decideRuns` gives the result from two runs' scores (ADR 0020).
+_Avoid_: decision file (the file is the host's; `JsonDecision` gives its text)
 
 **Coverage**:
 Each compared run's unjudged@k (trec_eval's `unj`), by its name, with k the depth of the pool: shown beside the verdicts, it changes none of them (ranking ADR 0017).

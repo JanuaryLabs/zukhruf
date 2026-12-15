@@ -10,14 +10,12 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - `HtmlRenderer`: the styles, the tooltip script, the escape and the number formats, and the page shell ([report ADR 0003](adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)). mteb's depth and queries views are `Cutoffs` and `TestScores` ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md)).
 - The verdicts of many scores: `PairedVerdicts` of the core (since #7631), then `ManyToOneVerdicts` (since #7746, [ADR 0013](adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md)); `Verdicts` of `./report` renders the verdicts of one change. Backlog #6288 closes with no copy to extract.
 
+## Extracted at their third place
+
+- **The check that each experiment of a comparison has its own id.** It was copied in `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746). `RiskAwareDecision` was its third place (capricious #8014), so it moved beside `IdentifiedExperiment`: `assertOwnIds` of `src/scoring/paired-comparison.ts`, which all three call.
+- **The guard of a JSON object** (an object that is neither null nor an array). It was in `src/ranking/json-qrels.ts`, `src/ranking/json-verdicts.ts` and `src/ranking/dataset-card.ts` (`isObject`), `src/structured/schema/is-record.ts` (`isRecord`) and inline in `ProbabilityComparer` of `src/classification/probability-comparer.ts`; `JsonDecision` was one more place (capricious #8014). Three families use it, so it moved into the core (ADR 0001): `isJsonObject` of `src/json/is-json-object.ts`, and each place calls it.
+
 ## Copies in source files
-
-**The check that each experiment of a comparison has its own id (source code).**
-
-- Places: `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746).
-- Same: a set of the ids seen, and a `RangeError` "Two experiments have the id …: each experiment of a comparison has its own id" at the first id seen twice.
-- Changed: `ManyToOneVerdicts` checks the baseline and the changes, `AllPairsVerdicts` the experiments.
-- A fix to one copy is made in both. A third place moves it beside `IdentifiedExperiment`.
 
 **The span of the times of many runs (source code).**
 
@@ -32,6 +30,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Same: the YAML front matter of `README.md` parsed with `yaml`; `config_name` required; `data_files` as a path, a list of paths (the split `train`) or a list of `{ split, path }`, with the split name of `naming.py` and no split twice; the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split; JSON Lines files only.
 - Changed: evals checks the card by hand, not with zod, and reads only `config_name` and `data_files`; it refuses a glob and a split of several files, and writes the card back (`withSplit`), which mteb does not; it reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads `data_dir`, `default`, `field` and `features`, resolves globs against a file list, and reads the optional `top_ranked` and `instruction` configs.
 - A fix to one copy is made in both. A third reader of Hugging Face dataset cards moves the parse into a package of zukhruf, designed from datasets' `MetadataConfigs`, and both copies use it.
+
+**The readers of a JSON result that name the path they refuse (source code).**
+
+- Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
+- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array` and `readTest`: a `SyntaxError` "`<path>` of the … JSON is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
+- Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`.
+- A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
 ## Copies in test files
 

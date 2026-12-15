@@ -1,13 +1,4 @@
-import { hash } from 'node:crypto';
-
-import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
-
 import type { Score } from '../scoring/many-to-one-verdicts.ts';
-import {
-  type IdentifiedExperiment,
-  PairedComparison,
-} from '../scoring/paired-comparison.ts';
 import type {
   AllPairsDesign,
   ComparisonResult,
@@ -16,7 +7,7 @@ import type {
   ManyToOneDesign,
 } from './comparison-result.ts';
 import { ComparisonDesign } from './designs.ts';
-import { RunScorecards } from './run-scorecards.ts';
+import { runExperiments, seededComparison } from './paired-runs.ts';
 import type { RunScores } from './run-scores.ts';
 
 /**
@@ -55,28 +46,7 @@ export function compareRuns(
   measures: Readonly<Record<string, { readonly higherIsBetter: boolean }>>,
   coverage: Coverage,
 ): ComparisonResult {
-  const { test } = declared;
-  const comparison = new PairedComparison({
-    nResamples: test.resamples,
-    stream: ({ baseline, change, name }) => {
-      const generator = defaultRng(
-        BigInt(
-          `0x${hash('sha256', JSON.stringify([test.seed, baseline, change, name]))}`,
-        ),
-      );
-      return (n) => {
-        const [index] = generator.integers(0, n, 1);
-        if (index === undefined)
-          throw new RangeError(`The generator gave no integer below ${n}`);
-        return index;
-      };
-    },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
-  });
+  const comparison = seededComparison(declared.test);
   const design = ComparisonDesign.from(declared.design);
   const covered: Coverage = {
     k: coverage.k,
@@ -91,23 +61,12 @@ export function compareRuns(
       }),
     ),
   };
-  const cutScores = (system: string): RunScores => {
-    const found = scores.find(({ run }) => run === system);
-    if (found === undefined)
-      throw new TypeError(
-        `${declared.comparison} compares ${system}, and no scores are of it; scores of: ${scores.map(({ run }) => run).join(', ')}`,
-      );
-    return cut(found, design.measures);
-  };
-  const first = cutScores(design.systems[0]);
-  const identified = (system: string): IdentifiedExperiment => {
-    const each = system === first.run ? first : cutScores(system);
-    assertSameQueries(first, each);
-    return {
-      id: system,
-      experiment: new RunScorecards(each).experiment(),
-    };
-  };
+  const identified = runExperiments(
+    declared.comparison,
+    scores,
+    design.systems,
+    design.measures,
+  );
   const score = (name: string): Score => {
     const measure = measures[name];
     if (measure === undefined)
@@ -121,42 +80,4 @@ export function compareRuns(
     coverage: covered,
     ...design.verdicts(comparison, { experiment: identified, score }),
   };
-}
-
-// A run's scores hold every measure of its evaluation; a design compares some.
-function cut(scores: RunScores, measures: readonly string[]): RunScores {
-  return {
-    run: scores.run,
-    scores: new Map(
-      measures.map((measure) => [measure, measureQueries(scores, measure)]),
-    ),
-  };
-}
-
-function measureQueries(
-  { run, scores }: RunScores,
-  measure: string,
-): ReadonlyMap<string, number> {
-  const queries = scores.get(measure);
-  if (queries === undefined)
-    throw new TypeError(`${run} holds no ${measure} scores`);
-  return queries;
-}
-
-// PairedComparison checks the queries of all measures together; this names the
-// measure that lacks a query. Both runs are cut to the same measures.
-function assertSameQueries(baseline: RunScores, change: RunScores): void {
-  const queries: string[] = [];
-  for (const [measure, inBaseline] of baseline.scores) {
-    const inChange = measureQueries(change, measure);
-    queries.push(
-      ...[...inBaseline.keys(), ...inChange.keys()]
-        .filter((query) => !inBaseline.has(query) || !inChange.has(query))
-        .map((query) => `${measure} ${query}`),
-    );
-  }
-  if (queries.length > 0)
-    throw new TypeError(
-      `${baseline.run} and ${change.run} must hold the same queries for each measure; not in both: ${queries.join(', ')}`,
-    );
 }

@@ -8,7 +8,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 | Import path                         | Job                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs and paired comparisons.                                                                                                                                                                                                                                                                              |
+| `@zukhruf/evals`                    | The core: scorers, ratios, gates, scorer sets, scorecards, totals, bootstrap intervals, runs, paired comparisons and risk-aware decisions.                                                                                                                                                                                                                                                        |
 | `@zukhruf/evals/promptfoo`          | The adapter that makes a scorer or a scorer set a promptfoo assertion, and reads the rows of a promptfoo run as the samples of a run log.                                                                                                                                                                                                                                                         |
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                                                |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                                            |
@@ -20,7 +20,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath.
 
-The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts` and `AllPairsVerdicts`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
+The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts`, `AllPairsVerdicts` and `RiskAwareDecision`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
 
@@ -439,6 +439,104 @@ The design does not resample clustered tests, such as many questions about one p
 | context-compiler, startup-credits page kinds              | jev-1.14 against another model on the 121 pages, with the runs of each model as epochs | context-compiler #3882 slice 2, mutex #3870 |
 | offers-evals and context-compiler, startup-credits offers | a run against the baseline run of its harness, for recall, precision, kind and amount  | mutex #3870, context-compiler #3882         |
 
+## Decide whether a change ships
+
+The package has `RiskAwareDecision` (capricious #8014, [ADR 0020](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md), [recipe](docs/recipes/decide-whether-a-change-ships.md)).
+
+Verdicts say better, worse or inconclusive on each measure; a decision says `ship` or `dont-ship` under a rule stated before the runs. The rule gives each measure a role: the success measures, which the change sets out to improve; the guardrails, which it must not make worse by more than a margin; and the secondary measures, which it reports. The rule is Spotify's risk-aware Decision Rule 2 (arXiv 2402.11609): ship if and only if a success measure won (or the rule has none), every guardrail is safe and no success measure lost. Each measure is read in the direction of its scorer's `higherIsBetter`, never the rule's.
+
+```ts
+import { RiskAwareDecision } from '@zukhruf/evals';
+
+const decision = new RiskAwareDecision({
+  rule: {
+    success: ['recall'],
+    guardrails: [{ measure: 'brier', margin: { absolute: 0.05 } }],
+    secondaries: ['precision'],
+  },
+  // Each measure's direction; a scorer is one, by its higherIsBetter.
+  measures: {
+    recall: { higherIsBetter: true },
+    brier: { higherIsBetter: false },
+    precision: { higherIsBetter: true },
+  },
+  comparison: paired, // the PairedComparison of "Compare two experiments"
+}).decide({ baseline: haiku, change: deepseek });
+
+decision.decision; // 'ship' or 'dont-ship'
+for (const measure of decision.measures) measure.status; // its reason
+```
+
+| Test            | Of                                 | Null hypothesis, D = change − baseline, s = +1 where higher is better, −1 where lower is | Level                                                | Status when it rejects |
+| --------------- | ---------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------- |
+| superiority     | each success measure               | sD ≤ 0                                                                                   | one-sided, 1 − 0.05 / \|success\|                    | won                    |
+| non-inferiority | each guardrail                     | sD ≤ −margin                                                                             | one-sided, 0.95, uncorrected                         | safe, unless lost      |
+| deterioration   | each success measure and guardrail | sD ≥ 0                                                                                   | one-sided, 1 − 0.05 / (\|success\| + \|guardrails\|) | lost                   |
+
+Each bound is a one-sided percentile cut of the paired bootstrap distribution that `PairedComparison#draw` keeps, the one that its marginal interval comes from: a bootstrap adaptation of a rule that Spotify states for z-tests. A test rejects when its bound lies strictly beyond its threshold: 0, or −margin where higher is better and +margin where lower is. A margin is `{ absolute }` in the measure's units, or `{ relative }`, a share of the baseline's mean, as Spotify's confidence 4.1.0 reads `non_inferiority_margins` (a golden test checks the threshold to the last bit). A success measure or guardrail whose tests do not reject is neutral; one that `PairedComparison` leaves untested is `untested`, and neither wins nor is safe. A secondary measure carries its difference and its marginal 95% interval, and never decides.
+
+```ts
+/** A guardrail's largest allowed loss, a finite number above 0: in the measure's units, or a share of the baseline's mean, which must be above 0. */
+export type Margin =
+  | { readonly absolute: number; readonly relative?: never }
+  | { readonly relative: number; readonly absolute?: never };
+
+export type Guardrail<Measure extends string = string> = {
+  readonly measure: Measure;
+  readonly margin: Margin;
+};
+
+/** The roles of a decision's measures; it has a success measure or a guardrail. */
+export type DecisionRule<Measure extends string = string> =
+  | {
+      readonly success: readonly [Measure, ...Measure[]];
+      readonly guardrails: readonly Guardrail<Measure>[];
+      readonly secondaries: readonly Measure[];
+    }
+  | {
+      readonly success: readonly Measure[];
+      readonly guardrails: readonly [
+        Guardrail<Measure>,
+        ...Guardrail<Measure>[],
+      ];
+      readonly secondaries: readonly Measure[];
+    };
+
+/** A bound of change − baseline at its level, and the threshold its test reads it against. */
+export type OneSidedBound =
+  | { readonly level: number; readonly threshold: number; readonly low: number }
+  | {
+      readonly level: number;
+      readonly threshold: number;
+      readonly high: number;
+    };
+
+/** Each measure: its role, name, direction, paired tests and ties, then its means, bounds and status, or status 'untested'. */
+export type MeasureOutcome =
+  SuccessOutcome | GuardrailOutcome | SecondaryOutcome;
+
+export type Decision = {
+  readonly baseline: string;
+  readonly change: string;
+  readonly rule: DecisionRule;
+  readonly decision: 'ship' | 'dont-ship';
+  readonly measures: readonly MeasureOutcome[];
+};
+
+/** Spotify's Decision Rule 2 on one change. A measure named twice and a negative margin are a RangeError; a measure with no direction a TypeError. */
+export class RiskAwareDecision {
+  constructor(options: {
+    rule: DecisionRule;
+    measures: Readonly<Record<string, { readonly higherIsBetter: boolean }>>;
+    comparison: PairedComparison;
+  });
+  decide(experiments: {
+    baseline: IdentifiedExperiment;
+    change: IdentifiedExperiment;
+  }): Decision;
+}
+```
+
 ## Compare structured values
 
 `./structured` compares a structured value with the value that a person labelled: one walk pairs the leaves of the two values, the alignment of each array is a Strategy (by position, or by best match with the Hungarian algorithm), and each scorer gives a ratio for one record. SOB's evaluate.py is a configuration of the same scorers. [docs/structured.md](docs/structured.md) shows the whole API: `ComparisonSpec`, `TreeWalk`, `Comparison`, `PathMatches`, `ValueMatches`, `PartialCreditMatches`, `ItemMatches`, `TokenF1`, `TypePrecision`, `RequiredKeyRecall`, the gates, `PerField`, `JsonSchema`, `ValueVarsCase` and `TextVarsCase`. Its decisions are the ADRs in [docs/adr/structured](docs/adr/structured), from the time when it was `@zukhruf/structured-eval`.
@@ -658,6 +756,8 @@ To score whole runs on a `TestCollection`, give the collection and the measures 
 
 To compare runs from their scores, as ranx's `compare` does, give each run's `RunScores` to `compareRuns(declared, scores, measures, coverage)`, whose `declared.test` holds the resamples and the seed (#8245). Each verdict draws from its own NumPy generator, `default_rng` of the SHA-256 of the JSON `[seed, baseline, change, measure]` read as a big-endian integer, so declaring another measure or run moves no other verdict (#8224); an all-pairs pair's baseline is its first run. `RunScorecards` makes each query a test of weight 1 and each measure a `Ratio(value, 1)`, and the declared design's strategy, built with one `PairedComparison`, gives its verdicts: `ManyToOneVerdicts` for one baseline and its changes, or `AllPairsVerdicts` for each measure of every pair. `compareRuns` asks the strategy for the runs and the measures that it compares, and never reads the design's kind (#8245). A host reads the same from `ComparisonDesign.from(design).systems` and `.measures`, with no test: a many-to-one design's baseline first, then its changes, and its primary measure first; the runs keep the declaration's own names, such as a run at a revision. `JsonVerdicts` writes the result as the verdicts JSON and reads it back, as ranx's `Report.save` keeps a comparison ([ranking ADR 0017](docs/adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md), [recipe](docs/recipes/compare-runs-from-their-scores.md)).
 
+To decide whether a change ships against a baseline, give the two runs' `RunScores` to `decideRuns(declared, scores, measures)`, whose declaration names the baseline run, the change run, the `DecisionRule` and the `test` ([ADR 0020](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md), [recipe](docs/recipes/decide-whether-a-change-ships.md)). It uses the `PairedComparison` of `compareRuns`, so a measure draws the same resamples in a decision and in a comparison of the same runs and seed. `JsonDecision` writes the result as the decision JSON and reads it back; `parse` refuses a status or a decision that the file's bounds do not give.
+
 ### How well the confidence predicts the score
 
 `nauc(confidence, metrics)` gives the normalized area under the abstention curve, nAUC ([arXiv 2402.12997](https://arxiv.org/abs/2402.12997)), as MTEB 2.26.28 computes it: abstain on the least confident instances first, at the rates 0.0 to 0.9, and compare the area under the curve of the mean metric that is left with the flat curve (0) and the oracle curve, which abstains on the worst metrics first (1). It is in the core, because the instances can be the tests of any family. `confidenceScores(scores)` of `./ranking` gives MTEB's three confidences of one query from the scores of its ranked list, in the order of the answer: `max`, `std` (numpy.std) and `diff1`, the margin between the two highest scores ([ranking ADR 0003](docs/adr/ranking/0003-nauc-is-in-the-core-and-the-confidence-scores-of-a-query-in-ranking.md)).
@@ -790,6 +890,8 @@ const evidence = new TestCollection({
 | `compareRuns(declared, scores, measures, coverage)`           | the design's runs found by `RunScores.run`, cut to the design's measures, each in the direction of `measures`; one `PairedComparison` of `declared.test.resamples` (paired bootstrap, 0.025 to 0.975 percentile interval; paired permutation p), each verdict from its own generator of `declared.test.seed` and its baseline, change and measure; a many-to-one design is one `ManyToOneVerdicts` call, an all-pairs design one `AllPairsVerdicts` call for each measure; the result echoes `declared` and the coverage of the design's runs in its order; a run with no scores or no coverage, a measure with no direction, a run that lacks a design measure, and runs over other queries for a measure are each a `TypeError` that names them                                                                                        |
 | `ComparisonDesign.from(design)`                               | `.systems`: a many-to-one design's baseline, then its changes, or an all-pairs design's runs, by the declaration's own names; `.measures`: the primary, then the secondaries, or the all-pairs measures; `.verdicts(comparison, experiments)`: the design's verdicts by that paired test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `new JsonVerdicts().stringify(result)` / `.parse(text)`       | `{ comparison, evaluation, design, test, coverage, verdicts }` or `{ …, families }`, JSON with a 2-space indent and a newline; `parse` gives each difference back as a `DifferenceInterval`, leaves out unknown keys, and refuses another shape, the gate's rules included, with a `SyntaxError` that names the JSON path; a tested verdict with no `simultaneous` interval, from a file written before ADR 0019, is refused with a `SyntaxError` that says to compare the runs again; so is a better or worse verdict with no half-line from 0, an inconclusive one with one, a low above its high, or a level outside (0, 1)                                                                                                                                                                                                           |
+| `decideRuns(declared, scores, measures)`                      | the baseline and the change found by `RunScores.run`, cut to the rule's measures, each in the direction of `measures`; one `RiskAwareDecision` with the `PairedComparison` of `compareRuns` (each measure from its own generator of `declared.test.seed`, its two runs and its name); the result echoes the declaration; a run with no scores, a measure with no direction, a run that lacks a measure of the rule and runs over other queries are each a `TypeError`, a baseline and a change that name one run, a measure named twice, a margin that is not a finite number above 0 and a relative margin of a baseline mean not above 0 a `RangeError`                                                                                                                                                                                |
+| `new JsonDecision().stringify(result)` / `.parse(text)`       | `{ name, evaluation, baseline, change, rule, test, decision, measures }`, JSON with a 2-space indent and a newline; `parse` leaves out unknown keys and refuses another shape with a `SyntaxError` that names the JSON path, and so a rule with no success measure and no guardrail, a margin that is not a finite number above 0, measures that are not the rule's in its order, counts, a difference or two bounds that contradict each other, a bound on another side, level or threshold than the rule gives, a status that its bounds do not give and a decision that the statuses do not give                                                                                                                                                                                                                                      |
 
 The golden tests read and write each format against its owner, except `TrecRes`, which has no golden test against trec_eval's `-q` output yet (#8036; it stringifies each of retrieval-eval's 262 scores files back to the same bytes): trec_eval at 5a3423cf, built by `src/fixtures/test-collections/generate.py`, for the order, the count and the name of a run and for both query sets; pytrec_eval 0.5.11 and ranx 0.3.21 for TREC qrels, runs and qrels JSON; BEIR 2.2.0 for BEIR folders. The recipe [Score a TREC run against its qrels](docs/recipes/score-a-trec-run-against-its-qrels.md) writes both files, reads them back and scores them in both query sets.
 
@@ -1070,6 +1172,9 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TypeError`           | `DepthPool.pool` gets runs that share a name; the message names each repeated name.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `TypeError`           | `Pool.select` gets a pair that is not in the pool; the message names the query and the document.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `SyntaxError`         | `HfDatasetLayout` reads a `README.md` with no YAML front matter between two `---` lines, or front matter that is not YAML.                                                                                                                                                                                                                                                                                                                                                                           |
+| `RangeError`          | `new RiskAwareDecision` or `decideRuns` gets a rule that names a measure twice or a margin that is not a finite number above 0; `decide` reads a relative margin of a measure whose baseline mean is not above 0, or gets two experiments with one id (`decideRuns` with a baseline and a change that name one run).                                                                                                                                                                                 |
+| `TypeError`           | `new RiskAwareDecision` or `decideRuns` gets no direction for a measure of the rule; `decideRuns` gets no scores of its baseline or change, a run that lacks a measure of the rule, or runs over other queries.                                                                                                                                                                                                                                                                                      |
+| `SyntaxError`         | `JsonDecision.parse` reads another shape, or a file whose rule, bounds, statuses or decision contradict each other; the message names the JSON path.                                                                                                                                                                                                                                                                                                                                                 |
 
 ## What the package does not do
 
@@ -1105,6 +1210,8 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `TopicsWithQrels`                                                                                               | ir_datasets: a dataset whose qrels judge a subset of its queries (`msmarco-passage/dev`; its `dev/judged` keeps only the judged ones); PyTerrier: `get_topics()` with `get_qrels()`; trectools: none, a new pool `minus` the earlier one (`TrecPool.minus`)                                                                                                              |
 | `compareRuns(declared, scores, measures, coverage)`                                                             | ranx: `compare(qrels, runs, metrics, stat_test)`                                                                                                                                                                                                                                                                                                                         |
 | `JsonVerdicts`, `ComparisonResult`                                                                              | ranx: `Report.save(path)`, `Report.to_dict()`                                                                                                                                                                                                                                                                                                                            |
+| `RiskAwareDecision`, `DecisionRule`: success measures, guardrails with a margin, secondary measures             | Spotify: Decision Rule 2 (arXiv 2402.11609), confidence `non_inferiority_margins=(margin, preference)`; GrowthBook: goal, guardrail and secondary metrics, statuses won, lost, neutral, safe                                                                                                                                                                             |
+| `decideRuns`, `JsonDecision`                                                                                    | GrowthBook: decision criteria (no margin); MLflow: `MetricThreshold` (improvement only); TFX: `GenericChangeThreshold`                                                                                                                                                                                                                                                   |
 | `RunScorecards`                                                                                                 | ranx: `Run.scores`, metric → query → value, which `compare` tests                                                                                                                                                                                                                                                                                                        |
 | `TestCollection`                                                                                                | BEIR: `GenericDataLoader.load(split)`, and `GenericDataLoader(corpus_file=…, query_file=…, qrels_file=…).load_custom()` for files of other names (`data_loader.py:13-34`); ir_datasets: a dataset's `docs`, `queries` and `qrels`, and `create_dataset(docs_tsv, queries_tsv, qrels_trec)` for own files; `ignoreIdenticalIds`: BEIR's and MTEB's `ignore_identical_ids` |
 | `HfDatasetLayout`                                                                                               | Hugging Face datasets 5.2.0: the `configs` of a dataset card and `push_to_hub(repo, config_name)` (`utils/metadata.py:142-189`, `data_files.py:123-161`); MTEB: `RetrievalDatasetLoader(hf_repo, revision, split, config)`, its config names and `_get_split` (`mteb/abstasks/retrieval_dataset_loaders.py:123-211`)                                                     |
@@ -1872,6 +1979,26 @@ export class JsonVerdicts {
   parse(text: string): ComparisonResult;
   stringify(result: ComparisonResult): string;
 }
+export type DeclaredDecision<Measure extends string = string> = {
+  readonly name: string;
+  readonly evaluation: string;
+  readonly baseline: string;
+  readonly change: string;
+  readonly rule: DecisionRule<Measure>;
+  readonly test: { readonly resamples: number; readonly seed: number };
+};
+export type DecisionResult = Omit<DeclaredDecision, 'rule'> & Decision;
+/** Decides whether the change run ships against the baseline run (RiskAwareDecision), with the PairedComparison of compareRuns. */
+export function decideRuns(
+  declared: DeclaredDecision,
+  scores: readonly RunScores[],
+  measures: Readonly<Record<string, { readonly higherIsBetter: boolean }>>,
+): DecisionResult;
+/** The decision JSON: settings, decision, measures, a 2-space indent; parse refuses another shape and a status or decision that the bounds do not give, with a SyntaxError naming its path. */
+export class JsonDecision {
+  parse(text: string): DecisionResult;
+  stringify(result: DecisionResult): string;
+}
 /** The samples of a run against its qrels, for new RunLog(info, samples). */
 export class RunSamples implements Iterable<
   Sample<readonly ScoredDocument[], QrelsCase>
@@ -2078,6 +2205,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Score runs on a test collection](docs/recipes/score-runs-on-a-test-collection.md)
 - [Pool the pairs to judge](docs/recipes/pool-the-pairs-to-judge.md)
 - [Compare runs from their per-query scores](docs/recipes/compare-runs-from-their-scores.md)
+- [Decide whether a change ships](docs/recipes/decide-whether-a-change-ships.md)
 
 **Decisions**
 
@@ -2100,6 +2228,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0017: the speed of runs is their build, their latency at p50, p95 and p99, and their throughput, one row per run](docs/adr/0017-the-speed-of-runs-is-their-build-their-latency-at-p50-p95-and-p99-and-their-throughput-one-row-per-run.md)
 - [ADR 0018: the cost of runs is one row per run, and a sample lists its paid model calls beside its own call](docs/adr/0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)
 - [ADR 0019: a verdict carries a simultaneous interval compatible with its graph](docs/adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)
+- [ADR 0020: a decision ships a change only when its success measures win and its guardrails hold](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)
 
 **Decisions of `./ranking`**
 

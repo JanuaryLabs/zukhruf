@@ -50,6 +50,18 @@ export {
   AllPairsVerdicts,
   type PairVerdict,
 } from './scoring/all-pairs-verdicts.ts';
+export {
+  type Decision,
+  type DecisionRule,
+  type Guardrail,
+  type GuardrailOutcome,
+  type Margin,
+  type MeasureOutcome,
+  type OneSidedBound,
+  RiskAwareDecision,
+  type SecondaryOutcome,
+  type SuccessOutcome,
+} from './scoring/risk-aware-decision.ts';
 export type {
   HalfLineInterval,
   SimultaneousInterval,

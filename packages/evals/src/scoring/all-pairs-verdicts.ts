@@ -13,6 +13,7 @@ import {
   type IdentifiedExperiment,
   type PairedComparison,
   type TestedVerdict,
+  assertOwnIds,
 } from './paired-comparison.ts';
 
 // The verdict of second against first: the paired difference is second − first.
@@ -67,14 +68,7 @@ export class AllPairsVerdicts {
       ...IdentifiedExperiment[],
     ],
   ): readonly PairVerdict[] {
-    const seen = new Set<string>();
-    for (const { id } of experiments) {
-      if (seen.has(id))
-        throw new RangeError(
-          `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
-        );
-      seen.add(id);
-    }
+    assertOwnIds(experiments);
     const drawn = experiments.flatMap((first, at) =>
       experiments.slice(at + 1).map((second) => ({
         first: first.id,

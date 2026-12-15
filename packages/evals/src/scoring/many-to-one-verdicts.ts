@@ -7,6 +7,7 @@ import {
   type PairedComparison,
   type TestedVerdict,
   type UntestedVerdict,
+  assertOwnIds,
   resultOf,
 } from './paired-comparison.ts';
 import {
@@ -251,14 +252,7 @@ export class ManyToOneVerdicts {
       ...IdentifiedExperiment[],
     ];
   }): readonly [ChangeVerdicts, ...ChangeVerdicts[]] {
-    const seen = new Set<string>();
-    for (const { id } of [baseline, ...changes]) {
-      if (seen.has(id))
-        throw new RangeError(
-          `Two experiments have the id "${id}": each experiment of a comparison has its own id`,
-        );
-      seen.add(id);
-    }
+    assertOwnIds([baseline, ...changes]);
     const draw = (change: IdentifiedExperiment, score: Score): Scored => ({
       score,
       drawn: this.#comparison.draw(baseline, change, score.name, {
