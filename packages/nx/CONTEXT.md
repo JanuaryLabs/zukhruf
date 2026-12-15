@@ -1,6 +1,6 @@
 # Nx
 
-This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target. The `opentofu` area gives the OpenTofu targets to each project with environments. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app, and the `npm-release` generator writes the CI and the npm release of a library repo. An Nx migration brings a later change of that output to a repo that ran a generator before.
+This package is the Nx part of the monorepo standard. Each area gives one part of the Nx configuration that the workspaces copied. The `format` area gives each project two targets: one that writes the files with Prettier, and one that only reads them. No workspace copies them. A check target never writes. The `test` area gives the test target to each project that owns test files. The `lint` area adds the lint packages to the inputs of the lint target. The `opentofu` area gives the OpenTofu targets to each project with environments. The `api-report` area gives each published package with a types export two targets: one that checks its committed API reports with API Extractor, and one that writes them. The `prisma` area gives the Prisma targets to each project with a `prisma.config.ts`. The generators `preset` and `init` write the root files of a workspace, the app generators write projects, the `prisma`, `auth` and `dokploy` generators add a db package, better-auth and the infra project to a node-app, and the `npm-release` generator writes the CI and the npm release of a library repo. An Nx migration brings a later change of that output to a repo that ran a generator before.
 
 ## Language
 
@@ -55,6 +55,10 @@ _Avoid_: Rerun state (Node's word for the file of its own `--test-rerun-failures
 **Docker test**:
 A test that starts containers through `@zukhruf/testing`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test
+
+**API report**:
+The file `etc/<unscoped name>[.<subpath>].api.md` that API Extractor writes for one types entry of a published package's `exports`. It is committed; the target `api-report` fails when the built declarations give another report, and `api-report:update` writes it.
+_Avoid_: API snapshot, d.ts diff
 
 **Lint target**:
 The target `lint` that `@nx/eslint/plugin` gives. Its name is the `targetName` of the `@nx/eslint/plugin` entry, and `lint` when the entry has none. It runs `eslint .` in the project root, and Nx caches it. The `lint` area does not make it and does not change its command. It adds only inputs.
