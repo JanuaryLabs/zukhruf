@@ -1,5 +1,7 @@
 # A control master serves the channels of one connection to other processes
 
+Superseded in part on 2026-12-06 (#7229, c187492e) for its consumer: `@zukhruf/testing` has no global setup and no `src/scripts/run-connection.ts` any more. Each test process is a run of its own ([testing ADR 0048](../../../testing/docs/adr/0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)) and, on an SSH engine, holds its own SSH connection, which joins no control master ([testing ADR 0050](../../../testing/docs/adr/0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)). The lines below that describe testing's global setup and its forwarder are history.
+
 Amended in part on 2026-12-04 (#6971): each request also carries the pid of the client that sends it, and a master refuses a request without one; a connection from the master's own process does not keep it alive ([ADR 0013](./0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md), amendment of 2026-12-04).
 
 A test run on an SSH engine starts many test processes, and each test connects. One handshake to the engine host takes 0.2–0.7 s to a host on Tailscale and 1.3–2.1 s to a far host (measured 2026-11-18, backlog #4503), so a connection for each test adds about 2 s to each test case. A process can share one connection between its own clients, but the test processes are many processes.

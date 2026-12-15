@@ -1,5 +1,7 @@
 # A control master serves a channel opener
 
+Superseded in part on 2026-12-06 (#7229, c187492e) for its consumer: `@zukhruf/testing` has no global setup and no `src/scripts/run-connection.ts` any more. Each test process is a run of its own ([testing ADR 0048](../../../testing/docs/adr/0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)) and, on an SSH engine, holds its own SSH connection, which joins no control master ([testing ADR 0050](../../../testing/docs/adr/0050-a-test-process-holds-one-client-of-each-engine-and-on-an-ssh-engine-its-own-ssh-connection-which-joins-no-control-master.md)). The lines below that describe testing's global setup and its forwarder are history.
+
 Superseded in part on 2026-12-04 (#7229) for the bound of the opens of a shared connection. `share()` builds its master itself, so no host can pass it an opener: each connection of `share()` has at most 32 channel opens in flight, also for the processes that its master serves ([ADR 0015](./0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md)). `ControlMaster.listen` still serves the opener of the host, and still has no option for a bound.
 
 Status: Accepted 2026-12-02 (backlog #6938).
