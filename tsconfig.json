@@ -190,6 +190,9 @@
     },
     {
       "path": "./packages/journal"
+    },
+    {
+      "path": "./packages/search-space"
     }
   ]
 }

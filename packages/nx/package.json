@@ -111,6 +111,7 @@
       "@zukhruf/retrieval",
       "@zukhruf/rpc",
       "@zukhruf/schema-drift",
+      "@zukhruf/search-space",
       "@zukhruf/shadcn",
       "@zukhruf/shutdown",
       "@zukhruf/single-flight",

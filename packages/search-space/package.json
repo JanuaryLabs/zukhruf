@@ -1,0 +1,52 @@
+{
+  "name": "@zukhruf/search-space",
+  "version": "0.8.70",
+  "description": "A typed search space of settings with cited levels, numeric ranges, conditional factors and bans, and designs that choose what to run: the grid, a seeded random sample, a covering array, a fractional factorial and a response surface, ordered by runs().",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/search-space"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/search-space#readme",
+  "keywords": [
+    "search-space",
+    "design-of-experiments",
+    "parameter-sweep",
+    "grid-search",
+    "covering-array",
+    "pairwise-testing",
+    "fractional-factorial",
+    "response-surface",
+    "hyperparameter"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "covertable": "^3.4.0"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/random": "^0.8.70"
+  }
+}
