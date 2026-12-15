@@ -11,6 +11,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 | format           | `@zukhruf/nx/format`       | This README                                                                                                                                                                                    |
 | test             | `@zukhruf/nx/test`         | This README                                                                                                                                                                                    |
 | lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                                                    |
+| api-report       | `@zukhruf/nx/api-report`   | This README (#8368)                                                                                                                                                                            |
 | portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                                                      |
 | opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                                            |
 | generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081) |
@@ -625,6 +626,70 @@ The lockfile measured the edges on 2026-10-30. For factory, whatisgoingon, deepa
 | tokenshare       | `nx.json` lists `@zukhruf/nx/lint`                | tokenshare 4b60742          |
 
 The umbrella item is #3335.
+
+## api-report
+
+Each push of a published package releases it, and the diff of a `.ts` file does not say which of its lines are public. The `api-report` area gives each published package one committed report of its public API for each entry point, written by Microsoft's [API Extractor](https://api-extractor.com/) from the declaration files of the build. A change of the API is then a diff of a report, and a stale report fails a check ([ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md)).
+
+### Use the api-report area
+
+You need Nx 24.0.6 or later and a `build` target that emits declaration files, such as the one of `@nx/js/typescript`. Add the plugin to `plugins` in `nx.json`:
+
+```json
+{
+  "plugins": ["@zukhruf/nx/api-report"]
+}
+```
+
+Write the reports once, and commit `etc/` of each project:
+
+```sh
+npx nx run-many -t api-report:update
+```
+
+Then `npx nx run <project>:api-report` fails while a report differs from the build, and prints the diff. After a change of the API, run `npx nx run <project>:api-report:update` and commit the reports with the change.
+
+Add `**/etc/*.api.md` to `.prettierignore`: API Extractor writes its own format, and `format:check` reads each file of a project.
+
+### Signature of the api-report area
+
+```ts
+// @zukhruf/nx/api-report
+export const createNodes: CreateNodes;
+```
+
+The plugin takes no options.
+
+### Which projects get the api-report targets
+
+A project root gets both targets when its `package.json` has a `name`, is not `private`, and has an `exports` entry whose top-level `types` condition names a declaration file (`.d.ts`, `.d.mts` or `.d.cts`). A shorthand `exports` with only conditions is the entry `.`. An entry that names its types only in a nested condition gets no report.
+
+| Target              | Runs                                                               | Cache | Writes                            |
+| ------------------- | ------------------------------------------------------------------ | ----- | --------------------------------- |
+| `api-report`        | API Extractor in production mode on each entry, after `build`      | yes   | nothing                           |
+| `api-report:update` | API Extractor with `localBuild: true` on each entry, after `build` | no    | the reports that differ in `etc/` |
+
+`api-report` fails when a report differs, when a report is missing, and when a report in `etc/` has no entry. `api-report:update` writes each report that differs and deletes each report in `etc/` that no entry gives. The two are separate targets, not one target with a flag: Nx caches by inputs and arguments, so a cached writing run would skip a write after the reports were restored ([ADR 0002](./docs/adr/0002-a-check-never-writes.md)).
+
+The inputs of `api-report` are the project's `package.json`, its `etc/*.api.md`, the declaration files of the outputs of `build`, and the runner: in a workspace that holds `@zukhruf/nx` as its source, the runner's files; installed from npm, the lockfile entries of `@zukhruf/nx` and `@microsoft/api-extractor`.
+
+### Where each report goes
+
+The report of an entry is `<project root>/etc/<unscoped package name>[.<subpath>].api.md`. The subpath drops its `./` and writes each `/` as `-`; the entry `.` has none.
+
+| Package          | Entry          | Report                       |
+| ---------------- | -------------- | ---------------------------- |
+| `@zukhruf/nx`    | `./format`     | `etc/nx.format.api.md`       |
+| `@zukhruf/nx`    | `./api-report` | `etc/nx.api-report.api.md`   |
+| `@zukhruf/mutex` | `.`            | `etc/mutex.api.md`           |
+| `@zukhruf/mutex` | `./sqlserver`  | `etc/mutex.sqlserver.api.md` |
+| `@scope/a`       | `./sub/path`   | `etc/a.sub-path.api.md`      |
+
+A subpath pattern, such as `"./*": { "types": "./dist/lock-stores/*/index.d.ts" }`, gives one entry for each built file it matches, and an exact key or a pattern with a longer prefix wins over it, as Node resolves `exports`: `"./remote": null` hides `./remote`. Two subpaths that give one report, such as `./a-b` and `./a/b`, stop the run with an error.
+
+### What a report holds
+
+Each report holds the public declarations that its entry exports, and a note for each type that the API uses and no entry exports (`ae-forgotten-export`). It holds no release tags and no TSDoc warnings. API Extractor writes each report to a temp folder before it compares, also in a check, so the runner gets `node_modules/.cache/@zukhruf/nx/api-report/<project root>` of the workspace, outside every project. The runner gives API Extractor its configuration as an object, so no project has an `api-extractor.json`, and it reads the entry as a consumer does: `module: nodenext` and each `@types` package that the project sees.
 
 ## opentofu
 
@@ -1749,6 +1814,7 @@ Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release
 - [ADR 0031](./docs/adr/0031-the-npm-release-generator-writes-the-ci-and-the-npm-release-of-a-library-repo.md): the npm-release generator writes the CI and the npm release of a library repo.
 - [ADR 0032](./docs/adr/0032-the-preset-asks-for-the-repository-and-init-writes-it.md): the preset asks for the repository, and init writes it.
 - [ADR 0033](./docs/adr/0033-the-preset-hooks-keep-a-repo-on-the-newest-release-and-guard-what-a-commit-message-releases.md): the preset hooks keep a repo on the newest release and guard what a commit message releases.
+- [ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md): API Extractor writes one committed API report for each types entry of a published package.
 
 **Copied code**
 

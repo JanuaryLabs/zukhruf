@@ -1,0 +1,198 @@
+// The api-report targets of `@zukhruf/nx/api-report` run this in the project
+// root: `node run.js --temp-folder=<folder>` checks each report of the
+// package, and `--update` writes them (ADR 0034). API Extractor writes each
+// report to the temp folder before it compares, also in a check, so the
+// plugin gives a folder outside every project, as the failed-first state of
+// the test target is (ADR 0002). It reads the `exports` of the
+// package.json after the build, so a subpath pattern stands for each built
+// declaration file it matches.
+import { glob, mkdir, readFile, rm } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
+import { parseArgs } from 'node:util';
+
+import {
+  Extractor,
+  ExtractorConfig,
+  ExtractorLogLevel,
+} from '@microsoft/api-extractor';
+
+import { type TypesEntry, reportName, typesEntries } from './exports.ts';
+
+const {
+  values: { update, 'temp-folder': tempFolder },
+} = parseArgs({
+  options: {
+    update: { type: 'boolean', default: false },
+    'temp-folder': { type: 'string' },
+  },
+});
+if (tempFolder === undefined) {
+  throw new Error(
+    'run.js needs --temp-folder=<folder>, a folder outside the project where API Extractor writes each report before it compares.',
+  );
+}
+
+const projectFolder = process.cwd();
+const packageJsonFullPath = join(projectFolder, 'package.json');
+const manifest = JSON.parse(await readFile(packageJsonFullPath, 'utf8'));
+const reportFolder = join(projectFolder, 'etc');
+
+const entries = await expand(typesEntries(manifest));
+const reports = new Map<string, TypesEntry>();
+for (const entry of entries) {
+  const name = reportName(manifest.name, entry.subpath);
+  const other = reports.get(name);
+  if (other !== undefined) {
+    throw new Error(
+      `The exports ${other.subpath} and ${entry.subpath} of ${manifest.name} give the same API report, etc/${name}.api.md: a report replaces each / of a subpath with -. Rename one of the subpaths.`,
+    );
+  }
+  reports.set(name, entry);
+}
+
+const failures: string[] = [];
+if (update) {
+  await mkdir(reportFolder, { recursive: true });
+}
+for (const [name, { subpath, types }] of reports) {
+  const config = ExtractorConfig.prepare({
+    configObject: {
+      projectFolder,
+      mainEntryPointFilePath: join(projectFolder, types),
+      // The compiler options of a consumer that imports the package: only the
+      // entry and what it imports, resolved as Node resolves an import, with
+      // the globals of each @types package that the project sees. The
+      // TypeScript 6 of API Extractor loads none by default (`types` is
+      // `[]`), and API Extractor then stops at a global such as Buffer or
+      // NodeJS with "Unable to follow symbol" (measured on @zukhruf/git-hooks,
+      // 2026-12-15).
+      compiler: {
+        overrideTsconfig: {
+          compilerOptions: {
+            module: 'nodenext',
+            target: 'esnext',
+            lib: ['esnext'],
+            types: ['*'],
+            skipLibCheck: true,
+          },
+          files: [join(projectFolder, types)],
+        },
+      },
+      apiReport: {
+        enabled: true,
+        reportFileName: name,
+        reportFolder,
+        reportTempFolder: resolve(tempFolder),
+      },
+      docModel: { enabled: false },
+      dtsRollup: { enabled: false },
+      tsdocMetadata: { enabled: false },
+      newlineKind: 'lf',
+      messages: {
+        compilerMessageReporting: {
+          default: { logLevel: ExtractorLogLevel.Error },
+        },
+        // The report checks the shape of the API, not its documentation or
+        // release tags; a type that the API uses but no entry exports is part
+        // of that shape, so its note goes into the report.
+        extractorMessageReporting: {
+          default: { logLevel: ExtractorLogLevel.None },
+          'ae-forgotten-export': {
+            logLevel: ExtractorLogLevel.None,
+            addToApiReportFile: true,
+          },
+        },
+        tsdocMessageReporting: {
+          default: { logLevel: ExtractorLogLevel.None },
+        },
+      },
+    },
+    configObjectFullPath: undefined,
+    packageJsonFullPath,
+  });
+  const result = Extractor.invoke(config, {
+    localBuild: update,
+    printApiReportDiff: !update,
+  });
+  if (!result.succeeded) {
+    failures.push(
+      update
+        ? `API Extractor reported errors for ${subpath} (${types}).`
+        : `etc/${name}.api.md does not match ${subpath} (${types}).`,
+    );
+  }
+}
+
+// A report whose entry is gone describes an API that the package no longer
+// has.
+for await (const file of glob('*.api.md', { cwd: reportFolder })) {
+  if (!reports.has(file.slice(0, -'.api.md'.length))) {
+    if (update) {
+      await rm(join(reportFolder, file));
+      process.stdout.write(
+        `Removed etc/${file}: no entry of exports gives it.\n`,
+      );
+    } else {
+      failures.push(
+        `etc/${file} has no entry in the exports of ${manifest.name}.`,
+      );
+    }
+  }
+}
+if (failures.length > 0) {
+  process.stderr.write(
+    `${[...failures, ...(update ? [] : [`Run the api-report:update target of ${manifest.name} and commit the reports.`])].join('\n')}\n`,
+  );
+  process.exitCode = 1;
+}
+
+// Node's subpath patterns: a `*` stands for any string, `/` included, and of
+// two keys that match a subpath, the exact key or else the pattern with the
+// longer prefix wins, so a `null` entry hides the subpaths it matches.
+async function expand(found: TypesEntry[]) {
+  const keys = Object.keys(
+    typeof manifest.exports === 'object' && manifest.exports !== null
+      ? manifest.exports
+      : {},
+  );
+  const owner = (subpath: string) =>
+    keys.includes(subpath)
+      ? subpath
+      : keys
+          .filter((key) => {
+            const [prefix = '', suffix = ''] = key.split('*');
+            return (
+              key.includes('*') &&
+              subpath.length >= prefix.length + suffix.length &&
+              subpath.startsWith(prefix) &&
+              subpath.endsWith(suffix)
+            );
+          })
+          .toSorted((a, b) => b.indexOf('*') - a.indexOf('*'))[0];
+  const expanded: TypesEntry[] = [];
+  for (const entry of found) {
+    if (!entry.subpath.includes('*')) {
+      expanded.push(entry);
+      continue;
+    }
+    const [prefix = '', suffix = ''] = entry.types.split('*');
+    const base = prefix.slice(0, prefix.lastIndexOf('/') + 1);
+    for await (const file of glob('**/*', {
+      cwd: join(projectFolder, base),
+    })) {
+      const path = `${base}${file.split(sep).join('/')}`;
+      if (
+        path.length > prefix.length + suffix.length &&
+        path.startsWith(prefix) &&
+        path.endsWith(suffix)
+      ) {
+        const match = path.slice(prefix.length, path.length - suffix.length);
+        const subpath = entry.subpath.replace('*', match);
+        if (owner(subpath) === entry.subpath) {
+          expanded.push({ subpath, types: path });
+        }
+      }
+    }
+  }
+  return expanded.toSorted((a, b) => a.subpath.localeCompare(b.subpath));
+}

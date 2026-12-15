@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/nx",
   "version": "0.8.70",
-  "description": "The Nx part of the monorepo standard: inference plugins for format, test, lint, opentofu and prisma targets, and generators for the root files, apps, UI and Node libraries, a db package, delivery, and the CI and npm release of a library repo.",
+  "description": "The Nx part of the monorepo standard: inference plugins for format, test, lint, API report, opentofu and prisma targets, and generators for the root files, apps, UI and Node libraries, a db package, delivery, and the CI and npm release of a library repo.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -25,6 +25,7 @@
     "test",
     "eslint",
     "lint",
+    "api-extractor",
     "opentofu",
     "terraform",
     "prisma",
@@ -65,6 +66,12 @@
       "types": "./dist/prisma/plugin.d.ts",
       "import": "./dist/prisma/plugin.js",
       "default": "./dist/prisma/plugin.js"
+    },
+    "./api-report": {
+      "@zukhruf/source": "./src/api-report/plugin.ts",
+      "types": "./dist/api-report/plugin.d.ts",
+      "import": "./dist/api-report/plugin.js",
+      "default": "./dist/api-report/plugin.js"
     }
   },
   "generators": "./generators.json",
@@ -167,6 +174,7 @@
     }
   },
   "dependencies": {
+    "@microsoft/api-extractor": "7.61.0",
     "@zukhruf/mutex": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
