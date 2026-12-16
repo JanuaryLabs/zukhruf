@@ -5,41 +5,34 @@
 ```ts
 
 import type { BinaryCmd } from 'sh-syntax';
+import type { File as File_2 } from 'sh-syntax';
 import type { Redirect } from 'sh-syntax';
 import type { Stmt } from 'sh-syntax';
 import type { Word as Word_2 } from 'sh-syntax';
 
-// @public (undocumented)
+// @public
 export interface Assignment {
-    // (undocumented)
     readonly name: string;
-    // (undocumented)
     readonly value: Word;
 }
 
-// @public (undocumented)
+// @public
 export interface KnownWord {
-    // (undocumented)
     readonly kind: 'known';
-    // (undocumented)
     readonly node: Word_2;
-    // (undocumented)
     readonly text: string;
-    // (undocumented)
     readonly value: string;
 }
 
-// @public (undocumented)
+// @public
 export interface LocalPlace {
-    // (undocumented)
     readonly cwd: string | null;
     readonly environment: ReadonlyMap<string, string | null>;
-    // (undocumented)
     readonly kind: 'local';
     readonly variables: ReadonlyMap<string, string | null>;
 }
 
-// @public (undocumented)
+// @public
 export type PathFrame = {
     readonly kind: 'list';
     readonly list: readonly Stmt[];
@@ -50,57 +43,53 @@ export type PathFrame = {
     readonly side: 'x' | 'y';
 };
 
-// @public (undocumented)
+// @public
 export type Place = LocalPlace | RemotePlace;
 
 // Warning: (ae-forgotten-export) The symbol "SimpleCommand" needs to be exported by the entry point index.d.ts
 //
-// @public (undocumented)
+// @public
 export interface ProgramCommand extends SimpleCommand {
-    // (undocumented)
     readonly kind: 'program';
     readonly name: string;
-    // (undocumented)
     readonly program: KnownWord;
 }
 
-// @public (undocumented)
+// @public
 export type Reached = Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript;
 
-// @public (undocumented)
+// @public
 export interface Redirection {
-    // (undocumented)
     readonly fd: number | null;
-    // (undocumented)
     readonly node: Redirect;
-    // (undocumented)
     readonly op: string;
-    // (undocumented)
     readonly target: Word | null;
 }
 
-// @public (undocumented)
+// @public
 export interface RemotePlace {
-    // (undocumented)
     readonly kind: 'remote';
-    // (undocumented)
     readonly via: 'ssh' | 'docker';
 }
 
-// @public (undocumented)
+// @public
 export interface Script {
     readonly depth: number;
-    // (undocumented)
     readonly kind: 'script';
-    // (undocumented)
     readonly place: Place;
-    // (undocumented)
     readonly stmts: readonly Stmt[];
-    // (undocumented)
     readonly text: string;
-    // (undocumented)
     readonly variant: ShellVariant;
     word(node: Word_2): Word;
+}
+
+// @public
+export class ShellLine {
+    readonly file: File_2;
+    static parse(text: string, variant: ShellVariant): ShellLine;
+    readonly text: string;
+    readonly variant: ShellVariant;
+    walk(start: Start): Generator<Reached, void, undefined>;
 }
 
 // @public
@@ -116,10 +105,8 @@ export class ShellSyntaxError extends Error {
     });
     readonly column: number;
     readonly line: number;
-    // (undocumented)
     readonly name = "ShellSyntaxError";
     readonly text: string;
-    // (undocumented)
     readonly variant: ShellVariant;
 }
 
@@ -133,51 +120,39 @@ export interface Start {
     readonly home: string | null;
 }
 
-// @public (undocumented)
+// @public
 export interface Substitution {
-    // (undocumented)
     readonly outer: Substitution | null;
-    // (undocumented)
     readonly path: readonly PathFrame[];
-    // (undocumented)
     readonly stmt: Stmt;
 }
 
-// @public (undocumented)
+// @public
 export interface UnknownProgramCommand extends SimpleCommand {
-    // (undocumented)
     readonly kind: 'unknown-program';
-    // (undocumented)
     readonly program: UnknownWord;
 }
 
-// @public (undocumented)
+// @public
 export interface UnknownWord {
-    // (undocumented)
     readonly kind: 'unknown';
-    // (undocumented)
     readonly node: Word_2;
-    // (undocumented)
     readonly text: string;
 }
 
-// @public (undocumented)
+// @public
 export interface UnwalkedScript {
     readonly by: ProgramCommand;
-    // (undocumented)
     readonly kind: 'unwalked';
-    // (undocumented)
     readonly reason: 'depth' | 'unknown-text';
 }
 
-// @public (undocumented)
+// @public
 export type Word = KnownWord | UnknownWord;
 
-// @public (undocumented)
+// @public
 export interface Wrapped {
-    // (undocumented)
     readonly name: string;
-    // (undocumented)
     readonly words: readonly Word[];
 }
 

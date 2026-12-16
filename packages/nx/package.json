@@ -114,6 +114,7 @@
       "@zukhruf/schema-drift",
       "@zukhruf/search-space",
       "@zukhruf/shadcn",
+      "@zukhruf/shell",
       "@zukhruf/shutdown",
       "@zukhruf/single-flight",
       "@zukhruf/snapshot-differential",

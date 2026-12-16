@@ -17,5 +17,6 @@ export type {
   Word,
   Wrapped,
 } from './reached.ts';
+export { ShellLine } from './shell-line.ts';
 export { ShellSyntaxError } from './shell-syntax-error.ts';
 export type { ShellVariant } from './shell-variant.ts';

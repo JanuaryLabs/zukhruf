@@ -1,7 +1,6 @@
 {
   "name": "@zukhruf/shell",
   "version": "0.8.70",
-  "private": true,
   "description": "Read a shell command line the way bash runs it, before it runs: each simple command in run order, its program behind wrappers such as env, sudo and npx, its folder, environment and redirections, and the scripts it runs in turn (bash -c, eval, ssh).",
   "license": "MIT",
   "repository": {
@@ -45,5 +44,8 @@
   },
   "dependencies": {
     "sh-syntax": "^0.8.7"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "^0.8.70"
   }
 }

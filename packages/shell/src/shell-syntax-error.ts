@@ -6,9 +6,11 @@ import type { ShellVariant } from './shell-variant.ts';
  * line. Any other failure of the parser propagates unchanged.
  */
 export class ShellSyntaxError extends Error {
+  /** Tells this error from other errors in a log. */
   override readonly name = 'ShellSyntaxError';
   /** The text that did not parse: the line, or a nested script. */
   readonly text: string;
+  /** The language the text was parsed in. */
   readonly variant: ShellVariant;
   /** From 1. */
   readonly line: number;

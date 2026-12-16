@@ -1,0 +1,1313 @@
+import assert from 'node:assert/strict';
+
+import { BinCmdOperator } from 'sh-syntax';
+
+import { suite, test } from '@zukhruf/parameterized-test';
+
+import {
+  type ProgramCommand,
+  ShellLine,
+  ShellSyntaxError,
+  type ShellVariant,
+  type Start,
+  type Word,
+} from './index.ts';
+
+const START: Start = {
+  cwd: '/start',
+  home: '/home/me',
+  environment: new Map(),
+};
+
+const wordText = (word: Word) =>
+  word.kind === 'known' ? word.value : word.text;
+
+// One line per simple command, in order: depth and variant, folder (or the remote
+// machine), stdout, and the program word with its arguments.
+function commands(
+  text: string,
+  start: Start = START,
+  variant: ShellVariant = 'bash',
+): string[] {
+  const seen: string[] = [];
+  for (const item of ShellLine.parse(text, variant).walk(start)) {
+    if (item.kind !== 'program' && item.kind !== 'unknown-program') continue;
+    const place =
+      item.place.kind === 'local' ? `${item.place.cwd}` : item.place.via;
+    seen.push(
+      `${item.depth}:${item.script.variant} ${place} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+    );
+  }
+  return seen;
+}
+
+function programs(text: string, start: Start = START): ProgramCommand[] {
+  return ShellLine.parse(text, 'bash')
+    .walk(start)
+    .filter((item) => item.kind === 'program')
+    .toArray();
+}
+
+suite('ShellLine.parse', () => {
+  void test.each(
+    [
+      [
+        'an unclosed quote',
+        'echo "unclosed',
+        'bash',
+        1,
+        6,
+        'reached EOF without closing quote `"`',
+      ],
+      [
+        'a syntax error on the second line',
+        'ls\n  echo $(date',
+        'bash',
+        2,
+        8,
+        'reached EOF without matching `$(` with `)`',
+      ],
+      [
+        'a zsh feature in bash',
+        'echo ${(f)x}',
+        'bash',
+        1,
+        6,
+        'parameter expansion flags are a zsh feature; tried parsing as bash',
+      ],
+      [
+        'a bash feature in zsh',
+        'echo ${!x}',
+        'zsh',
+        1,
+        6,
+        '`${!foo}` is a bash/mksh feature; tried parsing as zsh',
+      ],
+    ] as const,
+    ([shape, text, variant, line, column, reason]) =>
+      test(`throws ShellSyntaxError at its line and column from 1 for ${shape}`, () => {
+        // Act
+        const parsing = () => ShellLine.parse(text, variant);
+
+        // Assert
+        assert.throws(parsing, (error) => {
+          assert.ok(error instanceof ShellSyntaxError);
+          assert.deepEqual(
+            [error.text, error.variant, error.line, error.column],
+            [text, variant, line, column],
+          );
+          assert.equal(
+            error.message,
+            `${variant} ${line}:${column}: ${reason}`,
+          );
+          return true;
+        });
+      }),
+  );
+
+  test('a failure of the parser that is no syntax error propagates as it is', () => {
+    // Arrange
+    const deep = `${'( '.repeat(3000)}true${' )'.repeat(3000)}`;
+
+    // Act
+    const parsing = () => ShellLine.parse(deep, 'bash');
+
+    // Assert
+    assert.throws(parsing, RangeError);
+  });
+
+  // Where the overflow lands depends on how deep the stack already is: inside the Go
+  // runtime's allocator it leaves the runtime broken for the parses after it. Every 61st
+  // depth makes about 150 overflows, of which a few land there on every run.
+  test('a failure of the parser leaves the next parse readable, wherever the stack overflows', () => {
+    // Arrange
+    const deep = `${'( '.repeat(3000)}true${' )'.repeat(3000)}`;
+    const at = (depth: number, act: () => void): void => {
+      if (depth === 0) act();
+      else at(depth - 1, act);
+    };
+    const later: string[] = [];
+
+    // Act
+    for (let depth = 0; depth < 9000; depth += 61) {
+      let parsed = false;
+      try {
+        at(depth, () => {
+          parsed = true;
+          ShellLine.parse(deep, 'bash');
+        });
+      } catch (error) {
+        // The stack ran out before the parse: no deeper start is left to try.
+        if (!parsed) break;
+        if (!(error instanceof RangeError)) later.push(String(error));
+      }
+      try {
+        later.push(ShellLine.parse('ls', 'bash').file.type);
+      } catch (error) {
+        later.push(String(error));
+      }
+    }
+
+    // Assert
+    assert.ok(later.length >= 100, `${later.length} overflows`);
+    assert.deepEqual(
+      later.filter((result) => result !== 'File'),
+      [],
+    );
+  });
+
+  test('keeps the text, the variant and the tree', () => {
+    // Act
+    const line = ShellLine.parse('echo ✓ && ls', 'zsh');
+
+    // Assert
+    assert.deepEqual(
+      [line.text, line.variant, line.file.stmts.length],
+      ['echo ✓ && ls', 'zsh', 1],
+    );
+  });
+});
+
+suite('walk', () => {
+  test('gives the commands of the README example, in run order', () => {
+    // Arrange
+    const line = ShellLine.parse(
+      `env FOO=1 timeout 5 git -C x commit -m "a b" && bash -c 'rm -rf y' | tee z; eval "git push"`,
+      'bash',
+    );
+    const seen: unknown[] = [];
+
+    // Act
+    for (const reached of line.walk({
+      cwd: '/work',
+      home: '/home/me',
+      environment: new Map(),
+    }))
+      if (reached.kind === 'program')
+        seen.push([
+          reached.depth,
+          reached.name,
+          reached.args.map((w) => w.text),
+        ]);
+
+    // Assert
+    assert.deepEqual(seen, [
+      [0, 'git', ['-C', 'x', 'commit', '-m', 'a b']],
+      [0, 'bash', ['-c', 'rm -rf y']],
+      [1, 'rm', ['-rf', 'y']],
+      [0, 'tee', ['z']],
+      [0, 'eval', ['git push']],
+      [0, 'git', ['push']],
+    ]);
+  });
+
+  void test.each(
+    [
+      ['eval of a word it does not know', 'eval "$x"', 'eval'],
+      ['env -S of a string it does not know', 'env -S "$x"', 'env'],
+      ['npx -c of a script it does not know', 'npx -c "$x"', 'npx'],
+      [
+        'npm exec --call of a script it does not know',
+        'npm exec --call="$x"',
+        'npm',
+      ],
+    ] as const,
+    ([shape, text, by]) =>
+      test(`yields an unwalked script for ${shape}`, () => {
+        // Act
+        const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+
+        // Assert
+        const last = items.at(-1);
+        assert.ok(last?.kind === 'unwalked');
+        assert.deepEqual([last.reason, last.by.name], ['unknown-text', by]);
+      }),
+  );
+
+  test('yields an unwalked script for a shell nested past depth 4, and not its command', () => {
+    // Arrange
+    const nest = (script: string) => `bash -c ${JSON.stringify(script)}`;
+    const text = nest(nest(nest(nest(nest('git push')))));
+
+    // Act
+    const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+
+    // Assert
+    assert.deepEqual(
+      items.map((item) =>
+        item.kind === 'unwalked'
+          ? `unwalked ${item.reason} ${item.by.depth}`
+          : `${item.kind} ${item.depth}`,
+      ),
+      [
+        'script 0',
+        'program 0',
+        'script 1',
+        'program 1',
+        'script 2',
+        'program 2',
+        'script 3',
+        'program 3',
+        'script 4',
+        'program 4',
+        'unwalked depth 4',
+      ],
+    );
+  });
+
+  test('yields an unwalked script for an eval nested past 4 evals', () => {
+    // Arrange
+    const text = `eval "eval \\"eval \\\\\\"eval \\\\\\\\\\\\\\"eval git\\\\\\\\\\\\\\"\\\\\\"\\""`;
+
+    // Act
+    const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+
+    // Assert
+    assert.deepEqual(
+      items
+        .filter((item) => item.kind !== 'script')
+        .map((item) =>
+          item.kind === 'unwalked'
+            ? `unwalked ${item.reason}`
+            : item.kind === 'program'
+              ? item.name
+              : item.kind,
+        ),
+      ['eval', 'eval', 'eval', 'eval', 'eval', 'unwalked depth'],
+    );
+  });
+
+  test('throws ShellSyntaxError from the iterator at a nested script not in its variant', () => {
+    // Arrange
+    const iterator = ShellLine.parse(`ls && bash -c 'echo "x'`, 'bash').walk(
+      START,
+    );
+    const before: string[] = [];
+
+    // Act
+    const walking = () => {
+      for (const item of iterator) before.push(item.kind);
+    };
+
+    // Assert
+    assert.throws(walking, (error) => {
+      assert.ok(error instanceof ShellSyntaxError);
+      assert.deepEqual(
+        [error.text, error.variant, error.line, error.column],
+        ['echo "x', 'bash', 1, 6],
+      );
+      return true;
+    });
+    assert.deepEqual(before, ['script', 'program', 'program']);
+  });
+
+  void test.each(
+    [
+      [
+        'an sh -c script in POSIX sh',
+        `sh -c 'echo \${a[0]}'`,
+        'echo ${a[0]}',
+        'posix',
+      ],
+      [
+        'a heredoc fed to zsh',
+        "zsh <<'EOF'\necho \"open\nEOF",
+        'echo "open\n',
+        'zsh',
+      ],
+    ] as const,
+    ([shape, text, nested, variant]) =>
+      test(`throws ShellSyntaxError with the nested text and variant of ${shape}`, () => {
+        // Act
+        const walking = () =>
+          ShellLine.parse(text, 'bash').walk(START).toArray();
+
+        // Assert
+        assert.throws(walking, (error) => {
+          assert.ok(error instanceof ShellSyntaxError);
+          assert.deepEqual([error.text, error.variant], [nested, variant]);
+          return true;
+        });
+      }),
+  );
+
+  test('break stops the walk before it parses a later nested script', () => {
+    // Arrange
+    const line = ShellLine.parse(`ls; bash -c 'echo "x'`, 'bash');
+    const seen: string[] = [];
+
+    // Act
+    for (const item of line.walk(START)) {
+      if (item.kind !== 'program') continue;
+      seen.push(item.name);
+      break;
+    }
+
+    // Assert
+    assert.deepEqual(seen, ['ls']);
+  });
+
+  test('a stopped walk can start again from the line', () => {
+    // Arrange
+    const line = ShellLine.parse('ls; pwd', 'bash');
+    for (const item of line.walk(START)) if (item.kind === 'program') break;
+
+    // Act
+    const names = line
+      .walk(START)
+      .filter((item) => item.kind === 'program')
+      .map((item) => item.name)
+      .toArray();
+
+    // Assert
+    assert.deepEqual(names, ['ls', 'pwd']);
+  });
+});
+
+suite('wrappers', () => {
+  void test.each(
+    [
+      ['sudo -u root sed -i s/a/b/ f', 'sed', ['sudo -u root']],
+      [
+        'sudo -u root timeout -s KILL 5 nx test',
+        'nx',
+        ['sudo -u root', 'timeout -s KILL 5'],
+      ],
+      ['timeout --signal=KILL 5 git push', 'git', ['timeout --signal=KILL 5']],
+      ['gtimeout -k 30 900 npm test', 'npm', ['gtimeout -k 30 900']],
+      ['env FOO=1 git status', 'git', ['env FOO=1']],
+      ['nice -n 5 make', 'make', ['nice -n 5']],
+      ['nohup node server.js', 'node', ['nohup']],
+      ['caffeinate -i -t 60 npm test', 'npm', ['caffeinate -i -t 60']],
+      ['command -p git log', 'git', ['command -p']],
+      ['builtin cd /a', 'cd', ['builtin']],
+      ['noglob rm *', 'rm', ['noglob']],
+      ['nocorrect git push', 'git', ['nocorrect']],
+      ['exec -a name git push', 'git', ['exec -a name']],
+      ['/usr/bin/time -o f git log', 'git', ['time -o f']],
+      ['/usr/bin/env -i git log', 'git', ['env -i']],
+      ['npx agent-backlog list', 'agent-backlog', ['npx']],
+      ['npx -y --package=tsx tsx a.ts', 'tsx', ['npx -y --package=tsx']],
+      ['npx -p pkg -- cmd --flag', 'cmd', ['npx -p pkg --']],
+      ['npm exec agent-backlog list', 'agent-backlog', ['npm exec']],
+      ['npm exec -y -p pkg -- cmd --flag', 'cmd', ['npm exec -y -p pkg --']],
+      [
+        'npm -w app exec --package=tsx tsx a.ts',
+        'tsx',
+        ['npm -w app exec --package=tsx'],
+      ],
+      ['pnpx -s cowsay hi', 'cowsay', ['pnpx -s']],
+      ['pnpx --package=cowsay cowsay hi', 'cowsay', ['pnpx --package=cowsay']],
+      ['pnpm exec tsc -b', 'tsc', ['pnpm exec']],
+      [
+        'pnpm --filter app exec -r vitest',
+        'vitest',
+        ['pnpm --filter app exec -r'],
+      ],
+      ['bunx --bun vite build', 'vite', ['bunx --bun']],
+      ['bunx -p @scope/pkg tool', 'tool', ['bunx -p @scope/pkg']],
+      [
+        'sudo env A=1 timeout 5 git push',
+        'git',
+        ['sudo', 'env A=1', 'timeout 5'],
+      ],
+    ] as const,
+    ([text, name, wrappers]) =>
+      test(`${text} runs ${name} behind its wrappers`, () => {
+        // Act
+        const [command] = programs(text);
+
+        // Assert
+        assert.deepEqual(
+          [
+            command?.name,
+            command?.wrappers.map((wrapper) =>
+              [wrapper.name, ...wrapper.words.map((word) => word.text)].join(
+                ' ',
+              ),
+            ),
+          ],
+          [name, wrappers],
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      ['npx alone', 'npx', 'npx'],
+      ['npm exec alone', 'npm exec', 'npm'],
+      ['npm without exec', 'npm install', 'npm'],
+      ['sudo with no command', 'sudo -u root', 'sudo'],
+      ['env that prints the environment', 'env A=1', 'env'],
+      [
+        'a wrapper option the synopsis does not have',
+        'sudo --bogus git',
+        'sudo',
+      ],
+      ['timeout with no duration', 'timeout git push', 'timeout'],
+      ['pnpm without exec', 'pnpm install', 'pnpm'],
+      [
+        'a path whose base name is a precommand modifier, which only a builtin is',
+        './command git',
+        'command',
+      ],
+    ] as const,
+    ([shape, text, name]) =>
+      test(`${shape} is the program itself`, () => {
+        // Act
+        const [command] = programs(text);
+
+        // Assert
+        assert.deepEqual([command?.name, command?.wrappers], [name, []]);
+      }),
+  );
+
+  void test.each(
+    [
+      ['npx -c', `npx -c 'git push && ls'`, '/start'],
+      ['npm exec -c', `npm exec -c 'git push && ls'`, '/start'],
+      ['pnpm exec in shell mode', `pnpm -C /p exec -c 'git push && ls'`, '/p'],
+      ['pnpx in shell mode', `pnpx -c 'git push && ls'`, '/start'],
+    ] as const,
+    ([shape, text, cwd]) =>
+      test(`${shape} runs its script in sh, one shell deeper`, () => {
+        // Act
+        const seen = commands(text).slice(1);
+
+        // Assert
+        assert.deepEqual(seen, [
+          `1:posix ${cwd} inherited git push`,
+          `1:posix ${cwd} inherited ls`,
+        ]);
+      }),
+  );
+});
+
+suite('nested scripts', () => {
+  void test.each(
+    [
+      [
+        'a nested bash -c read from the outer folder',
+        `cd /a && bash -c 'cd b && npm test | head'`,
+        [
+          '0:bash /start inherited cd /a',
+          '0:bash /a inherited bash -c cd b && npm test | head',
+          '1:bash /a inherited cd b',
+          '1:bash /a/b redirected npm test',
+          '1:bash /a/b inherited head',
+        ],
+      ],
+      [
+        'an sh -c read as POSIX and a zsh -c read as zsh, past wrappers',
+        `sudo -u root timeout 5 sh -c 'ls' && env A=1 zsh -o pipefail -c 'print \${(f)x}'`,
+        [
+          '0:bash /start inherited sh -c ls',
+          '1:posix /start inherited ls',
+          '0:bash /start inherited zsh -o pipefail -c print ${(f)x}',
+          '1:zsh /start inherited set -o pipefail',
+          '1:zsh /start inherited print ${(f)x}',
+        ],
+      ],
+      [
+        'a nested shell that inherits a redirected stdout',
+        `bash -c 'npm test' | tail`,
+        [
+          '0:bash /start redirected bash -c npm test',
+          '1:bash /start redirected npm test',
+          '0:bash /start inherited tail',
+        ],
+      ],
+      [
+        'a heredoc fed to sh',
+        "sh <<'EOF'\nnpm test | head\nEOF\nls",
+        [
+          '0:bash /start inherited sh',
+          '1:posix /start redirected npm test',
+          '1:posix /start inherited head',
+          '0:bash /start inherited ls',
+        ],
+      ],
+      [
+        'no script in a heredoc of data or a script file',
+        "cat <<'EOF'\nrm -rf /\nEOF\nbash run.sh <<'EOF'\nrm -rf /\nEOF",
+        ['0:bash /start inherited cat', '0:bash /start inherited bash run.sh'],
+      ],
+      [
+        'eval of known text in this shell, whose folder its cd moves',
+        `eval 'cd /c' && ls`,
+        [
+          '0:bash /start inherited eval cd /c',
+          '0:bash /start inherited cd /c',
+          '0:bash /c inherited ls',
+        ],
+      ],
+      [
+        'an alias and an array in the place of the program',
+        'alias l="ls -a"; l x; a=(git log); "${a[@]}" -1',
+        [
+          '0:bash /start inherited alias l=ls -a',
+          '0:bash /start inherited ls -a x',
+          '0:bash /start inherited git log -1',
+        ],
+      ],
+      [
+        'env -S, whose string env splits into its words',
+        `env -S '-C /b git status'`,
+        ['0:bash /b inherited git status'],
+      ],
+      [
+        'the command of find -exec in the folder, of -execdir in none the walk knows',
+        String.raw`cd /a && find . -exec git status {} \; -execdir rm {} +`,
+        [
+          '0:bash /start inherited cd /a',
+          '0:bash /a inherited find . -exec git status {} ; -execdir rm {} +',
+          '0:bash /a inherited git status {}',
+          '0:bash null inherited rm {}',
+        ],
+      ],
+      [
+        'the command of xargs past its options',
+        'ls | xargs -n1 -I {} cp {} /tmp',
+        [
+          '0:bash /start redirected ls',
+          '0:bash /start inherited xargs -n1 -I {} cp {} /tmp',
+          '0:bash /start inherited cp {} /tmp',
+        ],
+      ],
+      [
+        "ssh's command on its host, read as bash, with the local values filled in",
+        `D=x; ssh -p 22 host "cd $D && ls $E"`,
+        [
+          '0:bash /start inherited ssh -p 22 host cd $D && ls $E',
+          '1:bash ssh inherited cd x',
+          '1:bash ssh inherited ls $_',
+        ],
+      ],
+      [
+        "ssh's heredoc on its host",
+        "ssh host <<'EOF'\nls\nEOF",
+        ['0:bash /start inherited ssh host', '1:bash ssh inherited ls'],
+      ],
+      [
+        'the shell docker run starts in a container',
+        `docker run --rm -it -v /a:/a img sh -c 'ls'`,
+        [
+          '0:bash /start inherited docker run --rm -it -v /a:/a img sh -c ls',
+          '1:posix docker inherited ls',
+        ],
+      ],
+      [
+        'the shell docker exec starts in a container',
+        `docker exec -it box bash -c 'git push'`,
+        [
+          '0:bash /start inherited docker exec -it box bash -c git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'a fish heredoc read as bash',
+        "fish <<'EOF'\nls\nEOF",
+        ['0:bash /start inherited fish', '1:bash /start inherited ls'],
+      ],
+      [
+        'a heredoc to bash -s, whose operands are parameters',
+        "bash -s one two <<'EOF'\nls\nEOF",
+        [
+          '0:bash /start inherited bash -s one two',
+          '1:bash /start inherited ls',
+        ],
+      ],
+      [
+        'no script after --, where -c is a script file',
+        `bash -- -c 'ls'`,
+        ['0:bash /start inherited bash -- -c ls'],
+      ],
+      [
+        'a heredoc piped from cat into bash',
+        "cat <<'EOF' | bash\ncd /a\nls\nEOF",
+        [
+          '0:bash /start redirected cat',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited cd /a',
+          '1:bash /a inherited ls',
+        ],
+      ],
+      [
+        'echo piped into sh, read as POSIX',
+        `echo 'cd /a && ls' | sh`,
+        [
+          '0:bash /start redirected echo cd /a && ls',
+          '0:bash /start inherited sh',
+          '1:posix /start inherited cd /a',
+          '1:posix /a inherited ls',
+        ],
+      ],
+      [
+        'printf of lines piped into bash -s',
+        String.raw`printf '%s\n' 'cd /a' ls | bash -s x`,
+        [
+          String.raw`0:bash /start redirected printf %s\n cd /a ls`,
+          '0:bash /start inherited bash -s x',
+          '1:bash /start inherited cd /a',
+          '1:bash /a inherited ls',
+        ],
+      ],
+      [
+        'a printf format with escapes piped into zsh',
+        String.raw`printf 'cd /a\nls\n' | zsh`,
+        [
+          String.raw`0:bash /start redirected printf cd /a\nls\n`,
+          '0:bash /start inherited zsh',
+          '1:zsh /start inherited cd /a',
+          '1:zsh /a inherited ls',
+        ],
+      ],
+      [
+        'no script from a file, an echo option or a script operand',
+        'cat run.sh | bash; echo -e ls | bash; echo ls | bash run.sh',
+        [
+          '0:bash /start redirected cat run.sh',
+          '0:bash /start inherited bash',
+          '0:bash /start redirected echo -e ls',
+          '0:bash /start inherited bash',
+          '0:bash /start redirected echo ls',
+          '0:bash /start inherited bash run.sh',
+        ],
+      ],
+      [
+        'a here-string on the shell, which replaces the pipe',
+        `echo ls | bash <<< 'pwd'`,
+        [
+          '0:bash /start redirected echo ls',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited pwd',
+        ],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`walk reads ${shape}`, () => {
+        // Act
+        const seen = commands(text);
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test('walk reads the script watch runs through sh -c, and each of its commands is repeated', () => {
+    // Act
+    const seen = programs(`cd /w && watch -n 5 'npm view x | head -1'; ls`).map(
+      (command) =>
+        `${command.depth}:${command.script.variant} ${command.repeated ? 'repeated' : 'once'} ${command.name}`,
+    );
+
+    // Assert
+    assert.deepEqual(seen, [
+      '0:bash once cd',
+      '0:bash once watch',
+      '1:posix repeated npm',
+      '1:posix repeated head',
+      '0:bash once ls',
+    ]);
+  });
+
+  void test.each(
+    [
+      ['bash --norc', 'bash'],
+      ['bash --login', 'bash'],
+      ['bash --noprofile', 'bash'],
+      ['bash --posix', 'bash'],
+      ['bash --rcfile ~/.rc', 'bash'],
+      ['bash --init-file ~/.rc', 'bash'],
+      ['bash -O extglob', 'bash'],
+      ['bash +O extglob', 'bash'],
+      ['zsh --no-rcs', 'zsh'],
+      ['zsh --emulate sh', 'zsh'],
+      ['zsh +-sh-word-split', 'zsh'],
+      ['dash', 'posix'],
+      ['ash', 'posix'],
+      ['/bin/ksh', 'mksh'],
+      ['mksh', 'mksh'],
+    ] as const,
+    ([shell, variant]) =>
+      test(`walk reads the -c script of ${shell} -c as ${variant}`, () => {
+        // Act
+        const seen = commands(`${shell} -c 'cd /a && ls'`).slice(1);
+
+        // Assert
+        assert.deepEqual(seen, [
+          `1:${variant} /start inherited cd /a`,
+          `1:${variant} /a inherited ls`,
+        ]);
+      }),
+  );
+
+  void test.each(
+    [
+      ['the line', 'cd /a && ls', ['0:bash /start cd /a && ls']],
+      [
+        'a -c script with no command, from the folder it starts in',
+        `cd /a && zsh -c 'status=1'`,
+        [`0:bash /start cd /a && zsh -c 'status=1'`, '1:zsh /a status=1'],
+      ],
+      [
+        'a heredoc fed to a shell',
+        "sh <<'EOF'\nx=1\nEOF",
+        ["0:bash /start sh <<'EOF'\nx=1\nEOF", '1:posix /start x=1\n'],
+      ],
+      [
+        'a $( ) as part of the script around it, and a nested shell in it',
+        `echo $(zsh -c 'path=x')`,
+        [`0:bash /start echo $(zsh -c 'path=x')`, '1:zsh /start path=x'],
+      ],
+      [
+        'the remote script of ssh',
+        `ssh host 'ls'`,
+        [`0:bash /start ssh host 'ls'`, '1:bash ssh ls'],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`walk yields the script of ${shape} before its commands`, () => {
+        // Act
+        const seen = ShellLine.parse(text, 'bash')
+          .walk(START)
+          .filter((item) => item.kind === 'script')
+          .map(
+            (script) =>
+              `${script.depth}:${script.variant} ${script.place.kind === 'local' ? script.place.cwd : script.place.via} ${script.text}`,
+          )
+          .toArray();
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test("a script's word gives the value the walk knew at the script's start", () => {
+    // Arrange
+    const [, nested] = ShellLine.parse(
+      `export D=/x; bash -c 'echo "$D" "$U" ~'`,
+      'bash',
+    )
+      .walk(START)
+      .filter((item) => item.kind === 'script')
+      .toArray();
+    assert.ok(nested);
+    const [stmt] = nested.stmts;
+    assert.ok(stmt?.cmd?.type === 'CallExpr');
+
+    // Act
+    const words = stmt.cmd.args.map((node) => nested.word(node));
+
+    // Assert
+    assert.deepEqual(
+      words.map((word) => [word.kind, wordText(word)]),
+      [
+        ['known', 'echo'],
+        ['known', '/x'],
+        ['unknown', '$U'],
+        ['known', '/home/me'],
+      ],
+    );
+  });
+});
+
+suite('folder', () => {
+  void test.each(
+    [
+      [
+        'cd carried across &&',
+        'cd /repo && npm test',
+        ['/start cd', '/repo npm'],
+      ],
+      [
+        'a relative cd, and an assignment it reads',
+        'D=sub; cd "$D" && cd .. && ls',
+        ['/start cd', '/start/sub cd', '/start ls'],
+      ],
+      [
+        'a cd to a place the text does not say',
+        'cd "$X"; ls',
+        ['/start cd', 'null ls'],
+      ],
+      [
+        'cd with no operand to the home folder',
+        'cd; ls',
+        ['/start cd', '/home/me ls'],
+      ],
+      [
+        'cd -, to the folder before',
+        'cd /a; cd -; ls',
+        ['/start cd', '/a cd', 'null ls'],
+      ],
+      [
+        'a cd inside a pipe, which stays in its subshell',
+        'cd /a | cat; pwd',
+        ['/start cd', '/start cat', '/start pwd'],
+      ],
+      [
+        'a cd behind nohup, which runs in a child process',
+        'nohup cd /a; pwd',
+        ['/start cd', '/start pwd'],
+      ],
+      [
+        'pushd and popd, which leave the folder unknown',
+        'pushd /a; ls; cd /b; popd; ls',
+        ['/start pushd', 'null ls', 'null cd', '/b popd', 'null ls'],
+      ],
+      [
+        'env -C and sudo -D, which move only their command',
+        'env -C /b git status; sudo -D rel ls; env -iC sub ls; pwd',
+        ['/b git', '/start/rel ls', '/start/sub ls', '/start pwd'],
+      ],
+      [
+        'a call of a function that changes the folder',
+        'up() { cd ..; }; go() { up; }; keep() { ls; }; keep; pwd; go; pwd',
+        [
+          '/start cd',
+          '/start up',
+          '/start ls',
+          '/start keep',
+          '/start pwd',
+          '/start go',
+          'null pwd',
+        ],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the folder follows ${shape}`, () => {
+        // Act
+        const seen = programs(text).map(
+          (command) =>
+            `${command.place.kind === 'local' ? command.place.cwd : 'remote'} ${command.name}`,
+        );
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test('with no home a cd with no operand leaves the folder unknown and ~ is an unknown word', () => {
+    // Arrange
+    const start: Start = { cwd: '/start', home: null, environment: new Map() };
+
+    // Act
+    const [cd, ls, cat] = programs('cd; ls; cat ~/.rc', start);
+
+    // Assert
+    assert.deepEqual(
+      [
+        cd?.place.kind === 'local' && cd.place.cwd,
+        ls?.place.kind === 'local' && ls.place.cwd,
+        cat?.args[0]?.kind,
+      ],
+      ['/start', null, 'unknown'],
+    );
+  });
+
+  test('a command in a nested shell of ssh or docker has no folder or environment', () => {
+    // Act
+    const places = programs(`ssh h ls; docker exec c sh -c 'pwd'`).map(
+      (command) => command.place,
+    );
+
+    // Assert
+    assert.deepEqual(places.slice(1, 2), [{ kind: 'remote', via: 'ssh' }]);
+    assert.deepEqual(places.at(-1), { kind: 'remote', via: 'docker' });
+  });
+});
+
+suite('environment', () => {
+  void test.each(
+    [
+      [
+        'the start environment',
+        'git push',
+        [
+          ['HOME', '/h'],
+          ['TOKEN', null],
+        ],
+        { HOME: '/h', TOKEN: null },
+      ],
+      ['an export before the command', 'export A=1; git push', [], { A: '1' }],
+      ['a variable that is not exported', 'A=1; git push', [], {}],
+      [
+        'the prefix assignments of the command',
+        'A=1 B="$X" git push',
+        [],
+        { A: '1', B: null },
+      ],
+      [
+        'an env wrapper that sets a variable',
+        'env C=3 git push',
+        [],
+        { C: '3' },
+      ],
+      [
+        'env -i, which empties it',
+        'export A=1; env -i C=3 git push',
+        [['T', 't']],
+        { C: '3' },
+      ],
+      [
+        'env -u, which drops a variable',
+        'export A=1 B=2; env -u A git push',
+        [],
+        { B: '2' },
+      ],
+      ['unset, which ends an export', 'export A=1; unset A; git push', [], {}],
+      [
+        'an export in a branch that may not run',
+        'true || export A=1; git push',
+        [],
+        {},
+      ],
+      [
+        'an export in the first part of &&',
+        'export A=1 && git push',
+        [],
+        { A: '1' },
+      ],
+    ] as const,
+    ([shape, text, start, expected]) =>
+      test(`the environment of a command holds ${shape}`, () => {
+        // Act
+        const command = programs(text, {
+          cwd: '/start',
+          home: '/home/me',
+          environment: new Map(start),
+        }).at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(
+          Object.fromEntries(command.place.environment),
+          expected,
+        );
+      }),
+  );
+
+  test('a nested shell starts with the environment its command starts with', () => {
+    // Act
+    const command = programs(`export A=1; env B=2 bash -c 'git push'`).at(-1);
+
+    // Assert
+    assert.ok(command?.place.kind === 'local');
+    assert.deepEqual(Object.fromEntries(command.place.environment), {
+      A: '1',
+      B: '2',
+    });
+  });
+
+  test('the variables of a place hold the shell variables, exported or not', () => {
+    // Act
+    const command = programs('export A=1; B=2; git push').at(-1);
+
+    // Assert
+    assert.ok(command?.place.kind === 'local');
+    assert.deepEqual(Object.fromEntries(command.place.variables), {
+      A: '1',
+      B: '2',
+    });
+  });
+
+  test('the assignments of a command are its own prefix', () => {
+    // Act
+    const [command] = programs('A=1 B= C="$X" git push');
+
+    // Assert
+    assert.deepEqual(
+      command?.assignments.map(({ name, value }) => [
+        name,
+        value.kind,
+        wordText(value),
+      ]),
+      [
+        ['A', 'known', '1'],
+        ['B', 'known', ''],
+        ['C', 'unknown', '$X'],
+      ],
+    );
+  });
+});
+
+suite('words', () => {
+  void test.each(
+    [
+      ['an expansion in the program word', '$TOOL push', '$TOOL'],
+      [
+        'a command substitution in the program word',
+        '"$(which git)" status',
+        '$(which git)',
+      ],
+      ['a home of another user', '~bob/bin/git status', '~bob/bin/git'],
+    ] as const,
+    ([shape, text, program]) =>
+      test(`a command with ${shape} is an unknown program`, () => {
+        // Act
+        const commands = ShellLine.parse(text, 'bash')
+          .walk(START)
+          .filter((item) => item.kind === 'unknown-program')
+          .toArray();
+
+        // Assert
+        assert.deepEqual(
+          commands.map((command) => [
+            command.program.kind,
+            command.program.text,
+          ]),
+          [['unknown', program]],
+        );
+      }),
+  );
+
+  test('a known word gives its value and its text after quote removal', () => {
+    // Arrange
+    const start: Start = {
+      cwd: '/start',
+      home: '/home/me',
+      environment: new Map([['T', 'tok']]),
+    };
+
+    // Act
+    const [command] = programs(
+      `D=x; echo ~/a "$D/b" $HOME '$T' "$T" $PWD`,
+      start,
+    );
+
+    // Assert
+    assert.deepEqual(
+      command?.args.map((word) => [word.kind, word.text, wordText(word)]),
+      [
+        ['known', '~/a', '/home/me/a'],
+        ['known', '$D/b', 'x/b'],
+        ['known', '$HOME', '/home/me'],
+        ['known', '$T', '$T'],
+        ['known', '$T', 'tok'],
+        ['known', '$PWD', '/start'],
+      ],
+    );
+  });
+
+  test("the ANSI-C escapes of $'…' are decoded as bash does", () => {
+    // Act
+    const [command] = programs(
+      String.raw`echo $'\x41\101é\U0001F600[\e\c[\a\v\'\"\?\\\z]' $'a\0b'`,
+    );
+
+    // Assert
+    assert.deepEqual(command?.args.map(wordText), [
+      'AAé😀[\x1b\x1b\x07\v\'"?\\\\z]',
+      'a',
+    ]);
+  });
+
+  test('a word after non-ASCII text is cut from its UTF-8 bytes', () => {
+    // Act
+    const seen = commands('echo "é — ✓" && grep "$X" ü.txt');
+
+    // Assert
+    assert.deepEqual(seen, [
+      '0:bash /start inherited echo é — ✓',
+      '0:bash /start inherited grep $X ü.txt',
+    ]);
+  });
+});
+
+suite('redirections and stdout', () => {
+  void test.each(
+    [
+      [
+        'the left side of a pipe',
+        'npm test 2>&1 | tail -5',
+        ['redirected npm', 'inherited tail'],
+      ],
+      [
+        'a stdout redirect on a group',
+        '{ npm test; echo done; } > out.txt; ls',
+        ['redirected npm', 'redirected echo', 'inherited ls'],
+      ],
+      ['a stderr redirect', 'npm test 2> err.txt', ['inherited npm']],
+      [
+        'a redirect of stdout and stderr',
+        'npm test &> all.txt',
+        ['redirected npm'],
+      ],
+      [
+        'a command substitution, which runs first',
+        'echo "$(git status)" && ls <(git diff)',
+        ['redirected git', 'inherited echo', 'redirected git', 'inherited ls'],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`stdout is redirected for ${shape}`, () => {
+        // Act
+        const seen = programs(text).map(
+          (command) => `${command.stdout} ${command.name}`,
+        );
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test('the redirections of a command give their fd, operator and target', () => {
+    // Act
+    const [command] = programs('git log 2>&1 >> out.txt < "$IN" &> all');
+
+    // Assert
+    assert.deepEqual(
+      command?.redirects.map(({ fd, op, target }) => [
+        fd,
+        op,
+        target === null ? null : [target.kind, target.text],
+      ]),
+      [
+        [2, '>&', ['known', '1']],
+        [null, '>>', ['known', 'out.txt']],
+        [null, '<', ['unknown', '$IN']],
+        [null, '&>', ['known', 'all']],
+      ],
+    );
+  });
+
+  void test.each(
+    [
+      ['a heredoc', "cat <<'EOF'\nline $x\nEOF", 'line $x\n'],
+      ['a here-string', `grep a <<< 'b a'`, 'b a'],
+      ['no heredoc', 'cat f', null],
+    ] as const,
+    ([shape, text, stdin]) =>
+      test(`stdin gives the text of ${shape}`, () => {
+        // Act
+        const [command] = programs(text);
+
+        // Assert
+        assert.equal(command?.stdin, stdin);
+      }),
+  );
+});
+
+const OPERATORS = new Map<number, string>([
+  [BinCmdOperator.AndStmt, '&&'],
+  [BinCmdOperator.OrStmt, '||'],
+  [BinCmdOperator.Pipe, '|'],
+  [BinCmdOperator.PipeAll, '|&'],
+]);
+
+suite('path and substitution', () => {
+  void test.each(
+    [
+      ['statements joined by ;', 'a; b', ['0 a: ;0/2', '0 b: ;1/2']],
+      [
+        'the sides of && and of the pipe on its right',
+        'a && b | c',
+        ['0 a: ;0/1 &&x', '0 b: ;0/1 &&y |x', '0 c: ;0/1 &&y |y'],
+      ],
+      [
+        'the sides of || and |&',
+        'a || b |& c',
+        ['0 a: ;0/1 ||x', '0 b: ;0/1 ||y |&x', '0 c: ;0/1 ||y |&y'],
+      ],
+      [
+        'a statement sent to the background',
+        'a & b',
+        ['0 a: ;0/2&', '0 b: ;1/2'],
+      ],
+      [
+        'the own path of a -c script',
+        "bash -c 'x; y' && z",
+        ['0 bash: ;0/1 &&x', '1 x: ;0/2', '1 y: ;1/2', '0 z: ;0/1 &&y'],
+      ],
+      [
+        'the own path of a $( )',
+        'z; echo $(a; b) | c',
+        [
+          '0 z: ;0/2',
+          '0 a: ;0/2',
+          '0 b: ;1/2',
+          '0 echo: ;1/2 |x',
+          '0 c: ;1/2 |y',
+        ],
+      ],
+      [
+        'a function body below its declaration',
+        'f() { a; b | c; }; f',
+        [
+          '0 a: ;0/2 ;0/2',
+          '0 b: ;0/2 ;1/2 |x',
+          '0 c: ;0/2 ;1/2 |y',
+          '0 f: ;1/2',
+        ],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the path of each command shows ${shape}`, () => {
+        // Act
+        const seen = programs(text).map((command) => {
+          const last = command.path.at(-1);
+          assert.equal(
+            last?.kind === 'list'
+              ? last.list[last.index]
+              : last?.cmd[last.side],
+            command.stmt,
+          );
+          const frames = command.path.map((frame) =>
+            frame.kind === 'list'
+              ? `;${frame.index}/${frame.list.length}${frame.list[frame.index]!.background ? '&' : ''}`
+              : `${OPERATORS.get(frame.cmd.op)}${frame.side}`,
+          );
+          return `${command.depth} ${command.name}: ${frames.join(' ')}`;
+        });
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'an assignment',
+        'a; x=$(b | c) && d',
+        ['a', 'b < x=$(b | c) @2', 'c < x=$(b | c) @2', 'd'],
+      ],
+      ['an argument', 'echo $(b)', ['b < echo $(b) @1', 'echo']],
+      ['a redirect', 'a > $(b)', ['b < a > $(b) @1', 'a']],
+      [
+        'a $( ) inside a $( )',
+        'x=$(echo $(b))',
+        ['b < echo $(b) @1 < x=$(echo $(b)) @1', 'echo < x=$(echo $(b)) @1'],
+      ],
+      ['no $( )', 'a | b', ['a', 'b']],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the substitution of each command shows ${shape}`, () => {
+        // Arrange
+        const source = Buffer.from(text);
+
+        // Act
+        const seen = programs(text).map((command) => {
+          const around: string[] = [];
+          for (let at = command.substitution; at; at = at.outer)
+            around.push(
+              `${source.subarray(at.stmt.start, at.stmt.end).toString()} @${at.path.length}`,
+            );
+          return [command.name, ...around].join(' < ');
+        });
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test('a command keeps its path after the walk moves on', () => {
+    // Act
+    const paths = programs('a; b && c').map((command) =>
+      command.path.map((frame) => frame.kind),
+    );
+
+    // Assert
+    assert.deepEqual(paths, [['list'], ['list', 'binary'], ['list', 'binary']]);
+  });
+});
