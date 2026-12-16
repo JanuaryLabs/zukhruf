@@ -1,6 +1,6 @@
 # Recipe: Read parquet rows at a Hub commit
 
-**Use case.** offers-evals evaluates structured output on `interfaze-ai/sob`, a Hub dataset of parquet files. Today it pages the rows through the datasets-server `/rows` API, which takes no revision, so each run reads the latest rows (offers-evals #7889). Every remote read now names a commit (Ezz, 2026-12-11). A parquet reader reads a file by ranges of bytes, so a source that gives the whole file as one string does not fit it.
+**Use case.** offers-evals evaluates structured output on `interfaze-ai/sob`, a Hub dataset of parquet files. The datasets-server `/rows` API takes no revision, so a run through it reads the latest rows, and every remote read names a commit (Ezz, 2026-12-11); since offers-evals 6a42b9b (#7889) its SOB eval reads the parquet files at a commit, as this recipe does. A parquet reader reads a file by ranges of bytes, so a source that gives the whole file as one string does not fit it.
 
 **What you need.** `HfFileSystem` of `@zukhruf/fs/hugging-face`, hyparquet, and the commit of the dataset (`sha` of `https://huggingface.co/api/datasets/interfaze-ai/sob`).
 
