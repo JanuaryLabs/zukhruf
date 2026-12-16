@@ -169,6 +169,31 @@ test('a report that no exports entry gives fails api-report, and api-report:upda
   assert.equal(current.exitCode, 0, current.output);
 });
 
+test("a package whose API names a global of the dom lib gets its report when its tsconfig.lib.json's lib holds dom", async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/a/package.json': packageJson({
+      name: '@scope/a',
+      exports: { '.': { types: './dist/index.d.ts' } },
+    }),
+    'packages/a/tsconfig.lib.json': `${JSON.stringify({
+      compilerOptions: { lib: ['ESNext', 'DOM'] },
+    })}\n`,
+    'packages/a/types/index.d.ts':
+      'export declare function load(module: WebAssembly.Module): void;\n',
+  });
+
+  const written = await probe.nx('run', '@scope/a:api-report:update');
+  const report = await probe.read('packages/a/etc/a.api.md');
+  const current = await probe.nx('run', '@scope/a:api-report');
+
+  assert.equal(written.exitCode, 0, written.output);
+  assert.match(
+    report,
+    /export function load\(module: WebAssembly\.Module\): void;/,
+  );
+  assert.equal(current.exitCode, 0, current.output);
+});
+
 test('a subpath pattern gives a report for each built declaration file it matches, except a subpath that a null entry hides', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/a/package.json': packageJson({

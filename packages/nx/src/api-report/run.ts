@@ -15,6 +15,7 @@ import {
   ExtractorConfig,
   ExtractorLogLevel,
 } from '@microsoft/api-extractor';
+import * as ts from 'typescript';
 
 import { type TypesEntry, reportName, typesEntries } from './exports.ts';
 
@@ -36,6 +37,7 @@ const projectFolder = process.cwd();
 const packageJsonFullPath = join(projectFolder, 'package.json');
 const manifest = JSON.parse(await readFile(packageJsonFullPath, 'utf8'));
 const reportFolder = join(projectFolder, 'etc');
+const lib = projectLib();
 
 const entries = await expand(typesEntries(manifest));
 const reports = new Map<string, TypesEntry>();
@@ -61,17 +63,21 @@ for (const [name, { subpath, types }] of reports) {
       mainEntryPointFilePath: join(projectFolder, types),
       // The compiler options of a consumer that imports the package: only the
       // entry and what it imports, resolved as Node resolves an import, with
-      // the globals of each @types package that the project sees. The
-      // TypeScript 6 of API Extractor loads none by default (`types` is
-      // `[]`), and API Extractor then stops at a global such as Buffer or
-      // NodeJS with "Unable to follow symbol" (measured on @zukhruf/git-hooks,
-      // 2026-12-15).
+      // the globals of each @types package that the project sees and the lib
+      // of the project's tsconfig.lib.json, which a consumer needs too: a
+      // package whose API names WebAssembly, which only the dom lib declares,
+      // has consumers that compile with dom. The TypeScript 6 of API
+      // Extractor loads no @types package by default (`types` is `[]`), and
+      // API Extractor then stops at a global such as Buffer or NodeJS with
+      // "Unable to follow symbol" (measured on @zukhruf/git-hooks,
+      // 2026-12-15), as it stops at WebAssembly with only the esnext lib
+      // (@zukhruf/shell, 2026-12-16).
       compiler: {
         overrideTsconfig: {
           compilerOptions: {
             module: 'nodenext',
             target: 'esnext',
-            lib: ['esnext'],
+            ...(lib === undefined ? {} : { lib }),
             types: ['*'],
             skipLibCheck: true,
           },
@@ -144,6 +150,25 @@ if (failures.length > 0) {
     `${[...failures, ...(update ? [] : [`Run the api-report:update target of ${manifest.name} and commit the reports.`])].join('\n')}\n`,
   );
   process.exitCode = 1;
+}
+
+// The lib of the project's tsconfig.lib.json as TypeScript resolves it, with
+// its `extends`. TypeScript gives each lib as its file, `lib.<name>.d.ts`,
+// and a tsconfig takes the name. With no tsconfig.lib.json or no lib in it,
+// the compiler takes its default lib for the target, as tsc does.
+function projectLib() {
+  const path = join(projectFolder, 'tsconfig.lib.json');
+  const { config, error } = ts.readConfigFile(path, ts.sys.readFile);
+  // TypeScript's "Cannot read file" diagnostic.
+  if (error?.code === 5083) {
+    return undefined;
+  }
+  if (error !== undefined) {
+    throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
+  }
+  return ts
+    .parseJsonConfigFileContent(config, ts.sys, projectFolder, undefined, path)
+    .options.lib?.map((file) => file.replace(/^lib\.(.+)\.d\.ts$/, '$1'));
 }
 
 // Node's subpath patterns: a `*` stands for any string, `/` included, and of

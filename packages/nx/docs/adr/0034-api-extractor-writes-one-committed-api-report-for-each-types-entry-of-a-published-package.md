@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-15 (backlog #8368).
 
+Amended 2026-12-16 (#8742 G7): the compiler takes the `lib` of the project's tsconfig.lib.json, as TypeScript resolves it with its `extends`, instead of a fixed `lib: ["esnext"]`; a project with no lib gets the compiler's default for its target, as tsc does. A consumer of a package whose API names a global of another lib compiles with that lib too: @zukhruf/shell's `ShellParser` takes a `WebAssembly.Module`, which only the dom lib declares (@types/node 26 has no WebAssembly namespace), and API Extractor stopped at it with "Unable to follow symbol for WebAssembly" under esnext alone.
+
 Decision-makers: the owner, who chose API Extractor and one committed report for each entry point on #8368 (final), with a check in the pre-push Build that fails on a stale report. The implementer session of #8368 step 5a decided the rest from the sources and the probes below: the two targets, the report path rule, the in-memory configuration and its compiler and message settings.
 
 A change of the public API of a published package reaches every host at the next push, because each push releases (root ADR 0007). No step of a commit shows that change today: the diff of a `.ts` file does not say which of its lines are public. A file that holds the public API of each entry point makes the change a diff that a reviewer and a commit-msg step can read.
