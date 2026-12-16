@@ -322,6 +322,43 @@ const model = wrapDecisionModel({
 
 A setting of the call wins over its default. A setting that the call leaves out, or gives as `undefined`, takes its default. Two objects, such as the provider options, merge at every depth. An array, a `Date`, a `RegExp` or a `null` of the call replaces the default whole. These are the rules of `mergeObjects` of `ai` 7.1.5, which the package copies, because `ai` exports it only through `ai/internal`. The image settings leave out `n`: `generateImage` gives every call its own.
 
+## Override the settings of a call
+
+A default setting gives way to the call. An override wins over it: the call reaches the model with the setting of the middleware, whatever the caller set ([ADR 0029](./docs/adr/0029-an-override-settings-middleware-merges-the-call-under-its-settings.md)). Use it for a setting that the model or its endpoint needs on every call, such as an endpoint that refuses `store: true`.
+
+| Middleware                                | For                          | Settings                                                                                   |
+| ----------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `overrideSettingsMiddleware`              | `wrapLanguageModel` of `ai`  | the settings of `defaultSettingsMiddleware`                                                |
+| `overrideEmbeddingSettingsMiddleware`     | `wrapEmbeddingModel` of `ai` | `headers`, `providerOptions`                                                               |
+| `overrideRerankingSettingsMiddleware`     | `wrapRerankingModel`         | `topN`, `headers`, `providerOptions`                                                       |
+| `overrideDecisionSettingsMiddleware`      | `wrapDecisionModel`          | `maxOutputTokens`, `reasoning`, `headers`, `providerOptions`                               |
+| `overrideExtractionSettingsMiddleware`    | `wrapExtractionModel`        | `referenceDate`, `maxOutputTokens`, `reasoning`, `headers`, `providerOptions`              |
+| `overrideImageSettingsMiddleware`         | `wrapImageModel` of `ai`     | `size`, `aspectRatio`, `seed`, `headers`, `providerOptions`                                |
+| `overrideSpeechSettingsMiddleware`        | `wrapSpeechModel`            | `voice`, `outputFormat`, `instructions`, `speed`, `language`, `headers`, `providerOptions` |
+| `overrideTranscriptionSettingsMiddleware` | `wrapTranscriptionModel`     | `timestampGranularities`, `headers`, `providerOptions`                                     |
+
+```ts
+import { generateText, wrapLanguageModel } from 'ai';
+
+import { overrideSettingsMiddleware } from '@zukhruf/model-middleware';
+
+const model = wrapLanguageModel({
+  model: openai.responses('gpt-5.1'),
+  middleware: overrideSettingsMiddleware({
+    settings: { providerOptions: { openai: { store: false } } },
+  }),
+});
+
+await generateText({
+  model,
+  prompt,
+  providerOptions: { openai: { store: true, reasoningEffort: 'high' } },
+});
+// The model gets providerOptions { openai: { store: false, reasoningEffort: 'high' } }.
+```
+
+The merge is the merge of the default settings with its sides swapped. A setting of the middleware wins over the call's. A setting that the middleware leaves out keeps the call's value. Two objects, such as the provider options, merge at every depth, so the call keeps its other provider options, and the options of another provider. An array, a `Date` or a `RegExp` of the middleware replaces the call's whole. An override cannot remove a setting: `undefined` does not compile under `exactOptionalPropertyTypes`, and without it the call keeps its value. `settings` takes at least one setting; an empty object does not compile.
+
 ## Shape the input of a call
 
 Each of these middlewares changes the params of every call in `transformParams`, and keeps the provider and the model id of its model ([ADR 0014](./docs/adr/0014-input-and-output-shaping-are-middlewares-of-one-call-and-embed-many-splits-an-embedding-request-itself.md)). Put it before a cache, so the key holds the text that the model reads.
@@ -335,6 +372,7 @@ Each of these middlewares changes the params of every call in `transformParams`,
 | `decisionTruncationMiddleware`    | `wrapDecisionModel`         | each text part of the state cut; a file or JSON part and the questions whole                                                                     |
 | `rerankingRequestSplitMiddleware` | `wrapRerankingModel`        | the documents in groups of at most `maxDocumentsPerCall` documents and `maxInputBytesPerCall` UTF-8 bytes, one call each, without `topN`         |
 | `jsonInstructionMiddleware`       | `wrapLanguageModel` of `ai` | for a JSON call, the JSON instruction and its schema in the system message, from `injectJsonInstructionIntoMessages` of `@ai-sdk/provider-utils` |
+| `instructionMiddleware`           | `wrapLanguageModel` of `ai` | the instructions as system messages before every message of the call                                                                             |
 
 ```ts
 import { embedMany, wrapEmbeddingModel } from 'ai';
@@ -395,6 +433,33 @@ const model = wrapEmbeddingModel({
 ```
 
 `jsonInstructionMiddleware` keeps the response format of the call, so a provider with a JSON mode still uses it. A JSON call with no schema gets the instruction to answer with JSON.
+
+`instructionMiddleware` puts its system messages first in every call, also in a call that has its own system message, which stays after them ([ADR 0028](./docs/adr/0028-an-instruction-middleware-puts-its-system-messages-first-in-every-language-call.md)). `defaultInstructionsMiddleware` of `ai` adds its messages only to a call that has no system message. Use this one when the model must read the instructions first, whatever the caller sends, such as a subscription endpoint that checks the identity of its client:
+
+```ts
+import { generateText, wrapLanguageModel } from 'ai';
+
+import { instructionMiddleware } from '@zukhruf/model-middleware';
+
+const model = wrapLanguageModel({
+  model: anthropic('claude-sonnet-4-5'),
+  middleware: instructionMiddleware({
+    instructions:
+      "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
+  }),
+});
+
+await generateText({
+  model,
+  instructions: 'You review pull requests.',
+  prompt,
+});
+// The model reads two system messages: the instructions of the middleware,
+// then 'You review pull requests.'. @ai-sdk/anthropic sends them as two
+// blocks of `system`, in that order.
+```
+
+`instructions` takes a string, a system message with its provider options, or a list of at least one system message, as `defaultInstructionsMiddleware` takes them. An empty list does not compile.
 
 ## Check, normalize or fold the output of a call
 
@@ -1228,6 +1293,41 @@ function defaultTranscriptionSettingsMiddleware(
   options,
 ): TranscriptionModelMiddleware;
 
+// Each takes the settings of the default middleware of its model type, at least one.
+function overrideSettingsMiddleware(options: {
+  readonly settings: AtLeastOne<
+    Pick<
+      LanguageModelV4CallOptions,
+      | 'maxOutputTokens'
+      | 'temperature'
+      | 'stopSequences'
+      | 'topP'
+      | 'topK'
+      | 'presencePenalty'
+      | 'frequencyPenalty'
+      | 'responseFormat'
+      | 'seed'
+      | 'tools'
+      | 'toolChoice'
+      | 'headers'
+      | 'providerOptions'
+    >
+  >;
+}): LanguageModelV4Middleware;
+function overrideEmbeddingSettingsMiddleware(
+  options,
+): EmbeddingModelV4Middleware;
+function overrideRerankingSettingsMiddleware(options): RerankingModelMiddleware;
+function overrideDecisionSettingsMiddleware(options): DecisionModelMiddleware;
+function overrideExtractionSettingsMiddleware(
+  options,
+): ExtractionModelMiddleware;
+function overrideImageSettingsMiddleware(options): ImageModelV4Middleware;
+function overrideSpeechSettingsMiddleware(options): SpeechModelMiddleware;
+function overrideTranscriptionSettingsMiddleware(
+  options,
+): TranscriptionModelMiddleware;
+
 // Input shaping (transformParams).
 function embeddingInstructionMiddleware(options: {
   readonly instruction: string;
@@ -1257,6 +1357,10 @@ function rerankingRequestSplitMiddleware(
       },
 ): RerankingModelMiddleware;
 function jsonInstructionMiddleware(): LanguageModelV4Middleware;
+function instructionMiddleware(options: {
+  readonly instructions:
+    string | SystemMessage | readonly [SystemMessage, ...SystemMessage[]];
+}): LanguageModelV4Middleware;
 
 // Output shaping (the wrap of the call).
 function embeddingValidationMiddleware(): EmbeddingModelV4Middleware;
@@ -1507,6 +1611,8 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md): equal calls to a model share one call through single-flight's memory store.
 - [ADR 0026](./docs/adr/0026-image-calls-are-traced-by-two-decorators-hooks-at-the-root-and-an-opentelemetry-span-at-a-subpath.md): image calls are traced by two decorators, hooks at the root and an OpenTelemetry span at a subpath.
 - [ADR 0027](./docs/adr/0027-an-empty-response-middleware-turns-an-empty-error-or-other-finish-into-a-retryable-error.md): an empty-response middleware turns an empty `error` or `other` finish into a retryable error.
+- [ADR 0028](./docs/adr/0028-an-instruction-middleware-puts-its-system-messages-first-in-every-language-call.md): an instruction middleware puts its system messages first in every language call
+- [ADR 0029](./docs/adr/0029-an-override-settings-middleware-merges-the-call-under-its-settings.md): an override settings middleware merges the call under its settings
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

@@ -3,7 +3,11 @@ import type {
   ImageModelV4Middleware,
 } from '@ai-sdk/provider';
 
-import { mergeObjects } from './merge-objects.ts';
+import {
+  type AtLeastOne,
+  mergeObjects,
+  overrideObjects,
+} from './merge-objects.ts';
 
 /**
  * Gives each call the settings that it does not set, as
@@ -25,5 +29,25 @@ export function defaultImageSettingsMiddleware({
   return {
     specificationVersion: 'v4',
     transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
+}
+
+/**
+ * Gives each call the settings over its own, as `overrideSettingsMiddleware`
+ * does for a language model (docs/adr/0029).
+ */
+export function overrideImageSettingsMiddleware({
+  settings,
+}: {
+  readonly settings: AtLeastOne<
+    Pick<
+      ImageModelV4CallOptions,
+      'size' | 'aspectRatio' | 'seed' | 'headers' | 'providerOptions'
+    >
+  >;
+}): ImageModelV4Middleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => overrideObjects(params, settings),
   };
 }

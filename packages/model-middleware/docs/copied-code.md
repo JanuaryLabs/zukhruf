@@ -44,10 +44,10 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 **`mergeObjects`: the merge of the settings of a call over its defaults.**
 
 - Source: `mergeObjects` of `ai` 7.1.5, `src/util/merge-objects.ts:14-84` (`dist/default-stop-condition-YABckTKR.js:1011`; the same code in 7.1.3). `ai` exports it only through `ai/internal`.
-- Copy: `src/merge-objects.ts`, which the six `default…SettingsMiddleware` use (docs/adr/0013).
+- Copy: `src/merge-objects.ts`, which the six `default…SettingsMiddleware` use (docs/adr/0013). Its `overrideObjects` runs the same rules with the sides swapped, the call under the settings, for the eight `override…SettingsMiddleware` (docs/adr/0029); `ai` has no such merge.
 - Same: the rules. A value of the call wins, an undefined one keeps the default, two plain objects merge at every depth, an array, a `Date`, a `RegExp` or a `null` is replaced whole, and `__proto__`, `constructor` and `prototype` of the call are skipped. A probe on 2026-12-14 gave equal results, prototypes and key orders for twelve inputs.
 - Differs: the copy takes two objects, never `undefined`, because each middleware has its settings and each call its params. It starts from the spread of both and corrects each key, so it needs no type assertion, which the lint of the repository refuses.
-- Rule: a fix of `mergeObjects` in `ai` goes into the copy. The copy goes when `ai` ships default settings for each model type, or exports the merge from its root.
+- Rule: a fix of `mergeObjects` in `ai` goes into the copy. The copy goes when `ai` exports the merge from its root; `ai` shipping default settings for each model type is no longer enough, as the overrides need the merge too.
 
 **`groups`: the split of a call's inputs into groups within a count and a UTF-8 byte budget.**
 

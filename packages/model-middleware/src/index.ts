@@ -19,6 +19,7 @@ export {
 export {
   type DecisionModelMiddleware,
   defaultDecisionSettingsMiddleware,
+  overrideDecisionSettingsMiddleware,
   wrapDecisionModel,
 } from './decision.ts';
 export { decisionBatchingMiddleware } from './decision-batching.ts';
@@ -37,10 +38,14 @@ export {
 export {
   type ExtractionModelMiddleware,
   defaultExtractionSettingsMiddleware,
+  overrideExtractionSettingsMiddleware,
   wrapExtractionModel,
 } from './extraction.ts';
 export { generateFromStreamMiddleware } from './generate-from-stream.ts';
-export { defaultImageSettingsMiddleware } from './image.ts';
+export {
+  defaultImageSettingsMiddleware,
+  overrideImageSettingsMiddleware,
+} from './image.ts';
 export { imageCacheMiddleware } from './image-cache.ts';
 export {
   type ImageMetadata,
@@ -53,6 +58,7 @@ export {
 } from './image-telemetry.ts';
 export {
   embeddingInstructionMiddleware,
+  instructionMiddleware,
   rerankingInstructionMiddleware,
 } from './instruction.ts';
 export { jsonInstructionMiddleware } from './json-instruction.ts';
@@ -61,6 +67,10 @@ export {
   cacheMiddleware,
 } from './language-model.ts';
 export { embeddingNormalizationMiddleware } from './normalization.ts';
+export {
+  overrideEmbeddingSettingsMiddleware,
+  overrideSettingsMiddleware,
+} from './override-settings.ts';
 export {
   decisionRateLimitMiddleware,
   embeddingRateLimitMiddleware,
@@ -75,12 +85,14 @@ export { rerankingBatchingMiddleware } from './reranking-batching.ts';
 export {
   type RerankingModelMiddleware,
   defaultRerankingSettingsMiddleware,
+  overrideRerankingSettingsMiddleware,
   rerankingCacheMiddleware,
   wrapRerankingModel,
 } from './reranking.ts';
 export {
   type SpeechModelMiddleware,
   defaultSpeechSettingsMiddleware,
+  overrideSpeechSettingsMiddleware,
   wrapSpeechModel,
 } from './speech.ts';
 export { speechCacheMiddleware } from './speech-cache.ts';
@@ -97,6 +109,7 @@ export {
 export {
   type TranscriptionModelMiddleware,
   defaultTranscriptionSettingsMiddleware,
+  overrideTranscriptionSettingsMiddleware,
   wrapTranscriptionModel,
 } from './transcription.ts';
 export { transcriptionCacheMiddleware } from './transcription-cache.ts';

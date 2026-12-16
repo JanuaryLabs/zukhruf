@@ -3,17 +3,30 @@ import { test } from 'node:test';
 
 import type { RerankingModelV4CallOptions } from '@ai-sdk/provider';
 import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/provider-utils';
-import { embedMany, rerank, wrapEmbeddingModel } from 'ai';
-import { MockEmbeddingModelV4, MockRerankingModelV4 } from 'ai/test';
+import {
+  embedMany,
+  generateText,
+  rerank,
+  streamText,
+  wrapEmbeddingModel,
+  wrapLanguageModel,
+} from 'ai';
+import {
+  MockEmbeddingModelV4,
+  MockLanguageModelV4,
+  MockRerankingModelV4,
+} from 'ai/test';
 
 import {
   MemoryModelCacheStore,
   embeddingCacheMiddleware,
   embeddingInstructionMiddleware,
+  instructionMiddleware,
   rerankingCacheMiddleware,
   rerankingInstructionMiddleware,
   wrapRerankingModel,
 } from './index.ts';
+import { readStream, streamParts, usage } from './scripted-text-stream.ts';
 
 // A real model cannot run in CI. The AI SDK's mock models stand in for one at
 // the provider boundary and record what each call sent.
@@ -186,4 +199,98 @@ test('rerankingInstructionMiddleware before the cache puts the instruction in th
     ranking.map(({ score }) => score),
     ['Longer: q'.length],
   );
+});
+
+test('instructionMiddleware puts its system message before the system message of the caller, which stays', async () => {
+  // Arrange
+  const inner = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: 'text', text: 'answer' }],
+      finishReason: { unified: 'stop', raw: undefined },
+      usage,
+      warnings: [],
+    }),
+  });
+  const model = wrapLanguageModel({
+    model: inner,
+    middleware: instructionMiddleware({ instructions: 'You are the agent.' }),
+  });
+
+  // Act
+  await generateText({
+    model,
+    instructions: 'You review code.',
+    prompt: 'Hi.',
+  });
+
+  // Assert
+  assert.deepEqual(
+    inner.doGenerateCalls.map(({ prompt }) => prompt),
+    [
+      [
+        { role: 'system', content: 'You are the agent.' },
+        { role: 'system', content: 'You review code.' },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Hi.' }],
+          providerOptions: undefined,
+        },
+      ],
+    ],
+  );
+});
+
+test('instructionMiddleware puts a list of system messages, with their provider options, first in a streamed call', async () => {
+  // Arrange
+  const inner = new MockLanguageModelV4({
+    doStream: async () => ({ stream: ReadableStream.from(streamParts('a')) }),
+  });
+  const model = wrapLanguageModel({
+    model: inner,
+    middleware: instructionMiddleware({
+      instructions: [
+        {
+          role: 'system',
+          content: 'You are the agent.',
+          providerOptions: { p: { cache: true } },
+        },
+        { role: 'system', content: 'Answer briefly.' },
+      ],
+    }),
+  });
+
+  // Act
+  await readStream(streamText({ model, prompt: 'Hi.' }).stream);
+
+  // Assert
+  assert.deepEqual(
+    inner.doStreamCalls.map(({ prompt }) => prompt),
+    [
+      [
+        {
+          role: 'system',
+          content: 'You are the agent.',
+          providerOptions: { p: { cache: true } },
+        },
+        { role: 'system', content: 'Answer briefly.' },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Hi.' }],
+          providerOptions: undefined,
+        },
+      ],
+    ],
+  );
+});
+
+test('instructionMiddleware takes at least one system message', () => {
+  // Arrange
+  const options = { instructions: [] as const };
+
+  // Act
+  // @ts-expect-error a middleware with no message would change no call
+  const middleware = () => instructionMiddleware(options);
+
+  // Assert
+  assert.equal(typeof middleware, 'function');
 });

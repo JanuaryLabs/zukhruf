@@ -6,17 +6,23 @@ import type {
   TranscriptionModelV4,
 } from '@ai-sdk/provider';
 import {
+  embed,
   experimental_decide,
   experimental_extract,
   generateImage,
   generateSpeech,
+  generateText,
   rerank,
   transcribe,
+  wrapEmbeddingModel,
   wrapImageModel,
+  wrapLanguageModel,
 } from 'ai';
 import {
   Experimental_DecisionMockModelV4,
   Experimental_ExtractionMockModelV4,
+  MockEmbeddingModelV4,
+  MockLanguageModelV4,
   MockRerankingModelV4,
   MockSpeechModelV4,
 } from 'ai/test';
@@ -30,12 +36,21 @@ import {
   defaultRerankingSettingsMiddleware,
   defaultSpeechSettingsMiddleware,
   defaultTranscriptionSettingsMiddleware,
+  overrideDecisionSettingsMiddleware,
+  overrideEmbeddingSettingsMiddleware,
+  overrideExtractionSettingsMiddleware,
+  overrideImageSettingsMiddleware,
+  overrideRerankingSettingsMiddleware,
+  overrideSettingsMiddleware,
+  overrideSpeechSettingsMiddleware,
+  overrideTranscriptionSettingsMiddleware,
   wrapDecisionModel,
   wrapExtractionModel,
   wrapRerankingModel,
   wrapSpeechModel,
   wrapTranscriptionModel,
 } from './index.ts';
+import { usage } from './scripted-text-stream.ts';
 
 // The settings, the call, and what the model gets of the settings that the
 // row names, for one rule of mergeObjects of ai 7.1.5.
@@ -392,3 +407,330 @@ void test.each(
       );
     }),
 );
+
+// The provider options of an override and of the call, and what the model
+// gets: the override wins on its key, and the call keeps its other keys.
+const OVERRIDDEN_OPTIONS = { p: { shared: 'override' } };
+const CALL_OPTIONS = { p: { shared: 'call', kept: 1 }, q: { added: true } };
+const MERGED_OPTIONS = {
+  p: { shared: 'override', kept: 1 },
+  q: { added: true },
+};
+
+void test.each(
+  [
+    {
+      name: 'overrideSettingsMiddleware',
+      expected: {
+        maxOutputTokens: 5,
+        temperature: 0.5,
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const inner = new MockLanguageModelV4({
+          doGenerate: async () => ({
+            content: [{ type: 'text', text: 'answer' }],
+            finishReason: { unified: 'stop', raw: undefined },
+            usage,
+            warnings: [],
+          }),
+        });
+        const model = wrapLanguageModel({
+          model: inner,
+          middleware: overrideSettingsMiddleware({
+            settings: {
+              maxOutputTokens: 5,
+              providerOptions: OVERRIDDEN_OPTIONS,
+            },
+          }),
+        });
+        await generateText({
+          model,
+          prompt: 'Hi.',
+          maxOutputTokens: 9,
+          temperature: 0.5,
+          providerOptions: CALL_OPTIONS,
+        });
+        return inner.doGenerateCalls;
+      },
+    },
+    {
+      name: 'overrideEmbeddingSettingsMiddleware',
+      expected: {
+        headers: { 'x-shared': 'override', 'x-call': 'call' },
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const inner = new MockEmbeddingModelV4({
+          doEmbed: async ({ values }) => ({
+            embeddings: values.map(() => [1]),
+            warnings: [],
+          }),
+        });
+        const model = wrapEmbeddingModel({
+          model: inner,
+          middleware: overrideEmbeddingSettingsMiddleware({
+            settings: {
+              headers: { 'x-shared': 'override' },
+              providerOptions: OVERRIDDEN_OPTIONS,
+            },
+          }),
+        });
+        await embed({
+          model,
+          value: 'text',
+          headers: { 'x-shared': 'call', 'x-call': 'call' },
+          providerOptions: CALL_OPTIONS,
+        });
+        return inner.doEmbedCalls;
+      },
+    },
+    {
+      name: 'overrideRerankingSettingsMiddleware',
+      expected: {
+        topN: 1,
+        headers: { 'x-call': 'call' },
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        const model = wrapRerankingModel({
+          model: new MockRerankingModelV4({
+            doRerank: async (params) => {
+              received.push(params);
+              return { ranking: [{ index: 0, relevanceScore: 0.5 }] };
+            },
+          }),
+          middleware: overrideRerankingSettingsMiddleware({
+            settings: { topN: 1, providerOptions: OVERRIDDEN_OPTIONS },
+          }),
+        });
+        await rerank({
+          model,
+          query: 'query',
+          documents: ['a', 'b'],
+          topN: 2,
+          headers: { 'x-call': 'call' },
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+    {
+      name: 'overrideDecisionSettingsMiddleware',
+      expected: {
+        maxOutputTokens: 5,
+        reasoning: 'high',
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        const model = wrapDecisionModel({
+          model: new Experimental_DecisionMockModelV4({
+            supportedQuestionTypes: ['boolean'],
+            doDecide: async (params) => {
+              received.push(params);
+              return {
+                answers: { relevant: { type: 'boolean', probability: 0.5 } },
+                warnings: [],
+              };
+            },
+          }),
+          middleware: overrideDecisionSettingsMiddleware({
+            settings: {
+              maxOutputTokens: 5,
+              providerOptions: OVERRIDDEN_OPTIONS,
+            },
+          }),
+        });
+        await experimental_decide({
+          model,
+          state: 'text',
+          questions: { relevant: { type: 'boolean', instructions: 'Is it?' } },
+          maxOutputTokens: 9,
+          reasoning: 'high',
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+    {
+      name: 'overrideExtractionSettingsMiddleware',
+      expected: {
+        referenceDate: '2026-01-01',
+        maxOutputTokens: 9,
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        const model = wrapExtractionModel({
+          model: new Experimental_ExtractionMockModelV4({
+            supportedFieldTypes: ['text'],
+            doExtract: async (params) => {
+              received.push(params);
+              return {
+                answers: { title: { type: 'text', value: 'text' } },
+                warnings: [],
+              };
+            },
+          }),
+          middleware: overrideExtractionSettingsMiddleware({
+            settings: {
+              referenceDate: '2026-01-01',
+              providerOptions: OVERRIDDEN_OPTIONS,
+            },
+          }),
+        });
+        await experimental_extract({
+          model,
+          state: 'text',
+          fields: { title: { type: 'text' } },
+          referenceDate: '2026-12-14',
+          maxOutputTokens: 9,
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+    {
+      name: 'overrideImageSettingsMiddleware',
+      expected: {
+        size: '256x256',
+        seed: 2,
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        // MockImageModelV4 of ai/test holds undefined members, which
+        // exactOptionalPropertyTypes refuses as an ImageModelV4.
+        const painter: ImageModelV4 = {
+          specificationVersion: 'v4',
+          provider: 'test-provider',
+          modelId: 'test-model',
+          maxImagesPerCall: 1,
+          doGenerate: async (params) => {
+            received.push(params);
+            return {
+              images: [new Uint8Array([1])],
+              warnings: [],
+              response: { ...response, headers: undefined },
+            };
+          },
+        };
+        const model = wrapImageModel({
+          model: painter,
+          middleware: overrideImageSettingsMiddleware({
+            settings: { size: '256x256', providerOptions: OVERRIDDEN_OPTIONS },
+          }),
+        });
+        await generateImage({
+          model,
+          prompt: 'a cat',
+          size: '512x512',
+          seed: 2,
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+    {
+      name: 'overrideSpeechSettingsMiddleware',
+      expected: {
+        voice: 'alloy',
+        speed: 2,
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        const model = wrapSpeechModel({
+          model: new MockSpeechModelV4({
+            doGenerate: async (params) => {
+              received.push(params);
+              return { audio: new Uint8Array([1]), warnings: [], response };
+            },
+          }),
+          middleware: overrideSpeechSettingsMiddleware({
+            settings: { voice: 'alloy', providerOptions: OVERRIDDEN_OPTIONS },
+          }),
+        });
+        await generateSpeech({
+          model,
+          text: 'text',
+          voice: 'echo',
+          speed: 2,
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+    {
+      name: 'overrideTranscriptionSettingsMiddleware',
+      expected: {
+        timestampGranularities: ['word'],
+        headers: { 'x-call': 'call' },
+        providerOptions: MERGED_OPTIONS,
+      },
+      received: async (): Promise<object[]> => {
+        const received: object[] = [];
+        // MockTranscriptionModelV4 of ai/test holds undefined members, which
+        // exactOptionalPropertyTypes refuses as a TranscriptionModelV4.
+        const transcriber: TranscriptionModelV4 = {
+          specificationVersion: 'v4',
+          provider: 'test-provider',
+          modelId: 'test-model',
+          doGenerate: async (params) => {
+            received.push(params);
+            return {
+              text: 'text',
+              segments: [],
+              language: undefined,
+              durationInSeconds: undefined,
+              warnings: [],
+              response,
+            };
+          },
+        };
+        const model = wrapTranscriptionModel({
+          model: transcriber,
+          middleware: overrideTranscriptionSettingsMiddleware({
+            settings: {
+              timestampGranularities: ['word'],
+              providerOptions: OVERRIDDEN_OPTIONS,
+            },
+          }),
+        });
+        await transcribe({
+          model,
+          audio: new Uint8Array([1]),
+          timestampGranularities: ['segment'],
+          headers: { 'x-call': 'call' },
+          providerOptions: CALL_OPTIONS,
+        });
+        return received;
+      },
+    },
+  ],
+  ({ name, expected, received }) =>
+    test(`${name}: its setting wins over the call's, the call keeps a setting it leaves out, and the provider options merge at every depth`, async () => {
+      // Arrange, Act: the row wraps a mock model and calls it.
+      const calls = await received();
+
+      // Assert
+      assert.deepEqual(
+        calls.map((params) => read(params, expected)),
+        [expected],
+      );
+    }),
+);
+
+void test('overrideSettingsMiddleware takes at least one setting', () => {
+  // Arrange
+  const options = { settings: {} };
+
+  // Act
+  // @ts-expect-error an override with no setting would change no call
+  const middleware = () => overrideSettingsMiddleware(options);
+
+  // Assert
+  assert.equal(typeof middleware, 'function');
+});

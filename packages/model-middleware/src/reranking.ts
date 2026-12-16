@@ -6,7 +6,11 @@ import type {
 
 import { decodeFloat64, encodeFloat64 } from './float64.ts';
 import { cacheKey, undecodable } from './key.ts';
-import { mergeObjects } from './merge-objects.ts';
+import {
+  type AtLeastOne,
+  mergeObjects,
+  overrideObjects,
+} from './merge-objects.ts';
 import { type ModelCacheStore, storeOptions } from './store.ts';
 import { type WrapOptions, wrapModel } from './wrap.ts';
 
@@ -72,6 +76,23 @@ export function defaultRerankingSettingsMiddleware({
   return {
     specificationVersion: 'v4',
     transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
+}
+
+/**
+ * Gives each call the settings over its own, as `overrideSettingsMiddleware`
+ * does for a language model (docs/adr/0029).
+ */
+export function overrideRerankingSettingsMiddleware({
+  settings,
+}: {
+  readonly settings: AtLeastOne<
+    Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>
+  >;
+}): RerankingModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => overrideObjects(params, settings),
   };
 }
 

@@ -4,7 +4,11 @@ import type {
   TranscriptionModelV4Result,
 } from '@ai-sdk/provider';
 
-import { mergeObjects } from './merge-objects.ts';
+import {
+  type AtLeastOne,
+  mergeObjects,
+  overrideObjects,
+} from './merge-objects.ts';
 import { type WrapOptions, wrapModel } from './wrap.ts';
 
 /**
@@ -98,5 +102,25 @@ export function defaultTranscriptionSettingsMiddleware({
   return {
     specificationVersion: 'v4',
     transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
+}
+
+/**
+ * Gives each call the settings over its own, as `overrideSettingsMiddleware`
+ * does for a language model (docs/adr/0029).
+ */
+export function overrideTranscriptionSettingsMiddleware({
+  settings,
+}: {
+  readonly settings: AtLeastOne<
+    Pick<
+      TranscriptionModelV4CallOptions,
+      'timestampGranularities' | 'headers' | 'providerOptions'
+    >
+  >;
+}): TranscriptionModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => overrideObjects(params, settings),
   };
 }

@@ -20,9 +20,13 @@ _Avoid_: Decorate, compose, pipeline
 The settings of a call that a middleware gives each call that does not set them: `defaultSettingsMiddleware` and `defaultEmbeddingSettingsMiddleware` of the AI SDK, and the six `default…SettingsMiddleware` of this package for the other model types. A setting of the call wins; objects such as the provider options merge at every depth, as `mergeObjects` of `ai` merges them.
 _Avoid_: Defaults (for the middleware), config, presets
 
+**Override settings**:
+The settings of a call that a middleware gives each call over the call's own: the eight `override…SettingsMiddleware`, one beside each default settings middleware, with its settings. A setting of the middleware wins; a setting that it leaves out keeps the call's; objects such as the provider options merge at every depth, so the call keeps its other keys. It cannot remove a setting.
+_Avoid_: Forced settings, fixed settings, precedence
+
 **Instruction**:
-The text that a middleware puts before each embedding input (`embeddingInstructionMiddleware`) or before the rerank query (`rerankingInstructionMiddleware`) of every call, as an instruction-tuned model asks. A cache after it keys the instructed text.
-_Avoid_: Prompt (the messages of a language model), prefix, default instructions (`defaultInstructionsMiddleware` of the AI SDK adds them only to a call that has none)
+The text that a middleware puts before each embedding input (`embeddingInstructionMiddleware`) or before the rerank query (`rerankingInstructionMiddleware`) of every call, as an instruction-tuned model asks, or the system messages that it puts before every message of a language call (`instructionMiddleware`), before the caller's own system message. A cache after it keys the instructed input.
+_Avoid_: Prompt (all the messages of a language call), prefix, default instructions (`defaultInstructionsMiddleware` of the AI SDK adds them only to a call that has none)
 
 **Truncation**:
 The cut of each embedding input, text document or text part of a decision state to its first graphemes, as `Intl.Segmenter` counts them, so a cut never splits what a reader sees as one character. A cut by tokens needs the model's tokenizer, so it is the host's.

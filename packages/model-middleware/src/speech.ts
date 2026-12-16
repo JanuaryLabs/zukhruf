@@ -4,7 +4,11 @@ import type {
   SpeechModelV4Result,
 } from '@ai-sdk/provider';
 
-import { mergeObjects } from './merge-objects.ts';
+import {
+  type AtLeastOne,
+  mergeObjects,
+  overrideObjects,
+} from './merge-objects.ts';
 import { type WrapOptions, wrapModel } from './wrap.ts';
 
 /**
@@ -84,5 +88,31 @@ export function defaultSpeechSettingsMiddleware({
   return {
     specificationVersion: 'v4',
     transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
+}
+
+/**
+ * Gives each call the settings over its own, as `overrideSettingsMiddleware`
+ * does for a language model (docs/adr/0029).
+ */
+export function overrideSpeechSettingsMiddleware({
+  settings,
+}: {
+  readonly settings: AtLeastOne<
+    Pick<
+      SpeechModelV4CallOptions,
+      | 'voice'
+      | 'outputFormat'
+      | 'instructions'
+      | 'speed'
+      | 'language'
+      | 'headers'
+      | 'providerOptions'
+    >
+  >;
+}): SpeechModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => overrideObjects(params, settings),
   };
 }

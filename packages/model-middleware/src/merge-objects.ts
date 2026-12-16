@@ -19,6 +19,29 @@ export function mergeObjects<Params extends object>(
   return result;
 }
 
+/**
+ * The call under the settings that override it: `mergeObjects` with its sides
+ * swapped, so a setting wins over the call, a setting left out keeps the
+ * call's value, and two plain objects, such as the provider options, merge at
+ * every depth (docs/adr/0029).
+ */
+export function overrideObjects<Params extends object>(
+  params: Params,
+  settings: NoInfer<Partial<Params>>,
+): Params {
+  const result = { ...params, ...settings };
+  correct(result, params, settings);
+  return result;
+}
+
+/**
+ * The settings of an override: at least one of them, as an override with none
+ * has no effect (docs/adr/0029).
+ */
+export type AtLeastOne<Settings> = {
+  [Key in keyof Settings]-?: Required<Pick<Settings, Key>> & Partial<Settings>;
+}[keyof Settings];
+
 function merge(base: object, overrides: object): object {
   const result = { ...base, ...overrides };
   correct(result, base, overrides);

@@ -6,6 +6,7 @@
 
 import { Clock } from '@zukhruf/async';
 import type { EmbeddingModelV4 } from '@ai-sdk/provider';
+import type { EmbeddingModelV4CallOptions } from '@ai-sdk/provider';
 import { EmbeddingModelV4Middleware } from '@ai-sdk/provider';
 import { Experimental_DecisionModelV4 } from '@ai-sdk/provider';
 import type { Experimental_DecisionModelV4CallOptions } from '@ai-sdk/provider';
@@ -18,7 +19,9 @@ import type { ImageModelV4CallOptions } from '@ai-sdk/provider';
 import { ImageModelV4Middleware } from '@ai-sdk/provider';
 import type { ImageModelV4Result } from '@ai-sdk/provider';
 import { LanguageModelV4 } from '@ai-sdk/provider';
+import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4Message } from '@ai-sdk/provider';
 import { LanguageModelV4Middleware } from '@ai-sdk/provider';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import type { RateLimiter } from '@zukhruf/async';
@@ -288,6 +291,11 @@ export type ImageTelemetryOptions = Pick<TelemetryOptions, 'isEnabled' | 'record
 export function imageTimeoutMiddleware(options: AttemptTimeoutOptions): ImageModelV4Middleware;
 
 // @public
+export function instructionMiddleware(input: {
+    readonly instructions: string | SystemMessage | readonly [SystemMessage, ...SystemMessage[]];
+}): LanguageModelV4Middleware;
+
+// @public
 export function jsonInstructionMiddleware(): LanguageModelV4Middleware;
 
 // @public
@@ -320,6 +328,46 @@ export interface ModelCacheStore {
         readonly signal?: AbortSignal;
     }): Promise<void>;
 }
+
+// @public
+export function overrideDecisionSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<Experimental_DecisionModelV4CallOptions, 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
+}): DecisionModelMiddleware;
+
+// @public
+export function overrideEmbeddingSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<EmbeddingModelV4CallOptions, 'headers' | 'providerOptions'>>;
+}): EmbeddingModelV4Middleware;
+
+// @public
+export function overrideExtractionSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<Experimental_ExtractionModelV4CallOptions, 'referenceDate' | 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
+}): ExtractionModelMiddleware;
+
+// @public
+export function overrideImageSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<ImageModelV4CallOptions, 'size' | 'aspectRatio' | 'seed' | 'headers' | 'providerOptions'>>;
+}): ImageModelV4Middleware;
+
+// @public
+export function overrideRerankingSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>>;
+}): RerankingModelMiddleware;
+
+// @public
+export function overrideSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<LanguageModelV4CallOptions, 'maxOutputTokens' | 'temperature' | 'stopSequences' | 'topP' | 'topK' | 'presencePenalty' | 'frequencyPenalty' | 'responseFormat' | 'seed' | 'tools' | 'toolChoice' | 'headers' | 'providerOptions'>>;
+}): LanguageModelV4Middleware;
+
+// @public
+export function overrideSpeechSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<SpeechModelV4CallOptions, 'voice' | 'outputFormat' | 'instructions' | 'speed' | 'language' | 'headers' | 'providerOptions'>>;
+}): SpeechModelMiddleware;
+
+// @public
+export function overrideTranscriptionSettingsMiddleware(input: {
+    readonly settings: AtLeastOne<Pick<TranscriptionModelV4CallOptions, 'timestampGranularities' | 'headers' | 'providerOptions'>>;
+}): TranscriptionModelMiddleware;
 
 // @public
 export function rateLimitMiddleware(options: RateLimitOptions): LanguageModelV4Middleware;
@@ -511,6 +559,11 @@ export function wrapSpeechModel(options: WrapOptions<SpeechModelV4, SpeechModelM
 
 // @public
 export function wrapTranscriptionModel(options: WrapOptions<TranscriptionModelV4, TranscriptionModelMiddleware>): TranscriptionModelV4;
+
+// Warnings were encountered during analysis:
+//
+// src/decision.ts:90:3 - (ae-forgotten-export) The symbol "AtLeastOne" needs to be exported by the entry point index.d.ts
+// src/instruction.ts:20:3 - (ae-forgotten-export) The symbol "SystemMessage" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

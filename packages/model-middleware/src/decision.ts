@@ -4,7 +4,11 @@ import type {
   Experimental_DecisionModelV4Result as DecisionModelResult,
 } from '@ai-sdk/provider';
 
-import { mergeObjects } from './merge-objects.ts';
+import {
+  type AtLeastOne,
+  mergeObjects,
+  overrideObjects,
+} from './merge-objects.ts';
 import { type WrapOptions, wrapModel } from './wrap.ts';
 
 /**
@@ -73,5 +77,25 @@ export function defaultDecisionSettingsMiddleware({
   return {
     specificationVersion: 'v4',
     transformParams: async ({ params }) => mergeObjects(settings, params),
+  };
+}
+
+/**
+ * Gives each call the settings over its own, as `overrideSettingsMiddleware`
+ * does for a language model (docs/adr/0029).
+ */
+export function overrideDecisionSettingsMiddleware({
+  settings,
+}: {
+  readonly settings: AtLeastOne<
+    Pick<
+      DecisionModelCallOptions,
+      'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'
+    >
+  >;
+}): DecisionModelMiddleware {
+  return {
+    specificationVersion: 'v4',
+    transformParams: async ({ params }) => overrideObjects(params, settings),
   };
 }
