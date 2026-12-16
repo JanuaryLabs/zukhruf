@@ -52,8 +52,8 @@ jobs:
         with:
           registry-url: https://registry.npmjs.org/
 
-      # The preVersionCommand builds sqlite-open, whose native target builds
-      # with Zig.
+      # The preVersionCommand builds sqlite-open and retrieval, whose native
+      # targets build with Zig.
       - name: Set up Zig
         uses: $/.github/actions/setup-zig
 

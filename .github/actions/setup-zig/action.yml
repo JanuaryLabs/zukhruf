@@ -1,5 +1,5 @@
 name: Set up Zig
-description: Installs the Zig that sqlite-open's native target builds the library of each platform with, through zig cc (packages/sqlite/open/docs/adr/0006).
+description: Installs the Zig that the native targets of sqlite-open and retrieval build the library of each platform with, through zig cc (packages/sqlite/open/docs/adr/0006).
 
 runs:
   using: composite

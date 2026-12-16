@@ -71,7 +71,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # sqlite-open's native target builds with zig cc (packages/sqlite/open/docs/adr/0006).
+      # The native targets of sqlite-open and retrieval build with zig cc (packages/sqlite/open/docs/adr/0006).
       - name: Set up Zig
         id: zig
         background: true
@@ -258,7 +258,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      # sqlite-open's native target builds with zig cc (packages/sqlite/open/docs/adr/0006).
+      # The native targets of sqlite-open and retrieval build with zig cc (packages/sqlite/open/docs/adr/0006).
       - name: Set up Zig
         background: true
         uses: $/.github/actions/setup-zig
