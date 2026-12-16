@@ -75,7 +75,7 @@ What the host knows about where the line runs: the folder, the home folder and t
 _Avoid_: Context, options
 
 **Place**:
-Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
+Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, or once paths in two folders meet), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
 _Avoid_: Machine (shell-lex's word), host
 
 **Environment**:
@@ -85,3 +85,13 @@ _Avoid_: Vars, scope
 **Stdout**:
 Where a simple command's standard output goes: `inherited` (to the shell's own stdout) or `redirected` (a pipe, a file, a `$( )`, backticks or `<( )`, on the command or on a group around it).
 _Avoid_: Filtered (shell-lex's word, which says why a guard cares)
+
+### How it walks
+
+**Path**:
+One way through the line that bash may take. The walk does not know which one bash takes, so it walks each: at an `if`, a `case`, the right side of `&&` or `||` and a loop body, each branch is a path of its own, from the scope where it forks. The builtin `exit` ends a path, and so do `return` in a function and `break` or `continue` in a loop; a function of that name, or `enable -n`, lets the path run on.
+_Avoid_: Branch (one side of one construct), flow
+
+**Join**:
+The scope where paths meet: a fact they give one value keeps it, and one they give two values is unknown (ADR 0008). ShellCheck's and Semgrep's dataflow call this merge a join.
+_Avoid_: Merge, union (a union keeps both values, the join keeps neither)

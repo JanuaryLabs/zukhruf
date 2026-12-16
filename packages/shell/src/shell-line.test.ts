@@ -2416,13 +2416,13 @@ suite('control flow', () => {
         'an if with no else, whose write bash skips when the test fails',
         'x=git; if test -n "$A"; then x=ls; fi; $x push',
         ['0:bash /start inherited test -n $A', 'unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'an if and an else that write two values',
         'x=ls; if test -n "$A"; then x=git; else x=cat; fi; $x push',
         ['0:bash /start inherited test -n $A', 'unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'an if and an else that write the same value',
@@ -2441,19 +2441,19 @@ suite('control flow', () => {
           '0:bash /start inherited test $A = 2',
           'unknown $x push',
         ],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a case that may match no pattern',
         'x=git; case "$A" in a) x=ls;; esac; $x push',
         ['unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a case whose patterns write two values',
         'x=git; case "$A" in a) x=ls;; *) x=cat;; esac; $x push',
         ['unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a case whose patterns, the last of them *, write the same value',
@@ -2465,19 +2465,19 @@ suite('control flow', () => {
         'a write after &&',
         'x=git; test -n "$A" && x=ls; $x push',
         ['0:bash /start inherited test -n $A', 'unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a write after ||',
         'x=git; test -n "$A" || x=ls; $x push',
         ['0:bash /start inherited test -n $A', 'unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a for over the output of a program, which may give no word',
         'x=git; for f in $(ls); do x=ls; done; $x push',
         ['0:bash /start redirected ls', 'unknown $x push'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a while whose second pass runs a value the first pass wrote',
@@ -2494,7 +2494,7 @@ suite('control flow', () => {
           '0:bash /usr inherited cd /var',
           '0:bash null inherited git push',
         ],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a cd to the same folder in an if and its else',
@@ -2505,13 +2505,13 @@ suite('control flow', () => {
           '0:bash /start inherited cd /usr',
           '0:bash /usr inherited git push',
         ],
-        { todo: '#8791' },
+        {},
       ],
       [
         'an exit in the middle of the line',
         'git status; exit; git push',
         ['0:bash /start inherited git status', '0:bash /start inherited exit'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'an exit on the path of an if, which ends that path',
@@ -2521,7 +2521,7 @@ suite('control flow', () => {
           '0:bash /start inherited exit',
           '0:bash /start inherited git push',
         ],
-        { todo: '#8791' },
+        {},
       ],
       [
         'an exit after &&, which bash skips when the test fails',
@@ -2541,13 +2541,256 @@ suite('control flow', () => {
           '0:bash /start inherited trap - EXIT',
           '0:bash /start inherited ls',
         ],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a function that is never called',
         'f(){ git push; }; ls',
         ['0:bash /start inherited ls'],
         { todo: '#8791' },
+      ],
+      [
+        'a break, which ends the loop',
+        'for x in status push; do git $x; break; done; ls',
+        [
+          '0:bash /start inherited git status',
+          '0:bash /start inherited break',
+          '0:bash /start inherited ls',
+        ],
+        {},
+      ],
+      [
+        'a continue, which skips the rest of the body',
+        'for x in status push; do continue; git $x; done; ls',
+        [
+          '0:bash /start inherited continue',
+          '0:bash /start inherited continue',
+          '0:bash /start inherited ls',
+        ],
+        {},
+      ],
+      [
+        'a break 2, which ends both loops',
+        'for a in 1; do for b in 1; do break 2; done; git push; done; ls',
+        ['0:bash /start inherited break 2', '0:bash /start inherited ls'],
+        {},
+      ],
+      [
+        'a break in a while, whose paths meet the ones where the test fails',
+        'x=git; while test -n "$A"; do x=ls; break; done; $x push',
+        [
+          '0:bash /start inherited test -n $A',
+          '0:bash /start inherited break',
+          'unknown $x push',
+        ],
+        {},
+      ],
+      [
+        'a return outside a function, which bash ignores',
+        'return; git push',
+        ['0:bash /start inherited return', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a break outside a loop, which bash ignores',
+        'break; git push',
+        ['0:bash /start inherited break', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an exit in a subshell, which ends only the subshell',
+        '(exit); git push',
+        ['0:bash /start inherited exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an exit in a command substitution, which ends only its subshell',
+        'x=$(exit); git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an exit sent to the background, which ends only its subshell',
+        'exit & git push',
+        ['0:bash /start inherited exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an exit of a word that is not a number, which bash runs on after',
+        'exit abc; git push',
+        [
+          '0:bash /start inherited exit abc',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a second EXIT trap, which replaces the first',
+        "trap 'git push' EXIT; trap ls EXIT",
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited trap ls EXIT',
+          '0:bash /start inherited ls',
+        ],
+        {},
+      ],
+      [
+        'an EXIT trap set in a branch, which may replace the one before',
+        `trap 'git push' EXIT; if test -n "$A"; then trap ls EXIT; fi`,
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited test -n $A',
+          '0:bash /start inherited trap ls EXIT',
+          '0:bash /start inherited ls',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        "an EXIT trap that trap '' EXIT clears",
+        "trap 'git push' EXIT; trap '' EXIT; ls",
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited trap  EXIT',
+          '0:bash /start inherited ls',
+        ],
+        {},
+      ],
+      [
+        'an exit in a branch, whose EXIT trap runs in the folder of either path',
+        `trap 'git push' EXIT; if test -n "$A"; then cd /usr; exit; fi; cd /var`,
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited test -n $A',
+          '0:bash /start inherited cd /usr',
+          '0:bash /usr inherited exit',
+          '0:bash /start inherited cd /var',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a case item that ;& ends, whose next body runs from both',
+        'x=git; case "$A" in a) x=ls;& b) $x push;; esac',
+        ['unknown $x push'],
+        {},
+      ],
+      [
+        'a case item that ;;& ends, whose paths try the patterns after it',
+        'x=git; case "$A" in a) x=ls;;& *) $x push;; esac',
+        ['unknown $x push'],
+        {},
+      ],
+      [
+        'a case item after *, which no path reaches',
+        'case "$A" in *) ls;; a) git push;; esac',
+        ['0:bash /start inherited ls'],
+        {},
+      ],
+      [
+        'an && list, whose last part runs only after the parts before it',
+        'test -n "$A" && cd /usr && git push',
+        [
+          '0:bash /start inherited test -n $A',
+          '0:bash /start inherited cd /usr',
+          '0:bash /usr inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a negated test before ||',
+        'x=git; ! test -n "$A" || x=ls; $x push',
+        ['0:bash /start inherited test -n $A', 'unknown $x push'],
+        {},
+      ],
+      [
+        'a function named exit, which runs in place of the builtin',
+        'exit() { a; }; exit; git push',
+        [
+          '0:bash /start inherited a',
+          '0:bash /start inherited exit',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an exit that enable -n turned off, which bash does not find',
+        'enable -n exit; exit; git push',
+        [
+          '0:bash /start inherited enable -n exit',
+          '0:bash /start inherited exit',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an exit of a number past intmax_t, which bash runs on after',
+        'exit 99999999999999999999; git push',
+        [
+          '0:bash /start inherited exit 99999999999999999999',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a trap - SIGEXIT, which bash refuses, keeping the EXIT trap',
+        'trap "git push" EXIT; trap - SIGEXIT; b',
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited trap - SIGEXIT',
+          '0:bash /start inherited b',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a call of a function two branches declare to write two variables',
+        'x=git; if a; then f() { x=rm; }; else f() { y=1; }; fi; f; $x push',
+        [
+          '0:bash /start inherited a',
+          '0:bash /start inherited f',
+          'unknown $x push',
+        ],
+        {},
+      ],
+      [
+        'a write to a variable that declare -i made an integer on one path',
+        'if no; then declare -i n; fi; n=" 5"; cd "d$n"; git push',
+        [
+          '0:bash /start inherited no',
+          '0:bash /start inherited cd d$n',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a cd that may fail before ||',
+        'cd nowhere || git push',
+        [
+          '0:bash /start inherited cd nowhere',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a cd that may fail as the test of an if',
+        'if cd nowhere; then a; else git push; fi',
+        [
+          '0:bash /start inherited cd nowhere',
+          '0:bash /start/nowhere inherited a',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a cd that may fail as the test of an until',
+        'until cd nowhere; do git push; break; done',
+        [
+          '0:bash /start inherited cd nowhere',
+          '0:bash null inherited git push',
+          '0:bash null inherited break',
+        ],
+        {},
       ],
     ] as const,
     ([shape, text, expected, options]) =>
@@ -2635,22 +2878,82 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, value]) =>
-      test(
-        `the environment after ${shape} holds what bash may export`,
-        { todo: '#8791' },
-        () => {
-          // Act
-          const [, command] = programs(text);
+      test(`the environment after ${shape} holds what bash may export`, () => {
+        // Act
+        const [, command] = programs(text);
 
-          // Assert
-          assert.ok(command?.place.kind === 'local');
-          assert.deepEqual(
-            [command.name, command.place.environment.get('GIT_INDEX_FILE')],
-            ['git', value],
-          );
-        },
-      ),
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(
+          [command.name, command.place.environment.get('GIT_INDEX_FILE')],
+          ['git', value],
+        );
+      }),
   );
+
+  test('a return in a function ends its body', () => {
+    // Act
+    const seen = commands('f(){ return; git push; }; f; ls').filter((line) =>
+      line.endsWith(' push'),
+    );
+
+    // Assert
+    assert.deepEqual(seen, []);
+  });
+
+  test('an alias that two branches define with two texts is read again as a text the walk does not know', () => {
+    // Act
+    const seen = new ShellParser(SH_SYNTAX)
+      .parse(
+        'if test -n "$A"; then alias g=ls; else alias g=git; fi\ng push',
+        'bash',
+      )
+      .walk(START)
+      .filter((item) => item.kind !== 'script')
+      .map((item) =>
+        item.kind === 'unwalked'
+          ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
+          : `${item.kind} ${wordText(item.program)}`,
+      )
+      .toArray();
+
+    // Assert
+    assert.deepEqual(seen, [
+      'program test',
+      'program alias',
+      'program alias',
+      'program g',
+      'unwalked unknown-text by g',
+    ]);
+  });
+
+  test('an alias a function defines, declared in two branches with two texts, is read again as a text the walk does not know', () => {
+    // Act
+    const seen = new ShellParser(SH_SYNTAX)
+      .parse(
+        'shopt -s expand_aliases\nif a; then f() { alias g=rm; }; else f() { alias g=git; }; fi; f\ng push',
+        'bash',
+      )
+      .walk(START)
+      .filter((item) => item.kind !== 'script')
+      .map((item) =>
+        item.kind === 'unwalked'
+          ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
+          : `${item.kind} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+      )
+      .toArray();
+
+    // Assert
+    assert.deepEqual(seen, [
+      'program shopt -s expand_aliases',
+      'program a',
+      'program alias g=rm',
+      'program alias g=git',
+      'program f',
+      'program g push',
+      'unwalked unknown-text by g',
+    ]);
+  });
 
   test('an export in an if with no else leaves the variable maybe unset', {
     todo: '#8791: LocalPlace.environment has no maybe-unset state until step 5 of the walk redesign',

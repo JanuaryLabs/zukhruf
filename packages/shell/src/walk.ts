@@ -7,11 +7,14 @@ import {
   BinCmdOperator,
   BinTestOperator,
   type BinaryCmd,
+  type CaseClause,
+  CaseOperator,
   type CmdSubst,
   type Command,
   type DeclClause,
   type File,
   type ForClause,
+  type IfClause,
   type Node,
   ParExpOperator,
   type ProcSubst,
@@ -36,6 +39,14 @@ import type {
   UnknownProgramCommand,
   Wrapped,
 } from './reached.ts';
+import {
+  type Ready,
+  type Scope,
+  type Shadowed,
+  clone,
+  join,
+  startScope,
+} from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import {
@@ -69,90 +80,6 @@ import {
   unwrap,
 } from './wrappers.ts';
 
-// Where an alias takes effect. bash reads a line, or a compound command, in full before it
-// runs any of it, and expands an alias as it reads (bash(1) ALIASES). So a definition
-// counts in each text being read when it ran (the line, an eval text around it) from the
-// next statement that starts on a later line than the one that holds it, and in any text
-// read after it. The map gives, for each such text, the last line of that statement.
-type Ready = ReadonlyMap<Script, number>;
-
-interface Alias {
-  readonly text: string;
-  readonly ready: Ready;
-}
-
-// What the walk knows at a statement, with the variables that `export` (or `declare -x`)
-// gave to the commands it runs, until an `unset`, the aliases, the arrays whose every
-// element it knows, the functions declared so far whose body changes the folder (a call
-// of one leaves it unknown), and the aliases each function's body defines, by name: a
-// call of one defines them in this shell. `written` names each variable this scope wrote
-// (a function body's are written in the caller once it is called), and `setters` names,
-// for each function declared so far that writes variables, those it writes, each with
-// whether it exports it. `exit` holds each EXIT trap set so far. `namerefs` gives, for each
-// variable that `declare -n` made a nameref, the variable it names (null when the walk does
-// not know it). `integers` names each variable that `declare -i` gave the integer
-// attribute, whose writes bash evaluates as arithmetic.
-interface Scope extends Known {
-  cwd: string | null;
-  readonly vars: Map<string, string | null>;
-  readonly exported: Set<string>;
-  readonly aliases: Map<string, Alias>;
-  readonly arrays: Map<string, readonly string[]>;
-  readonly movers: Set<string>;
-  readonly definers: Map<string, ReadonlyMap<string, string>>;
-  readonly written: Set<string>;
-  readonly setters: Map<string, ReadonlyMap<string, boolean>>;
-  readonly exit: ExitTrap[];
-  readonly namerefs: Map<string, string | null>;
-  readonly integers: Set<string>;
-}
-
-// The action of `trap ACTION EXIT`, which the shell runs when it exits: in the folder it is
-// in then, after its last command. Each one set is kept, as a later trap or `trap - EXIT`
-// can stand in a branch that may not run.
-interface ExitTrap {
-  readonly action: string;
-  readonly by: ProgramCommand;
-  readonly filtered: boolean;
-}
-
-const startScope = (
-  cwd: string | null,
-  home: string | null,
-  environment: ReadonlyMap<string, string | null>,
-): Scope => ({
-  cwd,
-  home,
-  // A shell starts with the default IFS, whatever the environment holds.
-  vars: new Map([...environment].filter(([name]) => name !== 'IFS')),
-  exported: new Set(environment.keys()),
-  aliases: new Map(),
-  arrays: new Map(),
-  movers: new Set(),
-  definers: new Map(),
-  written: new Set(),
-  setters: new Map(),
-  exit: [],
-  namerefs: new Map(),
-  integers: new Set(),
-});
-
-const inner = (scope: Scope): Scope => ({
-  cwd: scope.cwd,
-  home: scope.home,
-  vars: new Map(scope.vars),
-  exported: new Set(scope.exported),
-  aliases: new Map(scope.aliases),
-  arrays: new Map(scope.arrays),
-  movers: new Set(scope.movers),
-  definers: new Map(scope.definers),
-  written: new Set(),
-  setters: new Map(scope.setters),
-  exit: [...scope.exit],
-  namerefs: new Map(scope.namerefs),
-  integers: new Set(scope.integers),
-});
-
 // The variable that a write to `name` changes: the one a nameref names, past a nameref that
 // names another (`declare -n r=x` makes `r=git` write x). Null when the walk does not know
 // it: a nameref of unknown target, or a loop of namerefs.
@@ -173,8 +100,23 @@ function target(scope: Scope, name: string): string | null {
 // when the walk does not know which one that is.
 function setVariable(scope: Scope, name: string, value: string | null): void {
   storeVariable(scope, name, (variable) =>
-    scope.integers.has(variable) ? integerValue(scope, value) : value,
+    stored(scope, variable, value, () => integerValue(scope, value)),
   );
+}
+
+// The value bash stores in `variable` for the text `value`, or for the number `number`
+// gives when the variable has the integer attribute: when only some paths gave it the
+// attribute, the walk knows the value only where the two agree.
+function stored(
+  scope: Scope,
+  variable: string,
+  value: string | null,
+  number: () => string | null,
+): string | null {
+  const integer = scope.integers.get(variable);
+  if (integer === undefined) return value;
+  const evaluated = number();
+  return integer === 'all' || evaluated === value ? evaluated : null;
 }
 
 // Writes the value `stored` gives for the variable a write to `name` changes.
@@ -250,15 +192,65 @@ function forgetAll(scope: Scope): void {
   scope.arrays.clear();
 }
 
-// The EXIT traps that a shell set after `before` of them, run as it exits, from the scope
-// it ends with. A subshell runs only its own: it starts with no trap of its parent's.
+// Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
+// function (`return`), or out of the loop that many loops up (`break N`, `continue N`).
+type Edge =
+  'next' | 'exit' | 'return' | `break ${number}` | `continue ${number}`;
+
+// The paths out of a statement, by the edge each leaves on, with the join of their scopes.
+// An edge no path takes is absent: its paths are unreachable (bottom, which joins to the
+// other side).
+type Ends = Map<Edge, Scope>;
+
+const next = (scope: Scope): Ends => new Map([['next', scope]]);
+
+// Adds a path to `ends` on `edge`: where one already reaches it, their scopes join.
+function add(ends: Ends, edge: Edge, scope: Scope): Ends {
+  ends.set(edge, join(ends.get(edge), scope));
+  return ends;
+}
+
+// Adds the paths of `more` to `ends`.
+function merge(ends: Ends, more: Ends): Ends {
+  for (const [edge, scope] of more) add(ends, edge, scope);
+  return ends;
+}
+
+// Takes the paths that fall through to the next statement out of `ends`, leaving its jumps.
+function takeNext(ends: Ends): Scope | undefined {
+  const fallen = ends.get('next');
+  ends.delete('next');
+  return fallen;
+}
+
+// The scope of every path out of a statement, whatever edge it leaves on; undefined when
+// none leaves it.
+const joined = (ends: Ends): Scope | undefined =>
+  [...ends.values()].reduce<Scope | undefined>(join, undefined);
+
+// The paths that fall through to the next statement after `scope` and the jumps of `ends`.
+const falling = (ends: Ends, scope: Scope | undefined): Ends =>
+  scope === undefined ? ends : merge(ends, next(scope));
+
+// Where the jumps of a command go: how many loops of this shell stand around it, and
+// whether a function's body holds it. bash ignores a `break` or `continue` outside a loop,
+// and a `return` outside a function, with an error (bash 5.3). A function's body, a
+// subshell and each side of a pipe start in no loop; a nested shell starts in neither.
+interface Reach {
+  readonly loops: number;
+  readonly function: boolean;
+}
+
+const OUTSIDE: Reach = { loops: 0, function: false };
+
+// The EXIT traps a shell may run as it exits, from the scope it may end with.
 function* atExit(
   walker: Walker,
-  scope: Scope,
-  before: number,
+  scope: Scope | undefined,
 ): Generator<Reached, void, undefined> {
-  for (const { action, by, filtered } of scope.exit.slice(before))
-    yield* reread(walker, action, inner(scope), filtered, by);
+  if (scope === undefined) return;
+  for (const { action, by, filtered } of scope.exit)
+    yield* reread(walker, action, clone(scope), filtered, by);
 }
 
 // The line, from 1, of a byte offset in a script's text.
@@ -334,6 +326,7 @@ interface Walker {
   readonly piped: Map<Stmt, string | null>;
   path: PathFrame[];
   substitution: Substitution | null;
+  reach: Reach;
 }
 
 interface ScriptStart {
@@ -347,14 +340,14 @@ interface ScriptStart {
   readonly oneRead: boolean;
 }
 
-export function walkLine(
+export function* walkLine(
   parser: ShellParser,
   file: File,
   text: string,
   variant: ShellVariant,
   start: Start,
 ): Generator<Reached, void, undefined> {
-  return walkScript(
+  yield* walkScript(
     file,
     text,
     variant,
@@ -395,7 +388,7 @@ function* walkScript(
     outer,
     oneRead,
   }: ScriptStart,
-): Generator<Reached, void, undefined> {
+): Generator<Reached, Ends, undefined> {
   const source = Buffer.from(text);
   const known: Known = {
     cwd: scope.cwd,
@@ -429,40 +422,63 @@ function* walkScript(
     piped: new Map(),
     path: [],
     substitution: null,
+    reach: outer?.reach ?? OUTSIDE,
   };
-  for (const [index, stmt] of file.stmts.entries()) {
-    walker.top = stmt;
-    yield* framed(walker, { kind: 'list', list: file.stmts, index }, () =>
-      statement(walker, stmt, scope, filtered),
-    );
-  }
-  // A shell's own script ends where it exits; eval's text, an alias or env -S end in it.
-  if (outer === null) {
-    walker.top = null;
-    yield* atExit(walker, scope, 0);
-  }
+  const ends = yield* statements(walker, file.stmts, scope, filtered);
+  // A shell's own script ends where it exits, on any path; eval's text, an alias or env -S
+  // end in it.
+  if (outer !== null) return ends;
+  walker.top = null;
+  yield* atExit(walker, joined(ends));
+  return new Map();
 }
 
-function* framed(
+function* framed<T>(
   walker: Walker,
   frame: PathFrame,
-  steps: () => Generator<Reached, void, undefined>,
-): Generator<Reached, void, undefined> {
+  steps: () => Generator<Reached, T, undefined>,
+): Generator<Reached, T, undefined> {
   walker.path.push(frame);
-  yield* steps();
+  const result = yield* steps();
   walker.path.pop();
+  return result;
 }
 
+// Walks `steps` with the jumps of its commands going where `reach` says.
+function* within<T>(
+  walker: Walker,
+  reach: Reach,
+  steps: () => Generator<Reached, T, undefined>,
+): Generator<Reached, T, undefined> {
+  const around = walker.reach;
+  walker.reach = reach;
+  const result = yield* steps();
+  walker.reach = around;
+  return result;
+}
+
+// The statements of a list, one after another, each from the scope the one before it
+// falls through with. A path that jumps leaves the list; once none falls through, the rest
+// of the list is not reached and not walked.
 function* statements(
   walker: Walker,
   list: readonly Stmt[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
-  for (const [index, stmt] of list.entries())
-    yield* framed(walker, { kind: 'list', list, index }, () =>
-      statement(walker, stmt, scope, filtered),
+): Generator<Reached, Ends, undefined> {
+  const ends: Ends = new Map();
+  let at = scope;
+  for (const [index, stmt] of list.entries()) {
+    if (list === walker.script.stmts) walker.top = stmt;
+    const out = yield* framed(walker, { kind: 'list', list, index }, () =>
+      statement(walker, stmt, at, filtered),
     );
+    const fallen = takeNext(out);
+    merge(ends, out);
+    if (fallen === undefined) return ends;
+    at = fallen;
+  }
+  return merge(ends, next(at));
 }
 
 function* statement(
@@ -470,14 +486,21 @@ function* statement(
   stmt: Stmt | null,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
-  if (stmt === null) return;
+): Generator<Reached, Ends, undefined> {
+  if (stmt === null) return next(scope);
   const stdoutRedirected =
     filtered || stmt.redirs.some((r) => stdoutToFile(walker.source, r));
   // Substitutions in a redirect target and in an unquoted heredoc run too.
   for (const redirect of stmt.redirs)
     yield* substitutions(walker, stmt, redirect, scope);
-  if (stmt.cmd) yield* command(walker, stmt, scope, stdoutRedirected);
+  if (!stmt.cmd) return next(scope);
+  if (!stmt.background)
+    return yield* command(walker, stmt, scope, stdoutRedirected);
+  // `cmd &` runs in a subshell: no path of this shell leaves through it.
+  yield* subshell(walker, scope, (own) =>
+    command(walker, stmt, own, stdoutRedirected),
+  );
+  return next(scope);
 }
 
 // The arithmetic operators that assign to their left side: `=`, `+=` and the others.
@@ -678,24 +701,29 @@ function* substitutions(
     const { path, substitution } = walker;
     walker.substitution = { stmt, path: [...path], outer: substitution };
     walker.path = [];
-    const subshell = inner(scope);
-    yield* statements(walker, child.stmts, subshell, true);
-    yield* atExit(walker, subshell, scope.exit.length);
+    yield* subshell(walker, scope, (own) =>
+      statements(walker, child.stmts, own, true),
+    );
     walker.path = path;
     walker.substitution = substitution;
   }
 }
 
-// A side of a pipe, which runs in a subshell.
+// A subshell of the shell in `scope`, which `steps` walks from a copy of it with no EXIT
+// trap of its parent's: a path out of it, on any edge, ends where the subshell exits and
+// runs its EXIT traps, and no loop of this shell stands around it (`( break )` breaks no
+// loop).
 function* subshell(
   walker: Walker,
-  stmt: Stmt | null,
   scope: Scope,
-  filtered: boolean,
+  steps: (own: Scope) => Generator<Reached, Ends, undefined>,
 ): Generator<Reached, void, undefined> {
-  const own = inner(scope);
-  yield* statement(walker, stmt, own, filtered);
-  yield* atExit(walker, own, scope.exit.length);
+  const own = clone(scope);
+  own.exit.clear();
+  const ends = yield* within(walker, { ...walker.reach, loops: 0 }, () =>
+    steps(own),
+  );
+  yield* atExit(walker, joined(ends));
 }
 
 function* command(
@@ -703,9 +731,9 @@ function* command(
   stmt: Stmt,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Generator<Reached, Ends, undefined> {
   const cmd = stmt.cmd;
-  if (cmd === null) return;
+  if (cmd === null) return next(scope);
   feedGroup(walker, stmt, compoundLists(cmd), scope);
   switch (cmd.type) {
     case 'CallExpr': {
@@ -713,10 +741,9 @@ function* command(
       yield* substitutions(walker, stmt, cmd.args, scope);
       if (cmd.args.length === 0) {
         for (const assign of cmd.assigns) assignVariable(walker, assign, scope);
-        return;
+        return next(scope);
       }
-      yield* call(walker, stmt, cmd.args, cmd.assigns, scope, filtered);
-      return;
+      return yield* call(walker, stmt, cmd.args, cmd.assigns, scope, filtered);
     }
     case 'BinaryCmd': {
       const pipe =
@@ -726,111 +753,129 @@ function* command(
         // Each side of a pipe runs in a subshell; the left side's stdout feeds the right.
         if (cmd.y) walker.piped.set(cmd.y, literalOutput(walker, cmd.x, scope));
         yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
-          subshell(walker, cmd.x, scope, true),
+          subshell(walker, scope, (own) => statement(walker, cmd.x, own, true)),
         );
         // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x.
-        yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-          walker.variant === 'zsh'
-            ? statement(walker, cmd.y, scope, filtered)
-            : subshell(walker, cmd.y, scope, filtered),
-        );
-      } else if (cmd.op === BinCmdOperator.AndStmt) {
-        // `a && b && c`: each part runs only after the part before it succeeded, so an
-        // export in one counts for the parts after it. After the list, only the first
-        // part surely ran.
-        let first: Set<string> | undefined;
-        yield* andList(walker, cmd, scope, filtered, () => {
-          first ??= new Set(scope.exported);
-        });
-        for (const name of scope.exported)
-          if (first && !first.has(name)) scope.exported.delete(name);
-      } else {
-        yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
-          statement(walker, cmd.x, scope, filtered),
-        );
-        yield* mayRun(scope, () =>
-          framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
+        if (walker.variant === 'zsh')
+          return yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
             statement(walker, cmd.y, scope, filtered),
+          );
+        yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
+          subshell(walker, scope, (own) =>
+            statement(walker, cmd.y, own, filtered),
           ),
         );
+        return next(scope);
       }
-      return;
+      const { passed, failed, jumped } = yield* andOr(
+        walker,
+        cmd,
+        scope,
+        filtered,
+      );
+      return falling(jumped, join(passed, failed));
     }
-    case 'Subshell': {
-      const subshell = inner(scope);
-      yield* statements(walker, cmd.stmts, subshell, filtered);
-      yield* atExit(walker, subshell, scope.exit.length);
-      return;
-    }
+    case 'Subshell':
+      yield* subshell(walker, scope, (own) =>
+        statements(walker, cmd.stmts, own, filtered),
+      );
+      return next(scope);
     case 'Block':
-      yield* statements(walker, cmd.stmts, scope, filtered);
-      return;
-    case 'IfClause': {
-      yield* statements(walker, cmd.cond, scope, filtered);
-      yield* mayRun(scope, () => statements(walker, cmd.then, scope, filtered));
-      // An `else` or `elif` is an IfClause of its own.
-      for (let next = cmd.else; next; next = next.else) {
-        const clause = next;
-        yield* mayRun(scope, function* () {
-          yield* statements(walker, clause.cond, scope, filtered);
-          yield* statements(walker, clause.then, scope, filtered);
-        });
-      }
-      return;
+      return yield* statements(walker, cmd.stmts, scope, filtered);
+    case 'IfClause':
+      return yield* ifClause(walker, cmd, scope, filtered);
+    case 'WhileClause': {
+      // The condition runs, and the body after it on the paths where it passes (fails, for
+      // `until`); the others leave the loop. A `continue` in it tries it again.
+      const status = yield* within(walker, inLoop(walker), () =>
+        condition(walker, cmd.cond, scope, filtered),
+      );
+      const checked = rounded(status.jumped);
+      const [runs, stops] = cmd.until
+        ? [status.failed, status.passed]
+        : [status.passed, status.failed];
+      const out = falling(checked.out, join(stops, checked.again));
+      const entry = join(runs, checked.again);
+      if (entry === undefined) return out;
+      const body = yield* round(walker, clone(entry), (at) =>
+        statements(walker, cmd.do, at, filtered),
+      );
+      return falling(merge(out, body.out), body.again);
     }
-    case 'WhileClause':
-      yield* statements(walker, cmd.cond, scope, filtered);
-      yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
-      return;
     case 'ForClause': {
       yield* substitutions(walker, stmt, cmd.loop, scope);
       const loop = loopValues(walker, cmd, scope);
-      if (loop === null)
-        yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
-      else
-        for (const value of loop.values) {
-          for (const name of loop.names) setVariable(scope, name, value);
-          yield* mayRun(scope, () =>
-            statements(walker, cmd.do, scope, filtered),
-          );
-        }
-      return;
+      if (loop === null || loop.values === null) {
+        const names = loop?.names ?? [];
+        return yield* mayRepeat(walker, scope, (at) => {
+          for (const name of names) forget(at, name);
+          return statements(walker, cmd.do, at, filtered);
+        });
+      }
+      // A list the walk knows runs the body once for each of its fields, in order.
+      const ends: Ends = new Map();
+      let at: Scope | undefined = scope;
+      for (const value of loop.values) {
+        if (at === undefined) return ends;
+        for (const name of loop.names) setVariable(at, name, value);
+        const pass: Round = yield* round(walker, at, (from) =>
+          statements(walker, cmd.do, from, filtered),
+        );
+        merge(ends, pass.out);
+        at = pass.again;
+      }
+      return falling(ends, at);
     }
     case 'RepeatClause':
       yield* substitutions(walker, stmt, cmd.count, scope);
-      yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
-      return;
+      return yield* mayRepeat(walker, scope, (at) =>
+        statements(walker, cmd.do, at, filtered),
+      );
     case 'CaseClause':
-      yield* substitutions(walker, stmt, cmd.word, scope);
-      for (const item of cmd.items) {
-        yield* substitutions(walker, stmt, item.patterns, scope);
-        yield* mayRun(scope, () =>
-          statements(walker, item.stmts, scope, filtered),
-        );
-      }
-      return;
-    case 'TryClause':
-      if (cmd.try) yield* statements(walker, cmd.try.stmts, scope, filtered);
-      if (cmd.always)
-        yield* statements(walker, cmd.always.stmts, scope, filtered);
-      return;
+      return yield* caseClause(walker, stmt, cmd, scope, filtered);
+    case 'TryClause': {
+      // zsh runs the `always` list on every path out of the `try` list, and each path then
+      // leaves the way it left the `try` list.
+      const tried = cmd.try
+        ? yield* statements(walker, cmd.try.stmts, scope, filtered)
+        : next(scope);
+      const all = joined(tried);
+      if (!cmd.always || all === undefined) return tried;
+      const always = yield* statements(walker, cmd.always.stmts, all, filtered);
+      const after = takeNext(always);
+      if (after !== undefined)
+        for (const edge of tried.keys()) add(always, edge, clone(after));
+      return always;
+    }
     case 'TimeClause':
       if (cmd.stmt) walker.timed.add(cmd.stmt);
-      yield* statement(walker, cmd.stmt, scope, filtered);
-      return;
+      return yield* statement(walker, cmd.stmt, scope, filtered);
     case 'CoprocClause':
-      yield* statement(walker, cmd.stmt, scope, filtered);
-      return;
+      // A coprocess runs in a subshell, beside this shell.
+      yield* subshell(walker, scope, (own) =>
+        statement(walker, cmd.stmt, own, filtered),
+      );
+      return next(scope);
     case 'FuncDecl': {
+      shadow(
+        scope,
+        [cmd.name, ...cmd.names].flatMap((name) => (name ? [name.value] : [])),
+      );
       if (changesFolder(walker, cmd.body, scope))
         for (const name of [cmd.name, ...cmd.names])
           if (name) scope.movers.add(name.value);
       // The body runs when the function is called: it is read as written, where it stands.
       // An alias it defines counts in this shell once the function is called.
-      const body = inner(scope);
-      yield* statement(walker, cmd.body, body, filtered);
+      const body = clone(scope);
+      body.written.clear();
+      const end = joined(
+        yield* within(walker, { loops: 0, function: true }, () =>
+          statement(walker, cmd.body, body, filtered),
+        ),
+      );
+      if (end === undefined) return next(scope);
       const defined = new Map(
-        [...body.aliases]
+        [...end.aliases]
           .filter(([name, alias]) => scope.aliases.get(name) !== alias)
           .map(([name, alias]) => [name, alias.text]),
       );
@@ -838,16 +883,18 @@ function* command(
         if (name)
           if (defined.size > 0) scope.definers.set(name.value, defined);
           else scope.definers.delete(name.value);
-      // An EXIT trap it sets runs as the shell exits once the function is called.
-      scope.exit.push(...body.exit.slice(scope.exit.length));
+      // An EXIT trap it sets runs as the shell exits once the function is called, and a
+      // builtin it shadows is shadowed.
+      for (const trap of end.exit) scope.exit.add(trap);
+      shadow(scope, end.shadowed);
       const writes = new Map(
-        [...body.written].map((name) => [name, body.exported.has(name)]),
+        [...end.written].map((name) => [name, end.exported.has(name)]),
       );
       for (const name of [cmd.name, ...cmd.names])
         if (name)
           if (writes.size > 0) scope.setters.set(name.value, writes);
           else scope.setters.delete(name.value);
-      return;
+      return next(scope);
     }
     case 'DeclClause':
       yield* substitutions(walker, stmt, cmd.args, scope);
@@ -862,13 +909,13 @@ function* command(
         if (declares(walker, cmd, scope, /^\+\w*n/)) dropNamerefs(cmd, scope);
       }
       exportVariables(walker, cmd, scope);
-      return;
+      return next(scope);
     case 'ArithmCmd': {
       // A write a value hides may come after an assignment the text shows, and change it.
       const hidden = hidesWrites(walker, [cmd.x], scope);
       yield* substitutions(walker, stmt, cmd, scope);
       if (!hidden) arithmeticAssignments(walker, [cmd.x], scope);
-      return;
+      return next(scope);
     }
     case 'LetClause': {
       const hidden = hidesWrites(walker, cmd.exprs, scope);
@@ -880,27 +927,252 @@ function* command(
       )
         forgetAll(scope);
       else if (!hidden) arithmeticAssignments(walker, cmd.exprs, scope);
-      return;
+      return next(scope);
     }
     case 'TestClause':
     case 'TestDecl':
       yield* substitutions(walker, stmt, cmd, scope);
-      return;
+      return next(scope);
   }
 }
 
+// The paths out of a statement by its status: those where it passes, those where it fails,
+// and those that jump out of it.
+interface Tested {
+  readonly passed: Scope | undefined;
+  readonly failed: Scope | undefined;
+  readonly jumped: Ends;
+}
+
+// `a && b` and `a || b`: b runs on the paths where a passes (`&&`) or fails (`||`), and
+// the list passes or fails by the status of the part that ran last. The walk cannot tell a
+// command's status, so both come out of each command, and a list in a list (mvdan/sh
+// nests `a && b && c` on the left) keeps them apart: c runs only after b.
+function* andOr(
+  walker: Walker,
+  cmd: BinaryCmd,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Tested, undefined> {
+  const left = yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
+    tested(walker, cmd.x, scope, filtered),
+  );
+  const and = cmd.op === BinCmdOperator.AndStmt;
+  const through = and ? left.passed : left.failed;
+  if (through === undefined)
+    return and
+      ? { ...left, passed: undefined }
+      : { ...left, failed: undefined };
+  const right = yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
+    tested(walker, cmd.y, through, filtered),
+  );
+  const jumped = merge(left.jumped, right.jumped);
+  return and
+    ? { passed: right.passed, failed: join(left.failed, right.failed), jumped }
+    : { passed: join(left.passed, right.passed), failed: right.failed, jumped };
+}
+
+// A part of an `&&` or `||` list by its status: a list in it keeps them apart (swapped by
+// `!`); for any other statement both are the paths that fall through it.
+function* tested(
+  walker: Walker,
+  stmt: Stmt | null,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Tested, undefined> {
+  if (
+    stmt?.cmd?.type === 'BinaryCmd' &&
+    (stmt.cmd.op === BinCmdOperator.AndStmt ||
+      stmt.cmd.op === BinCmdOperator.OrStmt) &&
+    stmt.redirs.length === 0 &&
+    !stmt.background
+  ) {
+    passStdin(walker, stmt, [stmt.cmd.x, stmt.cmd.y]);
+    const list = yield* andOr(walker, stmt.cmd, scope, filtered);
+    return stmt.negated
+      ? { passed: list.failed, failed: list.passed, jumped: list.jumped }
+      : list;
+  }
+  const cwd = scope.cwd;
+  const jumped = yield* statement(walker, stmt, scope, filtered);
+  const fallen = takeNext(jumped);
+  if (fallen === undefined)
+    return { passed: undefined, failed: undefined, jumped };
+  // A command that fails may have failed before it changed the folder: a `cd` that
+  // fails stays where it was.
+  const failed = clone(fallen);
+  if (failed.cwd !== cwd) failed.cwd = null;
+  return stmt?.negated
+    ? { passed: failed, failed: fallen, jumped }
+    : { passed: fallen, failed, jumped };
+}
+
+// A list whose status is the one of its last statement, as an if or a loop tests it.
+function* condition(
+  walker: Walker,
+  list: readonly Stmt[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Tested, undefined> {
+  const jumped: Ends = new Map();
+  let at = scope;
+  for (const [index, stmt] of list.entries()) {
+    const frame: PathFrame = { kind: 'list', list, index };
+    if (index === list.length - 1) {
+      const status = yield* framed(walker, frame, () =>
+        tested(walker, stmt, at, filtered),
+      );
+      return { ...status, jumped: merge(jumped, status.jumped) };
+    }
+    const out = yield* framed(walker, frame, () =>
+      statement(walker, stmt, at, filtered),
+    );
+    const fallen = takeNext(out);
+    merge(jumped, out);
+    if (fallen === undefined)
+      return { passed: undefined, failed: undefined, jumped };
+    at = fallen;
+  }
+  return { passed: at, failed: clone(at), jumped };
+}
+
+// An if from its condition: the `then` body and the rest of the clause (its elif, its
+// else, or no branch at all) are each walked from the scope the condition falls through
+// with, and their paths meet after it.
+function* ifClause(
+  walker: Walker,
+  cmd: IfClause,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
+  const checked = yield* condition(walker, cmd.cond, scope, filtered);
+  const ends = checked.jumped;
+  if (checked.passed !== undefined)
+    merge(ends, yield* statements(walker, cmd.then, checked.passed, filtered));
+  if (checked.failed === undefined) return ends;
+  // An `else` is an IfClause with no condition; an `elif` one with its own.
+  return merge(
+    ends,
+    cmd.else === null
+      ? next(checked.failed)
+      : cmd.else.cond.length === 0
+        ? yield* statements(walker, cmd.else.then, checked.failed, filtered)
+        : yield* ifClause(walker, cmd.else, checked.failed, filtered),
+  );
+}
+
+// Whether a case pattern matches any word: `*` alone.
+const matchesAll = (pattern: SyntaxWord): boolean =>
+  pattern.parts.length === 1 &&
+  pattern.parts[0]!.type === 'Lit' &&
+  pattern.parts[0]!.value === '*';
+
+// A case: the paths that no item before took try the patterns of each item in turn, and
+// an item with a pattern of `*` alone takes every one of them. Its body runs from those
+// paths and from the body before it that `;&` ends; `;;&` sends the paths out of its body
+// on to the patterns after it. The paths no item takes go on after the case.
+function* caseClause(
+  walker: Walker,
+  stmt: Stmt,
+  cmd: CaseClause,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
+  yield* substitutions(walker, stmt, cmd.word, scope);
+  const ends: Ends = new Map();
+  let trying: Scope | undefined = scope;
+  let fallen: Scope | undefined;
+  for (const item of cmd.items) {
+    let entry = fallen;
+    fallen = undefined;
+    if (trying !== undefined) {
+      yield* substitutions(walker, stmt, item.patterns, trying);
+      entry = join(entry, clone(trying));
+      if (item.patterns.some(matchesAll)) trying = undefined;
+    }
+    if (entry === undefined) continue;
+    const ran = yield* statements(walker, item.stmts, entry, filtered);
+    const after = takeNext(ran);
+    merge(ends, ran);
+    if (after === undefined) continue;
+    if (item.op === CaseOperator.Fallthrough) fallen = after;
+    else if (
+      item.op === CaseOperator.Resume ||
+      item.op === CaseOperator.ResumeKorn
+    )
+      trying = join(trying, after);
+    else add(ends, 'next', after);
+  }
+  return falling(ends, join(trying, fallen));
+}
+
+// The paths out of one pass of a loop's body (or condition): the scope they go round with,
+// falling through or by `continue` (undefined when none does), and the paths that leave
+// the loop, `break` as falling through after it.
+interface Round {
+  readonly again: Scope | undefined;
+  readonly out: Ends;
+}
+
+// One pass of a loop's body (or condition) from `scope`, in one loop more.
+function* round(
+  walker: Walker,
+  scope: Scope,
+  steps: (at: Scope) => Generator<Reached, Ends, undefined>,
+): Generator<Reached, Round, undefined> {
+  return rounded(yield* within(walker, inLoop(walker), () => steps(scope)));
+}
+
+// Where the jumps of a loop's body (or condition) go: in one loop more.
+const inLoop = (walker: Walker): Reach => ({
+  ...walker.reach,
+  loops: walker.reach.loops + 1,
+});
+
+// The paths out of one pass of a loop's body (or condition), `ends`, by where they go.
+function rounded(ends: Ends): Round {
+  const out: Ends = new Map();
+  let again: Scope | undefined;
+  for (const [edge, at] of ends)
+    if (edge === 'next' || edge === 'continue 1') again = join(again, at);
+    else add(out, outOfLoop(edge), at);
+  return { again, out };
+}
+
+// The edge out of a loop of a path that leaves its body on `edge`: `break 1` falls through
+// after the loop, and a `break` or `continue` of a loop further out counts one loop less.
+function outOfLoop(edge: Edge): Edge {
+  if (edge.startsWith('break ')) {
+    const levels = Number(edge.slice('break '.length));
+    return levels === 1 ? 'next' : `break ${levels - 1}`;
+  }
+  if (edge.startsWith('continue '))
+    return `continue ${Number(edge.slice('continue '.length)) - 1}`;
+  return edge;
+}
+
+// A loop whose body runs a number of times the walk does not know: the paths that skip it
+// meet the ones through one pass; a second pass is not walked (#8791).
+function* mayRepeat(
+  walker: Walker,
+  scope: Scope,
+  steps: (at: Scope) => Generator<Reached, Ends, undefined>,
+): Generator<Reached, Ends, undefined> {
+  const pass = yield* round(walker, clone(scope), steps);
+  return falling(merge(pass.out, next(scope)), pass.again);
+}
+
 // The variables of `for NAME in WORD…` and the value each round of the loop gives them:
-// the fields of the words when the walk knows them all, else one round where they are
-// unknown, as they are for `for NAME` (the positional parameters), `select` (the user's
-// choice) and zsh, which splits no unquoted expansion and reads `for a b in …` two at a
-// time. Null for a C-style loop.
+// the fields of the words when the walk knows them all, else null, as for `for NAME` (the
+// positional parameters), `select` (the user's choice) and zsh, which splits no unquoted
+// expansion and reads `for a b in …` two at a time. Null for a C-style loop.
 function loopValues(
   walker: Walker,
   cmd: ForClause,
   scope: Scope,
 ): {
   readonly names: readonly string[];
-  readonly values: readonly (string | null)[];
+  readonly values: readonly string[] | null;
 } | null {
   const loop = cmd.loop;
   if (loop?.type !== 'WordIter' || loop.name === null) return null;
@@ -913,38 +1185,8 @@ function loopValues(
         );
   return {
     names,
-    values: fields?.every((field) => field !== null) ? fields.flat() : [null],
+    values: fields?.every((field) => field !== null) ? fields.flat() : null,
   };
-}
-
-// The parts of an `&&` list, which mvdan/sh nests on the left: `afterFirst` runs once
-// the first part is walked.
-function* andList(
-  walker: Walker,
-  cmd: BinaryCmd,
-  scope: Scope,
-  filtered: boolean,
-  afterFirst: () => void,
-): Generator<Reached, void, undefined> {
-  const left = cmd.x;
-  yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, function* () {
-    if (
-      left !== null &&
-      left.cmd?.type === 'BinaryCmd' &&
-      left.cmd.op === BinCmdOperator.AndStmt &&
-      left.redirs.length === 0 &&
-      !left.negated
-    ) {
-      passStdin(walker, left, [left.cmd.x, left.cmd.y]);
-      yield* andList(walker, left.cmd, scope, filtered, afterFirst);
-    } else {
-      yield* statement(walker, left, scope, filtered);
-      afterFirst();
-    }
-  });
-  yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-    statement(walker, cmd.y, scope, filtered),
-  );
 }
 
 // The statements of a compound command, each of which reads the stdin of the command: the
@@ -1005,19 +1247,6 @@ function passStdin(
   for (const side of sides) if (side !== null) walker.piped.set(side, text);
 }
 
-// A branch that may not run (an if, elif or else body, a case item, a loop body, the right
-// side of ||, a part of && after the first): an export in it counts for the commands
-// inside it, not after it.
-function* mayRun(
-  scope: Scope,
-  steps: () => Generator<Reached, void, undefined>,
-): Generator<Reached, void, undefined> {
-  const before = new Set(scope.exported);
-  yield* steps();
-  for (const name of scope.exported)
-    if (!before.has(name)) scope.exported.delete(name);
-}
-
 // The value a write of `text` stores in `name`: the text as bash stores it there (see
 // `integerValue`), or with `+=` that value added to `old`, the one it holds (a sum for an
 // integer).
@@ -1028,14 +1257,19 @@ function writtenValue(
   old: string | null | undefined,
   append: boolean,
 ): string | null {
-  const integer = scope.integers.has(name);
-  const value = integer ? integerValue(scope, text) : text;
-  if (!append) return value;
-  if (!integer) return old == null || value === null ? null : old + value;
-  const before = integerValue(scope, old ?? null);
-  return before === null || value === null
-    ? null
-    : BigInt.asIntN(64, BigInt(before) + BigInt(value)).toString();
+  const value = !append
+    ? text
+    : old == null || text === null
+      ? null
+      : old + text;
+  return stored(scope, name, value, () => {
+    const number = integerValue(scope, text);
+    if (!append) return number;
+    const before = integerValue(scope, old ?? null);
+    return before === null || number === null
+      ? null
+      : BigInt.asIntN(64, BigInt(before) + BigInt(number)).toString();
+  });
 }
 
 // `NAME=v`, `NAME+=v`, `NAME[i]=v` and `NAME=(…)` write NAME, or the variable a nameref
@@ -1145,7 +1379,7 @@ function setIntegers(walker: Walker, cmd: DeclClause, scope: Scope): void {
   for (const { name } of cmd.args) {
     const variable = name === null ? null : target(scope, name.value);
     if (variable === null) continue;
-    if (gives) scope.integers.add(variable);
+    if (gives) scope.integers.set(variable, 'all');
     else scope.integers.delete(variable);
   }
 }
@@ -1533,14 +1767,12 @@ function* call(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Generator<Reached, Ends, undefined> {
   const words = lexemes(walker.source, args, scope);
   const respelled =
     arrayCommand(walker, args, scope) ?? aliasCommand(walker, args, scope);
-  if (respelled === null) {
-    yield* programCall(walker, stmt, words, assigns, scope, filtered);
-    return;
-  }
+  if (respelled === null)
+    return yield* programCall(walker, stmt, words, assigns, scope, filtered);
   const by = simpleCommand(
     walker,
     stmt,
@@ -1550,63 +1782,38 @@ function* call(
     scope,
     filtered,
   );
-  if (typeof respelled === 'string') {
-    yield* reread(walker, respelled, scope, filtered, by);
-    return;
-  }
+  if (typeof respelled === 'string')
+    return yield* reread(walker, respelled, scope, filtered, by);
   // Whether the shell expands aliases the walk cannot know: bash does not unless
   // `shopt -s expand_aliases` ran, and a sourced snapshot can run it where the line does
   // not show it. So the call is walked as written and with the alias in its place, each
-  // from the scope before it, and what the two leave apart is unknown after it. bash does
-  // not expand an alias again inside its own text.
-  const expanded = inner(scope);
-  yield* programCall(walker, stmt, words, assigns, scope, filtered);
+  // from the scope before it, and the paths of the two meet after it. bash does not expand
+  // an alias again inside its own text.
+  const expanded = clone(scope);
+  const written = yield* programCall(
+    walker,
+    stmt,
+    words,
+    assigns,
+    scope,
+    filtered,
+  );
   const alias = expanded.aliases.get(respelled.name)!;
   expanded.aliases.delete(respelled.name);
-  yield* reread(walker, respelled.command, expanded, filtered, by);
-  expanded.aliases.set(respelled.name, alias);
-  joinWorlds(scope, expanded);
-}
-
-// The scope after a call that `scope` walked as written and `expanded` with its alias: a
-// folder, variable or array they leave apart is unknown, a variable either exports may be
-// in the environment with a value not known, and the aliases and functions either
-// defines count after it.
-function joinWorlds(scope: Scope, expanded: Scope): void {
-  if (scope.cwd !== expanded.cwd) scope.cwd = null;
-  for (const name of new Set([...scope.vars.keys(), ...expanded.vars.keys()]))
-    if (
-      scope.vars.get(name) !== expanded.vars.get(name) ||
-      scope.exported.has(name) !== expanded.exported.has(name)
-    )
-      scope.vars.set(name, null);
-  for (const name of expanded.written) scope.written.add(name);
-  for (const [name, writes] of expanded.setters)
-    scope.setters.set(name, writes);
-  for (const name of expanded.exported) scope.exported.add(name);
-  for (const name of new Set([
-    ...scope.arrays.keys(),
-    ...expanded.arrays.keys(),
-  ]))
-    if (
-      scope.arrays.get(name)?.join('\0') !==
-      expanded.arrays.get(name)?.join('\0')
-    )
-      scope.arrays.delete(name);
-  for (const [name, alias] of expanded.aliases) scope.aliases.set(name, alias);
-  for (const name of expanded.movers) scope.movers.add(name);
-  for (const [name, defined] of expanded.definers)
-    scope.definers.set(name, defined);
-  scope.exit.push(...expanded.exit.slice(scope.exit.length));
-  for (const name of new Set([
-    ...scope.namerefs.keys(),
-    ...expanded.namerefs.keys(),
-  ]))
-    if (scope.namerefs.get(name) !== expanded.namerefs.get(name))
-      scope.namerefs.set(name, null);
-  // A variable that may have the integer attribute is read as one that has it, whose
-  // writes the walk knows less often.
-  for (const name of expanded.integers) scope.integers.add(name);
+  let read: Ends;
+  if (respelled.command !== null)
+    read = yield* reread(walker, respelled.command, expanded, filtered, by);
+  else {
+    yield by.kind === 'program'
+      ? { kind: 'unwalked', reason: 'unknown-text', by }
+      : by;
+    shadow(expanded, 'every');
+    read = next(expanded);
+  }
+  for (const end of read.values())
+    if (!end.aliases.has(respelled.name))
+      end.aliases.set(respelled.name, alias);
+  return merge(written, read);
 }
 
 // A call of the program its words name, past the wrappers in front of it.
@@ -1617,7 +1824,7 @@ function* programCall(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Generator<Reached, Ends, undefined> {
   const timed = walker.timed.has(stmt);
   const found = program(walker, words, scope, WRAPPERS, timed);
   const split = splitCommand(walker, words, found, assigns, scope);
@@ -1631,8 +1838,7 @@ function* programCall(
       scope,
       filtered,
     );
-    yield* reread(walker, split, scope, filtered, unsplit);
-    return;
+    return yield* reread(walker, split, scope, filtered, unsplit);
   }
   if (found.runs?.kind === 'split' && found.runs.script !== null) {
     const env = simpleCommand(
@@ -1644,8 +1850,8 @@ function* programCall(
       scope,
       filtered,
     );
-    yield* reread(walker, found.runs.script, inner(scope), filtered, env);
-    return;
+    yield* reread(walker, found.runs.script, clone(scope), filtered, env);
+    return next(scope);
   }
   const command = simpleCommand(
     walker,
@@ -1657,16 +1863,23 @@ function* programCall(
     filtered,
   );
   yield command;
-  if (command.kind === 'unknown-program') return;
+  if (command.kind === 'unknown-program') return next(scope);
   if (found.runs !== null) {
     yield* runner(walker, found.runs, command, filtered);
-    return;
+    return next(scope);
   }
   // A program such as nohup or timeout runs a builtin in a child process: this shell
   // stays in its folder.
   const kept = program(walker, words, scope, SHELL_PRECOMMANDS, timed);
   const builtin = words.slice(kept.at);
   const name = builtin[0]?.written ?? '';
+  const edges = jumps(walker, builtin) ?? [];
+  // A function or a builtin turned off may run for the name instead, and its path runs on.
+  if (edges.length > 0 && !isShadowed(scope.shadowed, name))
+    return new Map(
+      edges.map((edge, i) => [edge, i === 0 ? scope : clone(scope)]),
+    );
+  const jumped: Ends = new Map(edges.map((edge) => [edge, clone(scope)]));
   for (const [alias, text] of scope.definers.get(name) ?? [])
     scope.aliases.set(alias, { text, ready: readyNow(walker) });
   // A function's body runs in this shell: what it writes the walk cannot know here, as it
@@ -1707,21 +1920,95 @@ function* programCall(
   // leaves the caller in it.
   else if (FOLDER_STACK.has(name) || scope.movers.has(name)) scope.cwd = null;
   else if (name === 'alias') defineAliases(walker, builtin, scope);
+  // `enable -n NAME` turns a builtin off, and `enable -f FILE NAME` loads one.
+  else if (name === 'enable')
+    shadow(
+      scope,
+      builtin.slice(1).every(({ value }) => value !== null)
+        ? builtin.slice(1).map(({ value }) => value!)
+        : 'every',
+    );
+  // A script the walk does not read runs in this shell.
+  else if (name === 'source' || name === '.') shadow(scope, 'every');
   else if (name === 'trap') {
     yield* trap(walker, builtin, command, scope, filtered);
-    return;
+    return next(scope);
   } else if (name === 'eval') {
     // eval joins its arguments and runs them as a script of this shell.
     const values = builtin
       .slice(builtin[1]?.written === '--' ? 2 : 1)
       .map(({ value }) => value);
     if (values.every((value) => value !== null))
-      yield* reread(walker, values.join(' '), scope, filtered, command);
-    else yield { kind: 'unwalked', reason: 'unknown-text', by: command };
-    return;
+      return yield* reread(walker, values.join(' '), scope, filtered, command);
+    yield { kind: 'unwalked', reason: 'unknown-text', by: command };
+    shadow(scope, 'every');
+    return next(scope);
   }
   yield* runs(walker, stmt, words.slice(found.at), command, scope, filtered);
+  return merge(jumped, next(scope));
 }
+
+// Whether a word may run something other than the builtin `name` (see Shadowed).
+const isShadowed = (shadowed: Shadowed, name: string): boolean =>
+  shadowed === 'every' || shadowed.has(name);
+
+// A function or a builtin turned off now runs for each of `names`.
+function shadow(scope: Scope, names: Iterable<string> | 'every'): void {
+  scope.shadowed =
+    names === 'every' || scope.shadowed === 'every'
+      ? 'every'
+      : scope.shadowed.union(new Set(names));
+}
+
+// The edges `exit`, `return`, `break` or `continue` sends its path on: out of the shell;
+// out of the function, inside one; out of the loop N loops up (1 when no N is given, the
+// outermost when fewer stand around it, and the innermost for an N under 1), inside one.
+// Null for any other command, and for a jump that bash ignores where it stands. An operand
+// that is not one decimal integer, or that the walk does not know, may also be refused,
+// which bash 5.3 does by running on after `exit abc`, returning after `return abc`, and
+// exiting a non-interactive shell after `break abc` or any jump with two operands.
+function jumps(
+  walker: Walker,
+  words: readonly Lexeme[],
+): readonly Edge[] | null {
+  const name = words[0]?.written;
+  const { loops, function: inFunction } = walker.reach;
+  const [operand, ...others] = words.slice(1).map(({ value }) => value);
+  const count =
+    operand === undefined
+      ? 1
+      : others.length === 0 && operand !== null && isIntmax(operand)
+        ? Number(operand)
+        : null;
+  switch (name) {
+    case 'exit':
+      return count === null ? ['exit', 'next'] : ['exit'];
+    case 'return':
+      if (!inFunction) return null;
+      return count === null ? ['return', 'exit'] : ['return'];
+    case 'break':
+    case 'continue':
+      if (loops === 0) return null;
+      if (count === null)
+        return [
+          'exit',
+          'break 1',
+          ...Array.from(
+            { length: loops },
+            (_, i) => `${name} ${i + 1}` as const,
+          ),
+        ];
+      if (count < 1) return ['break 1'];
+      return [`${name} ${Math.min(count, loops)}`];
+    default:
+      return null;
+  }
+}
+
+// Whether bash 5.3 reads `text` as the count of a jump: a decimal integer that fits in its
+// intmax_t; `exit 99999999999999999999` is "numeric argument required".
+const isIntmax = (text: string): boolean =>
+  DECIMAL.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text);
 
 // What env -S or a package runner's -c runs once the command is yielded: a string the
 // walk does not know is an unwalked script.
@@ -1856,9 +2143,11 @@ function defineAliases(
 
 // `trap ACTION SIGNAL…` runs ACTION as a script of this shell when a signal comes or the
 // shell exits: the walk reads it as it reads eval's text, for a signal where the trap
-// stands, in a copy of the scope, and for EXIT (or 0, or a signal it does not know) as the
-// shell exits. -l and -p, an action of `-` or of nothing, one operand alone, or a first
-// operand that is a number (POSIX) set no action.
+// stands, in a copy of the scope, and for EXIT (or 0) as the shell exits, in place of the
+// EXIT trap set before it on its path. An action of `-` or of nothing, one operand alone,
+// or a first operand that is a number (POSIX) resets the signals it names: on EXIT, no
+// trap runs as the shell exits. A signal the walk does not know may be EXIT, which may
+// replace or reset the trap before it, so that one is kept. -l and -p set nothing.
 function* trap(
   walker: Walker,
   words: readonly Lexeme[],
@@ -1868,34 +2157,55 @@ function* trap(
 ): Generator<Reached, void, undefined> {
   const operands = words.slice(words[1]?.written === '--' ? 2 : 1);
   const [action] = operands;
-  if (action === undefined || operands.length < 2 || /^-./.test(action.written))
-    return;
-  if (action.value === null) {
-    yield { kind: 'unwalked', reason: 'unknown-text', by };
+  if (action === undefined || /^-./.test(action.written)) return;
+  const resetsAll =
+    operands.length === 1 ||
+    (action.value !== null && /^\d+$/.test(action.value));
+  const resets =
+    resetsAll || (action.value !== null && /^-?$/.test(action.value));
+  const signals = (resetsAll ? operands : operands.slice(1)).map(({ value }) =>
+    value === null ? null : exitSignal(walker.variant, value),
+  );
+  const namesExit = signals.some((exits) => exits === true);
+  if (resets) {
+    if (namesExit) scope.exit.clear();
     return;
   }
-  if (action.value === '' || action.value === '-' || /^\d+$/.test(action.value))
+  if (action.value === null) {
+    yield { kind: 'unwalked', reason: 'unknown-text', by };
+    shadow(scope, 'every');
     return;
-  // bash reads a signal name in any case, with or without SIG.
-  const exits = (signal: string | null) =>
-    signal === null || /^(?:(?:SIG)?EXIT|0)$/i.test(signal);
-  const signals = operands.slice(1).map(({ value }) => value);
-  if (signals.some(exits))
-    scope.exit.push({ action: action.value, by, filtered });
-  if (!signals.every(exits))
-    yield* reread(walker, action.value, inner(scope), filtered, by);
+  }
+  if (namesExit) scope.exit.clear();
+  if (signals.some((exits) => exits !== false))
+    scope.exit.add({ action: action.value, by, filtered });
+  if (signals.some((exits) => exits === false))
+    yield* reread(walker, action.value, clone(scope), filtered, by);
+}
+
+// Whether trap's operand `signal` names EXIT: bash takes EXIT and 0 in any case and
+// refuses SIGEXIT ("invalid signal specification", bash 5.3), and zsh takes EXIT, SIGEXIT
+// and 0 in capitals only (zsh 5.9). For dash and mksh, which the walk was not checked
+// against, another spelling of EXIT may name it (null).
+function exitSignal(variant: ShellVariant, signal: string): boolean | null {
+  if (signal === 'EXIT' || signal === '0') return true;
+  if (!/^(?:SIG)?EXIT$/i.test(signal)) return false;
+  if (variant === 'bash') return !/^SIG/i.test(signal);
+  if (variant === 'zsh') return signal === 'SIGEXIT';
+  return null;
 }
 
 // The command an alias in the program's place spells out: `g reset` after `alias g=git`
 // was read. Null for any other program. An alias is a plain word: a quoted one, or one
 // with an expansion, runs the program. An alias whose value ends in a blank makes bash
 // expand the word after it as an alias too (bash(1) ALIASES): `sudo g` after
-// `alias sudo='sudo '` and `alias g=git`.
+// `alias sudo='sudo '` and `alias g=git`. The command is null when the text of an alias in
+// it is not known.
 function aliasCommand(
   walker: Walker,
   args: readonly SyntaxWord[],
   scope: Scope,
-): { readonly name: string; readonly command: string } | null {
+): { readonly name: string; readonly command: string | null } | null {
   const readyAlias = (word: SyntaxWord | undefined) => {
     const [part, ...others] = word?.parts ?? [];
     if (part?.type !== 'Lit' || others.length > 0) return null;
@@ -1909,19 +2219,22 @@ function aliasCommand(
   let command = first.text;
   let at = 1;
   for (
-    let next = readyAlias(args[at]);
-    next !== null && /[ \t]$/.test(command);
-    next = readyAlias(args[at])
+    let following = readyAlias(args[at]);
+    command !== null && following !== null && /[ \t]$/.test(command);
+    following = readyAlias(args[at])
   ) {
-    command += next.text;
+    command = following.text === null ? null : command + following.text;
     at += 1;
   }
   return {
     name: first.name,
-    command: [
-      command,
-      ...args.slice(at).map((word) => nodeText(walker.source, word)),
-    ].join(' '),
+    command:
+      command === null
+        ? null
+        : [
+            command,
+            ...args.slice(at).map((word) => nodeText(walker.source, word)),
+          ].join(' '),
   };
 }
 
@@ -1966,16 +2279,17 @@ function* reread(
   scope: Scope,
   filtered: boolean,
   by: ProgramCommand | UnknownProgramCommand,
-): Generator<Reached, void, undefined> {
+): Generator<Reached, Ends, undefined> {
   if (walker.rereads >= NESTED_DEPTH) {
     // A known program word reads the text; an array in the program's place leaves it
     // unknown, so the command is yielded as one whose program the walk cannot name.
     yield by.kind === 'program'
       ? { kind: 'unwalked', reason: 'depth', by }
       : by;
-    return;
+    shadow(scope, 'every');
+    return next(scope);
   }
-  yield* walkScript(
+  return yield* walkScript(
     walker.parser.parse(script, walker.variant).file,
     script,
     walker.variant,
@@ -2233,7 +2547,7 @@ function* started(
   filtered: boolean,
 ): Generator<Reached, void, undefined> {
   if (words.length === 0) return;
-  const child = { ...inner(scope), cwd };
+  const child = { ...clone(scope), cwd };
   const found = program(walker, words, child);
   if (found.runs?.kind === 'split' && found.runs.script !== null) {
     const env = simpleCommand(walker, stmt, words, found, [], child, filtered);
