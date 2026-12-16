@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
 import {
   ErrorCode,
   type File,
@@ -77,6 +80,22 @@ export class ShellParser {
     this.#module = module;
     const first = getProcessor(module);
     this.#next = () => first;
+  }
+
+  /**
+   * A parser from the `main.wasm` of the sh-syntax installed beside this package, read
+   * from the disk and compiled, as esbuild-wasm's `initialize()` and web-tree-sitter's
+   * `Parser.init()` find their wasm by default. A bundle that ships no
+   * `node_modules/sh-syntax` gives its own module to the constructor (ADR 0007).
+   */
+  static async load(): Promise<ShellParser> {
+    return new ShellParser(
+      await WebAssembly.compile(
+        await readFile(
+          fileURLToPath(import.meta.resolve('sh-syntax/main.wasm')),
+        ),
+      ),
+    );
   }
 
   /**

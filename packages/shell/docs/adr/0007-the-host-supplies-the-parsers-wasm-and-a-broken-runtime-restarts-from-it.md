@@ -1,6 +1,6 @@
 # The host supplies the parser's wasm, and a broken runtime restarts from it
 
-Status: Accepted 2026-12-16 (backlog #8742, G7).
+Status: Accepted 2026-12-16 (backlog #8742, G7). Amended 2026-12-16 (step 5 of the walk redesign, #8791): [`ShellParser.load()` compiles the installed wasm](#amendment-2026-12-16-shellparserload-compiles-the-installed-wasm).
 
 Decision-makers: Ezz, on 2026-12-16 (option a), on the change to callers (`ShellLine.parse` goes, `new ShellParser(module).parse` comes).
 
@@ -26,6 +26,17 @@ mvdan/sh runs as a Go program compiled to WebAssembly (sh-syntax's `main.wasm`).
 - Each host makes the parser once, with `new ShellParser(await WebAssembly.compile(bytes))`, and keeps it. Compiling `main.wasm` took 9 ms and a new runtime 2.5 ms on the devbox (2026-12-16).
 - `@zukhruf/shell` reads no file. Its tsconfigs take the `DOM` lib for the `WebAssembly` types, which `@types/node` 26 does not declare.
 - sh-syntax's `sync` entry still reads `../../main.wasm` beside its own module when it is imported, to build its default processor (`lib/sync/index.js`). A bundle has to give that read a file too: shell-guard's esbuild plugin swaps `sh-syntax/sync` for that. Only sh-syntax can drop the read (option c, as a gap in its own package).
+
+## Amendment 2026-12-16: `ShellParser.load()` compiles the installed wasm
+
+Three hosts that run from node_modules wrote the same lines to make a parser: agent-backlog's eval dataset and sqlite-bench, and agent-plugin's hooks run from source (strike 3 of the Rule of Three). Each resolved `sh-syntax/main.wasm` with `import.meta.resolve`, read it, compiled it and passed the module.
+
+- `ShellParser.load(): Promise<ShellParser>` does that once: it resolves `sh-syntax/main.wasm` with `import.meta.resolve` from the package's own module (so the sh-syntax that `@zukhruf/shell` depends on, not one the host resolves), reads it with `readFile`, compiles it with `WebAssembly.compile`, and returns `new ShellParser(module)`. A missing package or file throws as Node gives it. It is a static async factory because compiling is the one asynchronous step, and the parse stays synchronous (the decision above).
+- The constructor stays the primitive. A host whose bundle ships no `node_modules/sh-syntax` (shell-guard, ezzs-way-of-coding and subagents ship `main.wasm` beside their esbuild bundles) cannot call `load()`, because nothing resolves the package there: it compiles its own `main.wasm` and passes the module, and the restart after a broken runtime still uses that module. `load()` is the default for a host that runs from node_modules, as esbuild-wasm's `initialize()` runs the `esbuild.wasm` of its own package in Node and refuses `wasmURL` and `wasmModule` there (esbuild-wasm 0.28.2 `lib/main.js`), and web-tree-sitter's `Parser.init()` with no `locateFile` loads `new URL('web-tree-sitter.wasm', import.meta.url)`, beside its own module (web-tree-sitter 0.27.3 `web-tree-sitter.js`).
+- Option b above was a fallback inside the restart; `load()` is not one: it runs once, before the parser exists, and the parser never looks for a file after it.
+- The consequence "`@zukhruf/shell` reads no file" holds for the constructor and the parse; `ShellParser.load()` reads the one file it names.
+
+Confirmation of the amendment: `src/shell-line.test.ts`, "a parser loaded from the sh-syntax installed beside the package parses a line"; `mutate.mjs` resolving another file of sh-syntax is caught.
 
 ## Confirmation
 

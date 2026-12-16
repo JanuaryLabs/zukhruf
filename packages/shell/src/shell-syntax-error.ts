@@ -16,6 +16,8 @@ export class ShellSyntaxError extends Error {
   readonly line: number;
   /** From 1. */
   readonly column: number;
+  /** mvdan/sh's message, without its place: ``reached EOF without closing quote `"` ``. */
+  readonly reason: string;
 
   /** `reason` is mvdan/sh's message; `cause` is the error of sh-syntax. */
   constructor(
@@ -36,5 +38,6 @@ export class ShellSyntaxError extends Error {
     this.variant = where.variant;
     this.line = where.line;
     this.column = where.column;
+    this.reason = where.reason;
   }
 }

@@ -29,6 +29,8 @@ import {
 
 import type {
   Assignment,
+  Environment,
+  EnvironmentValue,
   PathFrame,
   Place,
   ProgramCommand,
@@ -42,24 +44,31 @@ import type {
   Wrapped,
 } from './reached.ts';
 import {
+  ABSENT,
   type Alias,
   type Declaration,
+  type Frame,
   type Hidden,
+  type OnPaths,
   type Ready,
   type Scope,
   type Shadowed,
   type ShellFunction,
   clone,
+  everyPath,
   exportedFunction,
   join,
+  joinHidden,
   joinReady,
   same,
   startScope,
+  weaker,
 } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import {
   DECIMAL,
+  DEFAULT_IFS,
   type Fed,
   type Known,
   arithmValue,
@@ -140,9 +149,44 @@ function storeVariable(
     return;
   }
   scope.vars.set(variable, stored(variable));
+  scope.partlySet.delete(variable);
   scope.arrays.delete(variable);
-  if (scope.allexport === true) scope.exported.add(variable);
+  exportWritten(scope.exported, variable, scope.allexport);
 }
+
+// `set -a` exports a variable or function written after it: on every path where it holds
+// on every path, and on some where the paths disagree (null).
+function exportWritten(
+  exported: Map<string, OnPaths>,
+  name: string,
+  allexport: boolean | null,
+): void {
+  if (allexport === true) exported.set(name, 'all');
+  else if (allexport === null && !exported.has(name))
+    exported.set(name, 'some');
+}
+
+// A word the walk does not know, given to `export` or `export -n` (`unexport`), may name
+// any of `names`: each may now be exported, or may no longer be.
+function exportAny(
+  exported: Map<string, OnPaths>,
+  names: Iterable<string>,
+  unexport: boolean,
+): void {
+  for (const name of names)
+    if (unexport ? exported.has(name) : exported.get(name) !== 'all')
+      exported.set(name, 'some');
+}
+
+// Each name of a variable that the walk holds a fact of.
+const variableNames = (scope: Scope): Set<string> =>
+  new Set([
+    ...scope.vars.keys(),
+    ...scope.arrays.keys(),
+    ...scope.exported.keys(),
+    ...scope.integers.keys(),
+    ...scope.namerefs.keys(),
+  ]);
 
 // A variable whose value a command sets where the walk cannot know it.
 function forget(scope: Scope, name: string): void {
@@ -192,17 +236,25 @@ function integerValue(scope: Scope, value: string | null): string | null {
   return null;
 }
 
-// A write to a variable the walk cannot name: any variable may hold anything after it.
+// A write to a variable the walk cannot name: any variable may hold anything after it, one
+// the scope holds no fact of too, and under `set -a` (on some paths, where it may hold) any
+// may be exported after it.
 function forgetAll(scope: Scope): void {
   for (const name of scope.vars.keys()) scope.vars.set(name, null);
   scope.arrays.clear();
+  if (scope.allexport !== false) {
+    exportAny(scope.exported, scope.vars.keys(), false);
+    scope.unlisted = 'exported';
+  } else scope.unlisted = weaker(scope.unlisted, 'set');
 }
 
 // The scope after a script the walk did not read ran in this shell, or once the passes of
 // a loop or the calls one in another run out: the folder, each variable, alias text,
 // nameref target, integer attribute, function, what `local` hid and `set -a` are
-// unknown, an alias counts from the next line and none is removed, and any builtin may be
-// shadowed.
+// unknown, each variable may be unset or exported, one the scope holds no fact of too, and
+// each export and exported function may be taken back, an alias counts from the next line
+// and none is removed, any builtin may be shadowed, and each call being walked may have
+// hidden any variable.
 function unread(walker: Walker, scope: Scope): Scope {
   scope.cwd = null;
   forgetAll(scope);
@@ -214,9 +266,20 @@ function unread(walker: Walker, scope: Scope): Scope {
   for (const name of scope.namerefs.keys()) scope.namerefs.set(name, null);
   for (const name of scope.integers.keys()) scope.integers.set(name, 'some');
   for (const name of scope.functions.keys())
-    scope.functions.set(name, { kind: 'unknown' });
-  for (const frame of scope.locals)
-    for (const name of frame.keys()) frame.set(name, null);
+    scope.functions.set(name, { kind: 'unknown', paths: 'some' });
+  for (const name of scope.vars.keys()) scope.partlySet.add(name);
+  scope.unlisted = 'exported';
+  for (const name of variableNames(scope)) scope.exported.set(name, 'some');
+  for (const name of scope.exportedFunctions.keys())
+    scope.exportedFunctions.set(name, 'some');
+  for (const frame of scope.locals) {
+    for (const name of frame.hidden.keys()) frame.hidden.set(name, null);
+    frame.unnamed = new Map(
+      [...variableNames(scope), ...(frame.unnamed?.keys() ?? [])].map(
+        (name) => [name, null],
+      ),
+    );
+  }
   shadowEvery(walker, scope);
   return scope;
 }
@@ -327,15 +390,99 @@ function isReady(walker: Walker, ready: Ready): boolean {
   );
 }
 
-// The exported variables, with their values (null when the walk does not know one), and
-// the exported functions, whose text the walk does not give.
-function exportedEnvironment(scope: Scope): Map<string, string | null> {
-  return new Map([
-    ...[...scope.vars].filter(([name]) => scope.exported.has(name)),
-    ...[...scope.exportedFunctions].map(
-      (name) => [exportedFunction(name), null] as const,
+const UNKNOWN: EnvironmentValue = { kind: 'unknown' };
+const MAYBE_UNSET: EnvironmentValue = { kind: 'maybe-unset' };
+
+// What the environment holds where two paths meet: set where both set it alike, unknown
+// where both set it, else maybe unset (undefined: set on no path).
+function joinValues(
+  a: EnvironmentValue | undefined,
+  b: EnvironmentValue | undefined,
+): EnvironmentValue | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  if (a?.kind === 'set' && b?.kind === 'set' && a.value === b.value) return a;
+  return a === undefined ||
+    b === undefined ||
+    a.kind === 'maybe-unset' ||
+    b.kind === 'maybe-unset'
+    ? MAYBE_UNSET
+    : UNKNOWN;
+}
+
+// One variable context of a name: what the shell holds of it there, null where the paths
+// hold two different things, and whether the context may not hold it at all (a call's
+// `local "$n"` of a name the walk does not know may have hidden it or not).
+interface Context {
+  readonly held: Hidden | null;
+  readonly maybe: boolean;
+}
+
+// The variable contexts of `name`, the innermost first: the one the scope sees, then what
+// each call being walked hid of its caller's, from the innermost call out.
+const contexts = (scope: Scope, name: string): Context[] => [
+  { held: hide(scope, name), maybe: false },
+  ...scope.locals
+    .toReversed()
+    .flatMap((frame): Context[] =>
+      frame.hidden.has(name)
+        ? [{ held: frame.hidden.get(name)!, maybe: false }]
+        : frame.unnamed === null
+          ? []
+          : [{ held: frame.unnamed.get(name) ?? ABSENT, maybe: true }],
     ),
+];
+
+// What the environment holds of a name from its contexts. bash builds the environment from
+// every variable context, the innermost first, and passes over one that is not exported
+// or not set (bash 5.3): `export G=1; f(){ local G=2; unset G; git c; }` runs git with
+// G=1. A variable the scope holds no fact of may be set where `unlisted` says so.
+function contextValue(
+  [context, ...outer]: readonly Context[],
+  unlisted: Scope['unlisted'],
+): EnvironmentValue | undefined {
+  if (context === undefined) return undefined;
+  const below = () => contextValue(outer, unlisted);
+  const { held, maybe } = context;
+  const own = (): EnvironmentValue | undefined => {
+    if (held === null) return MAYBE_UNSET;
+    if (held.exported === undefined) return below();
+    if (held.value === undefined)
+      return unlisted === 'unset' ? below() : joinValues(UNKNOWN, below());
+    const set: EnvironmentValue =
+      held.value === null ? UNKNOWN : { kind: 'set', value: held.value };
+    return held.exported === 'all' && !held.partly
+      ? set
+      : joinValues(set, below());
+  };
+  return maybe ? joinValues(below(), own()) : own();
+}
+
+// The environment a command starts with (ADR 0010): each exported variable, maybe unset
+// where a path does not export it or does not set it, each export a call's `local` hides,
+// the exported functions, whose text the walk does not give, and `unknown` for every other
+// name where a name the walk does not know may have been exported.
+function exportedEnvironment(scope: Scope): Environment {
+  const variables = new Map<string, EnvironmentValue>();
+  const names = new Set([
+    ...scope.exported.keys(),
+    ...scope.locals.flatMap((frame) => [
+      ...frame.hidden.keys(),
+      ...(frame.unnamed?.keys() ?? []),
+    ]),
   ]);
+  for (const name of names) {
+    const value = contextValue(contexts(scope, name), scope.unlisted);
+    if (value !== undefined) variables.set(name, value);
+  }
+  for (const [name, paths] of scope.exportedFunctions)
+    variables.set(
+      exportedFunction(name),
+      paths === 'all' ? UNKNOWN : MAYBE_UNSET,
+    );
+  return {
+    variables,
+    rest: scope.unlisted === 'exported' ? 'unknown' : 'unset',
+  };
 }
 
 // A nested shell runs a script that may start a shell again; past this depth the walk
@@ -446,7 +593,7 @@ export function* walkLine(
 
 function localPlace(
   cwd: string | null,
-  environment: ReadonlyMap<string, string | null>,
+  environment: Environment,
   scope: Scope,
 ): Place {
   return { kind: 'local', cwd, environment, variables: new Map(scope.vars) };
@@ -841,11 +988,23 @@ function* command(
         yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
           subshell(walker, scope, (own) => statement(walker, cmd.x, own, true)),
         );
-        // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x.
-        if (walker.variant === 'zsh')
-          return yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-            statement(walker, cmd.y, scope, filtered),
+        // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x;
+        // so do bash and sh under `shopt -s lastpipe`, and where it may hold, the paths
+        // that run it in a subshell leave this shell as it was.
+        const lastpipe =
+          walker.variant === 'zsh' ||
+          (walker.variant !== 'mksh' && scope.lastpipe !== false);
+        if (lastpipe) {
+          const before = clone(scope);
+          const ends = yield* framed(
+            walker,
+            { kind: 'binary', cmd, side: 'y' },
+            () => statement(walker, cmd.y, scope, filtered),
           );
+          return walker.variant === 'zsh' || scope.lastpipe === true
+            ? ends
+            : merge(ends, next(before));
+        }
         yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
           subshell(walker, scope, (own) =>
             statement(walker, cmd.y, own, filtered),
@@ -977,13 +1136,12 @@ function* command(
         ),
       };
       // Under `set -a` bash exports each function it declares, to bash and sh.
-      const exports =
-        scope.allexport !== false &&
-        (walker.variant === 'bash' || walker.variant === 'posix');
+      const exports = walker.variant === 'bash' || walker.variant === 'posix';
       for (const name of [cmd.name, ...cmd.names]) {
         if (!name) continue;
         scope.functions.set(name.value, { kind: 'declared', declaration });
-        if (exports) scope.exportedFunctions.add(name.value);
+        if (exports)
+          exportWritten(scope.exportedFunctions, name.value, scope.allexport);
       }
       return next(scope);
     }
@@ -1495,7 +1653,9 @@ function assignVariable(walker: Walker, assign: Assign, scope: Scope): void {
     forgetAll(scope);
     return;
   }
-  if (scope.allexport === true) scope.exported.add(name);
+  // Each write sets the variable, on every path.
+  scope.partlySet.delete(name);
+  exportWritten(scope.exported, name, scope.allexport);
   if (assign.array !== null) {
     // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
     // not know is not kept. `a+=(…)` adds elements after the last and keeps element 0.
@@ -1579,6 +1739,53 @@ function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
     exportFunctions(walker, cmd, scope, written);
     return scope;
   }
+  if (declares(walker, cmd, scope, /^-\w*g/) && scope.locals.length > 0)
+    globally(scope, declNames(cmd, written), written === null, () =>
+      declareVariables(walker, cmd, scope, written),
+    );
+  else declareVariables(walker, cmd, scope, written);
+  return scope;
+}
+
+// `declare -g` in a function writes the global variable of each name: where a call being
+// walked hides it, the outermost such call's record of what it hid (bash 5.3), and the
+// variable the scope sees stays the local one. A name the walk does not know may be any
+// that a call hides, and one that `local "$n"` may have hidden may be the local one.
+function globally(
+  scope: Scope,
+  names: readonly string[],
+  unnamed: boolean,
+  clause: () => void,
+): void {
+  if (unnamed)
+    for (const frame of scope.locals)
+      for (const name of frame.hidden.keys()) frame.hidden.set(name, null);
+  const moved = names.flatMap((name) => {
+    const frame = scope.locals.find((call) => call.hidden.has(name));
+    if (frame === undefined) return [];
+    const local = hide(scope, name);
+    reveal(scope, name, frame.hidden.get(name)!);
+    return [{ name, frame, local }];
+  });
+  clause();
+  for (const { name, frame, local } of moved) {
+    frame.hidden.set(name, hide(scope, name));
+    reveal(scope, name, local);
+  }
+  if (scope.locals.some((frame) => frame.unnamed !== null))
+    for (const name of names)
+      if (!moved.some((global) => global.name === name))
+        scope.vars.set(name, null);
+}
+
+// The variables `declare`, `export`, `local`, `typeset` or `readonly` writes, hides,
+// exports or gives attributes.
+function declareVariables(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
   // A word the walk does not know may assign any variable.
   if (written === null) forgetAll(scope);
   localize(walker, cmd, scope, written);
@@ -1594,7 +1801,6 @@ function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
     if (declares(walker, cmd, scope, /^\+\w*n/)) dropNamerefs(cmd, scope);
   }
   exportVariables(walker, cmd, scope, written);
-  return scope;
 }
 
 // A word of a clause that names a variable only once expanded (`declare "$n=git"`): the
@@ -1705,6 +1911,7 @@ function dropNamerefs(cmd: DeclClause, scope: Scope): void {
   for (const { name } of cmd.args) {
     if (name === null || !scope.namerefs.has(name.value)) continue;
     scope.vars.set(name.value, scope.namerefs.get(name.value) ?? null);
+    scope.partlySet.delete(name.value);
     scope.namerefs.delete(name.value);
     scope.arrays.delete(name.value);
   }
@@ -1744,12 +1951,14 @@ function defineNamerefs(
       named !== null && /^[A-Za-z_]\w*$/.test(named) ? named : null,
     );
     scope.vars.set(name, null);
+    scope.partlySet.delete(name);
     scope.arrays.delete(name);
   }
 }
 
-// `export NAME[=value]` and `declare -x` (or `typeset -x`) give NAME to the commands
-// this shell runs, or the variable a nameref NAME names.
+// `export NAME[=value]` and `declare -x` (or `typeset -x` or `local -x`) give NAME to
+// the commands this shell runs, or the variable a nameref NAME names. A word the walk does
+// not know may name any variable, one the scope holds no fact of too.
 function exportVariables(
   walker: Walker,
   cmd: DeclClause,
@@ -1758,12 +1967,13 @@ function exportVariables(
 ): void {
   const flags = declFlags(walker, cmd, scope);
   const variant = cmd.variant?.value;
-  const declares = variant === 'declare' || variant === 'typeset';
+  const declares =
+    variant === 'declare' || variant === 'typeset' || variant === 'local';
   const exports =
     variant === 'export' ||
     (declares && flags.some((flag) => /^[-+]\w*x/.test(flag)));
   if (!exports) return;
-  // `export -n`, and `declare +x` or `typeset +x`, take the export back.
+  // `export -n`, and `declare +x`, `typeset +x` or `local +x`, take the export back.
   const unexport =
     (variant === 'export' && flags.some((flag) => /^-\w*n/.test(flag))) ||
     (declares && flags.some((flag) => /^\+\w*x/.test(flag)));
@@ -1771,7 +1981,11 @@ function exportVariables(
     const variable = target(scope, name);
     if (variable === null) continue;
     if (unexport) scope.exported.delete(variable);
-    else scope.exported.add(variable);
+    else scope.exported.set(variable, 'all');
+  }
+  if (written === null) {
+    exportAny(scope.exported, variableNames(scope), unexport);
+    if (!unexport) scope.unlisted = 'exported';
   }
 }
 
@@ -1807,10 +2021,18 @@ function exportFunctions(
   )
     return;
   for (const name of declNames(cmd, written)) {
+    const declared = scope.functions.get(name);
     if (unexport) scope.exportedFunctions.delete(name);
+    else if (everyPath(declared)) scope.exportedFunctions.set(name, 'all');
     else if (scope.functions.has(name) || 'since' in scope.shadowed)
-      scope.exportedFunctions.add(name);
+      exportAny(scope.exportedFunctions, [name], false);
   }
+  if (written === null)
+    exportAny(
+      scope.exportedFunctions,
+      unexport ? scope.exportedFunctions.keys() : scope.functions.keys(),
+      unexport,
+    );
 }
 
 // `local NAME`, and `declare` or `typeset` without -g, in a function make NAME a variable
@@ -1841,12 +2063,15 @@ function localize(
       value === undefined ? [name] : [],
     ),
   ]);
+  // A word the walk does not know may name any variable.
+  if (written === null) frame.unnamed ??= snapshot(scope);
   for (const name of declNames(cmd, written)) {
     if (written === null) {
-      frame.set(name, null);
+      frame.hidden.set(name, null);
       continue;
     }
-    if (!frame.has(name)) frame.set(name, hide(scope, name));
+    if (!frame.hidden.has(name))
+      frame.hidden.set(name, hidden(frame, scope, name));
     scope.integers.delete(name);
     scope.namerefs.delete(name);
     if (!naked.has(name)) continue;
@@ -1860,10 +2085,25 @@ function localize(
 const hide = (scope: Scope, name: string): Hidden => ({
   value: scope.vars.get(name),
   array: scope.arrays.get(name),
-  exported: scope.exported.has(name),
+  exported: scope.exported.get(name),
   integer: scope.integers.get(name),
   nameref: scope.namerefs.get(name),
+  partly: scope.partlySet.has(name),
 });
+
+// What each variable holds as `local "$n"` hides a name the walk does not know.
+const snapshot = (scope: Scope): Map<string, Hidden> =>
+  new Map([...variableNames(scope)].map((name) => [name, hide(scope, name)]));
+
+// What `local` hides of `name` in the call of `frame`: what it holds now, or, once a
+// name the walk does not know was hidden, the join of that with what it held then, as
+// that may have hidden this one already.
+function hidden(frame: Frame, scope: Scope, name: string): Hidden | null {
+  const now = hide(scope, name);
+  return frame.unnamed === null
+    ? now
+    : joinHidden(now, frame.unnamed.get(name) ?? ABSENT);
+}
 
 // A word before a program: its text, and its value when the walk knows it.
 interface PrefixWord {
@@ -1879,14 +2119,24 @@ const ENV_LONG_VALUES = new Set(['--chdir', '--split-string', '--argv0']);
 // assignments (`NAME=value cmd`) and each env wrapper: -i, --ignore-environment or `-`
 // empty it, -u NAME and --unset[=]NAME drop NAME, and its NAME=value operands set NAME.
 function processEnvironment(
-  base: ReadonlyMap<string, string | null>,
+  base: Environment,
   words: readonly PrefixWord[],
-): Map<string, string | null> {
-  const environment = new Map(base);
+): Environment {
+  const environment = new Map(base.variables);
+  let rest = base.rest;
+  const empty = () => {
+    environment.clear();
+    rest = 'unset';
+  };
   const assign = ({ text, value }: PrefixWord) => {
     const name = /^([A-Za-z_]\w*)=/.exec(text)?.[1];
     if (name === undefined) return false;
-    environment.set(name, value === null ? null : value.slice(name.length + 1));
+    environment.set(
+      name,
+      value === null
+        ? UNKNOWN
+        : { kind: 'set', value: value.slice(name.length + 1) },
+    );
     return true;
   };
   for (let i = 0; i < words.length; i += 1) {
@@ -1895,7 +2145,7 @@ function processEnvironment(
     for (i += 1; i < words.length; i += 1) {
       const text = words[i]!.text;
       if (text === '--') break;
-      if (text === '-' || text === '--ignore-environment') environment.clear();
+      if (text === '-' || text === '--ignore-environment') empty();
       else if (text === '--unset')
         environment.delete(words[(i += 1)]?.text ?? '');
       else if (text.startsWith('--unset='))
@@ -1905,7 +2155,7 @@ function processEnvironment(
       } else if (/^-[^-]/.test(text)) {
         for (let k = 1; k < text.length; k += 1) {
           const flag = text[k]!;
-          if (flag === 'i') environment.clear();
+          if (flag === 'i') empty();
           else if (flag === 'u' || ENV_VALUE_FLAGS.includes(flag)) {
             const value =
               k === text.length - 1
@@ -1921,7 +2171,7 @@ function processEnvironment(
       }
     }
   }
-  return environment;
+  return { variables: environment, rest };
 }
 
 const lexemes = (
@@ -2670,7 +2920,7 @@ function* functionCall(
   };
   // The call's own assignments (`x=git f`) hold for the call, exported to what it runs,
   // as a `local -x` would (bash 5.3, and sh).
-  const frame = new Map<string, Hidden | null>();
+  const frame: Frame = { hidden: new Map(), unnamed: null };
   scope.locals.push(frame);
   for (const assign of assigns) {
     const name = assign.name === null ? null : target(scope, assign.name.value);
@@ -2678,9 +2928,9 @@ function* functionCall(
       forgetAll(scope);
       continue;
     }
-    if (!frame.has(name)) frame.set(name, hide(scope, name));
+    if (!frame.hidden.has(name)) frame.hidden.set(name, hide(scope, name));
     assignVariable(walker, assign, scope);
-    scope.exported.add(name);
+    scope.exported.set(name, 'all');
   }
   const ends = yield* statement(body, declaration.body, scope, filtered);
   const out: Ends = new Map();
@@ -2691,31 +2941,46 @@ function* functionCall(
 }
 
 // The scope `at` once a call returns: what its `local` hid is the caller's again, unless
-// the path exits the shell, whose EXIT traps run inside the call.
+// the path exits the shell, whose EXIT traps run inside the call. Once it hid a name the
+// walk does not know, each variable it did not hide by name is what it was then or what
+// it is now: the join of the two.
 function returned(at: Scope, gives: boolean): Scope {
   const scope = clone(at);
-  const hidden = scope.locals.pop() ?? new Map<string, Hidden | null>();
-  if (gives) for (const [name, was] of hidden) reveal(scope, name, was);
+  const frame = scope.locals.pop();
+  if (!gives || frame === undefined) return scope;
+  for (const [name, was] of frame.hidden) reveal(scope, name, was);
+  const { unnamed } = frame;
+  if (unnamed === null) return scope;
+  for (const name of new Set([...unnamed.keys(), ...variableNames(scope)]))
+    if (!frame.hidden.has(name))
+      reveal(
+        scope,
+        name,
+        joinHidden(hide(scope, name), unnamed.get(name) ?? ABSENT),
+      );
   return scope;
 }
 
 // Gives back to the caller what `local` hid of its variable `name`: when the paths hid
-// two different things, its value is unknown and its export dropped (ADR 0008).
+// two different things, its value is unknown, and it may be unset and may be exported
+// (ADR 0008, ADR 0010).
 function reveal(scope: Scope, name: string, was: Hidden | null): void {
   if (was === null) {
     scope.vars.set(name, null);
+    scope.partlySet.add(name);
     scope.arrays.delete(name);
-    scope.exported.delete(name);
+    scope.exported.set(name, 'some');
     if (scope.integers.has(name)) scope.integers.set(name, 'some');
     if (scope.namerefs.has(name)) scope.namerefs.set(name, null);
     return;
   }
   restore(scope.vars, name, was.value);
   restore(scope.arrays, name, was.array);
+  restore(scope.exported, name, was.exported);
   restore(scope.integers, name, was.integer);
   restore(scope.namerefs, name, was.nameref);
-  if (was.exported) scope.exported.add(name);
-  else scope.exported.delete(name);
+  if (was.partly) scope.partlySet.add(name);
+  else scope.partlySet.delete(name);
 }
 
 const restore = <V>(
@@ -2803,6 +3068,7 @@ function* builtinRuns(
   else if (name === 'alias') defineAliases(walker, builtin, scope);
   else if (name === 'unalias') unalias(walker, builtin, scope);
   else if (name === 'set') setOptions(builtin, scope);
+  else if (name === 'shopt') shopt(walker, builtin, scope);
   else if (name === 'enable') enable(walker, builtin, scope);
   // A script the walk does not read runs in this shell; its `return` ends it.
   else if (name === 'source' || name === '.')
@@ -2842,7 +3108,10 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
   const functions = only.includes('f');
   for (const { value } of words.slice(at)) {
     if (value === null) {
-      if (!functions) forgetAll(scope);
+      if (!functions) {
+        forgetAll(scope);
+        for (const name of scope.vars.keys()) scope.partlySet.add(name);
+      }
       if (!only.includes('v')) maybeUnset(scope, [...scope.functions.keys()]);
       continue;
     }
@@ -2869,13 +3138,15 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
     if ((scope.vars.get(variable) ?? null) === null && !only.includes('v'))
       maybeUnset(scope, [variable]);
     scope.vars.delete(variable);
+    scope.partlySet.delete(variable);
     scope.arrays.delete(variable);
     scope.exported.delete(variable);
     scope.integers.delete(variable);
   }
 }
 
-// The functions of `names` may have been unset: each is declared on some paths only.
+// The functions of `names` may have been unset: each is declared, and exported, on some
+// paths only.
 function maybeUnset(scope: Scope, names: readonly string[]): void {
   for (const name of names) {
     const declared = scope.functions.get(name);
@@ -2884,6 +3155,10 @@ function maybeUnset(scope: Scope, names: readonly string[]): void {
         kind: 'maybe',
         declaration: declared.declaration,
       });
+    else if (declared?.kind === 'unknown')
+      scope.functions.set(name, { kind: 'unknown', paths: 'some' });
+    if (scope.exportedFunctions.has(name))
+      scope.exportedFunctions.set(name, 'some');
   }
 }
 
@@ -3077,7 +3352,8 @@ function writeVariables(
   if (
     first!.written === 'read' &&
     fed.kind === 'text' &&
-    !scope.vars.has('IFS') &&
+    (scope.vars.get('IFS') ?? DEFAULT_IFS) === DEFAULT_IFS &&
+    scope.vars.get('IFS') !== null &&
     (values.length === 1 || (values.length === 2 && values[0] === '-r')) &&
     /^[A-Za-z_]\w*$/.test(named)
   ) {
@@ -3163,6 +3439,29 @@ function setOptions(words: readonly Lexeme[], scope: Scope): void {
       else if (name === 'allexport') scope.allexport = on;
     }
   }
+}
+
+// `shopt -s lastpipe` runs the last command of a pipe in this shell, as bash runs a script
+// with no job control, and `shopt -u lastpipe` stops it; with -o the names are `set -o`'s,
+// as `shopt -so allexport`. A word the walk does not know may name either. sh may be dash,
+// which has no shopt, so there it may or may not hold.
+function shopt(walker: Walker, words: readonly Lexeme[], scope: Scope): void {
+  const flags = words
+    .slice(1)
+    .filter(({ value }) => /^-\w+$/.test(value ?? ''));
+  const options = flags.map(({ value }) => value!).join('');
+  const on = options.includes('s');
+  if (!on && !options.includes('u')) return;
+  const names = words.slice(1 + flags.length).map(({ value }) => value);
+  const set = (current: boolean | null): boolean | null => {
+    if (walker.variant === 'bash' && !names.includes(null)) return on;
+    return current === on ? on : null;
+  };
+  if (options.includes('o')) {
+    if (names.includes('allexport') || names.includes(null))
+      scope.allexport = set(scope.allexport);
+  } else if (names.includes('lastpipe') || names.includes(null))
+    scope.lastpipe = set(scope.lastpipe);
 }
 
 // `trap ACTION SIGNAL…` runs ACTION as a script of this shell when a signal comes or the
@@ -3341,7 +3640,7 @@ function* reread(
 
 interface NestedStart {
   readonly cwd: string | null;
-  readonly environment: ReadonlyMap<string, string | null>;
+  readonly environment: Environment;
   readonly home: string | null;
   readonly remote: RemotePlace | null;
   readonly repeated: boolean;
@@ -3349,11 +3648,14 @@ interface NestedStart {
 }
 
 // Another machine's shell starts with nothing of this one: no folder the walk knows, none
-// of its variables and no home the host knows.
+// of its variables, an environment the walk does not know and no home the host knows.
 const ELSEWHERE = {
   cwd: null,
   home: null,
-  environment: new Map<string, string | null>(),
+  environment: {
+    variables: new Map<string, EnvironmentValue>(),
+    rest: 'unknown',
+  },
   repeated: false,
   oneRead: false,
 } as const;
@@ -3680,8 +3982,9 @@ function* nestedShell(
 ): Generator<Reached, void, undefined> {
   let runsString = false;
   let readsStdin = false;
-  let pipefail = false;
   let operand: Lexeme | undefined;
+  // The options that change the walk, as `set` and `shopt` lines before the script.
+  const sets = new Map<string, string>();
   for (let i = 1; i < words.length; i += 1) {
     const text = words[i]!.written;
     // `--` and `-` end the options.
@@ -3695,14 +3998,24 @@ function* nestedShell(
     }
     if (LONG_OPTION.test(text)) continue;
     if (/^[-+][A-Za-z]+$/.test(text)) {
-      if (text.startsWith('-') && text.includes('c')) runsString = true;
-      if (text.startsWith('-') && text.includes('s')) readsStdin = true;
+      const on = text.startsWith('-');
+      if (on && text.includes('c')) runsString = true;
+      if (on && text.includes('s')) readsStdin = true;
+      if (on && text.includes('a')) sets.set('allexport', 'set -a');
       // -o and -O take an option name, one word each.
-      const names = words
-        .slice(i + 1, i + 1 + (text.match(/[oO]/g)?.length ?? 0))
-        .map((word) => word.written);
-      if (text.startsWith('-') && names.includes('pipefail')) pipefail = true;
-      i += names.length;
+      const takes = text.match(/[oO]/g) ?? [];
+      takes.forEach((option, k) => {
+        const name = words[i + 1 + k]?.written ?? '';
+        if (!on) return;
+        if (option === 'O' && name === 'lastpipe')
+          sets.set(name, 'shopt -s lastpipe');
+        else if (
+          option === 'o' &&
+          (name === 'pipefail' || name === 'allexport')
+        )
+          sets.set(name, `set -o ${name}`);
+      });
+      i += takes.length;
       continue;
     }
     operand = words[i];
@@ -3722,12 +4035,12 @@ function* nestedShell(
     }
     const [script] = fields;
     if (script === undefined) return;
-    // The option sets pipefail before the string runs, as a first `set` line does.
+    // The options hold before the string runs, as first `set` and `shopt` lines do.
     yield* nested(
       walker,
-      pipefail ? `set -o pipefail\n${script}` : script,
+      [...sets.values(), script].join('\n'),
       variant,
-      { ...start, oneRead: variant === 'zsh' },
+      { ...exporting(start, sets), oneRead: variant === 'zsh' },
       filtered,
       by,
     );
@@ -3741,5 +4054,22 @@ function* nestedShell(
   if (script.kind === 'unknown')
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text')
-    yield* nested(walker, script.text, variant, start, filtered, by);
+    yield* nested(
+      walker,
+      [...sets.values(), script.text].join('\n'),
+      variant,
+      exporting(start, sets),
+      filtered,
+      by,
+    );
 }
+
+// A shell started with -a exports each variable it sets as it starts, which the walk does
+// not list (bash 5.3 exports BASH, IFS, UID and more): every other name may be exported.
+const exporting = (
+  start: NestedStart,
+  sets: ReadonlyMap<string, string>,
+): NestedStart =>
+  sets.has('allexport')
+    ? { ...start, environment: { ...start.environment, rest: 'unknown' } }
+    : start;

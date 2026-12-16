@@ -13,8 +13,8 @@ export interface Start {
   readonly cwd: string | null;
   /** The home folder for `~` and `$HOME`; null when not known. */
   readonly home: string | null;
-  /** The exported variables the shell starts with; null for a value not known. */
-  readonly environment: ReadonlyMap<string, string | null>;
+  /** The exported variables the shell starts with, as a place's environment gives them (ADR 0010). */
+  readonly environment: Environment;
 }
 
 /** An item of the walk, in the order the shell meets it. `kind` tells which. */
@@ -62,14 +62,60 @@ export interface Script {
   word(node: SyntaxWord): Word;
 }
 
+/** A variable of an environment that is set, to this value, on every path into the command. */
+export interface SetValue {
+  /** Tells a set value from an unknown or maybe-unset one. */
+  readonly kind: 'set';
+  /** The value. */
+  readonly value: string;
+}
+/** A variable of an environment that is set on every path into the command, to a value the walk does not know. */
+export interface UnknownValue {
+  /** Tells an unknown value from a set or maybe-unset one. */
+  readonly kind: 'unknown';
+}
+/**
+ * A variable of an environment that some paths into the command set and others do not:
+ * one exported it or set it and another did not, or one unset it, or a script the walk
+ * did not read may have unset it. Its value is not known.
+ */
+export interface MaybeUnsetValue {
+  /** Tells a maybe-unset value from a set or unknown one. */
+  readonly kind: 'maybe-unset';
+}
+/** What an environment holds for a variable it names (ADR 0010). */
+export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue;
+/**
+ * The variables of a process environment (ADR 0010): each name the walk knows, and what
+ * every other name is. `{ variables: new Map(), rest: 'unset' }` is a clean start.
+ */
+export interface Environment {
+  /** Each variable the walk knows, with what the paths into the command give it. */
+  readonly variables: ReadonlyMap<string, EnvironmentValue>;
+  /**
+   * What each name `variables` does not hold is: `unset` on every path, or `unknown`, set or
+   * not, to a value the walk does not know, after a command that may have exported a name
+   * the walk does not know (`export "$n"`, a write to an unknown name under `set -a`, a
+   * script the walk does not read) or a start whose rest is unknown.
+   */
+  readonly rest: 'unset' | 'unknown';
+}
+
 /** A place on this machine. */
 export interface LocalPlace {
   /** Tells a local place from a remote place. */
   readonly kind: 'local';
-  /** The folder; null once a `cd` goes where the text does not say. */
+  /**
+   * The folder; null once a `cd` goes where the text does not say, where paths in two
+   * folders meet, after a script the walk does not read (`eval "$x"`, `$x` as the program
+   * word, a call of a function it cannot read), and past the loop and call limits.
+   */
   readonly cwd: string | null;
-  /** What the program starts with: exports, the prefix NAME=value, each env wrapper. */
-  readonly environment: ReadonlyMap<string, string | null>;
+  /**
+   * What the program starts with: exports, the prefix NAME=value, each env wrapper, and
+   * each exported function as `BASH_FUNC_NAME%%`, whose text the walk does not give.
+   */
+  readonly environment: Environment;
   /** The shell variables at the command, exported or not. */
   readonly variables: ReadonlyMap<string, string | null>;
 }
@@ -190,8 +236,11 @@ export interface UnwalkedScript {
   /** Tells an unwalked script from the other items. */
   readonly kind: 'unwalked';
   /**
-   * `depth`: past the nesting limit of 4. `unknown-text`: the text holds an expansion the
-   * walk cannot resolve, or it comes from a file or a program's output (`curl … | bash`).
+   * `depth`: past the nesting limit of 4, or a function call past the limit of 8 calls one
+   * in another. `unknown-text`: the text holds an expansion the walk cannot resolve, or it
+   * comes from a file or a program's output (`curl … | bash`), or it is the body of a
+   * function the walk cannot read (one a shell exported to this one with `export -f`, or
+   * one that two paths declare with two bodies).
    * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
    * synopsis does not have, so the walk cannot tell the command after it.
    */

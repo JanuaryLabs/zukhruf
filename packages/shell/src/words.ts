@@ -201,8 +201,8 @@ const PATTERN = /[*?]|\[.*\]/s;
 // A `{a,b}` or `{1..3}` that bash's brace expansion makes into several words.
 const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
 
-// The IFS a shell starts with: bash, sh and zsh ignore an IFS in the environment.
-const DEFAULT_IFS = ' \t\n';
+// The IFS bash and sh start with, whatever the environment holds.
+export const DEFAULT_IFS = ' \t\n';
 const IFS_WHITESPACE = new Set(DEFAULT_IFS);
 
 // The pieces of a value between its IFS delimiters, each with whether the delimiter before

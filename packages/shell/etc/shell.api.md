@@ -17,6 +17,15 @@ export interface Assignment {
 }
 
 // @public
+export interface Environment {
+    readonly rest: 'unset' | 'unknown';
+    readonly variables: ReadonlyMap<string, EnvironmentValue>;
+}
+
+// @public
+export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue;
+
+// @public
 export interface KnownWord {
     readonly kind: 'known';
     readonly node: Word_2;
@@ -27,9 +36,14 @@ export interface KnownWord {
 // @public
 export interface LocalPlace {
     readonly cwd: string | null;
-    readonly environment: ReadonlyMap<string, string | null>;
+    readonly environment: Environment;
     readonly kind: 'local';
     readonly variables: ReadonlyMap<string, string | null>;
+}
+
+// @public
+export interface MaybeUnsetValue {
+    readonly kind: 'maybe-unset';
 }
 
 // @public
@@ -84,6 +98,12 @@ export interface Script {
 }
 
 // @public
+export interface SetValue {
+    readonly kind: 'set';
+    readonly value: string;
+}
+
+// @public
 export class ShellLine {
     readonly file: File_2;
     readonly text: string;
@@ -94,6 +114,7 @@ export class ShellLine {
 // @public
 export class ShellParser {
     constructor(module: WebAssembly.Module);
+    static load(): Promise<ShellParser>;
     parse(text: string, variant: ShellVariant): ShellLine;
 }
 
@@ -111,6 +132,7 @@ export class ShellSyntaxError extends Error {
     readonly column: number;
     readonly line: number;
     readonly name = "ShellSyntaxError";
+    readonly reason: string;
     readonly text: string;
     readonly variant: ShellVariant;
 }
@@ -121,7 +143,7 @@ export type ShellVariant = 'bash' | 'posix' | 'mksh' | 'zsh';
 // @public
 export interface Start {
     readonly cwd: string | null;
-    readonly environment: ReadonlyMap<string, string | null>;
+    readonly environment: Environment;
     readonly home: string | null;
 }
 
@@ -136,6 +158,11 @@ export interface Substitution {
 export interface UnknownProgramCommand extends SimpleCommand {
     readonly kind: 'unknown-program';
     readonly program: UnknownWord;
+}
+
+// @public
+export interface UnknownValue {
+    readonly kind: 'unknown';
 }
 
 // @public

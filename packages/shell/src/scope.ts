@@ -1,8 +1,14 @@
 import type { Stmt } from 'sh-syntax';
 
-import type { PathFrame, ProgramCommand, Script } from './reached.ts';
+import type {
+  Environment,
+  EnvironmentValue,
+  PathFrame,
+  ProgramCommand,
+  Script,
+} from './reached.ts';
 import type { ShellVariant } from './shell-variant.ts';
-import type { Known } from './words.ts';
+import { DEFAULT_IFS, type Known } from './words.ts';
 
 // Where an alias takes effect. bash reads a line, or a compound command, in full before it
 // runs any of it, and expands an alias as it reads (bash(1) ALIASES). So a definition
@@ -41,21 +47,42 @@ export interface Declaration {
 
 // The function a call of a name runs in place of its builtin or program: the one a
 // declaration gives on every path into the call, or on some of them (on the others the
-// builtin or program runs), or one the walk cannot read, as two paths declared it with two
-// bodies, or a script the walk did not read may have declared it.
+// builtin or program runs), or one the walk cannot read, on every path (two paths declared
+// it with two bodies, the environment gave it) or on some (a script the walk did not read
+// may have declared or unset it, the environment may have given it).
 export type ShellFunction =
   | { readonly kind: 'declared' | 'maybe'; readonly declaration: Declaration }
-  | { readonly kind: 'unknown' };
+  | { readonly kind: 'unknown'; readonly paths: OnPaths };
 
 // What `local` (or `declare` in a function) hid of a variable of the caller, which the
 // function's return gives back: its value, elements, export, integer attribute and nameref
-// target, each undefined when the caller had none.
+// target, each undefined when the caller had none, and whether some path left it unset.
 export interface Hidden {
   readonly value: string | null | undefined;
   readonly array: readonly string[] | undefined;
-  readonly exported: boolean;
-  readonly integer: IntegerAttribute | undefined;
+  readonly exported: OnPaths | undefined;
+  readonly integer: OnPaths | undefined;
   readonly nameref: string | null | undefined;
+  readonly partly: boolean;
+}
+
+// What a caller had of a variable it did not have at all.
+export const ABSENT: Hidden = {
+  value: undefined,
+  array: undefined,
+  exported: undefined,
+  integer: undefined,
+  nameref: undefined,
+  partly: false,
+};
+
+// One function call being walked: what its `local` hid of each variable of the caller
+// (null where the paths hid two different things), and, once `local "$n"` hid a name the
+// walk does not know, what each variable was then (null where the paths differ), as any of
+// them may be the one it hid; `unnamed` is null while every name it hid is known.
+export interface Frame {
+  readonly hidden: Map<string, Hidden | null>;
+  unnamed: ReadonlyMap<string, Hidden | null> | null;
 }
 
 // The builtins a command word may not run on a path, as `enable -n` turned them off or
@@ -64,38 +91,57 @@ export interface Hidden {
 // alias of it, which counts from `since` (see Ready).
 export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 
-// Whether `declare -i` gave a variable the integer attribute on every path into a
-// statement (`all`), or on some of them (`some`).
-export type IntegerAttribute = 'all' | 'some';
+// Whether a fact holds on every path into a statement (`all`), or on some of them
+// (`some`): an export, or the integer attribute of `declare -i`.
+export type OnPaths = 'all' | 'some';
+
+// What each variable the scope holds no fact of is: `unset` on every path; `set`, set or
+// not to a value the walk does not know, after a write to a name the walk does not know
+// (`read "$n"`); or `exported`, set or not and exported or not, after a command that may
+// export a name the walk does not know (`export "$n"`, such a write under `set -a`, a
+// script the walk does not read), or in a shell whose start environment's rest is unknown.
+export type Unlisted = 'unset' | 'set' | 'exported';
+
+const UNLISTED_ORDER: readonly Unlisted[] = ['unset', 'set', 'exported'];
+
+// The weaker of two facts of the unlisted variables, as where two paths meet.
+export const weaker = (a: Unlisted, b: Unlisted): Unlisted =>
+  UNLISTED_ORDER.indexOf(a) > UNLISTED_ORDER.indexOf(b) ? a : b;
 
 // What the walk knows at a statement on the paths that reach it, with the variables that
-// `export` (or `declare -x`) gave to the commands it runs, until an `unset`, the aliases,
-// the arrays whose every element it knows, and the functions declared so far, with those
-// that `export -f` gave to the shells it starts. `exit` holds each EXIT trap the shell may
+// `export` (or `declare -x`) gave to the commands it runs, until an `unset`, on every
+// path or on some, the aliases, the arrays whose every element it knows, and the
+// functions declared so far, with those that `export -f` gave to the shells it starts, on
+// every path or on some. `partlySet` names each variable that some path leaves unset,
+// whose value is null. `exit` holds each EXIT trap the shell may
 // run as it exits. `namerefs` gives, for each variable that `declare -n` made a nameref,
 // the variable it names (null when the walk does not know it). `integers` names each
 // variable that `declare -i` gave the integer attribute, whose writes bash evaluates as
-// arithmetic. `locals` holds, for each function call being walked (the innermost last),
-// what its `local` hid of the caller's variables (null where the paths hid two different
-// things). `shadowed` names the builtins a word may not run. `unaliased` gives, for each
+// arithmetic. `locals` holds a frame for each function call being walked (the innermost
+// last). `shadowed` names the builtins a word may not run. `unaliased` gives, for each
 // alias that `unalias` removed, when its removal counts (see Ready). `allexport` says
 // whether `set -a` holds, which exports each variable and function written after it (null
-// where the paths disagree).
+// where the paths disagree), and `lastpipe` whether `shopt -s lastpipe` holds, which runs
+// the last command of a pipe in this shell (null where the paths disagree). `unlisted` says
+// what each variable is that the scope holds no fact of.
 export interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
-  readonly exported: Set<string>;
+  readonly partlySet: Set<string>;
+  unlisted: Unlisted;
+  readonly exported: Map<string, OnPaths>;
   readonly aliases: Map<string, Alias>;
   readonly arrays: Map<string, readonly string[]>;
   readonly functions: Map<string, ShellFunction>;
-  readonly exportedFunctions: Set<string>;
+  readonly exportedFunctions: Map<string, OnPaths>;
   readonly exit: Set<ExitTrap>;
   readonly namerefs: Map<string, string | null>;
-  readonly integers: Map<string, IntegerAttribute>;
-  readonly locals: Map<string, Hidden | null>[];
+  readonly integers: Map<string, OnPaths>;
+  readonly locals: Frame[];
   shadowed: Shadowed;
   readonly unaliased: Map<string, Ready>;
   allexport: boolean | null;
+  lastpipe: boolean | null;
 }
 
 // The environment variable through which bash gives an exported function to the shells it
@@ -107,29 +153,54 @@ const exportedName = (variable: string): string | undefined =>
 export function startScope(
   cwd: string | null,
   home: string | null,
-  environment: ReadonlyMap<string, string | null>,
+  environment: Environment,
   variant: ShellVariant,
 ): Scope {
   // bash, and sh as bash in POSIX mode, declare each function the environment exports,
   // whose body the walk does not read; zsh and mksh keep it as a variable.
   const imports = variant === 'bash' || variant === 'posix';
-  const imported = new Set<string>();
-  const variables = new Map<string, string | null>();
-  for (const [variable, value] of environment) {
+  const imported = new Map<string, OnPaths>();
+  const variables = new Map<string, EnvironmentValue>();
+  for (const [variable, value] of environment.variables) {
     const name = imports ? exportedName(variable) : undefined;
     if (name === undefined) variables.set(variable, value);
-    else imported.add(name);
+    else imported.set(name, value.kind === 'maybe-unset' ? 'some' : 'all');
+  }
+  // A shell starts with the default IFS, whatever the environment holds; bash and sh keep
+  // an IFS the environment gives exported, with the default value (bash 5.3).
+  const vars = new Map<string, EnvironmentValue>();
+  for (const [name, value] of variables) {
+    if (name !== 'IFS') vars.set(name, value);
+    else if (imports) vars.set(name, { kind: 'set', value: DEFAULT_IFS });
   }
   return {
     cwd,
     home,
-    // A shell starts with the default IFS, whatever the environment holds.
-    vars: new Map([...variables].filter(([name]) => name !== 'IFS')),
-    exported: new Set(variables.keys()),
+    vars: new Map(
+      [...vars].map(([name, value]) => [
+        name,
+        value.kind === 'set' ? value.value : null,
+      ]),
+    ),
+    partlySet: new Set(
+      [...vars].flatMap(([name, value]) =>
+        value.kind === 'maybe-unset' ? [name] : [],
+      ),
+    ),
+    unlisted: environment.rest === 'unknown' ? 'exported' : 'unset',
+    // A variable the environment may not hold is exported on the paths that hold it.
+    exported: new Map(
+      [...variables].map(([name, value]) => [
+        name,
+        value.kind === 'maybe-unset' ? 'some' : 'all',
+      ]),
+    ),
     aliases: new Map(),
     arrays: new Map(),
     functions: new Map(
-      [...imported].map((name) => [name, { kind: 'unknown' }] as const),
+      [...imported].map(
+        ([name, paths]) => [name, { kind: 'unknown', paths }] as const,
+      ),
     ),
     exportedFunctions: imported,
     exit: new Set(),
@@ -139,6 +210,7 @@ export function startScope(
     shadowed: new Set(),
     unaliased: new Map(),
     allexport: false,
+    lastpipe: false,
   };
 }
 
@@ -147,18 +219,24 @@ export const clone = (scope: Scope): Scope => ({
   cwd: scope.cwd,
   home: scope.home,
   vars: new Map(scope.vars),
-  exported: new Set(scope.exported),
+  partlySet: new Set(scope.partlySet),
+  unlisted: scope.unlisted,
+  exported: new Map(scope.exported),
   aliases: new Map(scope.aliases),
   arrays: new Map(scope.arrays),
   functions: new Map(scope.functions),
-  exportedFunctions: new Set(scope.exportedFunctions),
+  exportedFunctions: new Map(scope.exportedFunctions),
   exit: new Set(scope.exit),
   namerefs: new Map(scope.namerefs),
   integers: new Map(scope.integers),
-  locals: scope.locals.map((frame) => new Map(frame)),
+  locals: scope.locals.map((frame) => ({
+    hidden: new Map(frame.hidden),
+    unnamed: frame.unnamed,
+  })),
   shadowed: scope.shadowed,
   unaliased: new Map(scope.unaliased),
   allexport: scope.allexport,
+  lastpipe: scope.lastpipe,
 });
 
 const sameEach = <K, V>(
@@ -197,7 +275,7 @@ const sameDeclaration = (a: Declaration, b: Declaration): boolean =>
 
 const sameFunction = (a: ShellFunction, b: ShellFunction): boolean =>
   a.kind === 'unknown' || b.kind === 'unknown'
-    ? a.kind === b.kind
+    ? a.kind === 'unknown' && b.kind === 'unknown' && a.paths === b.paths
     : a.kind === b.kind && sameDeclaration(a.declaration, b.declaration);
 
 const sameHidden = (a: Hidden | null, b: Hidden | null): boolean =>
@@ -207,12 +285,42 @@ const sameHidden = (a: Hidden | null, b: Hidden | null): boolean =>
       a.exported === b.exported &&
       a.integer === b.integer &&
       a.nameref === b.nameref &&
+      a.partly === b.partly &&
       (a.array === undefined || b.array === undefined
         ? a.array === b.array
         : sameList(a.array, b.array));
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && a.isSubsetOf(b);
+
+// What a variable holds where two paths meet: each fact the paths give alike, and the
+// others unknown. It is partly set where one path sets it and the other does not, and
+// exported on `some` paths where one exports it and the other does not.
+export function joinHidden(a: Hidden | null, b: Hidden | null): Hidden | null {
+  if (a === null || b === null) return null;
+  return {
+    value: a.value === b.value ? a.value : null,
+    array:
+      a.array !== undefined &&
+      b.array !== undefined &&
+      sameList(a.array, b.array)
+        ? a.array
+        : undefined,
+    exported: a.exported === b.exported ? a.exported : 'some',
+    integer: a.integer === b.integer ? a.integer : 'some',
+    nameref: a.nameref === b.nameref ? a.nameref : null,
+    partly:
+      a.partly ||
+      b.partly ||
+      (a.value === undefined) !== (b.value === undefined),
+  };
+}
+
+const sameFrame = (a: Frame, b: Frame): boolean =>
+  sameEach(a.hidden, b.hidden, sameHidden) &&
+  (a.unnamed === null || b.unnamed === null
+    ? a.unnamed === b.unnamed
+    : sameEach(a.unnamed, b.unnamed, sameHidden));
 
 const sameTraps = (
   a: ReadonlySet<ExitTrap>,
@@ -226,23 +334,26 @@ const sameTraps = (
 export const same = (a: Scope, b: Scope): boolean =>
   a.cwd === b.cwd &&
   sameEach(a.vars, b.vars, (x, y) => x === y) &&
-  sameSet(a.exported, b.exported) &&
+  sameSet(a.partlySet, b.partlySet) &&
+  a.unlisted === b.unlisted &&
+  sameEach(a.exported, b.exported, (x, y) => x === y) &&
   sameEach(a.aliases, b.aliases, sameAlias) &&
   sameEach(a.arrays, b.arrays, sameList) &&
   sameEach(a.functions, b.functions, sameFunction) &&
-  sameSet(a.exportedFunctions, b.exportedFunctions) &&
+  sameEach(a.exportedFunctions, b.exportedFunctions, (x, y) => x === y) &&
   sameTraps(a.exit, b.exit) &&
   sameEach(a.namerefs, b.namerefs, (x, y) => x === y) &&
   sameEach(a.integers, b.integers, (x, y) => x === y) &&
   a.locals.length === b.locals.length &&
-  a.locals.every((frame, i) => sameEach(frame, b.locals[i]!, sameHidden)) &&
+  a.locals.every((frame, i) => sameFrame(frame, b.locals[i]!)) &&
   ('since' in a.shadowed || 'since' in b.shadowed
     ? 'since' in a.shadowed &&
       'since' in b.shadowed &&
       sameReady(a.shadowed.since, b.shadowed.since)
     : sameSet(a.shadowed, b.shadowed)) &&
   sameEach(a.unaliased, b.unaliased, sameReady) &&
-  a.allexport === b.allexport;
+  a.allexport === b.allexport &&
+  a.lastpipe === b.lastpipe;
 
 // Each name that `a` or `b` holds, with the value both give it, else what `differ` gives
 // for the two (undefined for a name one does not hold); `differ` returning undefined drops
@@ -262,6 +373,22 @@ function joinEach<V>(
     if (value !== undefined) joined.set(name, value);
   }
   return joined;
+}
+
+// Where two paths of one call meet: what either path's `local` hid is unknown where they hid
+// two different things, and a name the walk does not know that either path hid may be
+// any name, with what each variable was then unknown where the paths differ.
+function joinFrame(a: Frame, b: Frame | undefined): Frame {
+  const unnamed =
+    a.unnamed === null || b?.unnamed == null
+      ? (a.unnamed ?? b?.unnamed ?? null)
+      : joinEach(a.unnamed, b.unnamed, sameHidden, (x, y) =>
+          joinHidden(x ?? ABSENT, y ?? ABSENT),
+        );
+  return {
+    hidden: joinEach(a.hidden, b?.hidden ?? new Map(), sameHidden, () => null),
+    unnamed,
+  };
 }
 
 // A definition counts at a statement when it counts there on either path: in a text both
@@ -296,21 +423,27 @@ function joinShadowed(a: Shadowed, b: Shadowed): Shadowed {
   return a.union(b);
 }
 
+// Whether a function of a name is declared on every path.
+export const everyPath = (f: ShellFunction | undefined): boolean =>
+  f !== undefined &&
+  (f.kind === 'declared' || (f.kind === 'unknown' && f.paths === 'all'));
+
 // The function of a name that the paths give two ways: the declaration of one path where
 // the other declares none, or declares the same one on only some of its paths, counts on
-// some paths; any other two are unknown.
+// some paths; any other two are unknown, on every path where both declare one.
 function joinFunction(
   x: ShellFunction | undefined,
   y: ShellFunction | undefined,
 ): ShellFunction {
+  const paths = everyPath(x) && everyPath(y) ? 'all' : 'some';
   if (x?.kind === 'unknown' || y?.kind === 'unknown')
-    return { kind: 'unknown' };
+    return { kind: 'unknown', paths };
   const declared = x ?? y!;
   return x === undefined ||
     y === undefined ||
     sameDeclaration(x.declaration, y.declaration)
     ? { kind: 'maybe', declaration: declared.declaration }
-    : { kind: 'unknown' };
+    : { kind: 'unknown', paths };
 }
 
 // The scope where the paths `a` and `b` meet, the flat lattice of ShellCheck's and
@@ -318,15 +451,16 @@ function joinFunction(
 // give two values, or that one path does not set, is unknown. A folder or variable
 // becomes null, an array or nameref target unknown, and an alias the paths define with
 // two texts has an unknown text; an alias one path defines counts, as the walk reads a
-// call both as written and with the alias. A variable stays exported only when both paths
-// export it: `LocalPlace.environment` has no state for a variable that may be unset
-// (#8791). A variable that has the integer attribute on one path only has it on `some`
-// paths, and the shell may run any EXIT trap either path set. A function one path
-// declares counts on some paths, one the paths declare with two bodies is unknown, and
-// one either path exports is exported, as a shell started after it may run it. What
-// `local` hid is unknown where the paths hid two different things. A builtin either path
-// shadows is shadowed, an alias stays removed only where both paths removed it, and
-// `set -a` holds where both paths agree. Where no path comes from one side (undefined:
+// call both as written and with the alias. A variable one path sets and the other does
+// not is partly set, and one only one path exports is exported on `some` paths, so the
+// environment gives it as maybe unset (ADR 0010). A variable that has the integer
+// attribute on one path only has it on `some` paths, and the shell may run any EXIT trap
+// either path set. A function one path declares counts on some paths, one the paths
+// declare with two bodies is unknown, and one either path exports is exported, on `some`
+// paths unless both export it, as a shell started after it may run it. What `local` hid is
+// unknown where the paths hid two different things. A builtin either path shadows is
+// shadowed, an alias stays removed only where both paths removed it, and `set -a` holds
+// where both paths agree. Where no path comes from one side (undefined:
 // unreachable, the bottom of the lattice, as after `exit`), the scope is the other side's.
 export function join(a: Scope, b: Scope | undefined): Scope;
 export function join(a: Scope | undefined, b: Scope): Scope;
@@ -349,7 +483,19 @@ export function join(
       (x, y) => x === y,
       () => null,
     ),
-    exported: a.exported.intersection(b.exported),
+    partlySet: new Set([
+      ...a.partlySet,
+      ...b.partlySet,
+      ...[...a.vars.keys()].filter((name) => !b.vars.has(name)),
+      ...[...b.vars.keys()].filter((name) => !a.vars.has(name)),
+    ]),
+    unlisted: weaker(a.unlisted, b.unlisted),
+    exported: joinEach(
+      a.exported,
+      b.exported,
+      (x, y) => x === y,
+      () => 'some',
+    ),
     aliases: joinEach(a.aliases, b.aliases, sameAlias, (x, y) =>
       x === undefined || y === undefined
         ? (x ?? y)
@@ -360,7 +506,12 @@ export function join(
     ),
     arrays: joinEach(a.arrays, b.arrays, sameList, () => undefined),
     functions: joinEach(a.functions, b.functions, sameFunction, joinFunction),
-    exportedFunctions: a.exportedFunctions.union(b.exportedFunctions),
+    exportedFunctions: joinEach(
+      a.exportedFunctions,
+      b.exportedFunctions,
+      (x, y) => x === y,
+      () => 'some',
+    ),
     exit: new Set([
       ...a.exit,
       ...[...b.exit].filter((y) => ![...a.exit].some((x) => sameTrap(x, y))),
@@ -377,13 +528,12 @@ export function join(
       (x, y) => x === y,
       () => 'some',
     ),
-    locals: a.locals.map((frame, i) =>
-      joinEach(frame, b.locals[i] ?? new Map(), sameHidden, () => null),
-    ),
+    locals: a.locals.map((frame, i) => joinFrame(frame, b.locals[i])),
     shadowed: joinShadowed(a.shadowed, b.shadowed),
     unaliased: joinEach(a.unaliased, b.unaliased, sameReady, (x, y) =>
       x === undefined || y === undefined ? undefined : joinRemoved(x, y),
     ),
     allexport: a.allexport === b.allexport ? a.allexport : null,
+    lastpipe: a.lastpipe === b.lastpipe ? a.lastpipe : null,
   };
 }

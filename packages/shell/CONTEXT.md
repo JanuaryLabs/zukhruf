@@ -13,7 +13,7 @@ The text of one command line as a host gets it, such as the `command` of a Bash 
 _Avoid_: Command (a simple command is one part of a line), command string
 
 **Shell parser**:
-mvdan/sh's parser on one Go runtime, started from the module of sh-syntax's `main.wasm` that the host compiles and gives (`ShellParser`, ADR 0007). It parses the line and each script that the line's walk reads. After a failure that breaks its runtime, it starts a new one from the same module.
+mvdan/sh's parser on one Go runtime, started from the module of sh-syntax's `main.wasm` that the host compiles and gives (`ShellParser`, ADR 0007), or that `ShellParser.load()` compiles from the sh-syntax installed beside the package, for a host that runs from node_modules. It parses the line and each script that the line's walk reads. After a failure that breaks its runtime, it starts a new one from the same module.
 _Avoid_: Processor (sh-syntax's word for one runtime), engine, wasm loader
 
 **Go runtime**:
@@ -55,7 +55,7 @@ A simple command whose program word holds an expansion the walk cannot resolve: 
 _Avoid_: Dynamic command, unreadable command (that is a text that does not parse)
 
 **Unwalked script**:
-A script or command that a command runs and the walk does not read: a text whose value it does not know (`eval "$x"`, `bash -c "git $x"`, `curl x | bash`), the command after an option that the wrapper's synopsis does not have, or a script past the depth limit of 4. Its own word, made for this package.
+A script or command that a command runs and the walk does not read: a text whose value it does not know (`eval "$x"`, `bash -c "git $x"`, `curl x | bash`), the body of a function it cannot read (one exported to the shell with `export -f`, or one two paths declared with two bodies), the command after an option that the wrapper's synopsis does not have, a script past the depth limit of 4, or a function call past the limit of 8 calls one in another. Its own word, made for this package.
 _Avoid_: Skipped, ignored
 
 ### The words
@@ -71,16 +71,20 @@ _Avoid_: Raw, source
 ### Where it runs
 
 **Start**:
-What the host knows about where the line runs: the folder, the home folder and the exported environment. Each is required; null says "not known".
+What the host knows about where the line runs: the folder, the home folder and the exported environment. Each is required; a null folder or home says "not known". The environment gives each variable as a place's environment does: set to a value, set to a value not known, or maybe unset, and its **rest** says whether every other name is unset or unknown.
 _Avoid_: Context, options
 
 **Place**:
-Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, or once paths in two folders meet), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
+Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, once paths in two folders meet, after a text the walk does not read such as `eval "$x"` or `$x` as the program word, after a call of a function it cannot read, and past the loop and call limits), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
 _Avoid_: Machine (shell-lex's word), host
 
 **Environment**:
-The variables a program starts with: the exported variables, then its own `NAME=value` prefix, then each `env` wrapper (`-i` empties it, `-u NAME` drops NAME). bash(1), ENVIRONMENT; env(1).
+The variables a program starts with: the exported variables and functions (`BASH_FUNC_NAME%%`), then its own `NAME=value` prefix, then each `env` wrapper (`-i` empties it, `-u NAME` drops NAME). bash(1), ENVIRONMENT; env(1). Each variable in it is **set** (to a value, on every path into the command), **unknown** (set on every path, to a value the walk does not know) or **maybe unset** (set on some paths and not on others), an `EnvironmentValue` (ADR 0010). Its **rest** is what every name it does not hold is: unset on every path, or unknown (set or not, to a value not known) once a name the walk does not know may be exported. bash builds it from every variable context of a function call, the innermost first, and passes over one that is not exported or not set.
 _Avoid_: Vars, scope
+
+**Maybe unset**:
+A variable that some paths into a command set in its environment and others do not: an `export` in an `if` with no `else`, an `unset` in a branch, `set -a` on one path, `unset "$n"`, `export G` beside a write to a name the walk does not know, or a script it does not read, which may unset any variable.
+_Avoid_: Optional, partial, null (null was the old type's "value not known")
 
 **Stdout**:
 Where a simple command's standard output goes: `inherited` (to the shell's own stdout) or `redirected` (a pipe, a file, a `$( )`, backticks or `<( )`, on the command or on a group around it).

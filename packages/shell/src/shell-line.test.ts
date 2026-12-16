@@ -10,6 +10,7 @@ import { suite, test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import {
+  type EnvironmentValue,
   type ProgramCommand,
   ShellParser,
   ShellSyntaxError,
@@ -23,11 +24,19 @@ const SH_SYNTAX = await WebAssembly.compile(
   await readFile(fileURLToPath(import.meta.resolve('sh-syntax/main.wasm'))),
 );
 
+// A clean start environment.
+const CLEAN = { variables: new Map(), rest: 'unset' } as const;
+
 const START: Start = {
   cwd: '/start',
   home: '/home/me',
-  environment: new Map(),
+  environment: CLEAN,
 };
+
+// The values of an environment.
+const UNKNOWN = { kind: 'unknown' } as const;
+const MAYBE_UNSET = { kind: 'maybe-unset' } as const;
+const setTo = (value: string) => ({ kind: 'set', value }) as const;
 
 const wordText = (word: Word) =>
   word.kind === 'known' ? word.value : word.text;
@@ -98,7 +107,7 @@ suite('ShellParser.parse', () => {
       ],
     ] as const,
     ([shape, text, variant, line, column, reason]) =>
-      test(`throws ShellSyntaxError at its line and column from 1 for ${shape}`, () => {
+      test(`throws ShellSyntaxError at its line and column from 1, with the reason of mvdan/sh, for ${shape}`, () => {
         // Act
         const parsing = () => new ShellParser(SH_SYNTAX).parse(text, variant);
 
@@ -106,8 +115,8 @@ suite('ShellParser.parse', () => {
         assert.throws(parsing, (error) => {
           assert.ok(error instanceof ShellSyntaxError);
           assert.deepEqual(
-            [error.text, error.variant, error.line, error.column],
-            [text, variant, line, column],
+            [error.text, error.variant, error.line, error.column, error.reason],
+            [text, variant, line, column, reason],
           );
           assert.equal(
             error.message,
@@ -256,6 +265,22 @@ console.log(JSON.stringify(later));
     assert.throws(making, TypeError);
   });
 
+  test('a parser loaded from the sh-syntax installed beside the package parses a line', async () => {
+    // Act
+    const shell = await ShellParser.load();
+
+    // Assert
+    assert.deepEqual(
+      shell
+        .parse('git push', 'bash')
+        .walk(START)
+        .filter((item) => item.kind === 'program')
+        .map((item) => item.name)
+        .toArray(),
+      ['git'],
+    );
+  });
+
   test('keeps the text, the variant and the tree', () => {
     // Act
     const line = new ShellParser(SH_SYNTAX).parse('echo ✓ && ls', 'zsh');
@@ -281,7 +306,7 @@ suite('walk', () => {
     for (const reached of line.walk({
       cwd: '/work',
       home: '/home/me',
-      environment: new Map(),
+      environment: CLEAN,
     }))
       if (reached.kind === 'program')
         seen.push([
@@ -1979,7 +2004,7 @@ suite('folder', () => {
 
   test('with no home a cd with no operand leaves the folder unknown and ~ is an unknown word', () => {
     // Arrange
-    const start: Start = { cwd: '/start', home: null, environment: new Map() };
+    const start: Start = { cwd: '/start', home: null, environment: CLEAN };
 
     // Act
     const [cd, ls, cat] = programs('cd; ls; cat ~/.rc', start);
@@ -2014,68 +2039,491 @@ suite('environment', () => {
         'the start environment',
         'git push',
         [
-          ['HOME', '/h'],
-          ['TOKEN', null],
+          ['HOME', setTo('/h')],
+          ['TOKEN', UNKNOWN],
         ],
-        { HOME: '/h', TOKEN: null },
+        { HOME: setTo('/h'), TOKEN: UNKNOWN },
+        'unset',
       ],
-      ['an export before the command', 'export A=1; git push', [], { A: '1' }],
-      ['a variable that is not exported', 'A=1; git push', [], {}],
+      [
+        'an export before the command',
+        'export A=1; git push',
+        [],
+        { A: setTo('1') },
+        'unset',
+      ],
+      ['a variable that is not exported', 'A=1; git push', [], {}, 'unset'],
       [
         'the prefix assignments of the command',
         'A=1 B="$X" git push',
         [],
-        { A: '1', B: null },
+        { A: setTo('1'), B: UNKNOWN },
+        'unset',
       ],
       [
         'an env wrapper that sets a variable',
         'env C=3 git push',
         [],
-        { C: '3' },
+        { C: setTo('3') },
+        'unset',
       ],
       [
         'env -i, which empties it',
         'export A=1; env -i C=3 git push',
-        [['T', 't']],
-        { C: '3' },
+        [['T', setTo('t')]],
+        { C: setTo('3') },
+        'unset',
       ],
       [
         'env -u, which drops a variable',
         'export A=1 B=2; env -u A git push',
         [],
-        { B: '2' },
+        { B: setTo('2') },
+        'unset',
       ],
-      ['unset, which ends an export', 'export A=1; unset A; git push', [], {}],
       [
-        'an export in a branch that may not run',
-        'true || export A=1; git push',
+        'unset, which ends an export',
+        'export A=1; unset A; git push',
         [],
         {},
+        'unset',
+      ],
+      [
+        'an export in a branch that may not run, as maybe unset',
+        'true || export A=1; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unset',
       ],
       [
         'an export in the first part of &&',
         'export A=1 && git push',
         [],
-        { A: '1' },
+        { A: setTo('1') },
+        'unset',
+      ],
+      [
+        'an unset in a branch that may not run, as maybe unset',
+        'export A=1; if a; then unset A; fi; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a variable that one path sets and every path exports, as maybe unset',
+        'if a; then A=1; fi; export A; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an if and an else that export two values, as unknown',
+        'if a; then export A=1; else export A=2; fi; git push',
+        [],
+        { A: UNKNOWN },
+        'unset',
+      ],
+      [
+        'set -a on one path, as maybe unset',
+        'if a; then set -a; fi; B=2; git push',
+        [],
+        { B: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an export of a name the walk does not know, as maybe unset',
+        'B=1; export "$n"; git push',
+        [],
+        { B: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'an export before an eval of a text the walk does not know, as maybe unset',
+        'export A=1; eval "$x"; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'an export after an eval of a text the walk does not know, which may unset the variable, as maybe unset',
+        'export A=1; eval "$x"; export A; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'an exported function, as an unknown BASH_FUNC_NAME%%',
+        'f(){ :; }; export -f f; git push',
+        [],
+        { 'BASH_FUNC_f%%': UNKNOWN },
+        'unset',
+      ],
+      [
+        'a function exported in a branch that may not run, as maybe unset',
+        'f(){ :; }; if a; then export -f f; fi; git push',
+        [],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a variable a function exports after a local of a name the walk does not know, as unknown',
+        'f(){ local "$n"; export X=2; }; export X=1; f; git push',
+        [],
+        { X: UNKNOWN },
+        'unset',
+      ],
+      [
+        'a variable a function sets and exports after a local of a name the walk does not know, as maybe unset',
+        'f(){ local "$n"; X=5; export X; }; f; git push',
+        [],
+        { X: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a variable every path exports that a function sets after a local of a name the walk does not know, as maybe unset',
+        'export X; f(){ local "$n"; X=5; }; f; git push',
+        [],
+        { X: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an unset of a name the walk does not know, as maybe unset',
+        'export A=1; unset "$n"; git push',
+        [],
+        { A: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an exported function that a branch may unset, as maybe unset',
+        'f(){ :; }; export -f f; if a; then unset f; fi; git push',
+        [],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'export -f of a name the walk does not know, as maybe unset',
+        'f(){ :; }; export -f "$n"; git push',
+        [],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a maybe-unset variable in a nested shell, as maybe unset',
+        "if a; then export A=1; fi; bash -c 'git push'",
+        [],
+        { A: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a maybe-unset variable of the start in a nested shell, as maybe unset',
+        "bash -c 'git push'",
+        [['A', MAYBE_UNSET]],
+        { A: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an export of a name the walk does not know, as an unknown rest',
+        'export "$n"; git push',
+        [],
+        {},
+        'unknown',
+      ],
+      [
+        'declare -x of a name the walk does not know, as an unknown rest',
+        'declare -x "$n"; git push',
+        [],
+        {},
+        'unknown',
+      ],
+      [
+        'local -x of a name the walk does not know, as an unknown rest',
+        'f(){ local -x "$n"; git push; }; f',
+        [],
+        {},
+        'unknown',
+      ],
+      [
+        'a write to a name the walk does not know under set -a, as an unknown rest',
+        'H=1; set -a; read "$n" <<< /x; git push',
+        [],
+        { H: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'the unknown rest of the shell that starts a nested shell',
+        `export "$n"; bash -c 'git push'`,
+        [],
+        {},
+        'unknown',
+      ],
+      [
+        'a write to a maybe-unset variable of the start, as maybe unset',
+        'G=2; git push',
+        [['G', MAYBE_UNSET]],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'a write in a nested shell to a variable its shell may export, as maybe unset',
+        `[ -n "$A" ] && export G=1; bash -c 'G=/x; git push'`,
+        [],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an export with no value before a write to a name the walk does not know, as maybe unset',
+        'export G; read "$n" <<< /x; git push',
+        [],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an export with no value after a write to a name the walk does not know, as maybe unset',
+        'read "$n" <<< /x; export G; git push',
+        [],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'local -x with a value',
+        'f(){ local -x G=2; git push; }; f',
+        [],
+        { G: setTo('2') },
+        'unset',
+      ],
+      [
+        'local -x with no value before a write',
+        'f(){ local -x G; G=3; git push; }; f',
+        [],
+        { G: setTo('3') },
+        'unset',
+      ],
+      [
+        "the caller's export past an unset local",
+        'export G=1; f(){ local G=2; unset G; git push; }; f',
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        "the caller's export past a local export -n takes back",
+        'export G=1; f(){ local G=2; export -n G; git push; }; f',
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        "the caller's export past a local +x",
+        'export G=1; f(){ local +x G=2; git push; }; f',
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        "the export of the caller's local past an unset local of a call in a call",
+        'export G=1; g(){ local G=3; unset G; git push; }; f(){ local G=2; g; }; f',
+        [],
+        { G: setTo('2') },
+        'unset',
+      ],
+      [
+        'declare -gx under a local of the name, after the call',
+        'f(){ local G=2; declare -gx G=3; }; f; git push',
+        [],
+        { G: setTo('3') },
+        'unset',
+      ],
+      [
+        'declare -g under a local of the name, exported after the call',
+        'f(){ local G=2; declare -g G=3; }; f; export G; git push',
+        [],
+        { G: setTo('3') },
+        'unset',
+      ],
+      [
+        "declare -gx in a call under the caller's local of the name",
+        'g(){ declare -gx G=3; }; f(){ local G=2; g; git push; }; f',
+        [],
+        { G: setTo('3') },
+        'unset',
+      ],
+      [
+        'bash -a, which exports each variable, and the variables bash sets as it starts',
+        `bash -a -c 'G=1; git push'`,
+        [],
+        { G: setTo('1') },
+        'unknown',
+      ],
+      ['sh -a', `sh -a -c 'G=1; git push'`, [], { G: setTo('1') }, 'unknown'],
+      [
+        'bash -o allexport',
+        `bash -o allexport -c 'G=1; git push'`,
+        [],
+        { G: setTo('1') },
+        'unknown',
+      ],
+      [
+        'an export in the last command of a pipe under shopt -s lastpipe',
+        'shopt -s lastpipe; echo piped | export G=1; git push',
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        'an export in the last command of a pipe where shopt -s lastpipe may hold, as maybe unset',
+        '[ -n "$A" ] && shopt -s lastpipe; echo piped | export G=1; git push',
+        [],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an export in the last command of a pipe of bash -O lastpipe',
+        `bash -O lastpipe -c 'echo x | export G=1; git push'`,
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        'a write under shopt -so allexport',
+        'shopt -so allexport; G=1; git push',
+        [],
+        { G: setTo('1') },
+        'unset',
+      ],
+      [
+        'a function two paths declare with two bodies, exported, as unknown',
+        'f(){ :; }; [ -n "$A" ] && f(){ echo; }; export -f f; git push',
+        [],
+        { 'BASH_FUNC_f%%': UNKNOWN },
+        'unset',
+      ],
+      [
+        'an export of a name the walk does not know on the failing path of ||, as an unknown rest',
+        '[ -n "$A" ] || export "$n"; git push',
+        [],
+        {},
+        'unknown',
+      ],
+      [
+        "the caller's export past export -n after a local of a name the walk does not know, as maybe unset",
+        'export G=1; f(){ local "$n"; export -n G; git push; }; f',
+        [],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'declare -gx under the locals of two calls, which writes the global variable',
+        'f(){ local G=1; g; }; g(){ local G=2; declare -gx G=3; }; f; git push',
+        [],
+        { G: setTo('3') },
+        'unset',
+      ],
+      [
+        'declare -gx of a name the walk does not know under a local, as maybe unset',
+        'export G=1; f(){ local G=2; declare -gx "$n"; }; f; git push',
+        [],
+        { G: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'a function exported after an eval of a text the walk does not know, which may unset it, as maybe unset',
+        'f(){ :; }; eval "$x"; export -f f; git push',
+        [],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'a function two paths declare with two bodies and a branch may unset, exported, as maybe unset',
+        'f(){ :; }; [ -n "$A" ] && f(){ echo; }; [ -n "$B" ] && unset f; export -f f; git push',
+        [],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'export -f of a maybe-unset function of the start, as maybe unset',
+        'export -f f; git push',
+        [['BASH_FUNC_f%%', MAYBE_UNSET]],
+        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'an IFS of the start, with the default value',
+        'git push',
+        [['IFS', setTo(':')]],
+        { IFS: setTo(' \t\n') },
+        'unset',
       ],
     ] as const,
-    ([shape, text, start, expected]) =>
+    ([shape, text, start, expected, rest]) =>
       test(`the environment of a command holds ${shape}`, () => {
         // Act
         const command = programs(text, {
           cwd: '/start',
           home: '/home/me',
-          environment: new Map(start),
+          environment: {
+            variables: new Map<string, EnvironmentValue>(start),
+            rest: 'unset',
+          },
         }).at(-1);
 
         // Assert
         assert.ok(command?.place.kind === 'local');
         assert.deepEqual(
-          Object.fromEntries(command.place.environment),
-          expected,
+          [
+            Object.fromEntries(command.place.environment.variables),
+            command.place.environment.rest,
+          ],
+          [expected, rest],
         );
       }),
   );
+
+  void test.each(
+    [
+      ['a command', 'git push', 'unknown'],
+      ['a command of env -i', 'env -i git push', 'unset'],
+    ] as const,
+    ([shape, text, rest]) =>
+      test(`a start whose rest is unknown gives ${shape} the rest ${rest}`, () => {
+        // Act
+        const command = programs(text, {
+          cwd: '/start',
+          home: '/home/me',
+          environment: { variables: new Map(), rest: 'unknown' },
+        }).at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.equal(command.place.environment.rest, rest);
+      }),
+  );
+
+  test('read splits as the default IFS does under an IFS of the start', () => {
+    // Act
+    const command = programs('read -r x <<< git; $x push', {
+      cwd: '/start',
+      home: '/home/me',
+      environment: { variables: new Map([['IFS', setTo(':')]]), rest: 'unset' },
+    }).at(-1);
+
+    // Assert
+    assert.deepEqual(
+      [command?.name, command?.args.map(wordText)],
+      ['git', ['push']],
+    );
+  });
+
+  test('declare -g after a local of a name the walk does not know leaves the variable in the call unknown', () => {
+    // Act
+    const command = new ShellParser(SH_SYNTAX)
+      .parse('f(){ local "$n"; declare -g G=git; $G push; }; f', 'bash')
+      .walk(START)
+      .toArray()
+      .at(-1);
+
+    // Assert
+    assert.equal(command?.kind, 'unknown-program');
+  });
 
   test('a nested shell starts with the environment its command starts with', () => {
     // Act
@@ -2083,9 +2531,9 @@ suite('environment', () => {
 
     // Assert
     assert.ok(command?.place.kind === 'local');
-    assert.deepEqual(Object.fromEntries(command.place.environment), {
-      A: '1',
-      B: '2',
+    assert.deepEqual(Object.fromEntries(command.place.environment.variables), {
+      A: setTo('1'),
+      B: setTo('2'),
     });
   });
 
@@ -2157,7 +2605,7 @@ suite('words', () => {
     const start: Start = {
       cwd: '/start',
       home: '/home/me',
-      environment: new Map([['T', 'tok']]),
+      environment: { variables: new Map([['T', setTo('tok')]]), rest: 'unset' },
     };
 
     // Act
@@ -3360,12 +3808,12 @@ suite('control flow', () => {
       [
         'an export in an if with no else over an earlier export',
         'export GIT_INDEX_FILE=/tmp/a; if test -n "$A"; then export GIT_INDEX_FILE=/tmp/b; fi; git commit',
-        null,
+        UNKNOWN,
       ],
       [
         'an if and an else that export the same value',
         'if test -n "$A"; then export GIT_INDEX_FILE=/tmp/a; else export GIT_INDEX_FILE=/tmp/a; fi; git commit',
-        '/tmp/a',
+        setTo('/tmp/a'),
       ],
     ] as const,
     ([shape, text, value]) =>
@@ -3376,7 +3824,10 @@ suite('control flow', () => {
         // Assert
         assert.ok(command?.place.kind === 'local');
         assert.deepEqual(
-          [command.name, command.place.environment.get('GIT_INDEX_FILE')],
+          [
+            command.name,
+            command.place.environment.variables.get('GIT_INDEX_FILE'),
+          ],
           ['git', value],
         );
       }),
@@ -3461,6 +3912,16 @@ suite('control flow', () => {
           'unwalked unknown-text by eval',
           '0:bash null git push',
         ],
+      ],
+      [
+        'a local of a name the walk does not know, which may hide the variable the function writes',
+        'f(){ local "$n"; x=git; }; x=ls; f; $x push',
+        ['0:bash /start f', 'unknown $x push'],
+      ],
+      [
+        'a local of a name the walk does not know, before a local of the variable the function writes',
+        'f(){ local "$n"; x=git; local x; }; x=ls; f; $x push',
+        ['0:bash /start f', 'unknown $x push'],
       ],
       [
         'an eval of a text the walk does not know, which may cd',
@@ -3616,7 +4077,17 @@ suite('control flow', () => {
     ]);
   });
 
-  test('an export in an if with no else leaves the variable maybe unset', {
-    todo: '#8791: LocalPlace.environment has no maybe-unset state until step 5 of the walk redesign',
+  test('an export in an if with no else leaves the variable maybe unset', () => {
+    // Act
+    const [, command] = programs(
+      'if test -n "$A"; then export GIT_INDEX_FILE=/tmp/b; fi; git commit',
+    );
+
+    // Assert
+    assert.ok(command?.place.kind === 'local');
+    assert.deepEqual(
+      [command.name, command.place.environment.variables.get('GIT_INDEX_FILE')],
+      ['git', MAYBE_UNSET],
+    );
   });
 });
