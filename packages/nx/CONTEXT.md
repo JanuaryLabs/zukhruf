@@ -29,7 +29,7 @@ A target in the `project.json` of a project that replaces an inferred target, fo
 _Avoid_: Customization, patch
 
 **Project root**:
-A folder that Nx makes a project: each folder with a `project.json`, and a folder with a `package.json` when the workspace globs match it or it has a `project.json` too. The workspace root is one only with a `project.json` or an `nx` key in its `package.json`. The plugin uses the matcher of Nx itself, and it gives the two targets to each project root that the plugin entry does not exclude.
+A folder that Nx makes a project: each folder with a `project.json`, and a folder with a `package.json` when the workspace globs match it or it has a `project.json` too. The workspace root is one with a `project.json` or an `nx` key in its `package.json`, and also when the lint area makes it one: when it has a flat ESLint config, `@zukhruf/nx/lint` returns it as a project whose `lint` lints the files no other project holds (ADR 0035). The plugin uses the matcher of Nx itself, and it gives the two targets to each project root that the plugin entry does not exclude.
 _Avoid_: Package folder (a project root can have no package), workspace (the workspace is the whole repo)
 
 **Fixture**:
