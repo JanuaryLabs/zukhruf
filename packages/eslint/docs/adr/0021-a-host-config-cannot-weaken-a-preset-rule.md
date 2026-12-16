@@ -2,6 +2,8 @@
 
 # A host config cannot weaken a preset rule: a check compares each file's config with the preset's
 
+Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar, so `show <id>` is now `items inspect <id>`. The citation `agent-backlog show 7445` below is kept as written; the item prints with `agent-backlog items inspect 7445`.
+
 Status: Accepted 2026-12-15 (backlog #7445).
 
 Amended on 2026-12-15 (#8467): code that a tool writes and nobody may edit keeps an off block in the host config, named `generated/<tool>`. The files that `nx run shadcn:sync` writes cannot be fixed in code (the kit stays as the shadcn CLI installs it), so Ezz ruled "cannot we turn the rule off for shadcn package?", and the check reports such a block apart from the findings (step 5). A reader of `components.json` in the package was dropped: one kit in one repo fails the zero-consumer test, and ESLint refuses an absolute `basePath` inside `extends`.

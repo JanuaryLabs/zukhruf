@@ -1,5 +1,7 @@
 # The Postgres and SQL Server paths take a driver-free session, a fourth copy of the session ports
 
+Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar, so `show <id>` is now `items inspect <id>`. The citation `agent-backlog show 6882` below is kept as written; the item prints with `agent-backlog items inspect 6882`.
+
 Superseded on 2026-12-10 (#6882): the copy goes. The Postgres and SQL Server paths take `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`; `drift` and `check` take `Pick<…, 'query'>` of them. A failed read of the ledger is caught by the error classes of the port: `PostgresTableDoesNotExistError` and `PostgresColumnNotFoundError` on Postgres, `SqlServerTableDoesNotExistError` and `SqlServerColumnNotFoundError` on SQL Server. The Postgres path still imports no driver. The SQL Server path loads mssql through those classes, about 80 ms once (measured 76-99 ms), and a process that reaches a server has loaded mssql already; a host's own adapter throws them with `mapDriverError` of `@zukhruf/sql/sqlserver`. The arrays of the Postgres path go as Postgres arrays (`text[]`), which the port takes.
 
 Amended on 2026-12-10 (#7841): the exported `SignalOption` type, the last copy that `docs/copied-session-ports.md` listed, goes. `drift`, `check` and `apply` write `{ readonly signal?: AbortSignal }` inline, as Node's APIs and the ports of `@zukhruf/sql` do, and the ledger file is deleted. The text below keeps the decision as it was taken.

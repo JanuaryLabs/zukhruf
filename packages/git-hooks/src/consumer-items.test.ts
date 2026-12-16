@@ -54,22 +54,22 @@ async function workspace(top: string) {
     // The git common folder of the repo, as agent-backlog records it.
     gitCommonDirectory: await realpath(join(repo.root, '.git')),
     // Puts in `<top>/bin` an agent-backlog that has the items, and answers
-    // `list --ids <ids> --json` as agent-backlog does: the items of the ids
-    // that it has, in any repo.
+    // `items list --item <ids> --json` as agent-backlog does: the items of the
+    // ids that it has, in any repo, in a list document.
     async backlog(items: readonly Item[]) {
       await writeFile(join(top, 'bin/items.json'), JSON.stringify(items));
       await writeFile(
         join(top, 'bin/agent-backlog'),
         `#!/usr/bin/env node
 const { readFileSync } = require('node:fs');
-const [command, flag, ids, json] = process.argv.slice(2);
-if (command !== 'list' || flag !== '--ids' || json !== '--json') {
+const [group, command, flag, ids, json] = process.argv.slice(2);
+if (group !== 'items' || command !== 'list' || flag !== '--item' || json !== '--json') {
   process.stderr.write('unexpected arguments: ' + process.argv.slice(2).join(' '));
   process.exit(2);
 }
 const wanted = ids.split(',').map(Number);
 const items = JSON.parse(readFileSync(__dirname + '/items.json', 'utf8'));
-process.stdout.write(JSON.stringify(items.filter((item) => wanted.includes(item.id))));
+process.stdout.write(JSON.stringify({ items: items.filter((item) => wanted.includes(item.id)), pagination: { next: null } }));
 `,
       );
       await chmod(join(top, 'bin/agent-backlog'), 0o755);

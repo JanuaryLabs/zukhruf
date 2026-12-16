@@ -105,9 +105,9 @@ export class ConsumerItems extends Step<CommitMsg> {
   }
 }
 
-// The items of agent-backlog of the ids that exist, in any repo: `list --ids`
-// leaves out an id it does not have. A missing CLI throws the StartError of
-// @zukhruf/process.
+// The items of agent-backlog of the ids that exist, in any repo: `items list
+// --item` leaves out an id it does not have. A missing CLI throws the
+// StartError of @zukhruf/process.
 async function backlogItems(
   commit: StagedCommit,
   ids: readonly number[],
@@ -115,8 +115,9 @@ async function backlogItems(
   if (ids.length === 0) return [];
   const snapshot = await commit.snapshot();
   const listed = await snapshot.run('agent-backlog', [
+    'items',
     'list',
-    '--ids',
+    '--item',
     [...new Set(ids)].join(','),
     '--json',
   ]);
@@ -125,11 +126,25 @@ async function backlogItems(
       `agent-backlog could not list the items of the Consumers trailer (exit ${listed.status}):\n${listed.stderr.trimEnd()}`,
     );
   const parsed: unknown = JSON.parse(listed.stdout);
-  if (!Array.isArray(parsed) || !parsed.every(isBacklogItem))
+  if (!isItemList(parsed))
     throw new TypeError(
       `agent-backlog listed items that are not known: ${listed.stdout}`,
     );
-  return parsed;
+  return parsed.items;
+}
+
+// The list document of `items list --json`: `{ "items": [ … ], "pagination":
+// { "next": … } }`.
+function isItemList(
+  value: unknown,
+): value is { readonly items: readonly BacklogItem[] } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'items' in value &&
+    Array.isArray(value.items) &&
+    value.items.every(isBacklogItem)
+  );
 }
 
 function isBacklogItem(value: unknown): value is BacklogItem {

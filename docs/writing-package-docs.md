@@ -213,7 +213,7 @@ The style is the one of the `wait-what` skill: "give me a little bit of context,
 - Write [ASD-STE100](https://www.asd-ste100.org/) Simplified Technical English. Use short sentences and the active voice. Write one instruction in each sentence. Give each word one meaning.
 - Use the words of the package's `CONTEXT.md`. Do not use its `_Avoid_` words.
 - Write the titles of task sections, recipes and ADRs as sentences. A concept, a reference page or a fixed section can have a name as its title ("Reach", "Errors").
-- Cite the evidence for each claim: an issue (`#3527`), a commit, a man page and its lines, an upstream doc with a link, or a test file. An issue is an agent-backlog item: `agent-backlog show 3527` prints it.
+- Cite the evidence for each claim: an issue (`#3527`), a commit, a man page and its lines, an upstream doc with a link, or a test file. An issue is an agent-backlog item: `agent-backlog items inspect 3527` prints it.
 - Use the term of the industry, with its source. When no term fits and you make one, say so in the same sentence.
 
 ## Commit

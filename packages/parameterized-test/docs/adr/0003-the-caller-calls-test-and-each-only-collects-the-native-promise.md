@@ -1,5 +1,7 @@
 # The caller calls test() and each only collects the native promise
 
+Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar, so `show <id>` is now `items inspect <id>`. The citation `agent-backlog show 2561` below is kept as written; the item prints with `agent-backlog items inspect 2561`.
+
 Status: accepted by Ezz on 2026-11-26 ("Approve as written", backlog #5729).
 
 Decision-makers: the session that fixed #2561 on 2026-10-11 (9832e1ec), and Ezz, who kept the form on 2026-11-26 with the move of the code to this package.
