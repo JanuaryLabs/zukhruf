@@ -71,6 +71,7 @@
     }
   },
   "devDependencies": {
+    "@eslint/markdown": "^9.0.0",
     "@zukhruf/testing": "^0.8.70",
     "eslint": "^10.15.0",
     "jsonc-eslint-parser": "^3.3.0",
