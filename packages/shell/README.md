@@ -207,7 +207,7 @@ Ezz ruled on each decision on 2026-12-16 ("Approve, build it"). Each decision na
 - **D3 (C3).** The variant names are mvdan/sh's: `bash`, `posix`, `mksh`, `zsh`.
 - **D4 (C11, ADR 0002).** `wordValue`, `scriptText`, `stdinScript` and `processEnvironment` become fields and `Script.word(node)`. They are not exported.
 - **D5 (C10, ADR 0003).** An `UnwalkedScript` is an item that each guard refuses ("Refuse them"). It is no longer a silent pass.
-- **D6 (ADR 0006).** `npx`, `pnpx`, `pnpm exec` and `bunx` join the wrapper table, each read with its own options ("Join the table"). `npm exec` joins with them: npx is its short form, with the same options (npm-exec(1)).
+- **D6 (ADR 0006).** `npx`, `pnpx`, `pnpm exec` and `bunx` join the wrapper table, each read with its own options ("Join the table"). `npm exec` joins with them: npx is its short form, with the same options (npm-exec(1)), except `-p`, which `npm exec` reads as `--parseable` (npm's nopt) and only `npx` reads as `--package` (#8749, 1f9a849c).
 - **D7 (C4, ADR 0004).** `home` and the start environment are required. `home` has no default.
 - **D8 (C6 to C9).** The command carries its final environment, a `Place` union, `stdout`, and its wrappers, assignments, redirects and stdin. The hosts stop re-reading them from the tree.
 
