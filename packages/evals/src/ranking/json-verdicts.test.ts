@@ -7,6 +7,8 @@ import {
   type AllPairsResult,
   JsonVerdicts,
   type ManyToOneResult,
+  TrecRes,
+  compareRuns,
 } from './index.ts';
 
 const tested = {
@@ -457,6 +459,99 @@ void test.each(
     test(`jsonVerdicts.parse refuses ${refusal} with a SyntaxError that names its path`, () => {
       assert.throws(
         () => new JsonVerdicts().parse(text),
+        (error) => error instanceof SyntaxError && error.message === message,
+      );
+    }),
+);
+
+// The per-query scores of three runs, as trec_eval -q wrote them.
+const runs = [
+  new TrecRes().parse(`runid all bm25
+nDCG@10 q1 0.2
+nDCG@10 q2 0.3
+nDCG@10 q3 0.1
+nDCG@10 q4 0.5
+`),
+  new TrecRes().parse(`runid all dense
+nDCG@10 q1 0.5
+nDCG@10 q2 0.6
+nDCG@10 q3 0.4
+nDCG@10 q4 0.7
+`),
+  new TrecRes().parse(`runid all sparse
+nDCG@10 q1 0.1
+nDCG@10 q2 0.1
+nDCG@10 q3 0
+nDCG@10 q4 0.3
+`),
+];
+
+void test.each(
+  [
+    {
+      kind: 'many-to-one',
+      design: {
+        kind: 'many-to-one',
+        baseline: 'bm25',
+        changes: ['dense', 'sparse'],
+        primary: 'nDCG@10',
+        secondaries: [],
+      },
+      edit: 'lacks a run of the design',
+      unjudged: { bm25: 0, sparse: 0.2 },
+      message:
+        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense compares dense, and no coverage is of it; coverage of: bm25, sparse',
+    },
+    {
+      kind: 'all-pairs',
+      design: {
+        kind: 'all-pairs',
+        systems: ['bm25', 'dense', 'sparse'],
+        measures: ['nDCG@10'],
+      },
+      edit: 'lacks a run of the design',
+      unjudged: { bm25: 0, dense: 0.1 },
+      message:
+        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense compares sparse, and no coverage is of it; coverage of: bm25, dense',
+    },
+    {
+      kind: 'many-to-one',
+      design: {
+        kind: 'many-to-one',
+        baseline: 'bm25',
+        changes: ['dense', 'sparse'],
+        primary: 'nDCG@10',
+        secondaries: [],
+      },
+      edit: 'holds a run outside the design',
+      unjudged: { bm25: 0, dense: 0.1, sparse: 0.2, splade: 0.3 },
+      message:
+        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense does not compare splade, and coverage is of it; lexical-vs-dense compares: bm25, dense, sparse',
+    },
+  ] as const,
+  ({ kind, design, edit, unjudged, message }) =>
+    test(`jsonVerdicts.parse refuses the ${kind} verdicts of compareRuns once their coverage ${edit}, naming the comparison and the run, and reads them back whole`, () => {
+      const format = new JsonVerdicts();
+      const result = compareRuns(
+        {
+          comparison: 'lexical-vs-dense',
+          evaluation: 'toy',
+          design,
+          test: { resamples: 50, seed: 7 },
+        },
+        runs,
+        [{ name: 'nDCG@10', higherIsBetter: true }],
+        { k: 10, unjudged: { bm25: 0, dense: 0.1, sparse: 0.2 } },
+      );
+      const text = format.stringify(result);
+      const edited = format.stringify({
+        ...result,
+        coverage: { k: result.coverage.k, unjudged },
+      });
+
+      assert.equal(format.stringify(format.parse(text)), text);
+      assert.throws(
+        () => format.parse(edited),
         (error) => error instanceof SyntaxError && error.message === message,
       );
     }),

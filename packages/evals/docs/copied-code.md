@@ -38,6 +38,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`.
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
+**The check that a coverage holds each run of the design (source code).**
+
+- Places: `compareRuns` of `src/ranking/compare-runs.ts` (source) and `readCoverage` of `src/ranking/json-verdicts.ts` (copy, #8686).
+- Same: each run of `ComparisonDesign.from(design).systems` has an entry in `coverage.unjudged`, and the refusal says "`<comparison>` compares `<run>`, and no coverage is of it; coverage of: `<runs>`".
+- Changed: `compareRuns` throws a `TypeError` for the first run without coverage and leaves out the coverage of a run outside the design; `JsonVerdicts.parse` throws a `SyntaxError` at `$.coverage.unjudged` that names every run without coverage, and another that names every run outside the design ("`<comparison>` does not compare `<run>`, and coverage is of it"), since `compareRuns` never writes one.
+- A fix to one copy is made in both, and the commit names both files. A third place moves the check beside `Coverage` in `src/ranking/comparison-result.ts`.
+
 **The confusion matrix of two lists of labels with the labels of the caller (source code).**
 
 - Places: `src/classification/class-counts.ts` (`ClassCounts`, its `#pairs` and `confusionMatrix()`) and `src/classification/confusion-matrix.ts` (`ConfusionMatrix`) here (source), and `CohenKappa.of` of `@zukhruf/statistics` `src/agreement/cohen-kappa.ts` (copy, zukhruf #7182, backlog #8384), recorded there in `packages/statistics/docs/copied-code.md`.

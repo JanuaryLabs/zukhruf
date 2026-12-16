@@ -16,12 +16,15 @@ import type {
   TwoSidedInterval,
 } from '../scoring/simultaneous-interval.ts';
 import type {
+  AllPairsDesign,
   AllPairsResult,
   ComparisonResult,
   Coverage,
   Declared,
+  ManyToOneDesign,
   ManyToOneResult,
 } from './comparison-result.ts';
+import { ComparisonDesign } from './designs.ts';
 
 type Decided = TestedVerdict['result'];
 
@@ -44,7 +47,10 @@ export class JsonVerdicts {
    * verdicts had one (ADR 0019): a SyntaxError that says to compare the runs
    * again. A better or worse verdict takes a half-line from 0, and an
    * inconclusive one two bounds, low at most high, at a level in (0, 1), or
-   * none: another pairing is a SyntaxError.
+   * none: another pairing is a SyntaxError. A coverage that has no entry for
+   * a run of the design, or has one for a run outside it, which `compareRuns`
+   * never gives, is a SyntaxError that names the comparison and each such
+   * run.
    */
   parse(text: string): ComparisonResult {
     const root = object(JSON.parse(text), '$');
@@ -54,38 +60,35 @@ export class JsonVerdicts {
       evaluation: string(root.evaluation, '$.evaluation'),
       test: readTest(root.test),
     };
-    const coverage = readCoverage(root.coverage);
     const kind = oneOf(design.kind, '$.design.kind', [
       'many-to-one',
       'all-pairs',
     ]);
     if (kind === 'many-to-one') {
+      const manyToOne: ManyToOneDesign = {
+        kind,
+        baseline: string(design.baseline, '$.design.baseline'),
+        changes: atLeastOne(design.changes, '$.design.changes', string),
+        primary: string(design.primary, '$.design.primary'),
+        secondaries: array(design.secondaries, '$.design.secondaries', string),
+      };
       const result: ManyToOneResult = {
         ...declared,
-        design: {
-          kind,
-          baseline: string(design.baseline, '$.design.baseline'),
-          changes: atLeastOne(design.changes, '$.design.changes', string),
-          primary: string(design.primary, '$.design.primary'),
-          secondaries: array(
-            design.secondaries,
-            '$.design.secondaries',
-            string,
-          ),
-        },
-        coverage,
+        design: manyToOne,
+        coverage: readCoverage(root.coverage, declared.comparison, manyToOne),
         verdicts: atLeastOne(root.verdicts, '$.verdicts', changeVerdicts),
       };
       return result;
     }
+    const allPairs: AllPairsDesign = {
+      kind,
+      systems: atLeastTwo(design.systems, '$.design.systems', string),
+      measures: atLeastOne(design.measures, '$.design.measures', string),
+    };
     const result: AllPairsResult = {
       ...declared,
-      design: {
-        kind,
-        systems: atLeastTwo(design.systems, '$.design.systems', string),
-        measures: atLeastOne(design.measures, '$.design.measures', string),
-      },
-      coverage,
+      design: allPairs,
+      coverage: readCoverage(root.coverage, declared.comparison, allPairs),
       families: array(root.families, '$.families', (value, at) => {
         const family = object(value, at);
         return {
@@ -185,19 +188,36 @@ function readTest(value: unknown): Declared['test'] {
   };
 }
 
-function readCoverage(value: unknown): Coverage {
+// compareRuns gives the coverage of each run of the design and of no other run,
+// so a file that lacks one or holds another is not its result. A copy of
+// compareRuns' check (copied-code.md).
+function readCoverage(
+  value: unknown,
+  comparison: string,
+  design: ManyToOneDesign | AllPairsDesign,
+): Coverage {
   const coverage = object(value, '$.coverage');
-  return {
-    k: number(coverage.k, '$.coverage.k'),
-    unjudged: Object.fromEntries(
-      Object.entries(object(coverage.unjudged, '$.coverage.unjudged')).map(
-        ([run, unjudged]) => [
-          run,
-          number(unjudged, `$.coverage.unjudged.${run}`),
-        ],
-      ),
+  const k = number(coverage.k, '$.coverage.k');
+  const unjudged: Readonly<Record<string, number>> = Object.fromEntries(
+    Object.entries(object(coverage.unjudged, '$.coverage.unjudged')).map(
+      ([run, share]) => [run, number(share, `$.coverage.unjudged.${run}`)],
     ),
-  };
+  );
+  const { systems } = ComparisonDesign.from(design);
+  const uncovered = systems.filter(
+    (system) => !Object.hasOwn(unjudged, system),
+  );
+  if (uncovered.length > 0)
+    throw new SyntaxError(
+      `$.coverage.unjudged of the verdicts JSON: ${comparison} compares ${uncovered.join(', ')}, and no coverage is of ${uncovered.length === 1 ? 'it' : 'them'}; coverage of: ${Object.keys(unjudged).join(', ')}`,
+    );
+  const compared = new Set<string>(systems);
+  const outside = Object.keys(unjudged).filter((run) => !compared.has(run));
+  if (outside.length > 0)
+    throw new SyntaxError(
+      `$.coverage.unjudged of the verdicts JSON: ${comparison} does not compare ${outside.join(', ')}, and coverage is of ${outside.length === 1 ? 'it' : 'them'}; ${comparison} compares: ${systems.join(', ')}`,
+    );
+  return { k, unjudged };
 }
 
 function counts(
