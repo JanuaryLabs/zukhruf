@@ -426,7 +426,7 @@ Output:
 Choose `k1` and `b` from a measurement on queries of your own, and never take another fixed setting on trust. ADR 0034 measured both on six sets with nDCG@10 and a paired randomization test:
 
 - **Another fixed setting can lose.** Anserini's default, `k1: 0.9` and `b: 0.4`, is significantly worse than 1.2 and 0.75 on three of the six sets.
-- **A setting chosen on your own queries can gain.** On agent-backlog's search, `k1` and `b` chosen on held-out queries (2-fold cross-validation over 10 seeded splits) give nDCG@10 0.4904, against 0.4516 with FTS5's `bm25()`: +0.039, p 0.027. agent-backlog tunes its own after the release (agent-backlog #8567).
+- **A setting chosen on your own queries can gain.** On agent-backlog's search, `k1` and `b` chosen on held-out queries (2-fold cross-validation over 10 seeded splits) give nDCG@10 0.4904, against 0.4516 with FTS5's `bm25()`: +0.039, p 0.027. agent-backlog then measured a 5 × 4 grid on its dev queries after the release and kept 1.2 and 0.75: the best point raised nDCG@10 by 0.018 but lowered Success@5 and RR@10, the measures of a lookup (agent-backlog #8567, 2026-12-16).
 
 The [recipe](./docs/recipes/tune-bm25-k1-and-b-for-your-corpus.md) chooses `k1` and `b` for a corpus on held-out queries.
 
