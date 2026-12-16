@@ -65,9 +65,8 @@ function syntaxError(
  */
 export class ShellParser {
   readonly #module: WebAssembly.Module;
-  // The runtime of the next parse; null after a failure stopped the last one, and
-  // the next parse then starts a new one from the module.
-  #processor: Processor | null;
+  // The runtime of the next parse: the one the last parse ran on, or a new one.
+  #next: () => Processor;
 
   /**
    * Starts a Go runtime from `module`, sh-syntax's `main.wasm` compiled, as
@@ -76,7 +75,8 @@ export class ShellParser {
    */
   constructor(module: WebAssembly.Module) {
     this.#module = module;
-    this.#processor = getProcessor(module);
+    const first = getProcessor(module);
+    this.#next = () => first;
   }
 
   /**
@@ -86,7 +86,8 @@ export class ShellParser {
    * module.
    */
   parse(text: string, variant: ShellVariant): ShellLine {
-    const processor = (this.#processor ??= getProcessor(this.#module));
+    const processor = this.#next();
+    this.#next = () => processor;
     let file: File;
     try {
       file = processor(text, { variant: LANGUAGES[variant] });
@@ -98,7 +99,7 @@ export class ShellParser {
         // it ("fatal error: bad sweepgen in refill"). The new runtime starts at the next
         // parse, not here, where the stack may still be nearly full. A ParseError or
         // ShSyntaxError is the runtime's answer, which leaves it whole.
-        this.#processor = null;
+        this.#next = () => getProcessor(this.#module);
         throw error;
       }
       throw syntaxError(text, variant, error) ?? error;
