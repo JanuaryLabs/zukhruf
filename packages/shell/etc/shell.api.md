@@ -86,10 +86,15 @@ export interface Script {
 // @public
 export class ShellLine {
     readonly file: File_2;
-    static parse(text: string, variant: ShellVariant): ShellLine;
     readonly text: string;
     readonly variant: ShellVariant;
     walk(start: Start): Generator<Reached, void, undefined>;
+}
+
+// @public
+export class ShellParser {
+    constructor(module: WebAssembly.Module);
+    parse(text: string, variant: ShellVariant): ShellLine;
 }
 
 // @public

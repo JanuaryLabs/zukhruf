@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
+    "lib": ["ESNext", "DOM"],
     "outDir": "dist",
     "tsBuildInfoFile": "dist/tsconfig.lib.tsbuildinfo"
   },
@@ -9,7 +10,13 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
+      "path": "../fs/tsconfig.lib.json"
+    },
+    {
       "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../process/tsconfig.lib.json"
     }
   ]
 }

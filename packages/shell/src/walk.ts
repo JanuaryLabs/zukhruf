@@ -16,7 +16,6 @@ import {
   walk,
 } from 'sh-syntax/sync';
 
-import { parser } from './parser.ts';
 import type {
   Assignment,
   PathFrame,
@@ -31,6 +30,7 @@ import type {
   UnknownProgramCommand,
   Wrapped,
 } from './reached.ts';
+import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import {
   type Fed,
@@ -203,6 +203,7 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
 ]);
 
 interface Walker {
+  readonly parser: ShellParser;
   readonly source: Buffer;
   readonly variant: ShellVariant;
   readonly depth: number;
@@ -229,6 +230,7 @@ interface Walker {
 }
 
 interface ScriptStart {
+  readonly parser: ShellParser;
   readonly depth: number;
   readonly filtered: boolean;
   readonly remote: RemotePlace | null;
@@ -239,6 +241,7 @@ interface ScriptStart {
 }
 
 export function walkLine(
+  parser: ShellParser,
   file: File,
   text: string,
   variant: ShellVariant,
@@ -250,6 +253,7 @@ export function walkLine(
     variant,
     startScope(start.cwd, start.home, start.environment),
     {
+      parser,
       depth: 0,
       filtered: false,
       remote: null,
@@ -274,7 +278,16 @@ function* walkScript(
   text: string,
   variant: ShellVariant,
   scope: Scope,
-  { depth, filtered, remote, repeated, rereads, outer, oneRead }: ScriptStart,
+  {
+    parser,
+    depth,
+    filtered,
+    remote,
+    repeated,
+    rereads,
+    outer,
+    oneRead,
+  }: ScriptStart,
 ): Generator<Reached, void, undefined> {
   const source = Buffer.from(text);
   const known: Known = {
@@ -293,6 +306,7 @@ function* walkScript(
   };
   yield script;
   const walker: Walker = {
+    parser,
     source,
     variant,
     depth,
@@ -1471,11 +1485,12 @@ function* reread(
     return;
   }
   yield* walkScript(
-    parser.parse(script, walker.variant),
+    walker.parser.parse(script, walker.variant).file,
     script,
     walker.variant,
     scope,
     {
+      parser: walker.parser,
       depth: walker.depth,
       filtered,
       remote: walker.remote,
@@ -1520,11 +1535,12 @@ function* nested(
     return;
   }
   yield* walkScript(
-    parser.parse(script, variant),
+    walker.parser.parse(script, variant).file,
     script,
     variant,
     startScope(start.cwd, start.home, start.environment),
     {
+      parser: walker.parser,
       depth: walker.depth + 1,
       filtered,
       remote: start.remote,

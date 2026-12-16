@@ -1,17 +1,27 @@
 import assert from 'node:assert/strict';
+import { cp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { BinCmdOperator } from 'sh-syntax';
 
+import { TemporaryFiles } from '@zukhruf/fs';
 import { suite, test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import {
   type ProgramCommand,
-  ShellLine,
+  ShellParser,
   ShellSyntaxError,
   type ShellVariant,
   type Start,
   type Word,
 } from './index.ts';
+
+// sh-syntax's main.wasm, compiled once: the test file is the host that loads it.
+const SH_SYNTAX = await WebAssembly.compile(
+  await readFile(fileURLToPath(import.meta.resolve('sh-syntax/main.wasm'))),
+);
 
 const START: Start = {
   cwd: '/start',
@@ -30,7 +40,9 @@ function commands(
   variant: ShellVariant = 'bash',
 ): string[] {
   const seen: string[] = [];
-  for (const item of ShellLine.parse(text, variant).walk(start)) {
+  for (const item of new ShellParser(SH_SYNTAX)
+    .parse(text, variant)
+    .walk(start)) {
     if (item.kind !== 'program' && item.kind !== 'unknown-program') continue;
     const place =
       item.place.kind === 'local' ? `${item.place.cwd}` : item.place.via;
@@ -42,13 +54,14 @@ function commands(
 }
 
 function programs(text: string, start: Start = START): ProgramCommand[] {
-  return ShellLine.parse(text, 'bash')
+  return new ShellParser(SH_SYNTAX)
+    .parse(text, 'bash')
     .walk(start)
     .filter((item) => item.kind === 'program')
     .toArray();
 }
 
-suite('ShellLine.parse', () => {
+suite('ShellParser.parse', () => {
   void test.each(
     [
       [
@@ -87,7 +100,7 @@ suite('ShellLine.parse', () => {
     ([shape, text, variant, line, column, reason]) =>
       test(`throws ShellSyntaxError at its line and column from 1 for ${shape}`, () => {
         // Act
-        const parsing = () => ShellLine.parse(text, variant);
+        const parsing = () => new ShellParser(SH_SYNTAX).parse(text, variant);
 
         // Assert
         assert.throws(parsing, (error) => {
@@ -110,7 +123,7 @@ suite('ShellLine.parse', () => {
     const deep = `${'( '.repeat(3000)}true${' )'.repeat(3000)}`;
 
     // Act
-    const parsing = () => ShellLine.parse(deep, 'bash');
+    const parsing = () => new ShellParser(SH_SYNTAX).parse(deep, 'bash');
 
     // Assert
     assert.throws(parsing, RangeError);
@@ -119,8 +132,9 @@ suite('ShellLine.parse', () => {
   // Where the overflow lands depends on how deep the stack already is: inside the Go
   // runtime's allocator it leaves the runtime broken for the parses after it. Every 61st
   // depth makes about 150 overflows, of which a few land there on every run.
-  test('a failure of the parser leaves the next parse readable, wherever the stack overflows', () => {
+  test('a failure of the parser leaves its next parse readable, wherever the stack overflows', () => {
     // Arrange
+    const shell = new ShellParser(SH_SYNTAX);
     const deep = `${'( '.repeat(3000)}true${' )'.repeat(3000)}`;
     const at = (depth: number, act: () => void): void => {
       if (depth === 0) act();
@@ -134,7 +148,7 @@ suite('ShellLine.parse', () => {
       try {
         at(depth, () => {
           parsed = true;
-          ShellLine.parse(deep, 'bash');
+          shell.parse(deep, 'bash');
         });
       } catch (error) {
         // The stack ran out before the parse: no deeper start is left to try.
@@ -142,7 +156,7 @@ suite('ShellLine.parse', () => {
         if (!(error instanceof RangeError)) later.push(String(error));
       }
       try {
-        later.push(ShellLine.parse('ls', 'bash').file.type);
+        later.push(shell.parse('git status', 'bash').file.type);
       } catch (error) {
         later.push(String(error));
       }
@@ -156,9 +170,95 @@ suite('ShellLine.parse', () => {
     );
   });
 
+  // A bundling host ships its bundle and sh-syntax's main.wasm, with no node_modules: the
+  // bundle holds sh-syntax/sync, and nothing resolves the package sh-syntax. The copy of
+  // the built package stands for the bundle; the resolve hook inlines sh-syntax/sync as the
+  // bundler does. After an overflow breaks the runtime, the next one starts from the module
+  // the host gave, not from a main.wasm the package would look up.
+  test('a parser restarts from the module of its host in a bundle with no node_modules', async (t) => {
+    // Arrange
+    const dist = fileURLToPath(new URL('../dist', import.meta.url));
+    await using bundle = await new TemporaryFiles().directory('shell-bundle-', {
+      files: {
+        'package.json': '{"type":"module"}',
+        'main.wasm': await readFile(
+          fileURLToPath(import.meta.resolve('sh-syntax/main.wasm')),
+        ),
+        'host.js': `import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === 'sh-syntax/sync'
+      ? { url: ${JSON.stringify(import.meta.resolve('sh-syntax/sync'))}, shortCircuit: true }
+      : next(specifier, context),
+});
+const { ShellParser } = await import('./index.js');
+const shell = new ShellParser(
+  await WebAssembly.compile(readFileSync(new URL('./main.wasm', import.meta.url))),
+);
+const deep = '( '.repeat(3000) + 'true' + ' )'.repeat(3000);
+const at = (depth, act) => (depth === 0 ? act() : at(depth - 1, act));
+const later = [];
+for (let depth = 0; depth < 9000; depth += 61) {
+  let parsed = false;
+  try {
+    at(depth, () => {
+      parsed = true;
+      shell.parse(deep, 'bash');
+    });
+  } catch (error) {
+    if (!parsed) break;
+    if (!(error instanceof RangeError)) later.push(String(error));
+  }
+  try {
+    later.push(shell.parse('git status', 'bash').file.type);
+  } catch (error) {
+    later.push(String(error));
+  }
+}
+console.log(JSON.stringify(later));
+`,
+      },
+    });
+    // The built modules of the package, without its compiled tests.
+    await cp(dist, bundle.path, {
+      recursive: true,
+      filter: (source) => source !== join(dist, 'spec'),
+    });
+
+    // Act
+    const run = await new Command(
+      process.execPath,
+      [join(bundle.path, 'host.js')],
+      { env: process.env, clock: globalThis, cwd: bundle.path },
+    ).run({ signal: t.signal });
+
+    // Assert
+    assert.equal(run.exitCode, 0, run.output);
+    const later: unknown = JSON.parse(run.stdout.trim().split('\n').at(-1)!);
+    assert.ok(Array.isArray(later) && later.length >= 100, run.output);
+    assert.deepEqual(
+      later.filter((result) => result !== 'File'),
+      [],
+    );
+  });
+
+  test('a module that is not the parser of sh-syntax throws when the parser is made', async () => {
+    // Arrange
+    const empty = await WebAssembly.compile(
+      new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+    );
+
+    // Act
+    const making = () => new ShellParser(empty);
+
+    // Assert
+    assert.throws(making, TypeError);
+  });
+
   test('keeps the text, the variant and the tree', () => {
     // Act
-    const line = ShellLine.parse('echo ✓ && ls', 'zsh');
+    const line = new ShellParser(SH_SYNTAX).parse('echo ✓ && ls', 'zsh');
 
     // Assert
     assert.deepEqual(
@@ -171,7 +271,7 @@ suite('ShellLine.parse', () => {
 suite('walk', () => {
   test('gives the commands of the README example, in run order', () => {
     // Arrange
-    const line = ShellLine.parse(
+    const line = new ShellParser(SH_SYNTAX).parse(
       `env FOO=1 timeout 5 git -C x commit -m "a b" && bash -c 'rm -rf y' | tee z; eval "git push"`,
       'bash',
     );
@@ -215,7 +315,10 @@ suite('walk', () => {
     ([shape, text, by]) =>
       test(`yields an unwalked script for ${shape}`, () => {
         // Act
-        const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+        const items = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk(START)
+          .toArray();
 
         // Assert
         const last = items.at(-1);
@@ -400,7 +503,10 @@ suite('walk', () => {
     ([shape, text, reason, by]) =>
       test(`yields an unwalked script for ${shape}`, () => {
         // Act
-        const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+        const items = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk(START)
+          .toArray();
 
         // Assert
         const unwalked = items.filter((item) => item.kind === 'unwalked');
@@ -605,7 +711,8 @@ suite('walk', () => {
     ([shape, text, expected]) =>
       test(`the program word of ${shape} is the one bash runs`, () => {
         // Act
-        const seen = ShellLine.parse(text, 'bash')
+        const seen = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
           .walk(START)
           .filter(
             (item) =>
@@ -631,7 +738,8 @@ suite('walk', () => {
     ([text, shell]) =>
       test(`${text} runs an empty script, one shell deeper`, () => {
         // Act
-        const seen = ShellLine.parse(text, 'bash')
+        const seen = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
           .walk(START)
           .map((item) =>
             item.kind === 'script'
@@ -781,7 +889,8 @@ suite('walk', () => {
     ([shape, text, variant, expected]) =>
       test(`the program word of a variable after ${shape} is the one the shell runs`, () => {
         // Act
-        const seen = ShellLine.parse(text, variant)
+        const seen = new ShellParser(SH_SYNTAX)
+          .parse(text, variant)
           .walk(START)
           .filter(
             (item) =>
@@ -805,7 +914,10 @@ suite('walk', () => {
     const text = nest(nest(nest(nest(nest('git push')))));
 
     // Act
-    const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+    const items = new ShellParser(SH_SYNTAX)
+      .parse(text, 'bash')
+      .walk(START)
+      .toArray();
 
     // Assert
     assert.deepEqual(
@@ -835,7 +947,10 @@ suite('walk', () => {
     const text = `eval "eval \\"eval \\\\\\"eval \\\\\\\\\\\\\\"eval git\\\\\\\\\\\\\\"\\\\\\"\\""`;
 
     // Act
-    const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+    const items = new ShellParser(SH_SYNTAX)
+      .parse(text, 'bash')
+      .walk(START)
+      .toArray();
 
     // Assert
     assert.deepEqual(
@@ -854,9 +969,9 @@ suite('walk', () => {
 
   test('throws ShellSyntaxError from the iterator at a nested script not in its variant', () => {
     // Arrange
-    const iterator = ShellLine.parse(`ls && bash -c 'echo "x'`, 'bash').walk(
-      START,
-    );
+    const iterator = new ShellParser(SH_SYNTAX)
+      .parse(`ls && bash -c 'echo "x'`, 'bash')
+      .walk(START);
     const before: string[] = [];
 
     // Act
@@ -895,7 +1010,7 @@ suite('walk', () => {
       test(`throws ShellSyntaxError with the nested text and variant of ${shape}`, () => {
         // Act
         const walking = () =>
-          ShellLine.parse(text, 'bash').walk(START).toArray();
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START).toArray();
 
         // Assert
         assert.throws(walking, (error) => {
@@ -908,7 +1023,10 @@ suite('walk', () => {
 
   test('break stops the walk before it parses a later nested script', () => {
     // Arrange
-    const line = ShellLine.parse(`ls; bash -c 'echo "x'`, 'bash');
+    const line = new ShellParser(SH_SYNTAX).parse(
+      `ls; bash -c 'echo "x'`,
+      'bash',
+    );
     const seen: string[] = [];
 
     // Act
@@ -924,7 +1042,7 @@ suite('walk', () => {
 
   test('a stopped walk can start again from the line', () => {
     // Arrange
-    const line = ShellLine.parse('ls; pwd', 'bash');
+    const line = new ShellParser(SH_SYNTAX).parse('ls; pwd', 'bash');
     for (const item of line.walk(START)) if (item.kind === 'program') break;
 
     // Act
@@ -1530,7 +1648,8 @@ suite('nested scripts', () => {
     ([shape, text, expected]) =>
       test(`walk yields the script of ${shape} before its commands`, () => {
         // Act
-        const seen = ShellLine.parse(text, 'bash')
+        const seen = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
           .walk(START)
           .filter((item) => item.kind === 'script')
           .map(
@@ -1546,10 +1665,8 @@ suite('nested scripts', () => {
 
   test("a script's word gives the value the walk knew at the script's start", () => {
     // Arrange
-    const [, nested] = ShellLine.parse(
-      `export D=/x; bash -c 'echo "$D" "$U" ~'`,
-      'bash',
-    )
+    const [, nested] = new ShellParser(SH_SYNTAX)
+      .parse(`export D=/x; bash -c 'echo "$D" "$U" ~'`, 'bash')
       .walk(START)
       .filter((item) => item.kind === 'script')
       .toArray();
@@ -1806,7 +1923,8 @@ suite('words', () => {
     ([shape, text, program]) =>
       test(`a command with ${shape} is an unknown program`, () => {
         // Act
-        const commands = ShellLine.parse(text, 'bash')
+        const commands = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
           .walk(START)
           .filter((item) => item.kind === 'unknown-program')
           .toArray();

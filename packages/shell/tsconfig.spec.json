@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
+    "lib": ["ESNext", "DOM"],
     "outDir": "dist/spec",
     "emitDeclarationOnly": true,
     "rewriteRelativeImportExtensions": false,

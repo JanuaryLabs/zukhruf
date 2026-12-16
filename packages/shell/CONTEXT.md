@@ -12,6 +12,14 @@ How bash runs a command line, read before it runs: the simple commands of the li
 The text of one command line as a host gets it, such as the `command` of a Bash tool call: `ShellLine`. It can hold many simple commands, joined by `;`, a newline, `&&`, `||` and `|`.
 _Avoid_: Command (a simple command is one part of a line), command string
 
+**Shell parser**:
+mvdan/sh's parser on one Go runtime, started from the module of sh-syntax's `main.wasm` that the host compiles and gives (`ShellParser`, ADR 0007). It parses the line and each script that the line's walk reads. After a failure that breaks its runtime, it starts a new one from the same module.
+_Avoid_: Processor (sh-syntax's word for one runtime), engine, wasm loader
+
+**Go runtime**:
+One running instance of the Go program in `main.wasm`. A stack overflow inside it can leave it broken for the parses after it; the shell parser then drops it.
+_Avoid_: Worker, VM
+
 **Shell variant**:
 The language that a text is parsed in: `bash`, `posix`, `mksh` or `zsh`. mvdan/sh's `LangVariant` (`LangBash`, `LangPOSIX`, `LangMirBSDKorn`, `LangZsh`).
 _Avoid_: Dialect (agent-plugin's word for the agent's shell), language, sh, ksh
