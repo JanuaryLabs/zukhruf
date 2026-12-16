@@ -85,6 +85,7 @@ import {
   wordValue,
 } from './words.ts';
 import {
+  type EnvironmentEdit,
   FIND_RUNS,
   type Lexeme,
   SHELL_PRECOMMANDS,
@@ -96,6 +97,7 @@ import {
   XARGS,
   baseName,
   dockerCommand,
+  onPath,
   unwrap,
 } from './wrappers.ts';
 
@@ -2149,66 +2151,58 @@ interface PrefixWord {
   readonly value: string | null;
 }
 
-const ENV_VALUE_FLAGS = 'CPSa';
-// env's long options that take the next word as their value when no `=` follows.
-const ENV_LONG_VALUES = new Set(['--chdir', '--split-string', '--argv0']);
+// What an env wrapper does to the environment, with the word of each NAME=value.
+type Change =
+  | Exclude<EnvironmentEdit, { kind: 'set' }>
+  | { readonly kind: 'set'; readonly word: PrefixWord };
 
-// The environment a program starts with: `base`, then the words in front of it, its own
-// assignments (`NAME=value cmd`) and each env wrapper: -i, --ignore-environment or `-`
-// empty it, -u NAME and --unset[=]NAME drop NAME, and its NAME=value operands set NAME.
+// The environment a program starts with: `base`, then its own assignments (`NAME=value
+// cmd`), then what each wrapper in front of it does: env -i, --ignore-environment or `-`
+// empty it; -u NAME and --unset=NAME drop NAME, and a NAME the walk does not know may be
+// any variable; NAME=value operands set NAME; env --env0-from and the policy of sudo and
+// doas make every variable one the walk does not know; stdbuf sets the variables it
+// names.
 function processEnvironment(
   base: Environment,
-  words: readonly PrefixWord[],
+  assigns: readonly PrefixWord[],
+  changes: readonly Change[],
 ): Environment {
   const environment = new Map(base.variables);
   let rest = base.rest;
-  const empty = () => {
-    environment.clear();
-    rest = 'unset';
-  };
   const assign = ({ text, value }: PrefixWord) => {
     const name = /^([A-Za-z_]\w*)=/.exec(text)?.[1];
-    if (name === undefined) return false;
+    if (name === undefined) return;
     environment.set(
       name,
       value === null
         ? UNKNOWN
         : { kind: 'set', value: value.slice(name.length + 1) },
     );
-    return true;
   };
-  for (let i = 0; i < words.length; i += 1) {
-    if (assign(words[i]!)) continue;
-    if (baseName(words[i]!.text) !== 'env') continue;
-    for (i += 1; i < words.length; i += 1) {
-      const text = words[i]!.text;
-      if (text === '--') break;
-      if (text === '-' || text === '--ignore-environment') empty();
-      else if (text === '--unset')
-        environment.delete(words[(i += 1)]?.text ?? '');
-      else if (text.startsWith('--unset='))
-        environment.delete(text.slice('--unset='.length));
-      else if (text.startsWith('--')) {
-        if (ENV_LONG_VALUES.has(text)) i += 1;
-      } else if (/^-[^-]/.test(text)) {
-        for (let k = 1; k < text.length; k += 1) {
-          const flag = text[k]!;
-          if (flag === 'i') empty();
-          else if (flag === 'u' || ENV_VALUE_FLAGS.includes(flag)) {
-            const value =
-              k === text.length - 1
-                ? (words[(i += 1)]?.text ?? '')
-                : text.slice(k + 1);
-            if (flag === 'u') environment.delete(value);
-            break;
-          }
-        }
-      } else if (!assign(words[i]!)) {
-        i -= 1;
+  for (const word of assigns) assign(word);
+  for (const change of changes)
+    switch (change.kind) {
+      case 'set':
+        assign(change.word);
         break;
-      }
+      case 'unset':
+        if (change.name !== null) environment.delete(change.name);
+        else
+          for (const name of environment.keys())
+            environment.set(name, MAYBE_UNSET);
+        break;
+      case 'unknown':
+        for (const name of environment.keys()) environment.set(name, UNKNOWN);
+        rest = 'unknown';
+        break;
+      case 'vary':
+        for (const name of change.names) environment.set(name, UNKNOWN);
+        break;
+      case 'clear':
+        environment.clear();
+        rest = 'unset';
+        break;
     }
-  }
   return { variables: environment, rest };
 }
 
@@ -2222,11 +2216,13 @@ const lexemes = (
     return { node, value, written: value ?? nodeText(source, node) };
   });
 
-// A wrapper the walk took off: its name and the range of its own words.
+// A wrapper the walk took off: its name, the range of its own words, and what it does to
+// the environment of the command.
 interface Taken {
   readonly name: string;
   readonly from: number;
   readonly to: number;
+  readonly edits: readonly EnvironmentEdit[];
 }
 
 // What a script runs besides the program: env -S's string, read again in this shell (null
@@ -2293,16 +2289,19 @@ function program(
   if (timed) {
     const options = unwrap(TIME, words, 0, written);
     if (options?.kind === 'next' && options.at < words.length) {
-      wrappers.push({ name: 'time', from: 0, to: options.at });
+      wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
       at = options.at;
     }
   }
   for (;;) {
     const name = baseName(words[at]!.written);
     const wrapper = table.get(name);
-    if (wrapper === undefined || (name !== words[at]!.written && !wrapper.path))
+    if (
+      wrapper === undefined ||
+      (name !== words[at]!.written && !onPath(wrapper))
+    )
       break;
-    if ('runs' in wrapper) npm = true;
+    if (wrapper.kind === 'npm') npm = true;
     const next = unwrap(wrapper, words, at + 1, written);
     if (next === null) break;
     if (next.kind === 'unknown-option')
@@ -2342,7 +2341,12 @@ function program(
     if (next.at >= words.length) break;
     cwd = moved(cwd, next.folders);
     if (next.kind === 'reordered') words = next.words;
-    wrappers.push({ name, from: at + 1, to: next.at });
+    wrappers.push({
+      name,
+      from: at + 1,
+      to: next.at,
+      edits: next.kind === 'next' ? next.edits : [],
+    });
     at = next.at;
   }
   return found(null);
@@ -2388,8 +2392,9 @@ function simpleCommand(
           },
         ],
   );
-  const environment = processEnvironment(exportedEnvironment(scope), [
-    ...assigns.map((assign) => {
+  const environment = processEnvironment(
+    exportedEnvironment(scope),
+    assigns.map((assign) => {
       const text = nodeText(walker.source, assign);
       if (assign.name === null || assign.array !== null)
         return { text, value: null };
@@ -2401,11 +2406,17 @@ function simpleCommand(
         value: value === null ? null : `${assign.name.value}=${value}`,
       };
     }),
-    ...words.slice(0, found.at).map(({ node, value }) => ({
-      text: value ?? scriptText(walker.source, node),
-      value,
-    })),
-  ]);
+    found.wrappers.flatMap(({ edits }) =>
+      edits.map((edit): Change => {
+        if (edit.kind !== 'set') return edit;
+        const { node, value } = words[edit.at]!;
+        return {
+          kind: 'set',
+          word: { text: value ?? scriptText(walker.source, node), value },
+        };
+      }),
+    ),
+  );
   const shared = {
     script: walker.script,
     stmt,
@@ -2765,7 +2776,7 @@ function functionAt(
   if (timed) {
     const options = unwrap(TIME, words, 0, written);
     if (options?.kind === 'next' && options.at < words.length) {
-      wrappers.push({ name: 'time', from: 0, to: options.at });
+      wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
       at = options.at;
     }
   }
@@ -2786,7 +2797,7 @@ function functionAt(
         called,
       };
     if (!FUNCTION_PRECOMMANDS.has(name)) return undefined;
-    wrappers.push({ name, from: at + 1, to: at + 1 });
+    wrappers.push({ name, from: at + 1, to: at + 1, edits: [] });
   }
   return undefined;
 }
@@ -3324,8 +3335,7 @@ const isIntmax = (text: string): boolean =>
 // What env -S or a package runner's -c runs once the command is yielded: a string the
 // walk does not know is an unwalked script.
 const npmRuns = (name: string) => {
-  const wrapper = WRAPPERS.get(name);
-  return wrapper !== undefined && 'runs' in wrapper;
+  return WRAPPERS.get(name)?.kind === 'npm';
 };
 
 // Whether npm's environment may set a key of its config: @npmcli/config's loadEnv reads
@@ -3870,21 +3880,33 @@ function* runs(
     }
     if (after?.kind !== 'next') return;
     // ProxyCommand, LocalCommand and KnownHostsCommand run on this machine, through the
-    // user's shell, read as bash (ssh_config(5)).
-    for (const [option, value] of after.options) {
+    // user's shell, read as bash (ssh_config(5)); RemoteCommand is the script of the host
+    // when no command words follow. A config file -F names may hold any of them.
+    let remoteCommand: string | null | undefined;
+    for (const { name: option, value } of after.options) {
+      if (option === '-F' && value !== 'none') {
+        yield { kind: 'unwalked', reason: 'unknown-text', by };
+        continue;
+      }
       if (option !== '-o') continue;
       if (value === null) {
         yield { kind: 'unwalked', reason: 'unknown-text', by };
         continue;
       }
-      const local =
-        /^(?:ProxyCommand|LocalCommand|KnownHostsCommand)\s*[=\s]\s*(.*)$/is.exec(
+      const [, keyword, text] =
+        /^(ProxyCommand|LocalCommand|KnownHostsCommand|RemoteCommand)\s*[=\s]\s*(.*)$/is.exec(
           value,
-        )?.[1];
-      if (local !== undefined && local !== 'none')
+        ) ?? [];
+      if (keyword === undefined || text === undefined) continue;
+      // ssh keeps the first value of each keyword (readconf.c).
+      if (/^RemoteCommand$/i.test(keyword)) {
+        remoteCommand ??= text === 'none' ? null : text;
+        continue;
+      }
+      if (text !== 'none')
         yield* nested(
           walker,
-          local,
+          text,
           'bash',
           shellStart(walker, by),
           filtered,
@@ -3899,19 +3921,33 @@ function* runs(
     const script: Fed =
       command.length > 0
         ? fedText(joinedScript(walker, command, scope))
-        : stdinScript(walker, stmt, scope);
+        : typeof remoteCommand === 'string'
+          ? { kind: 'text', text: remoteCommand }
+          : stdinScript(walker, stmt, scope);
     if (script.kind === 'unknown')
       yield { kind: 'unwalked', reason: 'unknown-text', by };
     else if (script.kind === 'text')
       yield* nested(walker, script.text, 'bash', remote, filtered, by);
   } else if (name === 'watch') {
-    // watch joins its words and runs them through `sh -c`, again and again.
+    // watch joins its words and runs them through `sh -c`, again and again; with -x it
+    // runs them as a command of their own.
     const after = unwrap(WATCH, words, 1, written);
     if (after?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };
       return;
     }
     if (after?.kind !== 'next' || after.at >= words.length) return;
+    if (after.options.some((option) => option.name === '-x')) {
+      yield* started(
+        { ...walker, repeated: true },
+        stmt,
+        words.slice(after.at),
+        cwd,
+        scope,
+        filtered,
+      );
+      return;
+    }
     const script = joinedScript(walker, words.slice(after.at), scope);
     if (script === null) yield { kind: 'unwalked', reason: 'unknown-text', by };
     else
@@ -3924,26 +3960,42 @@ function* runs(
         by,
       );
   } else if (name === 'su') {
-    // su's -c gives the user's shell a script; a login (-, -l) starts in that user's home.
+    // su's -c gives the user's shell a script, and the words after the user are that
+    // shell's arguments; a login (-, -l) starts in that user's home. su sets HOME, SHELL,
+    // USER and LOGNAME, a login empties the rest, and login.defs may set more: an
+    // environment the walk does not know.
     const after = unwrap(SU, words, 1, written);
-    if (after?.kind === 'unknown-option')
+    if (after?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };
-    else if (after?.kind === 'call' && after.script === null)
+      return;
+    }
+    if (after?.kind !== 'call' && after?.kind !== 'next') return;
+    const start = shellStart(walker, by);
+    const user = {
+      ...start,
+      cwd: moved(start.cwd, after.folders),
+      environment: {
+        variables: new Map(
+          [...start.environment.variables.keys()].map((key) => [key, UNKNOWN]),
+        ),
+        rest: 'unknown',
+      },
+    } as const;
+    if (after.kind === 'call' && after.script === null)
       yield { kind: 'unwalked', reason: 'unknown-text', by };
-    else if (after?.kind === 'call' && after.script !== null) {
-      const login = words.some(({ written }) =>
-        ['-', '-l', '--login'].includes(written),
-      );
-      const start = shellStart(walker, by);
-      yield* nested(
+    else if (after.kind === 'call' && after.script !== null)
+      yield* nested(walker, after.script, 'posix', user, filtered, by);
+    else if (after.kind === 'next')
+      yield* nestedShell(
         walker,
-        after.script,
+        stmt,
+        [words[0]!, ...words.slice(after.at)],
         'posix',
-        login ? { ...start, cwd: null } : start,
+        user,
+        scope,
         filtered,
         by,
       );
-    }
   } else if (name === 'docker' || name === 'docker-compose') {
     const at = dockerCommand(words.map(({ written }) => written));
     if (at?.kind === 'unknown-option') {

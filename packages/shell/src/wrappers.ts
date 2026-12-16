@@ -1,370 +1,538 @@
 import type { Word as SyntaxWord } from 'sh-syntax/sync';
 
+import {
+  type Grammar,
+  type Option,
+  type OptionName,
+  type Token,
+  readOptions,
+  unquote,
+} from './getopt.ts';
+import {
+  CAFFEINATE,
+  CHROOT,
+  DOAS,
+  ENV,
+  FLOCK,
+  IONICE,
+  NICE,
+  NOHUP,
+  SCRIPT,
+  SETSID,
+  SSH as SSH_GRAMMAR,
+  STDBUF,
+  SUDO,
+  SU as SU_GRAMMAR,
+  TIMEOUT,
+  TIME as TIME_GRAMMAR,
+  WATCH as WATCH_GRAMMAR,
+  XARGS as XARGS_GRAMMAR,
+} from './grammars.generated.ts';
 import { UNKNOWN, npmExec } from './npm-exec.ts';
 
 // A word of a simple command as the wrapper table reads it: its value (null when the walk
 // does not know it), and `written`, the value when known, else the word as written.
-export interface Lexeme {
+export interface Lexeme extends Token {
   readonly node: SyntaxWord;
-  readonly value: string | null;
-  readonly written: string;
 }
-
-const unquote = (word: string) => word.replace(/^(['"])(.*)\1$/s, '$2');
 
 export const baseName = (path: string): string => path.split('/').at(-1)!;
 
-// What stands between a wrapper's options and its command: the index of the command, and
-// the folders the operands move it to (chroot's new root).
-export interface Operands {
-  readonly at: number;
-  readonly folders: readonly (string | null)[];
-}
+// What an option of a wrapper does besides its grammar: its value is the folder the
+// command starts in (env -C, sudo -D, pnpm -C), a string env splits into words that it
+// reads in its place (env -S), or a script for sh (flock FILE -c, su -c); it makes the
+// command's words a script for sh (pnpm exec -c); it says no command follows, so the
+// wrapper is the program (sudo -e, command -v, --help), or does so when it has no value
+// (sudo -h, whose value names a host); it empties the command's environment, unsets a
+// variable of it, or sets variables from a file the walk does not read (env -i, env -u,
+// env --env0-from); it starts the command in a folder the walk does not know, whatever
+// other options say (sudo -i and su -l in the user's home, sudo -R in another root, pnpm
+// -r in each package); it keeps the caller's folder where an operand would move it
+// (chroot --skip-chdir); or it sets the variables it names to values the walk does not
+// know (stdbuf -o, which preloads a library).
+type Meaning =
+  | 'folder'
+  | 'split'
+  | 'call'
+  | 'shell'
+  | 'alone'
+  | 'alone-without-value'
+  | 'clear-environment'
+  | 'unset'
+  | 'read-environment'
+  | 'unknown-folder'
+  | 'stay'
+  | { readonly sets: readonly string[] };
 
-// A word that runs the command after its own options, as its synopsis gives them:
-// `flags` take no value, `values` take the rest of the cluster or the next word,
-// `attached` take only the rest of the cluster (GNU xargs -i[R]), `long` are whole words
-// that take no value or only `=value`, `longValues` take `=value` or the next word,
-// `legacy` matches an old option form of its own (nice -5), and `operands` reads what
-// stands between the options and the command. `alone` names the options after which the
-// words are no command (sudo -e edits files, command -v names programs): the wrapper is
-// then the program. `permute` reads options again after the operands, as GNU getopt does
-// (flock FILE -c, su USER -c). `path` is true for a program, which a path such as
-// /usr/bin/time also names. `folder` names the options whose value is the folder the
-// command starts in (env -C, sudo -D, pnpm -C), and `split` env's -S, whose string env
-// splits into words that it reads in its place. `call` names the options whose value is a
-// script for sh (npx -c), and `shell` the flags that make the command's words a script
-// for sh (pnpm exec -c). `then` names the subcommands of which one must follow the
-// options, each with options of its own (pnpm exec, pnpm dlx); none for a plain wrapper.
-export interface Wrapper {
-  readonly flags: string;
-  readonly values: string;
-  readonly attached: string;
-  readonly long: readonly string[];
-  readonly longValues: readonly string[];
-  readonly legacy: RegExp | null;
-  readonly operands: (words: readonly Lexeme[], i: number) => Operands | null;
-  readonly alone: readonly string[];
-  readonly permute: boolean;
+// Every option of a wrapper's grammar is classified, so an option a newer owner's source
+// adds fails the typecheck until someone reads what it does: a meaning; `inert` when it
+// changes nothing the walk yields (a log file, a signal, a priority); `walked` when the
+// walk reads it where it reads the program (ssh -o and -F, watch -x); or `refused` when
+// it changes what the walk yields in a way the walk does not model, so a line with it is
+// an unknown option.
+type Effect = Meaning | 'inert' | 'walked' | 'refused';
+
+type Meanings<G extends Grammar> = { readonly [N in OptionName<G>]: Effect };
+
+// What stands between a wrapper's options and its command: nothing; the words that set a
+// variable of the command's environment, after the options (env) or among them (sudo,
+// which reads its options again after each); timeout's duration;
+// chroot's new root, where the command starts; one operand that must be there (ssh's
+// host) or may be left out (su's user, script's file), after which `again` reads the
+// options once more (su USER -c, script FILE -q); or flock's file, after which `-c` or
+// `--command` gives a script for sh.
+type Operands =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'assignments'; readonly pattern: RegExp }
+  | { readonly kind: 'assignments-among-options'; readonly pattern: RegExp }
+  | { readonly kind: 'duration' }
+  | { readonly kind: 'root' }
+  | { readonly kind: 'one'; readonly again: boolean }
+  | { readonly kind: 'optional'; readonly again: boolean }
+  | { readonly kind: 'lock-file' };
+
+// A word that runs the command after its own options and operands. `path` is true for a
+// program, which a path such as /usr/bin/time also names. `legacy` matches an old option
+// form that the program reads before getopt does (nice -5). `edits` are what it does to
+// the environment before its options do: sudo and doas give the command the environment
+// their policy decides.
+export interface CommandWrapper {
+  readonly kind: 'command';
+  readonly grammar: Grammar;
+  readonly meanings: Readonly<Partial<Record<string, Effect>>>;
+  readonly operands: Operands;
   readonly path: boolean;
-  readonly folder: readonly string[];
-  readonly split: readonly string[];
-  readonly call: readonly string[];
-  readonly shell: readonly string[];
-  readonly then: ReadonlyMap<string, Wrapper>;
+  readonly legacy?: RegExp;
+  readonly edits: readonly EnvironmentEdit[];
 }
 
-const noOperands = (_words: readonly Lexeme[], i: number): Operands => ({
-  at: i,
-  folders: [],
-});
-const assignments =
-  (pattern: RegExp) =>
-  (words: readonly Lexeme[], i: number): Operands => {
-    let j = i;
-    while (j < words.length && pattern.test(unquote(words[j]!.written))) j += 1;
-    return { at: j, folders: [] };
-  };
-// One operand that must be there (flock's file, ssh's host).
-const one = (words: readonly Lexeme[], i: number): Operands | null =>
-  i < words.length ? { at: i + 1, folders: [] } : null;
-// One operand that may be left out (su's user, script's file).
-const optional = (words: readonly Lexeme[], i: number): Operands => ({
-  at: Math.min(i + 1, words.length),
-  folders: [],
-});
-const DURATION = /^(?:\d+(?:\.\d+)?[smhd]?|\$\{?[A-Za-z_]\w*\}?)$/;
-const duration = (words: readonly Lexeme[], i: number): Operands | null =>
-  i < words.length && DURATION.test(unquote(words[i]!.written))
-    ? { at: i + 1, folders: [] }
-    : null;
-const plain = (path: boolean): Wrapper => ({
-  flags: '',
-  values: '',
-  attached: '',
-  long: [],
-  longValues: [],
-  legacy: null,
-  operands: noOperands,
-  alone: [],
-  permute: false,
-  path,
-  folder: [],
-  split: [],
-  call: [],
-  shell: [],
-  then: new Map(),
-});
-// zsh's precommand modifiers run a builtin such as cd in this shell. `command -v` and
-// `-V` name the programs after them.
-const PRECOMMANDS: [string, Wrapper][] = [
-  ['command', { ...plain(false), flags: 'pvV', alone: ['-v', '-V'] }],
-  ['builtin', plain(false)],
-  ['noglob', plain(false)],
-  ['nocorrect', plain(false)],
-];
-// The words that keep a builtin in this shell, so a `cd` after them moves this shell.
-export const SHELL_PRECOMMANDS: ReadonlyMap<string, Wrapper> = new Map([
-  ...PRECOMMANDS,
-  ['time', plain(false)],
-]);
-// The `time` keyword, and /usr/bin/time with its options (GNU time(1) and the macOS
-// one). mvdan/sh leaves the options of the keyword in the words of the command it times:
-// `time -o f git …`.
-export const TIME: Wrapper = {
-  ...plain(true),
-  flags: 'alhpqv',
-  values: 'of',
-  long: ['--append', '--portability', '--quiet', '--verbose'],
-  longValues: ['--output', '--format'],
-};
-// GNU and BSD timeout.
-const timeout: Wrapper = {
-  ...plain(true),
-  flags: 'fpv',
-  values: 'ks',
-  long: ['--foreground', '--preserve-status', '--verbose'],
-  longValues: ['--kill-after', '--signal'],
-  operands: duration,
-};
-// pnpm's options before `exec` (pnpm.io/cli/exec, /filtering, /pnpm-cli), then exec's own.
-const PNPM_EXEC: Wrapper = {
-  ...plain(true),
-  flags: 'rc',
-  values: 'F',
-  long: [
-    '--recursive',
-    '--parallel',
-    '--no-reporter-hide-prefix',
-    '--report-summary',
-    '--shell-mode',
-  ],
-  longValues: ['--resume-from', '--filter'],
-  shell: ['-c', '--shell-mode'],
-};
+// A word whose options are followed by one of its subcommands, each a wrapper of its
+// own (pnpm exec, pnpm dlx).
+interface SubcommandWrapper {
+  readonly kind: 'subcommands';
+  readonly grammar: Grammar;
+  readonly meanings: Readonly<Partial<Record<string, Effect>>>;
+  readonly subcommands: ReadonlyMap<string, CommandWrapper>;
+}
+
 // npx and `npm exec`, whose words npm-exec.ts reads with npm's own parser. npm reads an
 // option anywhere before a `--`, so the words it passes the command can be fewer than the
 // words after it, and it runs nothing for an option it does not know or for --call with a
 // command (`npm exec tsc -c 'git push'` is a usage error).
-export interface NpmRunner {
-  readonly path: true;
+interface NpmRunner {
+  readonly kind: 'npm';
   readonly runs: 'npx' | 'npm';
 }
-// pnpm dlx (pnpm.io/cli/dlx), and its short form pnpx.
-const PNPM_DLX: Wrapper = {
-  ...plain(true),
-  flags: 'cs',
-  long: ['--shell-mode', '--silent'],
-  longValues: ['--package', '--allow-build'],
-  shell: ['-c', '--shell-mode'],
-};
-// util-linux flock(1): flock [options] FILE COMMAND…, or flock [options] FILE -c COMMAND.
-const FLOCK: Wrapper = {
-  ...plain(true),
-  flags: 'sxenoFu',
-  values: 'wEc',
-  long: [
-    '--shared',
-    '--exclusive',
-    '--unlock',
-    '--nb',
-    '--nonblock',
-    '--nonblocking',
-    '--close',
-    '--no-fork',
-    '--fcntl',
-    '--verbose',
+
+export type Wrapper = CommandWrapper | SubcommandWrapper | NpmRunner;
+
+// Whether a path such as /usr/bin/env names the wrapper: true for a program, false for a
+// builtin of the shell.
+export const onPath = (wrapper: Wrapper): boolean =>
+  wrapper.kind !== 'command' || wrapper.path;
+
+const NONE: Operands = { kind: 'none' };
+
+function command<const G extends Grammar>(
+  grammar: G,
+  meanings: Meanings<G>,
+  operands: Operands = NONE,
+  more: {
+    readonly path?: false;
+    readonly legacy?: RegExp;
+    readonly edits?: readonly EnvironmentEdit[];
+  } = {},
+): CommandWrapper {
+  return {
+    kind: 'command',
+    grammar,
+    meanings,
+    operands,
+    path: more.path ?? true,
+    ...(more.legacy === undefined ? {} : { legacy: more.legacy }),
+    edits: more.edits ?? [],
+  };
+}
+
+// --help and --version of a GNU program print and exit (GETOPT_HELP_OPTION_DECL).
+const GNU = { '--help': 'alone', '--version': 'alone' } as const;
+// util-linux spells them -h and -V.
+const UTIL_LINUX = { '-h': 'alone', '-V': 'alone' } as const;
+// The security policy of sudo (env_reset, env_keep) and doas (keepenv, setenv) decides
+// the command's environment, -E or not.
+const POLICY: readonly EnvironmentEdit[] = [{ kind: 'unknown' }];
+// The variables that preload a library: LD_PRELOAD, and dyld's on macOS.
+const PRELOAD = [
+  'LD_PRELOAD',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_FORCE_FLAT_NAMESPACE',
+] as const;
+
+// The grammars below are written by hand: each is a builtin of the shell or a program
+// whose options are not a getopt optstring and `struct option` array in C (pnpm and its
+// runners in TypeScript, bun in Zig, docker in Go's pflag), so the generator has nothing
+// to read. A builtin's grammar is bash's internal_getopt string and zsh's precommand
+// modifier, which take no long options.
+const EMPTY = { short: '', long: [], permute: false } as const;
+
+// zsh's precommand modifiers run a builtin such as cd in this shell. `command -v` and
+// `-V` name the programs after them.
+const PRECOMMANDS: [string, Wrapper][] = [
+  [
+    'command',
+    command(
+      { short: 'pvV', long: [], permute: false },
+      { '-p': 'inert', '-v': 'alone', '-V': 'alone' },
+      NONE,
+      { path: false },
+    ),
   ],
-  longValues: [
-    '--timeout',
-    '--wait',
-    '--conflict-exit-code',
-    '--start',
-    '--length',
-    '--command',
-  ],
-  operands: one,
-  permute: true,
-  call: ['-c', '--command'],
-};
-// script(1): util-linux `script [options] [FILE] -c COMMAND` and BSD
-// `script [-aeFkqr] [FILE [COMMAND…]]`.
-const SCRIPT: Wrapper = {
-  ...plain(true),
-  flags: 'aefqFkr',
-  values: 'IOBTmEoc',
-  attached: 't',
-  long: ['--append', '--return', '--flush', '--force', '--quiet', '--timing'],
-  longValues: [
-    '--log-in',
-    '--log-out',
-    '--log-io',
-    '--log-timing',
-    '--logging-format',
-    '--echo',
-    '--output-limit',
-    '--command',
-  ],
-  operands: optional,
-  permute: true,
-  call: ['-c', '--command'],
-};
-// xargs runs its command with more operands from stdin, so it is no wrapper: see the walk.
-export const WRAPPERS: ReadonlyMap<string, Wrapper | NpmRunner> = new Map<
-  string,
-  Wrapper | NpmRunner
->([
+  ['builtin', command(EMPTY, {}, NONE, { path: false })],
+  ['noglob', command(EMPTY, {}, NONE, { path: false })],
+  ['nocorrect', command(EMPTY, {}, NONE, { path: false })],
+];
+// The words that keep a builtin in this shell, so a `cd` after them moves this shell.
+export const SHELL_PRECOMMANDS: ReadonlyMap<string, Wrapper> = new Map([
   ...PRECOMMANDS,
-  ['exec', { ...plain(false), flags: 'cl', values: 'a' }],
+  ['time', command(EMPTY, {}, NONE, { path: false })],
+]);
+// The `time` keyword, and /usr/bin/time with its options (GNU time and the macOS one).
+// mvdan/sh leaves the options of the keyword in the words of the command it times:
+// `time -o f git …`.
+export const TIME = command(TIME_GRAMMAR, {
+  ...GNU,
+  '-V': 'alone',
+  '-a': 'inert',
+  '-f': 'inert',
+  '-o': 'inert',
+  '-p': 'inert',
+  '-q': 'inert',
+  '-v': 'inert',
+  '-h': 'inert',
+  '-l': 'inert',
+});
+const timeout = command(
+  TIMEOUT,
+  {
+    ...GNU,
+    '-f': 'inert',
+    '-k': 'inert',
+    '-p': 'inert',
+    '-q': 'inert',
+    '-s': 'inert',
+    '-v': 'inert',
+  },
+  { kind: 'duration' },
+);
+// pnpm exec (pnpm.io/cli/exec, /filtering, /pnpm-cli).
+const PNPM_EXEC = command(
+  {
+    short: 'rcF:',
+    long: [
+      { name: 'recursive', arg: 'none', alias: 'r' },
+      { name: 'parallel', arg: 'none' },
+      { name: 'no-reporter-hide-prefix', arg: 'none' },
+      { name: 'report-summary', arg: 'none' },
+      { name: 'shell-mode', arg: 'none', alias: 'c' },
+      { name: 'resume-from', arg: 'required' },
+      { name: 'filter', arg: 'required', alias: 'F' },
+    ],
+    permute: false,
+  },
+  // -r and --filter run the command in the folder of each package they select.
+  {
+    '-c': 'shell',
+    '-r': 'unknown-folder',
+    '-F': 'unknown-folder',
+    '--parallel': 'inert',
+    '--no-reporter-hide-prefix': 'inert',
+    '--report-summary': 'inert',
+    '--resume-from': 'inert',
+  },
+);
+// pnpm dlx (pnpm.io/cli/dlx), and its short form pnpx.
+const PNPM_DLX = command(
+  {
+    short: 'cs',
+    long: [
+      { name: 'shell-mode', arg: 'none', alias: 'c' },
+      { name: 'silent', arg: 'none', alias: 's' },
+      { name: 'package', arg: 'required' },
+      { name: 'allow-build', arg: 'required' },
+    ],
+    permute: false,
+  },
+  {
+    '-c': 'shell',
+    '-s': 'inert',
+    '--package': 'inert',
+    '--allow-build': 'inert',
+  },
+);
+// xargs runs its command with more operands from stdin, so it is no wrapper: see the walk.
+export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
+  ...PRECOMMANDS,
+  [
+    'exec',
+    // bash's exec -c runs the command with an empty environment.
+    command(
+      { short: 'cla:', long: [], permute: false },
+      { '-c': 'clear-environment', '-l': 'inert', '-a': 'inert' },
+      NONE,
+      { path: false },
+    ),
+  ],
   ['time', TIME],
   ['timeout', timeout],
   ['gtimeout', timeout],
-  // GNU nice(1): -n N, --adjustment=N, and the legacy -N and --N.
+  // GNU nice reads -N and --N before its options (nice.c).
   [
     'nice',
-    {
-      ...plain(true),
-      values: 'n',
-      longValues: ['--adjustment'],
-      legacy: /^--?\d+$/,
-    },
+    command(NICE, { ...GNU, '-n': 'inert' }, NONE, { legacy: /^--?\d+$/ }),
   ],
-  // GNU env(1) and the BSD one.
   [
     'env',
-    {
-      ...plain(true),
-      flags: 'iv0',
-      values: 'uCPSa',
-      long: [
-        '-',
-        '--ignore-environment',
-        '--null',
-        '--debug',
-        '--block-signal',
-        '--default-signal',
-        '--ignore-signal',
-        '--list-signal-handling',
-      ],
-      longValues: ['--unset', '--chdir', '--split-string', '--argv0'],
-      operands: assignments(/^[^=]+=/),
-      folder: ['-C', '--chdir'],
-      split: ['-S', '--split-string'],
-    },
+    command(
+      ENV,
+      {
+        ...GNU,
+        '-C': 'folder',
+        '-S': 'split',
+        '-i': 'clear-environment',
+        '-': 'clear-environment',
+        '-u': 'unset',
+        '--env0-from': 'read-environment',
+        '-a': 'inert',
+        '-v': 'inert',
+        '-0': 'inert',
+        // Apple's -P searches its value for the program, as PATH does.
+        '-P': 'inert',
+        '--block-signal': 'inert',
+        '--default-signal': 'inert',
+        '--ignore-signal': 'inert',
+        '--list-signal-handling': 'inert',
+        '--quoting-style': 'inert',
+        // GNU env takes a blank as an option only to stop with a usage error, as a
+        // shebang line with options and no -S gives it.
+        '- ': 'alone',
+        '-\t': 'alone',
+        '-\n': 'alone',
+        '-\v': 'alone',
+        '-\f': 'alone',
+        '-\r': 'alone',
+      },
+      { kind: 'assignments', pattern: /^[^=]+=/ },
+    ),
   ],
-  ['caffeinate', { ...plain(true), flags: 'dimsu', values: 'tw' }],
-  ['nohup', plain(true)],
-  // sudo(8): -e edits files, -l lists, -v, -V and -K run no command.
+  [
+    'caffeinate',
+    command(CAFFEINATE, {
+      '-h': 'alone',
+      '-m': 'inert',
+      '-d': 'inert',
+      '-i': 'inert',
+      '-s': 'inert',
+      '-u': 'inert',
+      '-t': 'inert',
+      '-w': 'inert',
+    }),
+  ],
+  ['nohup', command(NOHUP, GNU)],
+  // sudo(8): -e edits files, -l lists, -v, -V and -K run no command, and -h with no
+  // value prints the help. -i starts the command in the target user's home and -R in
+  // another root. sudo reads a VAR=value among its options, as parse_args.c's is_envar
+  // says: a word with a `=` that starts with neither `/` nor `=`.
   [
     'sudo',
-    {
-      ...plain(true),
-      flags: 'AbBEeHiKklnNPSsVv',
-      values: 'CDghpRrTtUu',
-      long: [
-        '--askpass',
-        '--background',
-        '--bell',
-        '--edit',
-        '--list',
-        '--login',
-        '--no-update',
-        '--non-interactive',
-        '--preserve-env',
-        '--preserve-groups',
-        '--remove-timestamp',
-        '--reset-timestamp',
-        '--set-home',
-        '--shell',
-        '--stdin',
-        '--validate',
-        '--version',
-      ],
-      longValues: [
-        '--chdir',
-        '--chroot',
-        '--close-from',
-        '--command-timeout',
-        '--group',
-        '--host',
-        '--other-user',
-        '--prompt',
-        '--role',
-        '--type',
-        '--user',
-      ],
-      alone: [
-        '-e',
-        '--edit',
-        '-l',
-        '--list',
-        '-K',
-        '--remove-timestamp',
-        '-V',
-        '--version',
-        '-v',
-        '--validate',
-      ],
-      operands: assignments(/^[A-Za-z_]\w*=/),
-      folder: ['-D', '--chdir'],
-    },
+    command(
+      SUDO,
+      {
+        '-D': 'folder',
+        '-i': 'unknown-folder',
+        '-R': 'unknown-folder',
+        '-e': 'alone',
+        '-l': 'alone',
+        '-K': 'alone',
+        '-V': 'alone',
+        '-v': 'alone',
+        '-h': 'alone-without-value',
+        '-A': 'inert',
+        '-a': 'inert',
+        '-B': 'inert',
+        '-b': 'inert',
+        '-C': 'inert',
+        '-c': 'inert',
+        '-E': 'inert',
+        '-g': 'inert',
+        '-H': 'inert',
+        '-k': 'inert',
+        '-N': 'inert',
+        '-n': 'inert',
+        '-P': 'inert',
+        '-p': 'inert',
+        '-r': 'inert',
+        '-S': 'inert',
+        '-s': 'inert',
+        '-T': 'inert',
+        '-t': 'inert',
+        '-U': 'inert',
+        '-u': 'inert',
+        '--host': 'inert',
+      },
+      { kind: 'assignments-among-options', pattern: /^[^/=][^=]*=/ },
+      { edits: POLICY },
+    ),
   ],
   // OpenBSD doas(1): -C checks a config, -L clears a login, -s runs a shell.
   [
     'doas',
-    { ...plain(true), flags: 'Lns', values: 'Cu', alone: ['-C', '-L', '-s'] },
+    command(
+      DOAS,
+      {
+        '-C': 'alone',
+        '-L': 'alone',
+        '-s': 'alone',
+        '-a': 'inert',
+        '-n': 'inert',
+        '-u': 'inert',
+      },
+      NONE,
+      { edits: POLICY },
+    ),
   ],
-  // util-linux setsid(1).
   [
     'setsid',
-    { ...plain(true), flags: 'cfw', long: ['--ctty', '--fork', '--wait'] },
+    command(SETSID, {
+      ...UTIL_LINUX,
+      '-c': 'inert',
+      '-f': 'inert',
+      '-w': 'inert',
+    }),
   ],
-  // GNU stdbuf(1).
+  // stdbuf puts its library in the preload variable of the system and gives it the modes
+  // in _STDBUF_I, _STDBUF_O and _STDBUF_E (stdbuf.c set_LD_PRELOAD).
   [
     'stdbuf',
-    {
-      ...plain(true),
-      values: 'ioe',
-      longValues: ['--input', '--output', '--error'],
-    },
+    command(STDBUF, {
+      ...GNU,
+      '-i': { sets: ['_STDBUF_I', ...PRELOAD] },
+      '-o': { sets: ['_STDBUF_O', ...PRELOAD] },
+      '-e': { sets: ['_STDBUF_E', ...PRELOAD] },
+    }),
   ],
-  ['flock', FLOCK],
+  // flock -? stops with a usage error, as any letter it does not know.
+  [
+    'flock',
+    command(
+      FLOCK,
+      {
+        ...UTIL_LINUX,
+        '-?': 'alone',
+        '-s': 'inert',
+        '-e': 'inert',
+        '-x': 'inert',
+        '-n': 'inert',
+        '-o': 'inert',
+        '-F': 'inert',
+        '-u': 'inert',
+        '-w': 'inert',
+        '-E': 'inert',
+        '--fcntl': 'inert',
+        '--length': 'inert',
+        '--start': 'inert',
+        '--verbose': 'inert',
+      },
+      { kind: 'lock-file' },
+    ),
+  ],
   // util-linux ionice(1): -p, -P and -u act on running processes, not on a command.
   [
     'ionice',
-    {
-      ...plain(true),
-      flags: 't',
-      values: 'cnpPu',
-      long: ['--ignore'],
-      longValues: ['--class', '--classdata', '--pid', '--pgid', '--uid'],
-      alone: ['-p', '-P', '-u', '--pid', '--pgid', '--uid'],
-    },
+    command(IONICE, {
+      ...UTIL_LINUX,
+      '-p': 'alone',
+      '-P': 'alone',
+      '-u': 'alone',
+      '-c': 'inert',
+      '-n': 'inert',
+      '-t': 'inert',
+    }),
   ],
-  // GNU chroot(1): the command starts in the new root. --skip-chdir is not read.
+  // GNU chroot(1): the command starts in the new root, or with --skip-chdir in the
+  // caller's folder, which chroot.c allows only when the new root is the old one.
   [
     'chroot',
-    {
-      ...plain(true),
-      longValues: ['--groups', '--userspec'],
-      operands: (words, i) =>
-        i < words.length ? { at: i + 1, folders: [words[i]!.value] } : null,
-    },
+    command(
+      CHROOT,
+      {
+        ...GNU,
+        '--skip-chdir': 'stay',
+        '-G': 'inert',
+        '-g': 'inert',
+        '-u': 'inert',
+        '--groups': 'inert',
+        '--userspec': 'inert',
+      },
+      { kind: 'root' },
+    ),
   ],
-  ['script', SCRIPT],
-  ['npx', { path: true, runs: 'npx' }],
-  ['npm', { path: true, runs: 'npm' }],
+  // script(1): util-linux `script [options] [FILE] -c COMMAND` and BSD
+  // `script [-aeFkqr] [FILE [COMMAND…]]`, whose -p plays a recorded session back.
+  [
+    'script',
+    command(
+      SCRIPT,
+      {
+        ...UTIL_LINUX,
+        '-c': 'call',
+        '-p': 'alone',
+        '-a': 'inert',
+        '-B': 'inert',
+        '-e': 'inert',
+        '-E': 'inert',
+        '-f': 'inert',
+        '-I': 'inert',
+        '-O': 'inert',
+        '-o': 'inert',
+        '-q': 'inert',
+        '-m': 'inert',
+        '-T': 'inert',
+        '-t': 'inert',
+        '-d': 'inert',
+        '-F': 'inert',
+        '-k': 'inert',
+        '-r': 'inert',
+        '--force': 'inert',
+      },
+      { kind: 'optional', again: true },
+    ),
+  ],
+  ['npx', { kind: 'npm', runs: 'npx' }],
+  ['npm', { kind: 'npm', runs: 'npm' }],
   ['pnpx', PNPM_DLX],
   [
     'pnpm',
     {
-      ...plain(true),
-      flags: 'rw',
-      values: 'CF',
-      long: ['--recursive', '--workspace-root'],
-      longValues: ['--dir', '--filter'],
-      folder: ['-C', '--dir'],
-      then: new Map([
+      kind: 'subcommands',
+      // pnpm's options before its subcommand.
+      grammar: {
+        short: 'rwC:F:',
+        long: [
+          { name: 'recursive', arg: 'none', alias: 'r' },
+          { name: 'workspace-root', arg: 'none', alias: 'w' },
+          { name: 'dir', arg: 'required', alias: 'C' },
+          { name: 'filter', arg: 'required', alias: 'F' },
+        ],
+        permute: false,
+      },
+      // -r, -w and --filter run the subcommand in the folder of each package they select.
+      meanings: {
+        '-C': 'folder',
+        '-r': 'unknown-folder',
+        '-w': 'unknown-folder',
+        '-F': 'unknown-folder',
+      },
+      subcommands: new Map([
         ['exec', PNPM_EXEC],
         ['dlx', PNPM_DLX],
       ]),
@@ -373,30 +541,57 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper | NpmRunner> = new Map<
   // bun.com/docs/pm/bunx.
   [
     'bunx',
-    {
-      ...plain(true),
-      values: 'p',
-      long: ['--bun', '--no-install', '--verbose', '--silent'],
-      longValues: ['--package'],
-    },
+    command(
+      {
+        short: 'p:',
+        long: [
+          { name: 'bun', arg: 'none' },
+          { name: 'no-install', arg: 'none' },
+          { name: 'verbose', arg: 'none' },
+          { name: 'silent', arg: 'none' },
+          { name: 'package', arg: 'required', alias: 'p' },
+        ],
+        permute: false,
+      },
+      {
+        '-p': 'inert',
+        '--bun': 'inert',
+        '--no-install': 'inert',
+        '--verbose': 'inert',
+        '--silent': 'inert',
+      },
+    ),
   ],
 ]);
 
+// What a wrapper does to the environment of its command, in order: env -i,
+// --ignore-environment or `-` empty it; -u NAME drops NAME (null when the walk does not
+// know it); the word at `at`, a NAME=value operand, sets NAME; every variable becomes one
+// the walk does not know (env --env0-from, which reads a file, and the policy of sudo and
+// doas); or the variables `names` do (stdbuf's preload).
+export type EnvironmentEdit =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'vary'; readonly names: readonly string[] }
+  | { readonly kind: 'unset'; readonly name: string | null }
+  | { readonly kind: 'set'; readonly at: number };
+
 // What a wrapper and its options leave: the index of the next word, with the folders its
-// options name (null for one the walk does not know) and each valued option with its
-// value; for npm, the index of its command in the words as npm orders them (its options
-// after the command move in front of it, and the `--` it drops too); env's -S string with
-// the words before it (`options`, as written) and the index after it; the script of a
-// runner's -c option; for a runner in shell mode, the index of the words it joins into a
-// script; the shell npm starts with no command, which reads its script from stdin; or an
-// option its synopsis does not have, after which the walk cannot tell an option's value
-// from the command.
+// options name (null for one the walk does not know), each option with its value and what
+// it does to the environment; for npm, the index of its command in the words as npm
+// orders them (its options after the command move in front of it, and the `--` it drops
+// too); env's -S string with the words before it (`options`, as written) and the index
+// after it; the script of a runner's -c option; for a runner in shell mode, the index of
+// the words it joins into a script; the shell npm starts with no command, which reads its
+// script from stdin; or an option its synopsis does not have, after which the walk cannot
+// tell an option's value from the command.
 export type Unwrapped =
   | {
       readonly kind: 'next';
       readonly at: number;
       readonly folders: readonly (string | null)[];
-      readonly options: readonly (readonly [string, string | null])[];
+      readonly options: readonly Option[];
+      readonly edits: readonly EnvironmentEdit[];
     }
   | {
       readonly kind: 'reordered';
@@ -427,14 +622,19 @@ export type Unwrapped =
 // synopsis (no command follows, or an option says none does). `source` gives a word as
 // written.
 export function unwrap(
-  wrapper: Wrapper | NpmRunner,
+  wrapper: Wrapper,
   words: readonly Lexeme[],
   from: number,
   source: (i: number) => string,
 ): Unwrapped | null {
-  return 'runs' in wrapper
-    ? npmRunner(wrapper.runs, words, from)
-    : wrapperOptions(wrapper, words, from, source);
+  switch (wrapper.kind) {
+    case 'npm':
+      return npmRunner(wrapper.runs, words, from);
+    case 'subcommands':
+      return subcommand(wrapper, words, from, source);
+    case 'command':
+      return commandOptions(wrapper, words, from, source);
+  }
 }
 
 function npmRunner(
@@ -481,211 +681,422 @@ function npmRunner(
   };
 }
 
-function wrapperOptions(
-  wrapper: Wrapper,
+// The options of a wrapper read with its grammar, and what they mean: the folders, the
+// changes of the environment, the script an option gives sh in place of the command,
+// whether the command's words are a script, whether the caller's folder stays, or that no
+// command follows, or what runs in its place.
+type Meant =
+  | {
+      readonly kind: 'options';
+      readonly at: number;
+      readonly options: readonly Option[];
+      readonly folders: readonly (string | null)[];
+      readonly edits: readonly EnvironmentEdit[];
+      readonly call: { readonly script: string | null } | null;
+      readonly shell: boolean;
+      readonly stay: boolean;
+    }
+  | { readonly kind: 'alone' }
+  | Extract<Unwrapped, { kind: 'split' | 'unknown-option' }>;
+
+// The word before `at` is the `--` that ended the options, as getopt's callers test it
+// (ssh's opt_terminated, sudo's got_end_of_args).
+const ended = (words: readonly Token[], at: number): boolean =>
+  at > 0 && unquote(words[at - 1]!.written) === '--';
+
+function meant(
+  wrapper: CommandWrapper | SubcommandWrapper,
+  words: readonly Token[],
+  from: number,
+  source: (i: number) => string,
+): Meant {
+  let at = from;
+  if (wrapper.kind === 'command' && wrapper.legacy !== undefined)
+    while (
+      at < words.length &&
+      wrapper.legacy.test(unquote(words[at]!.written))
+    )
+      at += 1;
+  const options: Option[] = [];
+  const assigned: EnvironmentEdit[] = [];
+  for (;;) {
+    const read = readOptions(wrapper.grammar, words, at);
+    if (read.kind === 'unknown-option') return read;
+    options.push(...read.options);
+    at = read.at;
+    const among =
+      wrapper.kind === 'command' &&
+      wrapper.operands.kind === 'assignments-among-options'
+        ? wrapper.operands.pattern
+        : null;
+    if (
+      among === null ||
+      at >= words.length ||
+      ended(words, at) ||
+      !among.test(unquote(words[at]!.written))
+    )
+      break;
+    assigned.push({ kind: 'set', at });
+    at += 1;
+  }
+  const folders: (string | null)[] = [];
+  const edits: EnvironmentEdit[] = [
+    ...(wrapper.kind === 'command' ? wrapper.edits : []),
+  ];
+  let call: { readonly script: string | null } | null = null;
+  let shell = false;
+  let alone = false;
+  let stay = false;
+  let lost = false;
+  for (const option of options) {
+    const effect = wrapper.meanings[option.name];
+    if (typeof effect === 'object') {
+      edits.push({ kind: 'vary', names: effect.sets });
+      continue;
+    }
+    switch (effect) {
+      case 'folder':
+        folders.push(option.value);
+        break;
+      case 'split':
+        return {
+          kind: 'split',
+          options: [
+            ...Array.from({ length: option.at - from }, (_, i) =>
+              source(from + i),
+            ),
+            ...(option.cluster ? [`-${option.cluster}`] : []),
+          ],
+          string: option.value,
+          at: option.next,
+        };
+      case 'call':
+        call = { script: option.value };
+        break;
+      case 'shell':
+        shell = true;
+        break;
+      case 'alone':
+        alone = true;
+        break;
+      case 'alone-without-value':
+        if (option.value === null) alone = true;
+        break;
+      case 'clear-environment':
+        edits.push({ kind: 'clear' });
+        break;
+      case 'unset':
+        edits.push({ kind: 'unset', name: option.value });
+        break;
+      case 'read-environment':
+        edits.push({ kind: 'unknown' });
+        break;
+      case 'unknown-folder':
+        lost = true;
+        break;
+      case 'stay':
+        stay = true;
+        break;
+      case 'inert':
+      case 'walked':
+        break;
+      case 'refused':
+      case undefined:
+        return { kind: 'unknown-option', option: option.name };
+    }
+  }
+  if (lost) folders.push(null);
+  if (alone) return { kind: 'alone' };
+  return {
+    kind: 'options',
+    at,
+    options,
+    folders,
+    edits: [...edits, ...assigned],
+    call,
+    shell,
+    stay,
+  };
+}
+
+// pnpm's options, then one of its subcommands with its own. An option pnpm does not have
+// matters only when that subcommand follows.
+function subcommand(
+  wrapper: SubcommandWrapper,
   words: readonly Lexeme[],
   from: number,
   source: (i: number) => string,
 ): Unwrapped | null {
-  const folders: (string | null)[] = [];
-  const options: (readonly [string, string | null])[] = [];
-  let shellMode = false;
-  let alone = false;
-  let j = from;
-  // An option the synopsis does not have. Before a subcommand such as pnpm's `exec`, it
-  // matters only when that subcommand follows.
-  const unknown = (option: string): Unwrapped | null =>
-    wrapper.then.size === 0 ||
-    words.slice(j + 1).some(({ written }) => wrapper.then.has(unquote(written)))
-      ? { kind: 'unknown-option', option }
+  const before = meant(wrapper, words, from, source);
+  if (before.kind === 'unknown-option')
+    return words
+      .slice(from)
+      .some(({ written }) => wrapper.subcommands.has(unquote(written)))
+      ? before
       : null;
-  for (; j < words.length; j += 1) {
-    const word = unquote(words[j]!.written);
-    if (word === '--') {
+  if (before.kind === 'alone') return null;
+  if (before.kind !== 'options') return before;
+  if (before.call !== null)
+    return {
+      kind: 'call',
+      script: before.call.script,
+      folders: before.folders,
+    };
+  const then =
+    words[before.at] === undefined
+      ? undefined
+      : wrapper.subcommands.get(unquote(words[before.at]!.written));
+  if (then === undefined) return null;
+  const after = unwrap(then, words, before.at + 1, source);
+  if (
+    after === null ||
+    after.kind === 'split' ||
+    after.kind === 'unknown-option'
+  )
+    return after;
+  return after.kind === 'next'
+    ? {
+        ...after,
+        folders: [...before.folders, ...after.folders],
+        options: [...before.options, ...after.options],
+        edits: [...before.edits, ...after.edits],
+      }
+    : { ...after, folders: [...before.folders, ...after.folders] };
+}
+
+// A duration as timeout reads it: a number strtod takes (a decimal or hex float with its
+// exponent, inf or infinity), then one of the units s, m, h and d; or a variable's value.
+const DURATION =
+  /^(?:\s*\+?(?:(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|0x(?:[\da-f]+\.?[\da-f]*|\.[\da-f]+)(?:p[+-]?\d+)?|inf(?:inity)?)[smhd]?|\$\{?[A-Za-z_]\w*\}?)$/i;
+
+// A word that looks like an option, before a `--`, from `at` on: where the owners' getopts
+// disagree on reading options after an operand, the line can be read both ways.
+const optionAfterOperand = (
+  words: readonly Token[],
+  at: number,
+): string | null => {
+  for (let i = at; i < words.length; i += 1) {
+    const word = unquote(words[i]!.written);
+    if (word === '--') return null;
+    if (/^-./.test(word)) return word;
+  }
+  return null;
+};
+
+function commandOptions(
+  wrapper: CommandWrapper,
+  words: readonly Lexeme[],
+  from: number,
+  source: (i: number) => string,
+): Unwrapped | null {
+  const options = meant(wrapper, words, from, source);
+  if (options.kind === 'alone') return null;
+  if (options.kind !== 'options') return options;
+  let j = options.at;
+  const written = (i: number) => unquote(words[i]?.written ?? '');
+  const folders = [...options.folders];
+  const edits = [...options.edits];
+  const operands = wrapper.operands;
+  switch (operands.kind) {
+    case 'none':
+      break;
+    case 'assignments':
+      for (; j < words.length && operands.pattern.test(written(j)); j += 1)
+        edits.push({ kind: 'set', at: j });
+      break;
+    case 'assignments-among-options':
+      break;
+    case 'duration':
+      if (j >= words.length) return null;
+      // timeout stops with a usage error at a word that is no duration, but the walk
+      // cannot tell such a word from a form of strtod it does not match.
+      if (!DURATION.test(written(j)))
+        return { kind: 'unknown-option', option: written(j) };
       j += 1;
       break;
-    }
-    if (wrapper.legacy?.test(word)) continue;
-    const start = j;
-    // The value of the option at `start`: the rest of its word after `cut` characters, or
-    // the next word.
-    const optionValue = (cut: number) =>
-      cut < word.length
-        ? (words[start]!.value?.slice(cut) ?? null)
-        : (words[(j += 1)]?.value ?? null);
-    let option: string;
-    let value: string | null;
-    let before = '';
-    const name = word.split('=')[0]!;
-    if (wrapper.long.includes(name)) {
-      if (wrapper.shell.includes(word)) shellMode = true;
-      if (wrapper.alone.includes(name)) alone = true;
-      continue;
-    }
-    if (word.startsWith('--')) {
-      option = name;
-      if (!wrapper.longValues.includes(option)) return unknown(option);
-      value = optionValue(word.includes('=') ? option.length + 1 : word.length);
-    } else {
-      if (!/^-./.test(word)) break;
-      let k = 1;
-      while (k < word.length && wrapper.flags.includes(word[k]!)) k += 1;
-      const cluster = word.slice(1, k);
-      if (
-        wrapper.shell.some(
-          (flag) => /^-.$/.test(flag) && cluster.includes(flag[1]!),
-        )
-      )
-        shellMode = true;
-      if (
-        wrapper.alone.some(
-          (flag) => /^-.$/.test(flag) && cluster.includes(flag[1]!),
-        )
-      )
-        alone = true;
-      if (k === word.length) continue;
-      if (wrapper.attached.includes(word[k]!)) continue;
-      if (!wrapper.values.includes(word[k]!)) return unknown(`-${word[k]}`);
-      option = `-${word[k]}`;
-      before = cluster;
-      value = optionValue(k + 1);
-    }
-    if (wrapper.alone.includes(option)) alone = true;
-    options.push([option, value]);
-    if (wrapper.split.includes(option))
-      return {
-        kind: 'split',
-        options: [
-          ...Array.from({ length: start - from }, (_, i) => source(from + i)),
-          ...(before ? [`-${before}`] : []),
-        ],
-        string: value,
-        at: j + 1,
-      };
-    if (wrapper.call.includes(option))
-      return { kind: 'call', script: value, folders };
-    if (wrapper.folder.includes(option)) folders.push(value);
-  }
-  if (alone) return null;
-  if (wrapper.then.size > 0) {
-    const then =
-      words[j] === undefined
-        ? undefined
-        : wrapper.then.get(unquote(words[j]!.written));
-    if (then === undefined) return null;
-    const after = unwrap(then, words, j + 1, source);
-    if (
-      after === null ||
-      after.kind === 'split' ||
-      after.kind === 'unknown-option'
-    )
-      return after;
-    return after.kind === 'next'
-      ? {
+    case 'root':
+      if (j >= words.length) return null;
+      if (!options.stay) folders.push(words[j]!.value);
+      j += 1;
+      break;
+    case 'lock-file':
+      if (j >= words.length) return null;
+      j += 1;
+      if (written(j) === '-c' || written(j) === '--command')
+        return { kind: 'call', script: words[j + 1]?.value ?? null, folders };
+      break;
+    case 'one':
+    case 'optional': {
+      if (operands.kind === 'one' && j >= words.length) return null;
+      const at = Math.min(j + 1, words.length);
+      // After a `--` before the operand, getopt reads no option again.
+      if (!operands.again || at === j || ended(words, j)) {
+        j = at;
+        break;
+      }
+      const after = commandOptions(
+        { ...wrapper, operands: NONE, edits: [] },
+        words,
+        at,
+        source,
+      );
+      if (after === null || after.kind === 'unknown-option') return after;
+      if (after.kind === 'next' && options.call !== null)
+        return {
+          kind: 'call',
+          script: options.call.script,
+          folders: [...folders, ...after.folders],
+        };
+      if (after.kind === 'next')
+        return {
           ...after,
           folders: [...folders, ...after.folders],
-          options: [...options, ...after.options],
-        }
-      : { ...after, folders: [...folders, ...after.folders] };
+          options: [...options.options, ...after.options],
+          edits: [...edits, ...after.edits],
+        };
+      if (after.kind === 'split') return after;
+      return { ...after, folders: [...folders, ...after.folders] };
+    }
   }
-  const operands = wrapper.operands(words, j);
-  if (operands === null) return null;
-  folders.push(...operands.folders);
-  if (wrapper.permute && operands.at > j) {
-    const after = unwrap(
-      { ...wrapper, operands: noOperands, permute: false },
-      words,
-      operands.at,
-      source,
-    );
-    if (after?.kind !== 'next') return after;
-    return {
-      ...after,
-      folders: [...folders, ...after.folders],
-      options: [...options, ...after.options],
-    };
+  if (wrapper.grammar.permute === 'owners-differ' && !ended(words, j)) {
+    const option = optionAfterOperand(words, j);
+    if (option !== null) return { kind: 'unknown-option', option };
   }
-  return shellMode
-    ? { kind: 'shell', at: operands.at, folders }
-    : { kind: 'next', at: operands.at, folders, options };
+  if (options.call !== null)
+    return { kind: 'call', script: options.call.script, folders };
+  return options.shell
+    ? { kind: 'shell', at: j, folders }
+    : { kind: 'next', at: j, folders, options: options.options, edits };
 }
 
 // The programs that run a command given in their words, which the walk yields as a
 // simple command of its own. xargs adds operands from stdin after the command's words.
-// GNU xargs' -i, -l and -e take a value only in their own word, and --replace, --eof and
-// --max-lines only after `=`.
-export const XARGS: Wrapper = {
-  ...plain(true),
-  flags: '0oprtx',
-  values: 'EIJLnPRSsad',
-  attached: 'ile',
-  long: [
-    '--null',
-    '--no-run-if-empty',
-    '--verbose',
-    '--interactive',
-    '--exit',
-    '--open-tty',
-    '--replace',
-    '--eof',
-    '--max-lines',
-  ],
-  longValues: [
-    '--arg-file',
-    '--delimiter',
-    '--max-args',
-    '--max-procs',
-    '--max-chars',
-    '--process-slot-var',
-  ],
-};
-// ssh's options from OpenSSH's synopsis, then the host: the words after it are the command
-// the remote shell runs.
-export const SSH: Wrapper = {
-  ...plain(true),
-  flags: '46AaCfGgKkMNnqsTtVvXxYy',
-  values: 'BbcDEeFIiJLlmOoPpQRSWw',
-  operands: one,
-};
-// util-linux su(1): su [options] [-] [USER [ARGUMENT…]], whose -c gives the user's shell
-// a script. The arguments after the user go to that shell.
-export const SU: Wrapper = {
-  ...plain(true),
-  flags: 'flmpP',
-  values: 'cgGsw',
-  long: ['-', '--login', '--preserve-environment', '--pty'],
-  longValues: [
-    '--command',
-    '--session-command',
-    '--group',
-    '--supp-group',
-    '--shell',
-    '--whitelist-environment',
-  ],
-  operands: optional,
-  permute: true,
-  call: ['-c', '--command', '--session-command'],
-};
-// watch's options (procps-ng and the BSD port), then the command it runs through sh -c.
-export const WATCH: Wrapper = {
-  ...plain(true),
-  flags: 'bcdeghprtwxC',
-  values: 'nq',
-  long: [
-    '--beep',
-    '--color',
-    '--no-color',
-    '--differences',
-    '--errexit',
-    '--chgexit',
-    '--no-title',
-    '--exec',
-    '--precise',
-    '--no-wrap',
-    '--no-rerun',
-  ],
-  longValues: ['--interval', '--equexit'],
-};
+// --process-slot-var gives the command a variable the walk does not set.
+export const XARGS = command(XARGS_GRAMMAR, {
+  '-h': 'alone',
+  '-v': 'alone',
+  '--process-slot-var': 'refused',
+  '-0': 'inert',
+  '-a': 'inert',
+  '-E': 'inert',
+  '-e': 'inert',
+  '-i': 'inert',
+  '-I': 'inert',
+  '-l': 'inert',
+  '-L': 'inert',
+  '-n': 'inert',
+  '-o': 'inert',
+  '-p': 'inert',
+  '-r': 'inert',
+  '-s': 'inert',
+  '-t': 'inert',
+  '-x': 'inert',
+  '-P': 'inert',
+  '-d': 'inert',
+  '-J': 'inert',
+  '-R': 'inert',
+  '-S': 'inert',
+});
+// ssh's options, then the host, then its options again unless a `--` came before the
+// host (ssh.c `goto again`): the words after them are the command the remote shell runs.
+// -V, -G, -Q and -Z print and exit; the walk reads -o and -F where it reads ssh.
+export const SSH = command(
+  SSH_GRAMMAR,
+  {
+    '-V': 'alone',
+    '-G': 'alone',
+    '-Q': 'alone',
+    '-Z': 'alone',
+    '-o': 'walked',
+    '-F': 'walked',
+    '-1': 'inert',
+    '-2': 'inert',
+    '-4': 'inert',
+    '-6': 'inert',
+    '-A': 'inert',
+    '-C': 'inert',
+    '-K': 'inert',
+    '-M': 'inert',
+    '-N': 'inert',
+    '-T': 'inert',
+    '-X': 'inert',
+    '-Y': 'inert',
+    '-a': 'inert',
+    '-f': 'inert',
+    '-g': 'inert',
+    '-k': 'inert',
+    '-n': 'inert',
+    '-q': 'inert',
+    '-s': 'inert',
+    '-t': 'inert',
+    '-v': 'inert',
+    '-x': 'inert',
+    '-y': 'inert',
+    '-B': 'inert',
+    '-D': 'inert',
+    '-E': 'inert',
+    '-I': 'inert',
+    '-J': 'inert',
+    '-L': 'inert',
+    '-O': 'inert',
+    '-P': 'inert',
+    '-R': 'inert',
+    '-S': 'inert',
+    '-W': 'inert',
+    '-b': 'inert',
+    '-c': 'inert',
+    '-e': 'inert',
+    '-i': 'inert',
+    '-l': 'inert',
+    '-m': 'inert',
+    '-p': 'inert',
+    '-w': 'inert',
+  },
+  { kind: 'one', again: true },
+);
+// su [options] [-] [USER [ARGUMENT…]], whose -c gives the user's shell a script. The
+// arguments after the user go to that shell. A login (-, -l) starts in the user's home.
+export const SU = command(
+  SU_GRAMMAR,
+  {
+    ...UTIL_LINUX,
+    '-c': 'call',
+    '-C': 'call',
+    '-l': 'unknown-folder',
+    '-': 'unknown-folder',
+    '-f': 'inert',
+    '-g': 'inert',
+    '-G': 'inert',
+    '-m': 'inert',
+    '-p': 'inert',
+    '-P': 'inert',
+    '-T': 'inert',
+    '-s': 'inert',
+    '-u': 'inert',
+    '-w': 'inert',
+  },
+  { kind: 'optional', again: true },
+);
+// watch's options, then the command it runs through sh -c, or with -x as its words.
+export const WATCH = command(WATCH_GRAMMAR, {
+  '-h': 'alone',
+  '-v': 'alone',
+  '-x': 'walked',
+  '-b': 'inert',
+  '-C': 'inert',
+  '-c': 'inert',
+  '-e': 'inert',
+  '-f': 'inert',
+  '-d': 'inert',
+  '-g': 'inert',
+  '-q': 'inert',
+  '-n': 'inert',
+  '-p': 'inert',
+  '-r': 'inert',
+  '-s': 'inert',
+  '-t': 'inert',
+  '-w': 'inert',
+});
 // The find actions that run a command up to `;` or `+`; -execdir and -okdir run it in the
 // folder of each file.
 export const FIND_RUNS: ReadonlyMap<string, 'here' | 'file'> = new Map([
@@ -694,258 +1105,269 @@ export const FIND_RUNS: ReadonlyMap<string, 'here' | 'file'> = new Map([
   ['-execdir', 'file'],
   ['-okdir', 'file'],
 ]);
-// The options of a docker command: the long ones that take no value and those that take
-// one, after `=` or as the next word, and the letters of the short ones of each kind.
-interface DockerOptions {
-  readonly flags: ReadonlySet<string>;
-  readonly values: ReadonlySet<string>;
-  readonly shortFlags: string;
-  readonly shortValues: string;
-}
+
+// docker's options, read by Go's pflag: a long option that takes no value takes `=true`
+// or `=false`, so it is optional here.
+const switches = (...names: string[]) =>
+  names.map((name) => ({ name, arg: 'optional' as const }));
+const values = (...names: string[]) =>
+  names.map((name) => ({ name, arg: 'required' as const }));
+const aliased = (
+  options: readonly { name: string; arg: 'optional' | 'required' }[],
+  aliases: Readonly<Record<string, string>>,
+) =>
+  options.map((option) =>
+    aliases[option.name] === undefined
+      ? option
+      : { ...option, alias: aliases[option.name]! },
+  );
+
+// docker's own options before the subcommand (`docker --help`, Docker 28): --help and
+// --version print and exit.
+const DOCKER_GLOBAL = command(
+  {
+    short: 'Dc:H:l:hv',
+    long: aliased(
+      [
+        ...switches('debug', 'help', 'tls', 'tlsverify', 'version'),
+        ...values(
+          'config',
+          'context',
+          'host',
+          'log-level',
+          'tlscacert',
+          'tlscert',
+          'tlskey',
+        ),
+      ],
+      {
+        debug: 'D',
+        context: 'c',
+        host: 'H',
+        'log-level': 'l',
+        help: 'h',
+        version: 'v',
+      },
+    ),
+    permute: false,
+  },
+  {
+    '-h': 'alone',
+    '-v': 'alone',
+    '-D': 'inert',
+    '-c': 'inert',
+    '-H': 'inert',
+    '-l': 'inert',
+    '--tls': 'inert',
+    '--tlsverify': 'inert',
+    '--config': 'inert',
+    '--tlscacert': 'inert',
+    '--tlscert': 'inert',
+    '--tlskey': 'inert',
+  },
+);
 // The options of `docker run` and `docker exec` (`docker run --help`, Docker 28).
-const DOCKER_FLAGS = new Set([
-  '--detach',
-  '--disable-content-trust',
-  '--help',
-  '--init',
-  '--interactive',
-  '--no-healthcheck',
-  '--oom-kill-disable',
-  '--privileged',
-  '--publish-all',
-  '--quiet',
-  '--read-only',
-  '--rm',
-  '--sig-proxy',
-  '--tty',
-  '--use-api-socket',
-]);
-const DOCKER_VALUES = new Set([
-  '--add-host',
-  '--annotation',
-  '--attach',
-  '--blkio-weight',
-  '--blkio-weight-device',
-  '--cap-add',
-  '--cap-drop',
-  '--cgroup-parent',
-  '--cgroupns',
-  '--cidfile',
-  '--cpu-period',
-  '--cpu-quota',
-  '--cpu-rt-period',
-  '--cpu-rt-runtime',
-  '--cpu-shares',
-  '--cpus',
-  '--cpuset-cpus',
-  '--cpuset-mems',
-  '--detach-keys',
-  '--device',
-  '--device-cgroup-rule',
-  '--device-read-bps',
-  '--device-read-iops',
-  '--device-write-bps',
-  '--device-write-iops',
-  '--dns',
-  '--dns-option',
-  '--dns-search',
-  '--domainname',
-  '--entrypoint',
-  '--env',
-  '--env-file',
-  '--expose',
-  '--gpus',
-  '--group-add',
-  '--health-cmd',
-  '--health-interval',
-  '--health-retries',
-  '--health-start-interval',
-  '--health-start-period',
-  '--health-timeout',
-  '--hostname',
-  '--ip',
-  '--ip6',
-  '--ipc',
-  '--isolation',
-  '--label',
-  '--label-file',
-  '--link',
-  '--link-local-ip',
-  '--log-driver',
-  '--log-opt',
-  '--mac-address',
-  '--memory',
-  '--memory-reservation',
-  '--memory-swap',
-  '--memory-swappiness',
-  '--mount',
-  '--name',
-  '--network',
-  '--network-alias',
-  '--oom-score-adj',
-  '--pid',
-  '--pids-limit',
-  '--platform',
-  '--publish',
-  '--pull',
-  '--restart',
-  '--runtime',
-  '--security-opt',
-  '--shm-size',
-  '--stop-signal',
-  '--stop-timeout',
-  '--storage-opt',
-  '--sysctl',
-  '--tmpfs',
-  '--ulimit',
-  '--umask',
-  '--user',
-  '--userns',
-  '--uts',
-  '--volume',
-  '--volume-driver',
-  '--volumes-from',
-  '--workdir',
-]);
-// -d, -i, -t, -P and -q take no value; -a, -c, -e, -h, -l, -m, -p, -u, -v and -w take one.
-const DOCKER_RUN: DockerOptions = {
-  flags: DOCKER_FLAGS,
-  values: DOCKER_VALUES,
-  shortFlags: 'ditPq',
-  shortValues: 'acehlmpuvw',
+const DOCKER_RUN: Grammar = {
+  short: 'ditPqa:c:e:h:l:m:p:u:v:w:',
+  long: [
+    ...switches(
+      'detach',
+      'disable-content-trust',
+      'help',
+      'init',
+      'interactive',
+      'no-healthcheck',
+      'oom-kill-disable',
+      'privileged',
+      'publish-all',
+      'quiet',
+      'read-only',
+      'rm',
+      'sig-proxy',
+      'tty',
+      'use-api-socket',
+    ),
+    ...values(
+      'add-host',
+      'annotation',
+      'attach',
+      'blkio-weight',
+      'blkio-weight-device',
+      'cap-add',
+      'cap-drop',
+      'cgroup-parent',
+      'cgroupns',
+      'cidfile',
+      'cpu-period',
+      'cpu-quota',
+      'cpu-rt-period',
+      'cpu-rt-runtime',
+      'cpu-shares',
+      'cpus',
+      'cpuset-cpus',
+      'cpuset-mems',
+      'detach-keys',
+      'device',
+      'device-cgroup-rule',
+      'device-read-bps',
+      'device-read-iops',
+      'device-write-bps',
+      'device-write-iops',
+      'dns',
+      'dns-option',
+      'dns-search',
+      'domainname',
+      'entrypoint',
+      'env',
+      'env-file',
+      'expose',
+      'gpus',
+      'group-add',
+      'health-cmd',
+      'health-interval',
+      'health-retries',
+      'health-start-interval',
+      'health-start-period',
+      'health-timeout',
+      'hostname',
+      'ip',
+      'ip6',
+      'ipc',
+      'isolation',
+      'label',
+      'label-file',
+      'link',
+      'link-local-ip',
+      'log-driver',
+      'log-opt',
+      'mac-address',
+      'memory',
+      'memory-reservation',
+      'memory-swap',
+      'memory-swappiness',
+      'mount',
+      'name',
+      'network',
+      'network-alias',
+      'oom-score-adj',
+      'pid',
+      'pids-limit',
+      'platform',
+      'publish',
+      'pull',
+      'restart',
+      'runtime',
+      'security-opt',
+      'shm-size',
+      'stop-signal',
+      'stop-timeout',
+      'storage-opt',
+      'sysctl',
+      'tmpfs',
+      'ulimit',
+      'umask',
+      'user',
+      'userns',
+      'uts',
+      'volume',
+      'volume-driver',
+      'volumes-from',
+      'workdir',
+    ),
+  ],
+  permute: false,
 };
 // `docker compose`'s own options before its subcommand (`docker compose --help`, Compose
 // 5.6), with the hidden --verbose and -v.
-const COMPOSE: DockerOptions = {
-  flags: new Set([
-    '--all-resources',
-    '--compatibility',
-    '--dry-run',
-    '--help',
-    '--verbose',
-    '--version',
-  ]),
-  values: new Set([
-    '--ansi',
-    '--env-file',
-    '--file',
-    '--parallel',
-    '--profile',
-    '--progress',
-    '--project-directory',
-    '--project-name',
-  ]),
-  shortFlags: 'v',
-  shortValues: 'fp',
+const COMPOSE: Grammar = {
+  short: 'vf:p:',
+  long: [
+    ...switches(
+      'all-resources',
+      'compatibility',
+      'dry-run',
+      'help',
+      'verbose',
+      'version',
+    ),
+    ...values(
+      'ansi',
+      'env-file',
+      'file',
+      'parallel',
+      'profile',
+      'progress',
+      'project-directory',
+      'project-name',
+    ),
+  ],
+  permute: false,
 };
 // The options of `docker compose exec` and `docker compose run` (their --help, Compose
 // 5.6), with exec's hidden -i and -t; -T is also spelled --no-TTY.
-const COMPOSE_COMMANDS = new Map<string, DockerOptions>([
+const COMPOSE_COMMANDS = new Map<string, Grammar>([
   [
     'exec',
     {
-      flags: new Set([
-        '--detach',
-        '--dry-run',
-        '--help',
-        '--interactive',
-        '--no-TTY',
-        '--no-tty',
-        '--privileged',
-        '--tty',
-      ]),
-      values: new Set(['--env', '--index', '--user', '--workdir']),
-      shortFlags: 'ditT',
-      shortValues: 'euw',
+      short: 'ditTe:u:w:',
+      long: [
+        ...switches(
+          'detach',
+          'dry-run',
+          'help',
+          'interactive',
+          'no-TTY',
+          'no-tty',
+          'privileged',
+          'tty',
+        ),
+        ...values('env', 'index', 'user', 'workdir'),
+      ],
+      permute: false,
     },
   ],
   [
     'run',
     {
-      flags: new Set([
-        '--build',
-        '--detach',
-        '--dry-run',
-        '--help',
-        '--interactive',
-        '--no-TTY',
-        '--no-deps',
-        '--no-tty',
-        '--quiet',
-        '--quiet-build',
-        '--quiet-pull',
-        '--remove-orphans',
-        '--rm',
-        '--service-ports',
-        '--tty',
-        '--use-aliases',
-      ]),
-      values: new Set([
-        '--cap-add',
-        '--cap-drop',
-        '--entrypoint',
-        '--env',
-        '--env-from-file',
-        '--label',
-        '--name',
-        '--publish',
-        '--pull',
-        '--user',
-        '--volume',
-        '--workdir',
-      ]),
-      shortFlags: 'diqtPT',
-      shortValues: 'elpuvw',
+      short: 'diqtPTe:l:p:u:v:w:',
+      long: [
+        ...switches(
+          'build',
+          'detach',
+          'dry-run',
+          'help',
+          'interactive',
+          'no-TTY',
+          'no-deps',
+          'no-tty',
+          'quiet',
+          'quiet-build',
+          'quiet-pull',
+          'remove-orphans',
+          'rm',
+          'service-ports',
+          'tty',
+          'use-aliases',
+        ),
+        ...values(
+          'cap-add',
+          'cap-drop',
+          'entrypoint',
+          'env',
+          'env-from-file',
+          'label',
+          'name',
+          'publish',
+          'pull',
+          'user',
+          'volume',
+          'workdir',
+        ),
+      ],
+      permute: false,
     },
   ],
 ]);
-// docker's own options before the subcommand.
-const DOCKER_GLOBAL_FLAGS = new Set(['-D', '--debug', '--tls', '--tlsverify']);
-const DOCKER_GLOBAL_VALUES = new Set([
-  '--config',
-  '-c',
-  '--context',
-  '-H',
-  '--host',
-  '-l',
-  '--log-level',
-  '--tlscacert',
-  '--tlscert',
-  '--tlskey',
-]);
-
-type DockerOptionsEnd =
-  | { readonly kind: 'at'; readonly at: number }
-  | { readonly kind: 'unknown-option'; readonly option: string };
-
-// The index of the first word from `i` that is no option of `options` (past a `--`).
-function pastOptions(
-  words: readonly string[],
-  i: number,
-  options: DockerOptions,
-): DockerOptionsEnd {
-  for (; i < words.length; i += 1) {
-    const word = words[i]!;
-    if (word === '--') return { kind: 'at', at: i + 1 };
-    if (!word.startsWith('-')) break;
-    if (word.startsWith('--')) {
-      const option = word.split('=')[0]!;
-      if (options.flags.has(option)) continue;
-      if (!options.values.has(option))
-        return { kind: 'unknown-option', option };
-      if (!word.includes('=')) i += 1;
-      continue;
-    }
-    // A cluster such as -it, or one that ends in an option with a value: -itu root.
-    let k = 1;
-    while (k < word.length && options.shortFlags.includes(word[k]!)) k += 1;
-    if (k === word.length) continue;
-    if (!options.shortValues.includes(word[k]!))
-      return { kind: 'unknown-option', option: `-${word[k]}` };
-    if (k === word.length - 1) i += 1;
-  }
-  return { kind: 'at', at: i };
-}
 
 // Where the command of `docker [container] run|exec … <image|container> <command>`, or of
 // `docker compose exec|run … <service> <command>` (also `docker-compose`), starts; an
@@ -957,28 +1379,27 @@ export function dockerCommand(
   | { readonly kind: 'command'; readonly at: number }
   | { readonly kind: 'unknown-option'; readonly option: string }
   | null {
+  const tokens: Token[] = words.map((word) => ({ written: word, value: word }));
   const compose = baseName(words[0] ?? '') === 'docker-compose';
   let i = 1;
-  if (!compose)
-    for (; i < words.length && words[i]!.startsWith('-'); i += 1) {
-      const word = words[i]!;
-      if (word.includes('=') || DOCKER_GLOBAL_FLAGS.has(word)) continue;
-      if (!DOCKER_GLOBAL_VALUES.has(word))
-        return { kind: 'unknown-option', option: word };
-      i += 1;
-    }
-  let options: DockerOptions | undefined = DOCKER_RUN;
+  if (!compose) {
+    const global = meant(DOCKER_GLOBAL, tokens, 1, (at) => words[at]!);
+    if (global.kind === 'unknown-option') return global;
+    if (global.kind !== 'options') return null;
+    i = global.at;
+  }
+  let grammar: Grammar | undefined = DOCKER_RUN;
   if (compose || words[i] === 'compose') {
-    const end = pastOptions(words, compose ? i : i + 1, COMPOSE);
+    const end = readOptions(COMPOSE, tokens, compose ? i : i + 1);
     if (end.kind === 'unknown-option') return end;
     i = end.at;
-    options = COMPOSE_COMMANDS.get(words[i] ?? '');
+    grammar = COMPOSE_COMMANDS.get(words[i] ?? '');
   } else {
     if (words[i] === 'container') i += 1;
-    if (words[i] !== 'run' && words[i] !== 'exec') options = undefined;
+    if (words[i] !== 'run' && words[i] !== 'exec') grammar = undefined;
   }
-  if (options === undefined) return null;
-  const end = pastOptions(words, i + 1, options);
+  if (grammar === undefined) return null;
+  const end = readOptions(grammar, tokens, i + 1);
   if (end.kind === 'unknown-option') return end;
   return end.at + 1 < words.length ? { kind: 'command', at: end.at + 1 } : null;
 }

@@ -554,6 +554,30 @@ suite('walk', () => {
         'npm',
       ],
       [
+        'su with an option after its user, which glibc su reads and the BSD su gives the shell',
+        `su root x -c 'git push'`,
+        'unknown-option',
+        'su',
+      ],
+      [
+        'timeout with a word that is no duration',
+        'timeout bogus git push',
+        'unknown-option',
+        'timeout',
+      ],
+      [
+        'ssh -F, whose config file may name a ProxyCommand',
+        'ssh -F ./cfg host ls',
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        'xargs --process-slot-var, which gives the command a variable',
+        'ls | xargs --process-slot-var=N git push',
+        'unknown-option',
+        'xargs',
+      ],
+      [
         'npx --shell, the program that npm runs the command with',
         'npx --shell=/bin/evil tsc a',
         'unknown-option',
@@ -567,7 +591,7 @@ suite('walk', () => {
       ],
       [
         'an option ssh does not have',
-        'ssh -Z host ls',
+        'ssh -U host ls',
         'unknown-option',
         'ssh',
       ],
@@ -586,6 +610,12 @@ suite('walk', () => {
       [
         'an option docker compose exec does not have',
         'docker compose exec --bogus web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        'a valued option docker does not have',
+        'docker --bogus=1 run img git push',
         'unknown-option',
         'docker',
       ],
@@ -1405,6 +1435,19 @@ suite('wrappers', () => {
       ['chroot /r git push', 'git', ['chroot /r']],
       ['doas -u root git push', 'git', ['doas -u root']],
       ['script -q log git push', 'git', ['script -q log']],
+      ['timeout -q 5 git push', 'git', ['timeout -q 5']],
+      ['timeout --quiet 5 git push', 'git', ['timeout --quiet 5']],
+      ['chroot -u nobody /r git push', 'git', ['chroot -u nobody /r']],
+      ['doas -a style git push', 'git', ['doas -a style']],
+      ['env --quoting-style=c git push', 'git', ['env --quoting-style=c']],
+      ['flock --start 0 /tmp/l git push', 'git', ['flock --start 0 /tmp/l']],
+      ['caffeinate -s -w 1 git push', 'git', ['caffeinate -s -w 1']],
+      ['sudo FOO=1 -u root git push', 'git', ['sudo FOO=1 -u root']],
+      ['sudo -- FOO=1 git push', 'FOO=1', ['sudo --']],
+      ['timeout 1e1 git push', 'git', ['timeout 1e1']],
+      ['timeout .5 git push', 'git', ['timeout .5']],
+      ['timeout inf git push', 'git', ['timeout inf']],
+      ['timeout 0x10 git push', 'git', ['timeout 0x10']],
       ['npx --no-install prettier --check .', 'prettier', ['npx --no-install']],
       [
         'npx --no-install --prefix /tmp prettier',
@@ -1471,6 +1514,18 @@ suite('wrappers', () => {
       ['sudo -e, which edits files', 'sudo -e /etc/hosts', 'sudo'],
       ['command -v, which names programs', 'command -v git', 'command'],
       ['ionice -p, which acts on a running process', 'ionice -p 123', 'ionice'],
+      ['nice --help, which prints its help', 'nice --help git push', 'nice'],
+      ['env --help', 'env --help git push', 'env'],
+      ['timeout --version', 'timeout --version 5 git push', 'timeout'],
+      ['nohup --version', 'nohup --version git push', 'nohup'],
+      ['setsid --help, of util-linux', 'setsid --help git push', 'setsid'],
+      ['flock -V, of util-linux', 'flock -V /tmp/l git push', 'flock'],
+      [
+        'sudo -h with no host, which prints its help',
+        'sudo -h git push',
+        'sudo',
+      ],
+      ['/usr/bin/time --help', '/usr/bin/time --help git push', 'time'],
       [
         'npm with an option before another subcommand',
         'npm --bogus install',
@@ -2006,6 +2061,111 @@ suite('nested scripts', () => {
         ],
       ],
       [
+        'docker --context=, an option of docker itself',
+        'docker --context=prod run img git push',
+        [
+          '0:bash /start inherited docker --context=prod run img git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'docker -H and its value',
+        'docker -H tcp://h:2375 exec c git push',
+        [
+          '0:bash /start inherited docker -H tcp://h:2375 exec c git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'docker --tlsverify=false and -D, switches that take =false',
+        'docker --tlsverify=false -D run img git push',
+        [
+          '0:bash /start inherited docker --tlsverify=false -D run img git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'docker --tlsverify, a switch that takes no next word',
+        'docker --tlsverify run img git push',
+        [
+          '0:bash /start inherited docker --tlsverify run img git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'docker --version, which prints its version and runs nothing',
+        'docker --version run img git push',
+        ['0:bash /start inherited docker --version run img git push'],
+      ],
+      [
+        'xargs --help, which prints its help and runs nothing',
+        'ls | xargs --help git push',
+        [
+          '0:bash /start redirected ls',
+          '0:bash /start inherited xargs --help git push',
+        ],
+      ],
+      [
+        'ssh -V, which prints its version and runs nothing',
+        'ssh -V host git push',
+        ['0:bash /start inherited ssh -V host git push'],
+      ],
+      [
+        'watch -v, which prints its version and runs nothing',
+        'watch -v git push',
+        ['0:bash /start inherited watch -v git push'],
+      ],
+      [
+        "ssh's ProxyCommand after the host, which ssh reads again",
+        `ssh host -o ProxyCommand='git proxy' ls`,
+        [
+          '0:bash /start inherited ssh host -o ProxyCommand=git proxy ls',
+          '1:bash /start inherited git proxy',
+          '1:bash ssh inherited ls',
+        ],
+      ],
+      [
+        "ssh's words after -- and the host, which are all the remote command",
+        'ssh -- host -o ProxyCommand=x ls',
+        [
+          '0:bash /start inherited ssh -- host -o ProxyCommand=x ls',
+          '1:bash ssh inherited -o ProxyCommand=x ls',
+        ],
+      ],
+      [
+        "ssh's RemoteCommand, with no command words",
+        `ssh -o RemoteCommand='git push' host`,
+        [
+          '0:bash /start inherited ssh -o RemoteCommand=git push host',
+          '1:bash ssh inherited git push',
+        ],
+      ],
+      [
+        "su's login in a cluster, in the user's home",
+        `su -fl root -c 'git push'`,
+        [
+          '0:bash /start inherited su -fl root -c git push',
+          '1:posix null inherited git push',
+        ],
+      ],
+      [
+        "su's words after the user and --, which go to the user's shell",
+        `su root -- -c 'git push'`,
+        [
+          '0:bash /start inherited su root -- -c git push',
+          '1:posix /start inherited git push',
+        ],
+      ],
+      [
+        'watch -x, which runs its words as a command',
+        `watch -x sh -c 'git push'`,
+        [
+          '0:bash /start inherited watch -x sh -c git push',
+          '0:bash /start inherited sh -c git push',
+          '1:posix /start inherited git push',
+        ],
+      ],
+      [
         "ssh's ProxyCommand on this machine",
         `ssh -o ProxyCommand='rm -rf /tmp/x' host ls`,
         [
@@ -2024,6 +2184,17 @@ suite('nested scripts', () => {
         assert.deepEqual(seen, expected);
       }),
   );
+
+  test('walk reads the words of watch -x as the arguments of a command, which is repeated', () => {
+    // Act
+    const [, command] = programs(`watch -x git commit -m 'a b'`);
+
+    // Assert
+    assert.deepEqual(
+      [command?.name, command?.args.map(wordText), command?.repeated],
+      ['git', ['commit', '-m', 'a b'], true],
+    );
+  });
 
   test('walk reads the script watch runs through sh -c, and each of its commands is repeated', () => {
     // Act
@@ -2191,6 +2362,26 @@ suite('folder', () => {
         ['/b git', '/start/rel ls', '/start/sub ls', '/start pwd'],
       ],
       [
+        'chroot --skip-chdir, which keeps the folder',
+        'chroot --skip-chdir / git push',
+        ['/start git'],
+      ],
+      [
+        'sudo -i, in the home of the target user',
+        'sudo -i git push',
+        ['null git'],
+      ],
+      [
+        'sudo -R, in another root, whatever -D says',
+        'sudo -R /r -D /x git push',
+        ['null git'],
+      ],
+      [
+        'pnpm -r, in the folder of each package',
+        'pnpm -r exec git push',
+        ['null git'],
+      ],
+      [
         'a call of a function that changes the folder',
         'up() { cd ..; }; go() { up; }; keep() { ls; }; keep; pwd; go; pwd',
         [
@@ -2295,6 +2486,67 @@ suite('environment', () => {
         [],
         { B: setTo('2') },
         'unset',
+      ],
+      [
+        'env --unset=, which drops a variable',
+        'export A=1 B=2; env --unset=A git push',
+        [],
+        { B: setTo('2') },
+        'unset',
+      ],
+      [
+        'sudo VAR=value, which sets a variable',
+        'sudo A=1 git push',
+        [],
+        { A: setTo('1') },
+        'unknown',
+      ],
+      [
+        'sudo, whose policy decides the environment',
+        'export FOO=1; sudo git push',
+        [],
+        { FOO: UNKNOWN },
+        'unknown',
+      ],
+      [
+        'su, which sets the variables of the user',
+        `export FOO=1; su root -c 'git push'`,
+        [],
+        { FOO: UNKNOWN },
+        'unknown',
+      ],
+      [
+        'env -u of a name the walk does not know',
+        'export FOO=1; env -u "$x" git push',
+        [],
+        { FOO: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'stdbuf -o, which preloads its library',
+        'stdbuf -oL git push',
+        [],
+        {
+          _STDBUF_O: UNKNOWN,
+          LD_PRELOAD: UNKNOWN,
+          DYLD_INSERT_LIBRARIES: UNKNOWN,
+          DYLD_FORCE_FLAT_NAMESPACE: UNKNOWN,
+        },
+        'unset',
+      ],
+      [
+        'exec -c, which empties it',
+        'export A=1; exec -c git push',
+        [],
+        {},
+        'unset',
+      ],
+      [
+        'env --env0-from, which sets variables from a file',
+        'export A=1; env --env0-from=f git push',
+        [],
+        { A: UNKNOWN },
+        'unknown',
       ],
       [
         'unset, which ends an export',

@@ -3,5 +3,27 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/shell/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base"]
+  "tags": ["layer:island", "std:base"],
+  "targets": {
+    "grammars": {
+      "description": "Writes src/grammars.generated.ts from the owners' sources that scripts/grammars.ts pins.",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node scripts/grammars.ts"
+      },
+      "dependsOn": ["^build"]
+    },
+    "test-network": {
+      "description": "Fails when src/grammars.generated.ts differs from what the pinned owners' sources give, or when an owner has a newer release whose options differ; it downloads them.",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node scripts/grammars.ts --check"
+      },
+      "dependsOn": ["^build"]
+    }
+  }
 }
