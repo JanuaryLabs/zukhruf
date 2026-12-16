@@ -147,6 +147,7 @@ Each consumer below is an entry point that makes one `Shutdown`. The package its
 | context-compiler: websets                            | `AbortSignal.any([shutdown.signal, failed.signal])` is the signal of its queue jobs and its loops. `await aborted(watching, server)`, then `server.close()`.                                                     | context-compiler commit `e9350c6`, #3929 |
 | context-compiler: ipay                               | `pipeline.watch({ signal: shutdown.signal })`.                                                                                                                                                                   | context-compiler commit `e30e754`        |
 | elt: the proactive app                               | `pipeline.run({ signal: shutdown.signal })` and `automations.run(shutdown.signal)`. Its `await using` stack closes the Postgres clients before the process dies by the signal. It replaced an `AbortController`. | #3581, elt commit `aed72903`             |
+| capricious: the bin (`packages/cli/src/cli.ts`)      | `using shutdown = new Shutdown()` in each command that runs stages; `shutdown.signal` is the signal of the stages. It replaced a hand-rolled `AbortController` that exited 130 on the first SIGINT.              | #8630, capricious commit `9148485`       |
 
 ## The same concepts in other systems
 
