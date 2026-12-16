@@ -14,6 +14,7 @@ import {
   type DeclClause,
   type File,
   type ForClause,
+  type FuncDecl,
   type IfClause,
   type LetClause,
   type Lit,
@@ -1120,6 +1121,16 @@ function* command(
       );
       return next(scope);
     case 'FuncDecl': {
+      // mvdan/sh reads `f() { :; } && echo yes` as one declaration whose body is the
+      // whole list. bash declares f with `{ :; }` and runs the list with the declaration
+      // in its first place, where it passes.
+      if (cmd.body?.cmd?.type === 'BinaryCmd')
+        return yield* command(
+          walker,
+          { ...stmt, cmd: declaredFirst(cmd.body.cmd, cmd) },
+          scope,
+          filtered,
+        );
       // The body runs at each call (see `functionCall`), and not here.
       if (cmd.body === null) return next(scope);
       const declaration: Declaration = {
@@ -1242,6 +1253,28 @@ function* andOr(
     : { passed: join(left.passed, right.passed), failed: right.failed, jumped };
 }
 
+// The list of a declaration whose body mvdan/sh read as a list, with the declaration of
+// the list's first statement in that statement's place.
+function declaredFirst(list: BinaryCmd, declaration: FuncDecl): BinaryCmd {
+  const first = list.x;
+  if (first === null) return list;
+  return {
+    ...list,
+    x:
+      first.cmd?.type === 'BinaryCmd'
+        ? { ...first, cmd: declaredFirst(first.cmd, declaration) }
+        : {
+            ...first,
+            cmd: { ...declaration, body: first },
+            redirs: [],
+            negated: false,
+            background: false,
+            coprocess: false,
+            disown: false,
+          },
+  };
+}
+
 // A part of an `&&` or `||` list by its status: a list in it keeps them apart (swapped by
 // `!`); for any other statement both are the paths that fall through it.
 function* tested(
@@ -1268,6 +1301,11 @@ function* tested(
   const fallen = takeNext(jumped);
   if (fallen === undefined)
     return { passed: undefined, failed: undefined, jumped };
+  // A declaration of a function passes.
+  if (stmt?.cmd?.type === 'FuncDecl')
+    return stmt.negated
+      ? { passed: undefined, failed: fallen, jumped }
+      : { passed: fallen, failed: undefined, jumped };
   // A command that fails may have failed before it changed the folder: a `cd` that
   // fails stays where it was.
   const failed = clone(fallen);

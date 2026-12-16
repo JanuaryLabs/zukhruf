@@ -2858,6 +2858,65 @@ suite('path and substitution', () => {
 // Each row holds on every path bash may take: where the paths give a variable,
 // a folder or an export two values, the walk cannot name one.
 suite('control flow', () => {
+  // mvdan/sh reads the list after a declaration as its body; each row was run in bash 5.3
+  // with xtrace first.
+  void test.each(
+    [
+      [
+        'a declaration before &&, which passes',
+        'f() { :; } && echo yes',
+        ['0:bash /start inherited echo yes'],
+      ],
+      [
+        'a declaration before && and ||',
+        'f() { :; } && node x || echo no',
+        ['0:bash /start inherited node x', '0:bash /start inherited echo no'],
+      ],
+      [
+        'a declaration before ||, which skips the right side',
+        'f() { :; } || echo no; echo after',
+        ['0:bash /start inherited echo after'],
+      ],
+      [
+        'a declaration before &&, whose body is only its braces',
+        'q() { echo; } && date; q',
+        [
+          '0:bash /start inherited date',
+          '0:bash /start inherited q',
+          '0:bash /start inherited echo',
+        ],
+      ],
+      [
+        'a declaration before && and a substitution that calls it',
+        'q() { echo; } && a=$(q); q',
+        [
+          '0:bash /start redirected q',
+          '0:bash /start redirected echo',
+          '0:bash /start inherited q',
+          '0:bash /start inherited echo',
+        ],
+      ],
+      [
+        'a declaration before && that calls it',
+        'f() { git push; } && f',
+        ['0:bash /start inherited f', '0:bash /start inherited git push'],
+      ],
+      [
+        'a declaration in a pipe, which runs in a subshell',
+        'f() { git push; } | cat; f',
+        ['0:bash /start inherited cat', '0:bash /start inherited f'],
+      ],
+    ] as const,
+    ([shape, text, seen]) =>
+      test(`${shape} runs the list after the declaration`, () => {
+        // Act
+        const got = commands(text);
+
+        // Assert
+        assert.deepEqual(got, seen);
+      }),
+  );
+
   void test.each(
     [
       [
