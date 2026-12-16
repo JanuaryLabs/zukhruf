@@ -230,6 +230,18 @@ void test('a branch too small to reduce is taken whole', () => {
   );
 });
 
+void test('eight two-level factors at reduction 4 give 64 configurations, as pyDOE3 1.6.2 gsd([2]*8, 4) does', () => {
+  const space = new SearchSpace(
+    Object.fromEntries(
+      Array.from({ length: 8 }, (_, index) => [`f${index}`, levels('f', 2)]),
+    ),
+  );
+
+  const design = fractional(space, { reduction: 4 });
+
+  assert.equal(design.length, 64);
+});
+
 void test('a reduction that is not a whole number of at least 2 is a RangeError', () => {
   const space = readmeSpace();
 

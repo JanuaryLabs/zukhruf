@@ -107,8 +107,15 @@ function mapPartitionsToDesign(
   parts: number,
   orthogonalArray: number[][],
 ): number[][] {
-  const symbols = orthogonalArray.flat();
-  if (parts !== Math.max(...symbols) + 1 || Math.min(...symbols) !== 0)
+  // A loop, not Math.max(...symbols): the array can hold more symbols than the call stack has room for (#8832).
+  let low = Infinity;
+  let high = -Infinity;
+  for (const row of orthogonalArray)
+    for (const symbol of row) {
+      if (symbol < low) low = symbol;
+      if (symbol > high) high = symbol;
+    }
+  if (parts !== high + 1 || low !== 0)
     throw new Error(
       'Orthogonal array indexing does not match partition structure',
     );
