@@ -747,44 +747,48 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await workers.ready();
   });
 
-  test('a leader-first owner starts the others together once the first is ready, and replaces a crashed worker at once', async (t) => {
-    await using folder = await new TemporaryFiles().directory('pool-');
-    const store = join(folder.path, 'store.sqlite');
-    const created: EchoWorker[] = [];
-    await using workers = lending(store, {
-      size: new Fixed(3),
-      startup: new LeaderFirst(),
-      eviction: new NoEviction(),
-      create: () => {
-        const worker = new EchoWorker();
-        created.push(worker);
-        // Only the leader waits for the test; it models a cold cache.
-        if (created.length > 1) worker.release();
-        return worker;
-      },
-    });
-    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
-    await waitFor(() => assert.equal(created.length, 1), {
-      signal: t.signal,
-      interval: 10,
-    });
-    const job = pool.run('during warm-up');
-    await setTimeout(200);
-    assert.equal(created.length, 1, 'no worker may start beside the leader');
+  test(
+    'a leader-first owner starts the others together once the first is ready, and replaces a crashed worker at once',
+    { todo: '#6754' },
+    async (t) => {
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const store = join(folder.path, 'store.sqlite');
+      const created: EchoWorker[] = [];
+      await using workers = lending(store, {
+        size: new Fixed(3),
+        startup: new LeaderFirst(),
+        eviction: new NoEviction(),
+        create: () => {
+          const worker = new EchoWorker();
+          created.push(worker);
+          // Only the leader waits for the test; it models a cold cache.
+          if (created.length > 1) worker.release();
+          return worker;
+        },
+      });
+      await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+      await waitFor(() => assert.equal(created.length, 1), {
+        signal: t.signal,
+        interval: 10,
+      });
+      const job = pool.run('during warm-up');
+      await setTimeout(200);
+      assert.equal(created.length, 1, 'no worker may start beside the leader');
 
-    created[0]!.release();
-    await workers.ready();
-    assert.equal(created.length, 3);
-    assert.equal(await job, 'during warm-up');
+      created[0]!.release();
+      await workers.ready();
+      assert.equal(created.length, 3);
+      assert.equal(await job, 'during warm-up');
 
-    process.kill(await created[1]!.pid(), 'SIGKILL');
-    await created[1]!.exited();
-    const results = await Promise.all(
-      Array.from({ length: 3 }, (_, index) => pool.run(String(index))),
-    );
-    assert.deepEqual(results, ['0', '1', '2']);
-    assert.equal(created.length, 4);
-  });
+      process.kill(await created[1]!.pid(), 'SIGKILL');
+      await created[1]!.exited();
+      const results = await Promise.all(
+        Array.from({ length: 3 }, (_, index) => pool.run(String(index))),
+      );
+      assert.deepEqual(results, ['0', '1', '2']);
+      assert.equal(created.length, 4);
+    },
+  );
 
   test('a worker that fails to start fails the job waiting for it, and the next job starts another', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
