@@ -1,0 +1,527 @@
+# @zukhruf/model-discovery
+
+> **Design for review.** This is the API on paper. No code exists yet. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
+
+Find the local AI models of one machine. A **discoverer** reads one kind of source: the Hugging Face cache, Ollama, LM Studio, a llama.cpp router, the folders where apps keep models, a walk of the disk, or Spotlight. Each yields **findings**: a stored model with its files, a served model with what it runs, or a problem. `ModelInventory` merges the findings of the discoverers that the host gives into one **inventory**: each model once, known by the device and inode of its files, with every name that a source gives it, the servers that run it, and its format read from its bytes.
+
+The package reads. It never downloads, loads, moves or deletes a model.
+
+The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
+
+## Use it
+
+```sh
+npm install @zukhruf/model-discovery
+```
+
+```ts
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  DiskWalk,
+  HuggingFaceCache,
+  LlamaCppRouter,
+  ModelInventory,
+  Ollama,
+  ProcessListeners,
+  defaultRoots,
+} from '@zukhruf/model-discovery';
+
+const home = homedir();
+const clock = globalThis;
+const env = process.env;
+const listening = {
+  kind: 'listening',
+  listeners: new ProcessListeners({ platform: 'darwin', clock, env }),
+} as const;
+
+const inventory = await new ModelInventory([
+  new HuggingFaceCache({ cacheDir: join(home, '.cache/huggingface/hub') }),
+  new Ollama({
+    modelsDir: join(home, '.ollama/models'),
+    endpoint: listening,
+    clock,
+  }),
+  new LlamaCppRouter({ endpoint: listening, clock }),
+  new DiskWalk({ roots: await defaultRoots('darwin'), clock, env }),
+]).list(AbortSignal.timeout(120_000));
+
+for (const model of inventory.models)
+  console.log(
+    model.names.map((name) => `${name.source} ${name.id}`).join(', '),
+    model.files.map((file) => file.format).join('+'),
+    model.servedBy.map((served) => served.origin).join(' '),
+  );
+console.log(inventory.problems.length, 'problems');
+```
+
+The output that the design asks for, on the Mac mini of 2026-12-17: the Hugging Face cache alone gives 6 models in 0.2 s; with `DiskWalk` over the default roots it gives 24 models after 1,171,894 entries in 9.8 s, with 537 folders that refused a read (#8876). LFM2.5-Audio is one model, not the 4 that the walk alone gives ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)).
+
+## Choose the discoverers
+
+The host builds the list at its composition root. No discoverer has a default input ([ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md)).
+
+| Discoverer                                    | Claim | Stored from                                                                                                           | Served from                                                                                               |
+| --------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `HuggingFaceCache({ cacheDir })`              | owner | `models--*/snapshots/<commit>/`, `refs/` optional, as `huggingface_hub` `scan_cache_dir` ([ADR 0006])                 | none                                                                                                      |
+| `Ollama({ modelsDir, endpoint, clock })`      | owner | `manifests/*/*/*/*`, as Ollama globs them; the layers name the blobs                                                  | `ps()` of npm `ollama`; runs `{ kind: 'stored', source: 'Ollama', id }`                                   |
+| `LmStudio({ modelsDir, endpoint, clock })`    | owner | `<publisher>/<repo>/` folders                                                                                         | GET `/api/v0/models`, `state: 'loaded'` ([ADR 0007])                                                      |
+| `LlamaCppRouter({ endpoint, clock })`         | none  | none                                                                                                                  | GET `/v1/models`; runs from `status.args` `--model`/`-m` or preset `model =`                              |
+| `Omlx({ endpoint, clock })`                   | none  | none                                                                                                                  | GET `/v1/models` of oMLX (today's `servers.ts:7`); runs from an `id` that starts with `/`, else `unknown` |
+| `AppFolders({ home, applications })`          | owner | the table of app folders below, and the models inside each `<App>.app/` under `applications` (today's `owners.ts:22`) | none                                                                                                      |
+| `DiskWalk({ roots, clock, env })`             | loose | a walk of each root in a child process that the package can kill                                                      | none                                                                                                      |
+| `Spotlight({ home, clock, env })`, macOS only | loose | `mdfind -onlyin <home>` for the model extensions                                                                      | none                                                                                                      |
+
+[ADR 0006]: ./docs/adr/0006-the-hugging-face-cache-source-scans-as-huggingface-hub-does-until-huggingface-hub-keeps-repos-with-no-refs.md
+[ADR 0007]: ./docs/adr/0007-lm-studio-is-read-through-its-rest-api-not-its-sdk.md
+
+The table of `AppFolders`, relative to `home`. Today's `owners.ts` rows, the rows of #7593, and elt's `Application Support/*/models` glob. A folder that does not exist is skipped, so one table serves macOS and Linux.
+
+| Folder under `home`                                                                            | Source          | From                  |
+| ---------------------------------------------------------------------------------------------- | --------------- | --------------------- |
+| `.omlx/`                                                                                       | oMLX            | `owners.ts:3`         |
+| `Library/Application Support/hex/`                                                             | Hex             | `owners.ts:4`         |
+| `models/handy/`, `Library/Application Support/com.pais.handy/models/`                          | Handy           | `owners.ts:5`         |
+| `.cache/huggingface/transformers-js/`                                                          | transformers.js | `owners.ts:7`         |
+| `.cache/memory-curator/`                                                                       | memory-curator  | `owners.ts:8`         |
+| `Library/Application Support/Dia/`                                                             | Dia             | #7593                 |
+| `Library/Application Support/Google/`                                                          | Google Chrome   | #7593                 |
+| `.agent-browser/profiles/*/`                                                                   | agent-browser   | #7593                 |
+| `Library/Group Containers/group.com.apple.*/`, `Library/Trial/`, `Library/Caches/com.apple.*/` | macOS           | #7593                 |
+| `Library/Application Support/Codex/`                                                           | Codex           | #7593                 |
+| `Library/Application Support/<app>/models/`, for any other `<app>`                             | `<app>`         | `speech-models.ts:64` |
+
+The Hugging Face, Ollama and LM Studio rows of `owners.ts` leave the table: their own discoverers read them. A row matches with the case of the volume: on macOS `~/Models/handy` is Handy's `~/models/handy` (`owners.ts:16`).
+
+## Give a server's address
+
+A served discoverer takes an `Endpoint`:
+
+- `{ kind: 'fixed', origin: 'http://127.0.0.1:11434' }`: one server. A refused or silent server is a `server-unreachable` problem.
+- `{ kind: 'listening', listeners }`: each listener of the discoverer's own programs (`ollama`; `lm studio`, `lms`; `llama`, `llama-server`), at `http://127.0.0.1:<port>`. No listener is no problem: the server does not run. `ProcessListeners` leaves out a listener whose parent is another listener, such as the child server of a llama.cpp router ([ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md)).
+
+Each request waits at most 2 s on the discoverer's clock.
+
+## Read the findings of one discoverer
+
+A host that needs no merge reads one discoverer:
+
+```ts
+for await (const finding of new HuggingFaceCache({ cacheDir }).discover(signal))
+  if (finding.kind === 'stored') console.log(finding.id, finding.parts.length);
+```
+
+- A `Stored` has `source`, `id`, `claim` and `parts`, at least one. Each part has a `path` and a `role`: `model`, `projector`, `adapter`, `tokenizer` or `vocoder` (glossary, "Role"). The source that knows the layout groups the parts: Ollama by the manifest's layers, the Hugging Face cache by revision and GGUF quantization with its `mmproj`, `tokenizer-` and `vocoder-` files, `DiskWalk`, `Spotlight` and `AppFolders` by a folder with `config.json`, a set of shards `*-00001-of-0000N.*` and an ONNX graph with its external data (today's `layouts/model-folder.ts`, `layouts/single-file.ts`).
+- A `Served` has `source`, `origin`, `name`, `status` and `runs`.
+- A `DiscoveryProblem` names the `discoverer` and the fact ([ADR 0002](./docs/adr/0002-problems-are-findings-not-throws.md)).
+
+## Merge the findings into an inventory
+
+`new ModelInventory(discoverers).list(signal)` reads every discoverer at once, then merges:
+
+1. Each part gets one bigint `stat`. Its `(dev, ino)` is the file's identity; `realpath` gives `realPath` for display ([ADR 0004](./docs/adr/0004-a-file-is-known-by-its-device-and-inode.md)).
+2. A loose part that an owner also names leaves its loose `Stored`. Two `Stored` with the same `model` files are one `Model` with both names ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)).
+3. Each file is classified once, from its bytes ([ADR 0005](./docs/adr/0005-classification-reads-the-bytes-and-stores-never-declare-a-format.md)). A part that is no model format leaves its `Stored`; a `Stored` with no `model` part left is not a model.
+4. Each `Served` goes to one place: the `servedBy` of the model it runs, or `unattached` when its runs is `unknown`, or a `runs-unresolved` problem when no model matches the file or the stored name.
+
+`models` are sorted by the id of their first name. `problems` keep the order of the discoverers, then the inventory's own.
+
+## Read the format of a model file
+
+`ModelFile` is a union by `format`. Only `gguf` has `architecture` (from `general.architecture`) and `quantization` (from `general.file_type`, when the file has it):
+
+```ts
+const speech = inventory.models.filter((model) =>
+  model.files.some(
+    (file) =>
+      file.role === 'model' &&
+      ((file.format === 'gguf' && transcribing.has(file.architecture)) ||
+        file.format === 'ggml'),
+  ),
+);
+```
+
+## Call → what happens underneath
+
+| Call                                      | What happens underneath                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inventory.list(signal)`                  | `ErrGroup` of `@zukhruf/async` reads each discoverer's iterable at once. The first throw aborts the others and rejects `list` with it. Then the merge above; the GGUF headers are read 16 at a time.                                                                                                                                                      |
+| `HuggingFaceCache#discover`               | `opendir` of `cacheDir`, each `models--*`: `refs/*` when present (`ENOENT` is no ref), each `snapshots/<commit>/` read at any depth. One `Stored` per revision and GGUF quantization. A comment names huggingface.js PR #2989: the scan becomes `scanCacheDir` of `@huggingface/hub` when it keeps a repo with no `refs/`.                                |
+| `Ollama#discover`                         | `fs.glob('manifests/*/*/*/*')` under `modelsDir`, each manifest parsed with zod; layers of the media types `…image.model`, `…image.projector`, `…image.adapter` become parts at `blobs/sha256-<hex>`. Then `new Ollama({ host: origin, fetch })` of npm `ollama`, whose `fetch` carries a 2 s timeout signal on the clock; `ps()` (GET `/api/ps`).        |
+| `LmStudio#discover`                       | The folders of `modelsDir`, grouped as a model folder; then GET `/api/v0/models` with `fetch`.                                                                                                                                                                                                                                                            |
+| `LlamaCppRouter#discover`                 | GET `/v1/models`. `status.value` and `status.failed` give the status; `--model`/`-m` in `status.args`, then `model =` in `status.preset`, then an `id` that starts with `/` give `runs: { kind: 'file' }` (today's `servers.ts:140-148`).                                                                                                                 |
+| `AppFolders#discover`                     | `fs.glob` of each row under `home`; an `opendir` of each match, at any depth, in this process.                                                                                                                                                                                                                                                            |
+| `DiskWalk#discover`                       | `new Command(process.execPath, [walker, ...roots], { env: { ...env, UV_THREADPOOL_SIZE: '64' }, clock })` of `@zukhruf/process`; the walker writes JSON lines. A folder that makes no progress for 15 s is blocked; when every open folder is blocked, or the signal aborts, the package sends SIGKILL to the walker's group (today's `probe.ts:44-151`). |
+| `Spotlight#discover`                      | `mdfind -onlyin <home>` with `kMDItemFSName == "*.gguf"c \|\| …` for each model extension (elt's `#indexed`, `speech-models.ts:73`).                                                                                                                                                                                                                      |
+| `ProcessListeners#list(programs, signal)` | `lsof -nP -iTCP -sTCP:LISTEN +c 0 -Fpcn` or `ss -ltnpH`, then `ps -o pid=,ppid=` when two listeners or more match.                                                                                                                                                                                                                                        |
+| an `EPERM` from a folder read on macOS    | `new FullDiskAccess().remedy(Client.responsibleFor(process.pid))` of `@zukhruf/tcc`, once per list; the problem is `folder-protected`.                                                                                                                                                                                                                    |
+| `break` out of a `discover` loop          | The generator's `return()` runs; `DiskWalk` kills its walker.                                                                                                                                                                                                                                                                                             |
+
+## Errors
+
+| Error                                 | When                                                                                                                                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the signal's reason                   | The caller's signal aborted. `DiskWalk` has sent SIGKILL to its walker first.                                                                                     |
+| `ExitError` (from `@zukhruf/process`) | `lsof`, `ss`, `ps`, `mdfind` or the walker ended with an exit code that the package does not expect (lsof's 1 and ps's 1 are expected).                           |
+| any other error                       | A failure that says nothing about the models: an errno that no step expects (`EIO`), a `node:ffi` load refused by `--permission`, a bug. It propagates unchanged. |
+
+A folder that refuses a read, a blocked folder, a server that does not answer, a file that refuses a read, a GGUF header that does not parse and a served model whose file is not found are problems in the inventory, not errors ([ADR 0002](./docs/adr/0002-problems-are-findings-not-throws.md)).
+
+## What the package does not do
+
+- **It does not watch.** `list` reads once. A host that needs changes calls it again.
+- **It does not reach other machines.** The SSH fan-out, the fleet report and the table stay in the agent-plugin CLI, which runs a bundle on each host. A remote host is not a source.
+- **It does not download, load or delete a model.** Ollama, LM Studio, `hf` and the apps do.
+- **It does not read the Hugging Face cache path from the environment.** The host gives `cacheDir`, for example from `getHFHubCachePath()` of `@huggingface/hub` ([ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md)).
+- **It does not run on Windows in the first release.** `ProcessListeners` reads `lsof` and `ss`.
+
+## Now, later, never
+
+| Now (first release)                                                                                                        | Later (when a consumer needs it, and the leaders show the shape)                                       | Never                                   |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `Discoverer`, the seven discoverers, `ProcessListeners`, `defaultRoots`, `ModelInventory`, the finding and inventory types | `scanCacheDir` of `@huggingface/hub` in `HuggingFaceCache`, when huggingface.js PR #2989 ships (#8807) | Watch mode                              |
+| The eight formats of today's `formats/`, and GGUF architecture and quantization through `@huggingface/gguf`                | Discoverers for Jan (`model.yml`), GPT4All, Msty, llamafile, Llama.app (port 9931)                     | SSH fan-out, a fleet report, a table    |
+| `darwin` and `linux`                                                                                                       | Windows (`netstat -ano` in place of `lsof`/`ss`)                                                       | A remote host as a source               |
+| The `AppFolders` table above                                                                                               | A FUSE or network volume rule, after a measurement of its inode numbers                                | Downloading, loading or deleting models |
+
+## Departures from #8876
+
+Each place where this paper differs from #8876 (DESIGN AGREED, HOUSE-RULES AUDIT) or from the brief of 2026-12-17, and why.
+
+1. **The source names the store, not the discoverer.** `Stored.source` and `Served.source` are `Hugging Face`, `Ollama`, `Hex`…; problems carry `discoverer` (the discoverer's `name`). `AppFolders` reports one source for each app of its table, so a source per discoverer would lose today's `Model.owner`.
+2. **`ModelInventory` takes no clock.** It waits on no timer. The discoverers that wait take one: `DiskWalk`, `Spotlight`, `ProcessListeners`, and the served discoverers for their 2 s request timeout (today's `servers.ts:154`) ([ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md)).
+3. **`env` is a required input** of `DiskWalk`, `Spotlight` and `ProcessListeners`: `Command` of `@zukhruf/process` requires it.
+4. **`HuggingFaceCache` scans the cache itself now**, where the house-rules audit (R12) gated it on `scanCacheDir` and #8807. The brief of 2026-12-17 chose the own scan with a named exit ([ADR 0006](./docs/adr/0006-the-hugging-face-cache-source-scans-as-huggingface-hub-does-until-huggingface-hub-keeps-repos-with-no-refs.md)).
+5. **The role `model`, not `weights`**, and five roles: Ollama's media type is `application/vnd.ollama.image.model`; `adapter`, `tokenizer` and `vocoder` join, as R3 asked.
+6. **`claim: 'owner' | 'loose'`** in place of `authority: 'owner' | 'scanner'`, after LocalAI's "loose files".
+7. **The TCC problem is `folder-protected { path, remedy }`**, with the sentence of `@zukhruf/tcc` (the npm name; its folder is `packages/macos/tcc`). TCC gives `EPERM` and the file mode gives `EACCES`, so `EPERM` on macOS is the test. tcc names no folder service (Desktop, Documents, App Data), so the remedy is Full Disk Access, which covers them all.
+8. **Two inventory problems more**: `gguf-unparsed { path, message }` for a header that `@huggingface/gguf` cannot parse (it has no error code, `speech-models.ts:83-86`), beside `file-unreadable { path, code }`. `entry-without-file` becomes `runs-unresolved { served }`.
+9. **The walk's numbers leave the result.** `HostReport.walk` (`roots`, `entries`, `seconds`) is a fact of one discoverer, not of the models; the CLI measures its own time.
+10. **The walker is a file of the package.** `DiskWalk` starts `node <package>/walker.js`; today `host.ts` starts itself with `walk`. A host that bundles the package emits the walker as a second entry beside its bundle.
+11. **The `Ollama`, `hf-hub` layouts move into their discoverers; the `model-folder` and `single-file` groupings stay** for `DiskWalk`, `Spotlight`, `AppFolders` and `LmStudio`. Without the `Ollama` discoverer, a walk shows Ollama's blobs as loose `sha256-…` models.
+12. **One `Stored` per Hugging Face revision**, with `@<commit>` for a revision that no ref names, as `scan_cache_dir` reports revisions. Today the blobs of all revisions join one model.
+13. **Discoverer names are fixed per class** (`hugging-face-cache`, `ollama`, `lm-studio`, `llama-cpp-router`, `app-folders`, `disk-walk`, `spotlight`).
+
+14. **Decided in review, 2026-12-17 (main session):** (a) an `Omlx({ endpoint, clock })` discoverer keeps today's oMLX served entries (`servers.ts:7`); dropping them would lose what a source finds today. (b) `AppFolders` takes `applications` and reads the models inside each `<App>.app/` as owner claims of that app (`owners.ts:22`). (c) A `runs: { kind: 'stored' }` resolves only against the `Stored` findings of the same discoverer instance, so two `Ollama` instances never join across.
+
+## Open for review
+
+- **The ids that servers give.** Ollama's `/api/ps` name must equal the manifest name (`layouts/ollama.ts:26`), and LM Studio's `/api/v0/models` id must equal the folder id, or the served model is `runs-unresolved`. Both are unmeasured.
+- **SIP and TCC.** How many of the 537 `EPERM` folders on the Mac mini SIP keeps, where Full Disk Access does not help.
+- **`(dev, ino)` on FUSE and network volumes** (#8876 Open, R3).
+
+## Who uses it
+
+| Consumer                                | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Record              |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| agent-plugin `tools/models`             | `host.ts` composes the inventory: `HuggingFaceCache`, `Ollama`, `LmStudio`, `LlamaCppRouter` and `AppFolders` always, `DiskWalk` over `defaultRoots(platform)` by default (Ezz, 2026-12-17: the CLI default keeps the walk), and the `walk` subcommand goes. `caller.ts`, `hosts.ts`, `run-host.ts` and `table.ts` stay. `walk.ts`, `probe.ts`, `walk-events.ts`, `formats/`, `layouts/`, `owners.ts`, `roots.ts` and `servers.ts` are deleted. `models --json` changes shape with no shim: `HostReport` holds the `Inventory`, `Model.owner` becomes `names`, `entry-without-file` becomes `runs-unresolved`, and `walk` goes. The bundle build emits the package's walker beside the bundle. | #8876, #8886        |
+| elt `packages/sdks/macos/speech-models` | `SpeechModels` becomes an inventory of `HuggingFaceCache`, `AppFolders` and `Spotlight` and a filter: a `model` part that is GGUF with a transcribing architecture of the Handy catalog, or `ggml` (whisper.cpp). A breaking change: the id of a `SpeechModel` was the file name, and a file that two copies hold was one model by name; now a model is one file identity. `SpeechModel.read` keeps the Handy catalog title and the Arabic language rule.                                                                                                                                                                                                                                      | #8876, #8887, #8807 |
+| context-compiler                        | Its calls of `SpeechModels` move to the new `SpeechModels` in the same change. Its checkout is not on the devbox where this paper was written, so the call sites are named on the Mac.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | #8876               |
+
+#8886 and #8887 (the ledger notes of strike 2) close as moot: the copies are deleted. #7593 closes on the Mac mini, when a full run lists none of its paths as loose.
+
+Before and after, elt `speech-models.ts`:
+
+```ts
+// Before (speech-models.ts:29-42)
+const paths = [
+  ...(await this.#cached()),
+  ...(await this.#kept()),
+  ...(await this.#indexed()),
+];
+for (const model of await Promise.all(paths.map(read))) …
+
+// After
+const inventory = await new ModelInventory([
+  new HuggingFaceCache({ cacheDir: this.#folders.hub }),
+  // elt never read inside app bundles; it keeps that reach.
+  new AppFolders({ home: this.#folders.home, applications: [] }),
+  new Spotlight({ home: this.#folders.home, clock, env }),
+]).list(signal);
+return inventory.models.filter(transcribes).map(SpeechModel.of);
+```
+
+## The same concepts in other systems
+
+| Concept                           | Other systems                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A plug-in per source kind         | Prometheus `Discoverer` (`discovery/discovery.go:35`); OpenTelemetry Go `resource.Detector`, merged in order by `resource.Detect` (`sdk/resource/auto.go:18`, `:46`); .NET `Microsoft.Extensions.ServiceDiscovery` endpoint providers ([docs](https://learn.microsoft.com/en-us/dotnet/core/extensions/service-discovery))                                              |
+| The merged result of many sources | Ansible inventory: plugins "compile the inventory" from ordered sources ([docs](https://docs.ansible.com/ansible/latest/plugins/inventory.html)); .NET MEF `DirectoryCatalog` "Discovers attributed parts in the assemblies in a specified directory" ([docs](https://learn.microsoft.com/en-us/dotnet/api/system.componentmodel.composition.hosting.directorycatalog)) |
+| An owner beats a loose file       | LocalAI: configured models first, then loose files, `LooseFilePolicy` `SKIP_IF_CONFIGURED`                                                                                                                                                                                                                                                                              |
+| A store lists its own models      | Ollama: `filepath.Glob` over `manifests/*/*/*/*`, never the blobs; Hugging Face `scan_cache_dir` (`huggingface_hub/utils/_cache_manager.py:871`); LM Studio `lms ls` asks the daemon (`list.ts:310`); Jan: a folder with `model.yml` is a model                                                                                                                         |
+| A walk by extension               | GPT4All: `QDirIterator(Subdirectories)` keeps `.gguf` and `.rmodel` (`modellist.cpp:1375-1382`); `gguf-check` `discover_runner_roots`: app roots and environment variables, then a file scan (`gguf_check.py:5261-5370`)                                                                                                                                                |
+| Servers only                      | Open WebUI merges `ollama.get_all_models` and `openai.get_all_models` (`models.py:59-82`)                                                                                                                                                                                                                                                                               |
+| Stored, served and downloadable   | Foundry Local `Catalog.getModels()` (can download), `getCachedModels()` (on disk), `getLoadedModels()` (served)                                                                                                                                                                                                                                                         |
+| A router's models and its files   | llama.cpp router: presets from `--models-dir` (one folder per model, `.gguf` with its `mmproj`) and from the Hugging Face cache                                                                                                                                                                                                                                         |
+
+## Why not an npm package
+
+No Node built-in lists models, the listening sockets of other processes or Spotlight results (a probe of the 67 `builtinModules` of Node v26.14.0). No npm package covers more than one source, and none merges sources (prior-art research, 2026-12-17):
+
+| Package                           | Weekly downloads | What it does                                                           | Why it is not the package                                                                                                                                    |
+| --------------------------------- | ---------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ollama` 0.6.4                    | 1,010,157        | `list()` = GET `/api/tags`, `ps()` = GET `/api/ps`                     | It needs a running Ollama. Used as a building block of `Ollama` for `ps()`; with no server it rejects with `ECONNREFUSED`, which the package catches.        |
+| `@lmstudio/sdk` 2.1.0             | 59,234           | `listDownloadedModels()`, `listLoaded()` through the daemon            | With no server its failure is an uncaught rejection that kills the process ([ADR 0007]); 12 packages.                                                        |
+| `node-llama-cpp` 3.22.4           | 302,552          | `resolveModelFile` into its own folder, `readGgufFileInfo` of one file | No listing API; 124 packages and native binaries.                                                                                                            |
+| `gguf-check` 2.1.0                | 98               | A Python malware scanner in npm; the widest root table                 | No JS API. Its root table is prior art for `AppFolders`.                                                                                                     |
+| `@nodetool-ai/huggingface` 0.8.30 | 1,996            | `HfFastCache` over the Hugging Face cache                              | One source, tied to `@nodetool-ai/config` and `@nodetool-ai/security`; 55 packages.                                                                          |
+| `opencode-local-provider` 0.1.8   | 155              | Probes ports 11434, 1234 and 8080                                      | An OpenCode plugin, not a library; fixed ports only.                                                                                                         |
+| `foundry-local-sdk` 2.5.0         | 38,591           | Foundry Local's catalog, cache and loaded models                       | Foundry's own store only.                                                                                                                                    |
+| `systeminformation` 6.0.2         |                  | `networkConnections()`                                                 | `pid: null` for 51 of 51 listeners on the devbox ([ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md)). |
+| `file-type` 22.3.0                |                  | Magic bytes of many formats                                            | No GGUF ([ADR 0005](./docs/adr/0005-classification-reads-the-bytes-and-stores-never-declare-a-format.md)).                                                   |
+
+## API
+
+```ts
+import type { Clock } from '@zukhruf/async';
+import type { Environment } from '@zukhruf/process';
+
+export interface Discoverer {
+  /** Fixed per class: 'hugging-face-cache', 'ollama', 'disk-walk'… */
+  readonly name: string;
+  /** Rejects with the signal's reason when it aborts. */
+  discover(signal: AbortSignal): AsyncIterable<Finding>;
+}
+
+export type Finding = Stored | Served | DiscoveryProblem;
+
+/** Ollama's layer media types, mmproj, and the LFM2.5-Audio bundle (glossary, "Role"). */
+export type Role = 'model' | 'projector' | 'adapter' | 'tokenizer' | 'vocoder';
+
+export interface Part {
+  readonly path: string;
+  readonly role: Role;
+}
+
+export interface Stored {
+  readonly kind: 'stored';
+  /** The store, by its own name: 'Hugging Face', 'Ollama', 'Hex', 'disk walk'… */
+  readonly source: string;
+  /** The id in that store: 'org/repo:Q4_K_M', 'llama3.2:latest'. */
+  readonly id: string;
+  readonly claim: 'owner' | 'loose';
+  readonly parts: readonly [Part, ...Part[]];
+}
+
+export type Status = 'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed';
+
+export type Runs =
+  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'stored'; readonly source: string; readonly id: string }
+  | { readonly kind: 'unknown' };
+
+export interface Served {
+  readonly kind: 'served';
+  readonly source: string;
+  /** 'http://127.0.0.1:9931' */
+  readonly origin: string;
+  readonly name: string;
+  readonly status: Status;
+  readonly runs: Runs;
+}
+
+export type DiscoveryProblem =
+  | {
+      readonly kind: 'folder-blocked';
+      readonly discoverer: string;
+      readonly path: string;
+      /** Since its last progress. */
+      readonly seconds: number;
+    }
+  | {
+      readonly kind: 'folder-unreadable';
+      readonly discoverer: string;
+      readonly path: string;
+      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
+    }
+  | {
+      /** macOS: EPERM from TCC or SIP. */
+      readonly kind: 'folder-protected';
+      readonly discoverer: string;
+      readonly path: string;
+      /** The sentence of @zukhruf/tcc FullDiskAccess.remedy. */
+      readonly remedy: string;
+    }
+  | {
+      readonly kind: 'server-unreachable';
+      readonly discoverer: string;
+      readonly origin: string;
+      /** 'ECONNREFUSED', 'ECONNRESET', 'TimeoutError'… */
+      readonly code: string;
+    };
+
+export type Endpoint =
+  | { readonly kind: 'fixed'; readonly origin: string }
+  | { readonly kind: 'listening'; readonly listeners: ProcessListeners };
+
+export type Platform = 'darwin' | 'linux';
+
+export interface Listener {
+  readonly program: string;
+  readonly port: number;
+  readonly pid: number;
+}
+
+export class ProcessListeners {
+  constructor(input: {
+    readonly platform: Platform;
+    readonly clock: Clock;
+    readonly env: Environment;
+  });
+  /** Listeners whose program, in lower case, is in `programs`; a child of another of them is left out. */
+  list(programs: ReadonlySet<string>, signal: AbortSignal): Promise<Listener[]>;
+}
+
+export class HuggingFaceCache implements Discoverer {
+  constructor(input: { readonly cacheDir: string });
+}
+export class Ollama implements Discoverer {
+  constructor(input: {
+    readonly modelsDir: string;
+    readonly endpoint: Endpoint;
+    readonly clock: Clock;
+  });
+}
+export class LmStudio implements Discoverer {
+  constructor(input: {
+    readonly modelsDir: string;
+    readonly endpoint: Endpoint;
+    readonly clock: Clock;
+  });
+}
+export class LlamaCppRouter implements Discoverer {
+  constructor(input: { readonly endpoint: Endpoint; readonly clock: Clock });
+}
+export class Omlx implements Discoverer {
+  constructor(input: { readonly endpoint: Endpoint; readonly clock: Clock });
+}
+export class AppFolders implements Discoverer {
+  constructor(input: {
+    readonly home: string;
+    /** Folders that hold `<App>.app` bundles, such as `/Applications`; a model inside a bundle is an owner claim of that app. */
+    readonly applications: readonly string[];
+  });
+}
+export class DiskWalk implements Discoverer {
+  constructor(input: {
+    readonly roots: readonly string[];
+    readonly clock: Clock;
+    readonly env: Environment;
+  });
+}
+/** macOS only. */
+export class Spotlight implements Discoverer {
+  constructor(input: {
+    readonly home: string;
+    readonly clock: Clock;
+    readonly env: Environment;
+  });
+}
+
+/** Today's roots.ts: the folders people and the programs they install use. */
+export function defaultRoots(platform: Platform): Promise<string[]>;
+
+export type Format =
+  | 'gguf'
+  | 'ggml'
+  | 'safetensors'
+  | 'onnx'
+  | 'pytorch'
+  | 'tflite'
+  | 'keras'
+  | 'coreml';
+
+interface FileBase {
+  /** As the owner, or else the first source, names it. */
+  readonly path: string;
+  /** For display; the identity is (dev, ino). */
+  readonly realPath: string;
+  readonly role: Role;
+  /** A Core ML folder: the bytes of everything in it. */
+  readonly bytes: number;
+}
+export interface GgufFile extends FileBase {
+  readonly format: 'gguf';
+  /** general.architecture */
+  readonly architecture: string;
+  /** From general.file_type: 'Q4_K_M'; absent when the file does not say. */
+  readonly quantization?: string;
+}
+export interface OtherFile extends FileBase {
+  readonly format: Exclude<Format, 'gguf'>;
+}
+export type ModelFile = GgufFile | OtherFile;
+
+export interface Name {
+  readonly source: string;
+  readonly id: string;
+  readonly claim: 'owner' | 'loose';
+}
+
+export interface Model {
+  readonly names: readonly [Name, ...Name[]];
+  readonly files: readonly [ModelFile, ...ModelFile[]];
+  readonly bytes: number;
+  /** Each Served whose runs names a file or a name of this model. */
+  readonly servedBy: readonly Served[];
+}
+
+export type InventoryProblem =
+  | {
+      readonly kind: 'file-unreadable';
+      readonly path: string;
+      readonly code: 'EACCES' | 'EPERM';
+    }
+  | {
+      readonly kind: 'gguf-unparsed';
+      readonly path: string;
+      /** The message of @huggingface/gguf, which gives no code. */
+      readonly message: string;
+    }
+  | {
+      /** Its runs names a file or a stored name that no model has. */
+      readonly kind: 'runs-unresolved';
+      readonly served: Served;
+    };
+
+export type Problem = DiscoveryProblem | InventoryProblem;
+
+export interface Inventory {
+  readonly models: readonly Model[];
+  /** Served models whose runs is unknown. */
+  readonly unattached: readonly Served[];
+  readonly problems: readonly Problem[];
+}
+
+export class ModelInventory {
+  constructor(discoverers: readonly Discoverer[]);
+  /** Rejects with the signal's reason, or with the first error a discoverer throws. */
+  list(signal: AbortSignal): Promise<Inventory>;
+}
+```
+
+## Documentation
+
+**Decisions**
+
+- [ADR 0001](./docs/adr/0001-a-discoverer-yields-findings-of-three-kinds-through-one-interface.md): a discoverer yields findings of three kinds through one interface.
+- [ADR 0002](./docs/adr/0002-problems-are-findings-not-throws.md): problems are findings, not throws.
+- [ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md): an owner claim beats a loose claim.
+- [ADR 0004](./docs/adr/0004-a-file-is-known-by-its-device-and-inode.md): a file is known by its device and inode.
+- [ADR 0005](./docs/adr/0005-classification-reads-the-bytes-and-stores-never-declare-a-format.md): classification reads the bytes, and stores never declare a format.
+- [ADR 0006](./docs/adr/0006-the-hugging-face-cache-source-scans-as-huggingface-hub-does-until-huggingface-hub-keeps-repos-with-no-refs.md): the Hugging Face cache source scans as huggingface_hub does until @huggingface/hub keeps repos with no refs.
+- [ADR 0007](./docs/adr/0007-lm-studio-is-read-through-its-rest-api-not-its-sdk.md): LM Studio is read through its REST API, not its SDK.
+- [ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md): listening servers are found by the package with its own lsof and ss parse.
+- [ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md): the clock, the environment, the folders and the platform are inputs with no default.
+
+## Layers
+
+```
+hosts              agent-plugin models CLI (fleet, SSH, table) · elt SpeechModels (speech filter) · context-compiler
+                   ─────────────────────────────── depends on ↓
+@zukhruf/model-discovery   discoverers ─ ModelInventory: merge by (dev, ino) · owner beats loose · classify · join served
+                   ─────────────────────────────── depends on ↓
+base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (isErrno) · @zukhruf/process (Command) · @zukhruf/tcc
+npm                ollama · @huggingface/gguf · zod
+```
