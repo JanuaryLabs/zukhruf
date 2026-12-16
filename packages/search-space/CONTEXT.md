@@ -50,7 +50,7 @@ The SHA-256 of a configuration's values as canonical JSON. Source: This package'
 How many configurations the space holds, as `space.size`. Its kind is `exact` (a count), `atMost` (a count that includes the holes that bans make) or `infinite` (a continuous range). The count is a `bigint`, exact at any size. Source: scikit-learn `len(ParameterGrid)`; ConfigSpace `estimate_size`.
 
 **Design**:
-A plan that chooses which configurations of the space to run. Each design is a function of the space: `grid`, `sample`, `coveringArray`, `fractional` and `responseSurface`. Source: Design of experiments (Montgomery); OSS Vizier designers; ConfigSpace `generate_grid`.
+A plan that chooses which configurations of the space to run. Each design is a function of the space: `grid`, `sample`, `coveringArray`, `fractional`, `responseSurface` and `screening`; `neighbourhood` also takes a chosen configuration. Source: Design of experiments (Montgomery); OSS Vizier designers; ConfigSpace `generate_grid`.
 
 **Grid**:
 The full factorial design, `grid(space)`: every configuration of the space, in index order. Source: scikit-learn `ParameterGrid`; design of experiments: full factorial design.

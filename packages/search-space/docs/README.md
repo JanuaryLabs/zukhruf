@@ -26,6 +26,9 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 10. [Runs put a design in a random order, with replicates, repeats and blocks](./adr/0010-runs-put-a-design-in-a-random-order-with-replicates-repeats-and-blocks.md)
 11. [A fractional design is a generalized subset of each branch](./adr/0011-a-fractional-design-is-a-generalized-subset-of-each-branch.md)
 12. [A response-surface design runs the corners, faces and centre of each range](./adr/0012-a-response-surface-design-runs-the-corners-faces-and-centre-of-each-range.md)
+13. [A screening design is a balanced strength-2 array, built by search in each branch](./adr/0013-a-screening-design-is-a-balanced-strength-2-array-built-by-search-per-branch.md)
+14. [A neighbourhood design changes one factor of a chosen configuration at a time](./adr/0014-a-neighbourhood-design-changes-one-factor-of-a-chosen-configuration.md)
+15. [Main effects are estimated in the package's analysis module](./adr/0015-main-effects-are-estimated-in-the-package-analysis-module.md)
 
 ## Copied code
 
