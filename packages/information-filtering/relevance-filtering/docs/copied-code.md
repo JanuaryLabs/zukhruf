@@ -53,9 +53,3 @@ A third place of `model` is the time to move these helpers into `src/testing` (b
 ## Backlog
 
 #3261 waits for a third consumer. Its interim rule: mirror every fix in both copies, and name both files in the commit.
-
-## Found when copy-check began to read shipped code (2026-12-16)
-
-| Copy                            | Source                                                 | What changed |
-| ------------------------------- | ------------------------------------------------------ | ------------ |
-| `compareIds` in `src/scores.ts` | The same in `packages/embeddings/src/vector-search.ts` | Nothing.     |

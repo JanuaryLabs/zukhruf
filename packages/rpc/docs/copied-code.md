@@ -53,9 +53,3 @@ Test helpers in different packages stay copied (root ADR 0001, rule 2).
 
 - `packages/mutex/src/testing/scripted-peer.ts` → `testing/scripted-peer.ts`: only the import of `Connection` differs. The stand-in tests of the supervisor moved here from the mutex, and the mutex's `remote-locking.test.ts` still uses its copy.
 - `packages/mutex/src/testing/watch.ts` → `testing/watch.ts`: no change.
-
-## Found when copy-check began to read shipped code (2026-12-16)
-
-| Copy                                                                                                                                          | Source                                                    | What changed                                               |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------- |
-| `send`, `ref`, `unref`, `close`, `closes`, `scriptedPeer`, `ConnectCall`, `connect` and `scriptedConnector` in `src/testing/scripted-peer.ts` | The same in `packages/mutex/src/testing/scripted-peer.ts` | Nothing in the copied lines; the code around them differs. |

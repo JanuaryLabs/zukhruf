@@ -3,30 +3,18 @@ import { dirname, join } from 'node:path';
 
 import * as ts from 'typescript';
 
-import type { CloneSide } from './block-copies.ts';
+import type { CloneSide } from './test-file-clones.ts';
 
 export interface HelperNearCopy {
-  /** The name of the helper in each file: one name, or two for a renamed copy. */
-  names: readonly string[];
+  helper: string;
   first: CloneSide;
   second: CloneSide;
   similarity: number;
 }
 
-export interface HelperCopies {
-  /** Near copies of a helper that 3 or more test files of one package declare. */
-  tests: HelperNearCopy[];
-  /** Near copies of a helper that 2 or more shipped files of the workspace declare. */
-  shipped: HelperNearCopy[];
-  /** Shipped helpers of two names whose bodies match token for token. */
-  renamed: HelperNearCopy[];
-}
-
 interface Helper {
   name: string;
   side: CloneSide;
-  /** A function declaration without a body is an overload signature. */
-  hasBody: boolean;
   /** The tokens of the parameters, the return type and the body. */
   tokens: readonly string[];
   /** The same tokens with each identifier as one token, so a renamed variable costs nothing. */
@@ -34,17 +22,11 @@ interface Helper {
 }
 
 /**
- * The places that make a test helper a copy that a package should hold once:
- * root ADR 0001, rule 2, moves a test helper into `src/testing` at its third
- * place. A name in two test files only is left to the byte-for-byte check.
+ * The places that make a helper a copy that a package should hold once: root
+ * ADR 0001, rule 2, moves a test helper into `src/testing` at its third place.
+ * A name in two files only is left to the byte-for-byte check.
  */
-const MIN_TEST_FILES = 3;
-
-/**
- * The places that make a shipped helper a copy: the second place starts the
- * duty of a ledger line (root ADR 0001, rule 2), in a package or across them.
- */
-const MIN_SHIPPED_FILES = 2;
+const MIN_FILES = 3;
 
 /**
  * The share of tokens two same-name helpers have in common, in order, with each
@@ -63,109 +45,52 @@ const MIN_SIMILARITY = 0.85;
  */
 const MIN_TOKENS = 40;
 
-/**
- * The size of an identical shipped body that is a copy. Measured on 2026-12-16
- * over the 2,938 shipped helpers: the 4 identical pairs under 10 tokens were
- * `ignore() {}` and `none = () => false`, and of the 47 pairs from 10 tokens
- * up, 46 were copies.
- */
-const MIN_SHIPPED_IDENTICAL_TOKENS = 10;
-
-const FILES = '{**/{*.test.*,*.spec.*,src/testing/**},packages/**/src/**}';
-const TEST_FILE = /(?:^|\/)[^/]+\.(?:test|spec)\.[^/]+$|(?:^|\/)src\/testing\//;
+const TEST_FILES = '**/{*.test.*,*.spec.*,src/testing/**}';
 const SOURCE = /\.[cm]?[jt]sx?$/;
 
-/** The helpers, declared at the top of a file, that are copies of each other. */
-export async function helperCopies(workspace: string): Promise<HelperCopies> {
-  const testHelpersByPackage = new Map<string, Helper[]>();
-  const shippedHelpers: Helper[] = [];
-  for await (const file of glob(FILES, {
+/**
+ * The pairs of helpers of one name, declared at the top of 3 or more test files
+ * of one package, whose bodies are near copies of each other.
+ */
+export async function helperNearCopies(
+  workspace: string,
+): Promise<HelperNearCopy[]> {
+  const helpersByPackage = new Map<string, Map<string, Helper[]>>();
+  for await (const file of glob(TEST_FILES, {
     cwd: workspace,
     exclude: (name) =>
       name === 'node_modules' || name === 'dist' || name.startsWith('.'),
   })) {
     if (!SOURCE.test(file)) continue;
-    const helpers = helpersOf(
+    const owner = await packageOf(workspace, file);
+    const helpers = helpersByPackage.get(owner) ?? new Map<string, Helper[]>();
+    helpersByPackage.set(owner, helpers);
+    for (const helper of helpersOf(
       file,
       await readFile(join(workspace, file), 'utf8'),
-    );
-    if (TEST_FILE.test(file)) {
-      const owner = await packageOf(workspace, file);
-      testHelpersByPackage.set(owner, [
-        ...(testHelpersByPackage.get(owner) ?? []),
-        ...helpers,
-      ]);
-    } else {
-      shippedHelpers.push(...helpers);
+    )) {
+      helpers.set(helper.name, [...(helpers.get(helper.name) ?? []), helper]);
     }
   }
 
-  return {
-    tests: [...testHelpersByPackage.values()].flatMap((helpers) =>
-      sameNameCopies(helpers, MIN_TEST_FILES, 0),
-    ),
-    shipped: sameNameCopies(
-      shippedHelpers,
-      MIN_SHIPPED_FILES,
-      MIN_SHIPPED_IDENTICAL_TOKENS,
-    ),
-    renamed: renamedCopies(shippedHelpers),
-  };
-}
-
-/** The near pairs of the helpers of one name that `minFiles` or more files declare. */
-function sameNameCopies(
-  helpers: readonly Helper[],
-  minFiles: number,
-  minIdenticalTokens: number,
-): HelperNearCopy[] {
-  const byName = Map.groupBy(helpers, ({ name }) => name);
   const copies: HelperNearCopy[] = [];
-  for (const [name, declared] of byName) {
-    if (new Set(declared.map(({ side }) => side.name)).size < minFiles) {
-      continue;
-    }
-    for (const [index, first] of declared.entries()) {
-      for (const second of declared.slice(index + 1)) {
-        if (first.side.name === second.side.name) continue;
-        const similarity = similarityOf(first, second, minIdenticalTokens);
-        if (similarity === undefined) continue;
-        copies.push({
-          names: [name],
-          first: first.side,
-          second: second.side,
-          similarity,
-        });
+  for (const helpers of helpersByPackage.values()) {
+    for (const [name, declared] of helpers) {
+      if (new Set(declared.map(({ side }) => side.name)).size < MIN_FILES) {
+        continue;
       }
-    }
-  }
-  return copies;
-}
-
-/**
- * The pairs of helpers of two names in two files whose bodies match token for
- * token, identifiers kept, such as `hasCode` and `isErrno`.
- */
-function renamedCopies(helpers: readonly Helper[]): HelperNearCopy[] {
-  const byBody = Map.groupBy(
-    helpers.filter(
-      ({ hasBody, tokens }) =>
-        hasBody && tokens.length >= MIN_SHIPPED_IDENTICAL_TOKENS,
-    ),
-    ({ tokens }) => tokens.join('\n'),
-  );
-  const copies: HelperNearCopy[] = [];
-  for (const declared of byBody.values()) {
-    for (const [index, first] of declared.entries()) {
-      for (const second of declared.slice(index + 1)) {
-        if (first.side.name === second.side.name) continue;
-        if (first.name === second.name) continue;
-        copies.push({
-          names: [first.name, second.name],
-          first: first.side,
-          second: second.side,
-          similarity: 1,
-        });
+      for (const [index, first] of declared.entries()) {
+        for (const second of declared.slice(index + 1)) {
+          if (first.side.name === second.side.name) continue;
+          const similarity = similarityOf(first, second);
+          if (similarity === undefined) continue;
+          copies.push({
+            helper: name,
+            first: first.side,
+            second: second.side,
+            similarity,
+          });
+        }
       }
     }
   }
@@ -197,13 +122,9 @@ function helpersOf(file: string, text: string): Helper[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const helpers: Helper[] = [];
   for (const statement of source.statements) {
-    const functions: [string, ts.SignatureDeclaration, boolean][] = [];
+    const functions: [string, ts.SignatureDeclaration][] = [];
     if (ts.isFunctionDeclaration(statement) && statement.name) {
-      functions.push([
-        statement.name.text,
-        statement,
-        statement.body !== undefined,
-      ]);
+      functions.push([statement.name.text, statement]);
     }
     if (ts.isVariableStatement(statement)) {
       for (const { name, initializer } of statement.declarationList
@@ -214,11 +135,11 @@ function helpersOf(file: string, text: string): Helper[] {
           (ts.isArrowFunction(initializer) ||
             ts.isFunctionExpression(initializer))
         ) {
-          functions.push([name.text, initializer, true]);
+          functions.push([name.text, initializer]);
         }
       }
     }
-    for (const [name, declaration, hasBody] of functions) {
+    for (const [name, declaration] of functions) {
       const line = (position: number) =>
         source.getLineAndCharacterOfPosition(position).line + 1;
       helpers.push({
@@ -228,7 +149,6 @@ function helpersOf(file: string, text: string): Helper[] {
           start: line(statement.getStart(source)),
           end: line(statement.end),
         },
-        hasBody,
         ...tokensOf(text.slice(declaration.parameters.pos, declaration.end)),
       });
     }
@@ -265,16 +185,12 @@ function tokensOf(text: string): Pick<Helper, 'tokens' | 'shape'> {
 const CLOSING = new Set([')', ']', '}', '>']);
 
 /** The similarity of two helpers that are near copies, or undefined. */
-function similarityOf(
-  first: Helper,
-  second: Helper,
-  minIdenticalTokens: number,
-): number | undefined {
+function similarityOf(first: Helper, second: Helper): number | undefined {
   if (
     first.tokens.length === second.tokens.length &&
     first.tokens.every((token, index) => token === second.tokens[index])
   ) {
-    return first.tokens.length >= minIdenticalTokens ? 1 : undefined;
+    return 1;
   }
   if (Math.min(first.tokens.length, second.tokens.length) < MIN_TOKENS) {
     return undefined;

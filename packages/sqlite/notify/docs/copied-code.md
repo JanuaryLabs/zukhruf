@@ -24,11 +24,3 @@ The listener presence is no longer a copy. `ListenerPresence` (`src/listener-pre
 ## The spawns of one act, in process
 
 The test 'a program whose wait for ready fails is killed before the start rejects' of `src/contract.test.ts` (eb34a7d9) and `Spawns` of `packages/process/src/testing/spawns.ts` of `@zukhruf/process` (#6308) hold the same knowledge. Same: a subscriber on Node's process-wide `child_process` diagnostics channel acts only on a spawn that Node publishes in the async context of the act, run inside an `AsyncLocalStorage`, because the tests of a file run at the same time (@zukhruf/nx ADR 0026). Differs: this copy makes an `AsyncLocalStorage<true>` for the one test and ends each child with `child.kill('SIGKILL')` and waits for its exit; `Spawns` shares one `AsyncLocalStorage` whose store is the `Spawns` object of each test, and its disposal kills the process group of each spawn. Why it stays: test helpers stay copied across packages, and no package exports a shared test module ([its ledger](../../../process/docs/copied-code.md)). Mirror every fix in both, and name both files in the commit.
-
-## Found when copy-check began to read shipped code (2026-12-16)
-
-| Copy                                                                        | Source                                                          | What changed |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------ |
-| `isString` and `isNumber` in `src/thread/protocol.ts`                       | The same in `packages/ssh/src/control/messages.ts`              | Nothing.     |
-| `isString`, `isNumber`, `isRecord` and `isVoid` in `src/thread/protocol.ts` | The same in `packages/sqlite/queue/src/thread/protocol.ts`      | Nothing.     |
-| `isRecord` in `src/thread/protocol.ts`                                      | The same in `packages/nx/src/generators/react-app/generator.ts` | Nothing.     |

@@ -4,6 +4,8 @@ import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 
+import { quote } from 'shlex';
+
 import { Command, ExitError, type Process } from '@zukhruf/process';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
@@ -42,11 +44,23 @@ const HOST = `ssh://${ALIAS}`;
 /**
  * A real OpenSSH server whose sessions reach the local engine: the docker CLI
  * of a session finds the engine socket through DOCKER_HOST.
+ *
+ * sshd runs each command through the user's login shell as `$SHELL -c`, and
+ * that shell's startup can export its own variables, as NixOS's /etc/zshenv
+ * exports DOCKER_HOST, over what SetEnv gave. So a ForceCommand runs the
+ * command with `env -i` and only these variables (sshd_config(5)
+ * ForceCommand, SSH_ORIGINAL_COMMAND).
  */
 async function startEngineSshd(): Promise<Sshd> {
+  const assignments = [
+    `PATH=${String(dockerCli)}:/usr/bin:/bin`,
+    `DOCKER_HOST=unix://${String(engineSocket)}`,
+  ]
+    .map((assignment) => quote(assignment))
+    .join(' ');
   return startSshd({
     config: [
-      `SetEnv PATH=${String(dockerCli)}:/usr/bin:/bin DOCKER_HOST=unix://${String(engineSocket)}`,
+      `ForceCommand exec env -i ${assignments} /bin/sh -c "$SSH_ORIGINAL_COMMAND"`,
     ],
   });
 }

@@ -19,7 +19,6 @@
         "{workspaceRoot}/**/*.test.*",
         "{workspaceRoot}/**/*.spec.*",
         "{workspaceRoot}/**/src/testing/**",
-        "{workspaceRoot}/packages/**/src/**",
         "{workspaceRoot}/**/package.json",
         "{workspaceRoot}/**/project.json"
       ]

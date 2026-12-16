@@ -2,6 +2,8 @@ import { realpath, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { quote } from 'shlex';
+
 import { Command, ExitError } from '@zukhruf/process';
 
 import { localEngineSocket } from './local-engine.ts';
@@ -72,18 +74,30 @@ export function engineVariables(engine: EngineForSshd): {
 }
 
 /**
- * A real OpenSSH server whose sessions have `variables`, such as the PATH of
- * a docker CLI and the DOCKER_HOST of an engine socket, and the extra lines
- * `config` of sshd_config.
+ * A real OpenSSH server whose session commands run with exactly `variables`,
+ * such as the PATH of a docker CLI and the DOCKER_HOST of an engine socket,
+ * and the extra lines `config` of sshd_config.
+ *
+ * sshd runs each command through the user's login shell as `$SHELL -c`, and
+ * that shell's startup can export its own variables, as NixOS's /etc/zshenv
+ * exports DOCKER_HOST, over what SetEnv gave. So a ForceCommand runs the
+ * command with `env -i`: the variables hold whatever the startup did, and
+ * none of the startup's or the test process's variables reach the command
+ * (sshd_config(5) ForceCommand, SSH_ORIGINAL_COMMAND).
  */
 export async function startEngineSshd(
   variables: Readonly<Record<string, string>>,
   config: readonly string[] = [],
 ): Promise<Sshd> {
-  const setEnv = Object.entries(variables)
-    .map(([name, value]) => `${name}=${value}`)
+  const assignments = Object.entries(variables)
+    .map(([name, value]) => quote(`${name}=${value}`))
     .join(' ');
-  return startSshd({ config: [`SetEnv ${setEnv}`, ...config] });
+  return startSshd({
+    config: [
+      `ForceCommand exec env -i ${assignments} /bin/sh -c "$SSH_ORIGINAL_COMMAND"`,
+      ...config,
+    ],
+  });
 }
 
 /**
