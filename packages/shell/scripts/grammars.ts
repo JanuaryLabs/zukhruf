@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 
 import { format, resolveConfig } from 'prettier';
 
+import { Backoff } from '@zukhruf/async';
 import { Command } from '@zukhruf/process';
 
 type Argument = 'none' | 'required' | 'optional';
@@ -34,16 +35,19 @@ interface Grammar {
 // newest release from its git repository: the newest tag `tags` matches, by the numbers
 // in it, newer than the `release` the pin holds; or the head of a repository that has no
 // release tags (OpenBSD's mirror, whose -current ships), newer when it is another commit.
+// `repositories` and `urls` list the owner's host first and then a mirror, tried when the
+// host before it does not answer: a mirror serves the same tags, checked by the same sha256.
 interface Owner {
   readonly name: string;
   readonly ref: string;
   readonly label: string;
-  readonly repository: string;
+  readonly repositories: readonly [string, ...string[]];
   readonly releases:
     | { readonly kind: 'tags'; readonly tags: RegExp; readonly release: string }
     | { readonly kind: 'head' };
-  readonly url: (ref: string, file: string) => string;
+  readonly urls: readonly [Url, ...Url[]];
 }
+type Url = (ref: string, file: string) => string;
 
 // A C file of an owner and how to read it: `dialect` says whose getopt reads it (glibc
 // permutes unless the optstring starts with `+`; BSD's never does), `defined` and
@@ -60,10 +64,14 @@ interface Source {
   readonly longopts?: string;
 }
 
-const github = (repository: string) => (ref: string, file: string) =>
-  `https://raw.githubusercontent.com/${repository}/${ref}/${file}`;
-const savannah = (repository: string) => (ref: string, file: string) =>
-  `https://cgit.git.savannah.gnu.org/cgit/${repository}.git/plain/${file}?h=${ref}`;
+const github =
+  (repository: string): Url =>
+  (ref, file) =>
+    `https://raw.githubusercontent.com/${repository}/${ref}/${file}`;
+const savannah =
+  (repository: string): Url =>
+  (ref, file) =>
+    `https://cgit.git.savannah.gnu.org/cgit/${repository}.git/plain/${file}?h=${ref}`;
 const RELEASE = /^v\d+(?:\.\d+)+$/;
 
 // timeout -q/--quiet (2026-11-29) is in no release yet: coreutils is pinned on master.
@@ -72,95 +80,102 @@ const COREUTILS: Owner = {
   name: 'GNU coreutils',
   ref: COREUTILS_MASTER,
   label: `master ${COREUTILS_MASTER.slice(0, 8)}, after 9.12`,
-  repository: 'https://github.com/coreutils/coreutils',
+  repositories: ['https://github.com/coreutils/coreutils'],
   releases: { kind: 'tags', tags: RELEASE, release: 'v9.12' },
-  url: github('coreutils/coreutils'),
+  urls: [github('coreutils/coreutils')],
 };
 const UTIL_LINUX: Owner = {
   name: 'util-linux',
   ref: 'v2.42.4',
   label: 'v2.42.4',
-  repository: 'https://github.com/util-linux/util-linux',
+  repositories: ['https://github.com/util-linux/util-linux'],
   releases: { kind: 'tags', tags: RELEASE, release: 'v2.42.4' },
-  url: github('util-linux/util-linux'),
+  urls: [github('util-linux/util-linux')],
 };
 const SHELL_CMDS: Owner = {
   name: 'Apple shell_cmds',
   ref: 'shell_cmds-329',
   label: 'shell_cmds-329',
-  repository: 'https://github.com/apple-oss-distributions/shell_cmds',
+  repositories: ['https://github.com/apple-oss-distributions/shell_cmds'],
   releases: {
     kind: 'tags',
     tags: /^shell_cmds-\d+(?:\.\d+)*$/,
     release: 'shell_cmds-329',
   },
-  url: github('apple-oss-distributions/shell_cmds'),
+  urls: [github('apple-oss-distributions/shell_cmds')],
 };
 const SUDO: Owner = {
   name: 'sudo',
   ref: 'v1.9.17p2',
   label: 'v1.9.17p2',
-  repository: 'https://github.com/sudo-project/sudo',
+  repositories: ['https://github.com/sudo-project/sudo'],
   releases: {
     kind: 'tags',
     tags: /^v\d+\.\d+\.\d+(?:p\d+)?$/,
     release: 'v1.9.17p2',
   },
-  url: github('sudo-project/sudo'),
+  urls: [github('sudo-project/sudo')],
 };
 const FINDUTILS: Owner = {
   name: 'GNU findutils',
   ref: 'v4.11.0',
   label: 'v4.11.0',
-  repository: 'https://git.savannah.gnu.org/git/findutils.git',
+  repositories: [
+    'https://git.savannah.gnu.org/git/findutils.git',
+    'https://github.com/GitMirroring/findutils',
+  ],
   releases: { kind: 'tags', tags: RELEASE, release: 'v4.11.0' },
-  url: savannah('findutils'),
+  urls: [savannah('findutils'), github('GitMirroring/findutils')],
 };
 const PROCPS: Owner = {
   name: 'procps-ng',
   ref: 'v4.0.8',
   label: 'v4.0.8',
-  repository: 'https://gitlab.com/procps-ng/procps.git',
+  repositories: ['https://gitlab.com/procps-ng/procps.git'],
   releases: { kind: 'tags', tags: RELEASE, release: 'v4.0.8' },
-  url: (ref, file) =>
-    `https://gitlab.com/procps-ng/procps/-/raw/${ref}/${file}`,
+  urls: [
+    (ref, file) => `https://gitlab.com/procps-ng/procps/-/raw/${ref}/${file}`,
+  ],
 };
 const OPENSSH: Owner = {
   name: 'OpenSSH portable',
   ref: 'V_10_6_P2',
   label: 'V_10_6_P2',
-  repository: 'https://github.com/openssh/openssh-portable',
+  repositories: ['https://github.com/openssh/openssh-portable'],
   releases: { kind: 'tags', tags: /^V_\d+_\d+_P\d+$/, release: 'V_10_6_P2' },
-  url: github('openssh/openssh-portable'),
+  urls: [github('openssh/openssh-portable')],
 };
 const GNU_TIME: Owner = {
   name: 'GNU time',
   ref: 'v1.10',
   label: 'v1.10',
-  repository: 'https://git.savannah.gnu.org/git/time.git',
+  repositories: [
+    'https://git.savannah.gnu.org/git/time.git',
+    'https://github.com/GitMirroring/time',
+  ],
   releases: { kind: 'tags', tags: RELEASE, release: 'v1.10' },
-  url: savannah('time'),
+  urls: [savannah('time'), github('GitMirroring/time')],
 };
 const OPENBSD_HEAD = '294b4cefaa40ddcd0cdbdb4be34bf3e3bf5af810';
 const OPENBSD: Owner = {
   name: 'OpenBSD',
   ref: OPENBSD_HEAD,
   label: `src ${OPENBSD_HEAD.slice(0, 8)}`,
-  repository: 'https://github.com/openbsd/src',
+  repositories: ['https://github.com/openbsd/src'],
   releases: { kind: 'head' },
-  url: github('openbsd/src'),
+  urls: [github('openbsd/src')],
 };
 const POWER_MANAGEMENT: Owner = {
   name: 'Apple PowerManagement',
   ref: 'PowerManagement-1846.120.8.0.1',
   label: 'PowerManagement-1846.120.8.0.1',
-  repository: 'https://github.com/apple-oss-distributions/PowerManagement',
+  repositories: ['https://github.com/apple-oss-distributions/PowerManagement'],
   releases: {
     kind: 'tags',
     tags: /^PowerManagement-\d+(?:\.\d+)*$/,
     release: 'PowerManagement-1846.120.8.0.1',
   },
-  url: github('apple-oss-distributions/PowerManagement'),
+  urls: [github('apple-oss-distributions/PowerManagement')],
 };
 
 const coreutils = (file: string, sha256: string): Source => ({
@@ -429,8 +444,9 @@ const CACHE = join(
   'zukhruf-shell-grammars',
 );
 
-const url = (source: Source, ref = source.owner.ref) =>
-  source.owner.url(ref, source.file);
+// The source's address on its owner's host, which names it in messages.
+const url = (source: Source) =>
+  source.owner.urls[0](source.owner.ref, source.file);
 
 // The pinned source's text, from the cache when its bytes still hash to the pin, else
 // from the network.
@@ -444,7 +460,7 @@ async function text(source: Source): Promise<string> {
     if (!(Error.isError(error) && 'code' in error && error.code === 'ENOENT'))
       throw error;
   }
-  const body = await download(url(source));
+  const body = await download(source);
   const sha256 = hash('sha256', body, 'hex');
   if (sha256 !== source.sha256)
     throw new Error(
@@ -455,16 +471,136 @@ async function text(source: Source): Promise<string> {
   return body.toString('utf8');
 }
 
-// Savannah's cgit answers 502 now and then (2 of 4 reads, 2026-12-16): a 5xx is tried
-// again, up to four times.
-async function download(url: string): Promise<Buffer> {
-  for (let attempt = 1; ; attempt += 1) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-    if (response.ok) return Buffer.from(await response.arrayBuffer());
-    if (response.status < 500 || attempt === 4)
-      throw new Error(`${url}: HTTP ${String(response.status)}`);
-    await setTimeout(attempt * 2000);
+// A failure that may pass when the same request is sent again, after `after` ms when the
+// host said so (Retry-After).
+class Transient extends Error {
+  readonly after: number | undefined;
+
+  constructor(message: string, after?: number, options?: ErrorOptions) {
+    super(message, options);
+    this.after = after;
   }
+}
+
+// A host that gave no answer, after its retries: its mirror is tried next.
+class Unanswered extends Error {}
+
+// What is tried again is what curl --retry, npm's make-fetch-happen and GitHub Actions'
+// tool-cache agree may pass on a second try: a timeout, a reset or refused connection,
+// the resolver's EAI_AGAIN, HTTP 408, 429 and any 5xx. Any other 4xx fails at once, and so
+// does a sha256 that is not the pin, which a mirror cannot change. A failure to connect
+// that is no retry's (ENOTFOUND, ENETUNREACH) goes to the next host without one. Each
+// wait doubles from one second, up to 30 seconds, with equal jitter (AWS); a host gets
+// two minutes in all, as curl's --retry-max-time gives, each try 30 seconds, and a
+// Retry-After past the two minutes ends it.
+const RETRIED = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+const RETRIED_STATUS = (status: number) =>
+  status === 408 || status === 429 || status >= 500;
+const BUDGET = 120_000;
+const ATTEMPT = 30_000;
+const BACKOFF = new Backoff({
+  initial: 1000,
+  multiplier: 2,
+  max: 30_000,
+  jitter: { kind: 'equal' },
+});
+
+async function retried<T>(name: string, attempt: () => Promise<T>): Promise<T> {
+  const start = performance.now();
+  for (let retries = 0; ; retries += 1) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!(error instanceof Transient)) throw error;
+      const wait = error.after ?? BACKOFF.duration(retries);
+      if (performance.now() - start + wait > BUDGET)
+        throw new Unanswered(`${name}: ${error.message}`, { cause: error });
+      console.warn(
+        `${name}: ${error.message}; again in ${String(Math.round(wait))} ms`,
+      );
+      await setTimeout(wait);
+    }
+  }
+}
+
+// The first answer of `hosts`, each tried with its retries, the next one when it gives none.
+async function mirrored<T>(
+  hosts: readonly [string, ...string[]],
+  attempt: (host: string) => Promise<T>,
+): Promise<T> {
+  const unanswered: Unanswered[] = [];
+  for (const host of hosts)
+    try {
+      return await retried(host, () => attempt(host));
+    } catch (error) {
+      if (!(error instanceof Unanswered)) throw error;
+      unanswered.push(error);
+      console.warn(error.message);
+    }
+  throw new AggregateError(unanswered, `${hosts.join(', ')} gave no answer`);
+}
+
+// Retry-After's wait in ms, given in seconds or as an HTTP date (RFC 9110 10.2.3).
+function retryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined;
+  const wait = /^\d+$/.test(value.trim())
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isNaN(wait) ? undefined : Math.max(0, wait);
+}
+
+// The fetch error's code, from undici's cause, or a timeout's name.
+function networkCode(error: unknown): string | undefined {
+  if (Error.isError(error) && error.name === 'TimeoutError') return error.name;
+  if (!(error instanceof TypeError)) return undefined;
+  const { cause } = error;
+  return Error.isError(cause) &&
+    'code' in cause &&
+    typeof cause.code === 'string'
+    ? cause.code
+    : undefined;
+}
+
+// The source's bytes at `ref`, from its owner's host or a mirror.
+async function download(
+  source: Source,
+  ref = source.owner.ref,
+): Promise<Buffer> {
+  const [host, ...mirrors] = source.owner.urls;
+  return mirrored(
+    [host(ref, source.file), ...mirrors.map((at) => at(ref, source.file))],
+    async (address) => {
+      try {
+        const response = await fetch(address, {
+          signal: AbortSignal.timeout(ATTEMPT),
+        });
+        if (response.ok) return Buffer.from(await response.arrayBuffer());
+        const status = `HTTP ${String(response.status)}`;
+        if (!RETRIED_STATUS(response.status))
+          throw new Error(`${address}: ${status}`);
+        throw new Transient(
+          status,
+          retryAfter(response.headers.get('retry-after')),
+        );
+      } catch (error) {
+        const code = networkCode(error);
+        if (code === undefined) throw error;
+        if (code === 'TimeoutError' || RETRIED.has(code))
+          throw new Transient(code, undefined, { cause: error });
+        throw new Unanswered(`${address}: ${code}`, { cause: error });
+      }
+    },
+  );
 }
 
 // The lines the preprocessor keeps for the source's decided symbols. A line under a
@@ -771,27 +907,43 @@ function newer(a: string, b: string): boolean {
   return false;
 }
 
-// The owner's release newer than its pin, read with git ls-remote, or null.
+// The owner's release newer than its pin, read with git ls-remote, or null. git names a
+// failed HTTP answer by its status; one the download does not try again fails at once.
 async function newestRelease(owner: Owner): Promise<string | null> {
-  const listed = await new Command(
-    'git',
-    owner.releases.kind === 'tags'
-      ? ['ls-remote', '--tags', '--refs', owner.repository]
-      : ['ls-remote', owner.repository, 'HEAD'],
-    {
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      clock: globalThis,
-    },
-  ).run({ signal: AbortSignal.timeout(120_000) });
-  if (listed.exitCode !== 0)
-    throw new Error(`git ls-remote ${owner.repository}: ${listed.output}`);
-  const refs = listed.stdout
+  const stdout = await mirrored(owner.repositories, async (repository) => {
+    let listed;
+    try {
+      listed = await new Command(
+        'git',
+        owner.releases.kind === 'tags'
+          ? ['ls-remote', '--tags', '--refs', repository]
+          : ['ls-remote', repository, 'HEAD'],
+        {
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+          clock: globalThis,
+        },
+      ).run({ signal: AbortSignal.timeout(ATTEMPT) });
+    } catch (error) {
+      if (Error.isError(error) && error.name === 'TimeoutError')
+        throw new Transient('git ls-remote timed out', undefined, {
+          cause: error,
+        });
+      throw error;
+    }
+    if (listed.exitCode === 0) return listed.stdout;
+    const status = /returned error: (\d{3})/.exec(listed.output)?.[1];
+    if (status !== undefined && !RETRIED_STATUS(Number(status)))
+      throw new Error(`git ls-remote ${repository}: ${listed.output}`);
+    throw new Transient(`git ls-remote: ${listed.output.trim()}`);
+  });
+  const refs = stdout
     .split('\n')
     .filter(Boolean)
     .map((line) => line.split('\t'));
   if (owner.releases.kind === 'head') {
     const head = refs[0]?.[0];
-    if (head === undefined) throw new Error(`${owner.repository}: no HEAD`);
+    if (head === undefined)
+      throw new Error(`${owner.repositories[0]}: no HEAD`);
     return head === owner.ref ? null : head;
   }
   const { tags, release } = owner.releases;
@@ -845,7 +997,7 @@ async function drift(pinned: Map<string, Grammar>): Promise<void> {
             await Promise.all(
               sources.map(
                 async (source) =>
-                  [source, await download(url(source, release))] as const,
+                  [source, await download(source, release)] as const,
               ),
             ),
           );
