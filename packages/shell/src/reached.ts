@@ -54,7 +54,7 @@ export interface Script {
   readonly text: string;
   /** The language the script was parsed in. */
   readonly variant: ShellVariant;
-  /** 0 for the line; +1 for each shell that a command starts. eval, alias and env -S keep the depth. */
+  /** 0 for the line; +1 for each shell that a command starts. eval, trap's action, alias, an array in the program's place and env -S keep the depth. */
   readonly depth: number;
   /** Where the script starts to run. */
   readonly place: Place;

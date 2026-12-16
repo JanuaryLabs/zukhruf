@@ -1291,9 +1291,9 @@ const WRITERS: ReadonlyMap<string, readonly string[]> = new Map([
 
 // The variables a builtin writes become unknown, each word that holds a name (an option's
 // value too, which costs nothing), or every variable when a word is not known. The value
-// is known for `read NAME` and `read -r NAME` of a heredoc or here-string while IFS is the
-// default (its first line without the blanks around it), and for `printf -v NAME` of text
-// the walk knows. printf without -v writes none.
+// is known for `read NAME` and `read -r NAME` of a heredoc, a here-string or `< /dev/null`
+// (an empty text) while IFS is the default (its first line without the blanks around it),
+// and for `printf -v NAME` of text the walk knows. printf without -v writes none.
 function writeVariables(
   walker: Walker,
   stmt: Stmt,
