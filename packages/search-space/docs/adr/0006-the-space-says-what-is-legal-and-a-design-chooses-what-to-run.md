@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-15.
 
+Amended on 2026-12-17 (backlog #8465): `random` gains `permutation(n): number[]`, the method of `@zukhruf/random`'s `Generator`, and a stalled sample takes the rest of the grid in that order instead of the package's own Fisher-Yates through `random.integers`. With the same seed, a stalled sample gives other configurations than before; `screening` and `runs` call it too.
+
 Decision-makers: Ezz, with the review of session littlebit-cf (a `sample` that always ends; `grid.size` typed, `grid.length` for `at(i)`).
 
 This record supersedes the parts of ADR 0001 and ADR 0004 that put the grid, `size`, `at(i)` and `sample` on `SearchSpace`.

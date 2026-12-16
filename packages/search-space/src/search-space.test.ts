@@ -338,6 +338,7 @@ void test('a sample whose draws stop adding configurations fills from the rest o
   const stuck: Random = {
     integers: (low, _high, size) => Array.from({ length: size }, () => low),
     random: (size) => Array.from({ length: size }, () => 0),
+    permutation: (n) => Array.from({ length: n }, (_, index) => index),
   };
 
   const drawn = sample(space, 6, stuck);

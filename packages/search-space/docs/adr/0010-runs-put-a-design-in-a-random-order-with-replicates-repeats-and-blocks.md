@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-15 (backlog #8437).
 
+Amended on 2026-12-17 (backlog #8465): each replicate is put in the order of `random.permutation(n)`, a method the structural `Random` gains, as `@zukhruf/random`'s `Generator` has it, instead of the package's own Fisher-Yates through `random.integers`. With the same seed, `runs` gives another order than before.
+
 Decision-makers: Ezz.
 
 This record builds on ADR 0006.

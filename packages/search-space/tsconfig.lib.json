@@ -9,10 +9,13 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
+      "path": "../statistics/tsconfig.lib.json"
     },
     {
       "path": "../random/tsconfig.lib.json"
+    },
+    {
+      "path": "../parameterized-test/tsconfig.lib.json"
     }
   ]
 }

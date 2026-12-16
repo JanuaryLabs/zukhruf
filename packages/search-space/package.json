@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/search-space",
   "version": "0.8.70",
-  "description": "A typed search space of settings with cited levels, numeric ranges, conditional factors and bans, and designs that choose what to run: the grid, a seeded random sample, a covering array, a fractional factorial and a response surface, ordered by runs().",
+  "description": "A typed search space with cited levels, numeric ranges, conditional factors and bans, and designs that choose what to run: the grid, a seeded sample, a covering array, a screening design, a fractional factorial and a response surface, ordered by runs().",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,8 +19,12 @@
     "grid-search",
     "covering-array",
     "pairwise-testing",
+    "screening-design",
+    "orthogonal-array",
+    "plackett-burman",
     "fractional-factorial",
     "response-surface",
+    "one-factor-at-a-time",
     "hyperparameter"
   ],
   "type": "module",
@@ -31,6 +35,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./analysis": {
+      "@zukhruf/source": "./src/analysis/index.ts",
+      "types": "./dist/analysis/index.d.ts",
+      "import": "./dist/analysis/index.js",
+      "default": "./dist/analysis/index.js"
     }
   },
   "files": [
@@ -43,6 +53,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@zukhruf/statistics": "^0.8.70",
     "covertable": "^3.4.0"
   },
   "devDependencies": {

@@ -9,19 +9,15 @@ import {
   isContinuous,
 } from '../space.ts';
 import { branches } from './branches.ts';
+import { fullFactorial } from './full-factorial.ts';
 
 type Coded = -1 | 0 | 1;
 
-// The 2^k ±1 points, the last factor fastest, as pyDOE3's ff2n.
-function corners(k: number): Coded[][] {
-  let points: Coded[][] = [[]];
-  for (let factor = 0; factor < k; factor++)
-    points = points.flatMap((point) => [
-      [...point, -1],
-      [...point, 1],
-    ]);
-  return points;
-}
+// The 2^k ±1 points, the last factor fastest, as pyDOE3's ff2n: level 0 is −1 and level 1 is +1.
+const corners = (k: number): Coded[][] =>
+  fullFactorial(new Array<number>(k).fill(2)).map((row) =>
+    row.map((level) => (level === 0 ? -1 : 1)),
+  );
 
 const centre = (k: number): Coded[] => new Array<Coded>(k).fill(0);
 

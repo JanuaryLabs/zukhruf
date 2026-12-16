@@ -8,17 +8,8 @@ import {
   isContinuous,
 } from '../space.ts';
 import { branches } from './branches.ts';
+import { fullFactorial } from './full-factorial.ts';
 import { ReductionTooLargeError, gsd } from './gsd.ts';
-
-// Every row of level indices of a flat full factorial, the last factor fastest.
-const fullFactorial = (counts: readonly number[]): number[][] =>
-  counts.reduce<number[][]>(
-    (rows, count) =>
-      rows.flatMap((row) =>
-        Array.from({ length: count }, (_, level) => [...row, level]),
-      ),
-    [[]],
-  );
 
 // pyDOE3 builds every complementary design and fails when one is empty; the first is never empty,
 // but the port keeps pyDOE3's failure, so a branch too small to reduce is taken whole.

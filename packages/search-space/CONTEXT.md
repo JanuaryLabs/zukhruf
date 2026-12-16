@@ -79,6 +79,27 @@ How many parts a generalized subset design splits the grid into. The design runs
 **Branch**:
 One choice of level for each factor that owns factors. Inside a branch, the space is flat, and `fractional` takes a subset of each branch. Source: This package's own term (ADR 0011).
 
+**Screening design**:
+A design that finds which factors change the response at all, in few runs: a balanced array in which each pair of factors is crossed as evenly as the run size allows. Here it is `screening(space, { random, runs })`, a main-effects screening design built in each branch; a range takes its `low` and `high`. Source: JMP Main Effects Screening Design (Lekivetz et al. 2015); Plackett & Burman, _Biometrika_ 1946.
+
+**Run size**:
+How many runs a design holds, N. For a screening design, the smallest multiple of every pair's product of level counts that is at least 1 + Σ(Lᵢ − 1), the number of main-effect parameters; when that is more than twice the parameters, the smallest multiple of the level counts that is. Source: DoE.base `oa_feasible`; JMP run size (Minimum, Default).
+
+**Balance**:
+Each level of a factor appears equally often in a design, N / L times. A screening design is balanced unless bans leave no balanced array at its run size; a ban can cost a fractional design its balance. Source: Montgomery, _Design and Analysis of Experiments_; Xu, _Technometrics_ 2002.
+
+**Orthogonal array**:
+An array of N rows in which every pair of columns holds every pair of levels equally often (strength 2), so each main effect is estimated apart from the others. OA(N, s₁^k₁ s₂^k₂ …) names its run size and level counts. Source: Hedayat, Sloane & Stufken, _Orthogonal Arrays_, 1999; DoE.base `oa.design`.
+
+**J2**:
+How alike the rows of an array are: the sum over pairs of rows of the squared number of columns in which they match. For balanced columns it is lowest, at a bound known in closed form, exactly when the array is an orthogonal array; `screening` lowers it one column at a time. Source: Xu, "An Algorithm for Constructing Orthogonal and Nearly-Orthogonal Arrays With Mixed Levels and Small Runs", _Technometrics_ 2002.
+
+**D-optimal design**:
+The N rows of a candidate set that maximise det(XᵀX) of the model matrix, so the joint variance of the estimates is smallest. `screening` picks one from the rows the bans allow when they leave no balanced array at its run size, by Fedorov's exchange. Source: Fedorov, _Theory of Optimal Experiments_, 1972; AlgDesign `optFederov`; JMP Custom Design; SAS PROC OPTEX.
+
+**Estimable**:
+A main effect is estimable on a set of rows when the model matrix on those rows has full column rank. Bans that leave two factors always equal leave both inestimable at any run size, and `screening` throws. Source: JMP Custom Design (Estimability); AlgDesign `optFederov` ("Singular design.").
+
 **Response-surface design**:
 A design that runs a few points of each range, enough to fit a quadratic model of the response and find its peak. Here it is `responseSurface(space, { design })`. Source: Box & Wilson, "On the Experimental Attainment of Optimum Conditions", JRSS B 1951; rsm; pyDOE3.
 
@@ -93,6 +114,9 @@ The position of a point in a range on the scale −1, 0, +1: −1 is `low`, +1 i
 
 **Centre point**:
 The point where every range is at its coded value 0. rsm and pyDOE3 repeat it 4 times to estimate pure error; here it runs once, and `runs(…, { repeats })` repeats it. Source: Box & Wilson 1951; rsm `ccd(n0)`; pyDOE3 `ccdesign(center)`.
+
+**Neighbourhood**:
+The configurations that change one factor of a given configuration: a factor of levels takes each of its other levels, a range with a step takes the step below and the step above. Here it is `neighbourhood(space, configuration)`, used to ask whether a single change to a winner does better. Source: ConfigSpace `get_one_exchange_neighbourhood` (one-exchange neighbourhood); Dakota `centered_parameter_study`.
 
 **Run**:
 One measurement of one configuration, as an item of `runs(configurations, options)`. Source: Design of experiments (Montgomery); FrF2 `run.no`.
@@ -114,6 +138,12 @@ A group of runs with one fixed condition, such as one machine or one day. Each b
 
 **Response**:
 The number that a run measures for one configuration, such as recall or latency. Source: Design of experiments (Montgomery).
+
+**Main effect**:
+How far one level of a factor moves the response from the mean, with the other factors averaged over. Here it is `mainEffects(space, responses)` from `@zukhruf/search-space/analysis`, one model per branch. In a balanced orthogonal array it is the level's mean less the grand mean. Source: Montgomery; FrF2 and DoE.base `MEPlot`; Ax `marginal_effects`.
+
+**Sum coding**:
+The coding of a factor of L levels as L − 1 columns: +1 for its level, −1 for the reference level and 0 otherwise, so the intercept is the mean of the level means and each effect a departure from it; the reference level's effect is −Σ of the others. Also called deviation or effect coding. Source: statsmodels `C(x, Sum)`; R `contr.sum`.
 
 **Parameter sweep**:
 A run of every configuration of the grid, with the response of each; design of experiments calls it an optimization experiment. Source: Montgomery; scikit-learn `GridSearchCV`.

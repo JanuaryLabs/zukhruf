@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-15 (backlog #8461).
 
+Amended on 2026-12-17 (backlog #8819): the sentence "Fitting the model is analysis, which the package does not do" no longer holds for main effects. ADR 0015 adds `mainEffects` in the subpath `@zukhruf/search-space/analysis`. Fitting the quadratic model of a response surface is still not in the package.
+
 Decision-makers: Ezz.
 
 This record builds on ADR 0006, ADR 0007 and ADR 0010.

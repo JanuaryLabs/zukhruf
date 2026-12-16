@@ -230,7 +230,7 @@ const isScalar = (value: unknown): value is Scalar =>
   typeof value === 'boolean' ||
   (typeof value === 'number' && Number.isFinite(value));
 
-const quoted = (names: readonly string[]) =>
+export const quoted = (names: readonly string[]) =>
   names.map((name) => `"${name}"`).join(' and ');
 
 export const isRange = (factor: Factor): factor is Range =>
@@ -305,9 +305,14 @@ export class Steps {
     );
   }
 
+  /** The index of the step nearest to `value`, counted from `low`. */
+  index(value: number): number {
+    return Math.round((value - this.#low) / this.#width);
+  }
+
   /** The value of the step nearest to `value`. */
   nearest(value: number): number {
-    return this.valueAt(Math.round((value - this.#low) / this.#width));
+    return this.valueAt(this.index(value));
   }
 }
 
@@ -761,8 +766,27 @@ function clauseMatches(
   );
 }
 
-// The declaration of each factor that exists under the levels `values` choose, in declaration order.
-function chosen(
+/**
+ * Whether a ban's `clause` on `factor` holds for `value`: the clause fits this declaration of the
+ * factor and matches the value (ADR 0008). Not exported from the package.
+ */
+export function clauseHolds(
+  factor: Factor,
+  clause: Clause | undefined,
+  value: unknown,
+): boolean {
+  // A name declared under two levels takes the clause only in the declarations it fits (ADR 0008).
+  // The fit is checked after the match: most values match no clause, and a grid of 200k with two
+  // bans took twice as long with the fit checked first.
+  return (
+    clause !== undefined &&
+    clauseMatches(factor, clause, value) &&
+    clauseRefusal(factor, clause) === undefined
+  );
+}
+
+/** The declaration of each factor that exists under the levels `values` choose, in declaration order. Not exported from the package. */
+export function chosen(
   factors: Factors,
   values: ReadonlyMap<string, unknown>,
   into: Map<string, Factor>,
@@ -830,14 +854,8 @@ export function whyRefused<F extends Factors>(
   const ban = bans.find((candidate) =>
     Object.entries(candidate.when).every(([name, clause]) => {
       const factor = factors.get(name);
-      // A name declared under two levels takes the clause only in the declarations it fits (ADR 0008).
-      // The fit is checked after the match: most values match no clause, and a grid of 200k with two
-      // bans took twice as long with the fit checked first.
       return (
-        factor !== undefined &&
-        clause !== undefined &&
-        clauseMatches(factor, clause, entries.get(name)) &&
-        clauseRefusal(factor, clause) === undefined
+        factor !== undefined && clauseHolds(factor, clause, entries.get(name))
       );
     }),
   );

@@ -2,15 +2,6 @@
 
 The Rule of Three counts places, not packages. Code that a second place needs is copied, and it is extracted only when a third place needs it. While copies exist, a fix in one copy goes into each copy, and the commit names each file.
 
-## The Fisher-Yates shuffle
-
-**`shuffle`: the Fisher-Yates shuffle over `random.integers(0, last + 1, 1)`.**
-
-- Places: `src/designs/sample.ts` (`shuffle`, source; ADR 0006: shuffle the rest of the grid when draws stop adding configurations) and `src/designs/runs.ts` (`shuffle`, copy; ADR 0010: shuffle each replicate of each block).
-- Same: the whole function. Nothing changed.
-- Rule: mirror every fix in both copies and name both files in the commit. Strike 2: two places do not justify a shared helper.
-- At strike 3, do not move the copy into a helper. `@zukhruf/random`'s `Generator` already has `permutation(n)` and `shuffle(values)`. Add `permutation` to the structural `Random` interface (ADR 0006), and let every place call it, so the package keeps no shuffle of its own. Backlog: zukhruf #8465.
-
 ## Tests in two places
 
 **The design of `gsd([3, 4, 6], 4)` in the pyDOE3 docstring.**

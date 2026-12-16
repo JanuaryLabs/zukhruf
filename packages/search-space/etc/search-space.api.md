@@ -75,8 +75,12 @@ export type Level = {
 };
 
 // @public
+export function neighbourhood<const F extends Factors>(space: SearchSpace<F>, configuration: Configuration<F>): Configuration<F>[];
+
+// @public
 export interface Random {
     integers(low: number, high: number, size: number): number[];
+    permutation(n: number): number[];
     random(size: number): number[];
 }
 
@@ -149,6 +153,15 @@ export function sample<const F extends Factors>(space: SearchSpace<F>, n: number
 
 // @public
 export type Scalar = string | number | boolean;
+
+// @public
+export function screening<const F extends Factors>(space: SearchSpace<F>, options: ScreeningOptions): Configuration<F>[];
+
+// @public
+export type ScreeningOptions = {
+    readonly random: Random;
+    readonly runs?: number;
+};
 
 // @public
 export class SearchSpace<const F extends Factors> {

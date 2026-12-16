@@ -18,6 +18,8 @@ export interface Random {
   integers(low: number, high: number, size: number): number[];
   /** `size` floats in `[0, 1)`. */
   random(size: number): number[];
+  /** The integers `0` to `n − 1` in a random order. */
+  permutation(n: number): number[];
 }
 
 // Draws in a row that add no configuration before a sample changes how it fills (ADR 0006).
@@ -134,13 +136,6 @@ function drawInto<F extends Factors>(
   }
 }
 
-function shuffle<T>(items: T[], random: Random): void {
-  for (let last = items.length - 1; last >= 1; last--) {
-    const [other] = random.integers(0, last + 1, 1);
-    [items[last], items[other!]] = [items[other!]!, items[last]!];
-  }
-}
-
 /**
  * `n` distinct configurations drawn at random; the whole legal space, in a random order, when `n` is at
  * least its size. A `SearchSpaceError` when the draws stop adding configurations and the space cannot
@@ -179,6 +174,6 @@ export function sample<const F extends Factors>(
   const rest = [...grid(space)].filter(
     (configuration) => !chosen.has(configuration.id),
   );
-  shuffle(rest, random);
-  return [...chosen.values(), ...rest.slice(0, n - chosen.size)];
+  const order = random.permutation(rest.length).slice(0, n - chosen.size);
+  return [...chosen.values(), ...order.map((index) => rest[index]!)];
 }

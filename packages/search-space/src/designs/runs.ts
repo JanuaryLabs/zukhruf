@@ -34,14 +34,6 @@ const wholeAtLeastOne = (name: string, value: number) => {
     );
 };
 
-// Copied from shuffle in sample.ts (strike 2, the same Fisher-Yates); mirror every fix in both.
-function shuffle<T>(items: T[], random: Random): void {
-  for (let last = items.length - 1; last >= 1; last--) {
-    const [other] = random.integers(0, last + 1, 1);
-    [items[last], items[other!]] = [items[other!]!, items[last]!];
-  }
-}
-
 /** The runs of a design: each block in turn, each replicate shuffled on its own inside it, each run repeated back to back. */
 export function runs<F extends Factors>(
   configurations: readonly Configuration<F>[],
@@ -60,8 +52,9 @@ export function runs<F extends Factors>(
   const list: Run<F>[] = [];
   for (const block of blocks)
     for (let replicate = 0; replicate < replicates; replicate++) {
-      const standardOrders = configurations.map((_, index) => index);
-      if (randomize) shuffle(standardOrders, randomize);
+      const standardOrders = randomize
+        ? randomize.permutation(configurations.length)
+        : configurations.map((_, index) => index);
       for (const standardOrder of standardOrders)
         for (let repeat = 0; repeat < repeats; repeat++)
           list.push({
