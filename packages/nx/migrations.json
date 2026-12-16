@@ -144,6 +144,11 @@
       "version": "0.8.561",
       "description": "A commit or push that changes the public API of a published package is checked, as init's hooks do now (#8368, ADR 0034): the commitMsg([…]) of .husky/commit-msg.ts gets new ReleaseType(), new FixTest() and new ConsumerItems() last, each one it does not name, and their import; a repo whose nx.json init wrote registers @zukhruf/nx/api-report and leaves **/etc/*.api.md out of prettier; where the plugin is registered, the new Build(…) of .husky/pre-push.ts builds 'api-report' too, and a Build with no targets gets ['build', 'api-report']. A hook with no such call or no Build of array targets is logged and left. A repo with a published package is told to run npx nx run-many -t api-report:update and commit the reports before its next push.",
       "implementation": "./dist/migrations/update-0-8-561/add-api-report-checks.js"
+    },
+    "rename-root-package-that-names-a-project": {
+      "version": "0.8.585",
+      "description": "The workspace root is a project now, named from the root package.json name (ADR 0035), and Nx stops every command when another project has that name: a root package.json named as another project (a project.json name, or the name of a package.json that a project.json sits beside or the npm workspaces globs match) is renamed @<name>/source, or @<scope>/source for @<scope>/<name>, Nx's name for a workspace root, in package.json and in the name and packages[\"\"].name of package-lock.json. A root whose new name is taken too is logged and left.",
+      "implementation": "./dist/migrations/update-0-8-585/rename-root-package-that-names-a-project.js"
     }
   },
   "packageJsonUpdates": {
