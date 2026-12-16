@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { Cond } from '@zukhruf/async';
-import { type TemporaryDirectory, TemporaryFiles } from '@zukhruf/fs';
+import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
 
 import { LEASED_SERVER_LABEL, LEASE_LABEL } from '../docker/engine-lease.ts';
 
@@ -49,8 +49,7 @@ async function body(request: IncomingMessage): Promise<Buffer[] | undefined> {
   try {
     return await Array.fromAsync<Buffer>(request);
   } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 'ECONNRESET')
-      return undefined;
+    if (isErrno(error, 'ECONNRESET')) return undefined;
     throw error;
   }
 }

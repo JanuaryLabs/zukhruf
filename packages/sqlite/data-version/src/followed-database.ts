@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
+import { isErrno } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
 // The device and inode of the file at the path, or undefined when this
@@ -11,8 +12,7 @@ function identify(path: string): string | undefined {
     const stats = statSync(path, { bigint: true, throwIfNoEntry: false });
     return stats === undefined ? undefined : `${stats.dev}:${stats.ino}`;
   } catch (cause) {
-    if (Error.isError(cause) && 'code' in cause && cause.code === 'EACCES')
-      return undefined;
+    if (isErrno(cause, 'EACCES')) return undefined;
     throw cause;
   }
 }

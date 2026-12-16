@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
+import { isErrno } from '@zukhruf/fs';
+
 import { Lockfile } from '../npm/lockfile.ts';
 
 // Whether the installed packages differ from the lockfile of a commit. npm's
@@ -16,8 +18,7 @@ export async function hasInstallDrift(
   try {
     hidden = await readFile(hiddenLockfile, 'utf8');
   } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-      return true;
+    if (isErrno(error, 'ENOENT')) return true;
     throw error;
   }
   const installed = Lockfile.parse(hidden).thirdParty();

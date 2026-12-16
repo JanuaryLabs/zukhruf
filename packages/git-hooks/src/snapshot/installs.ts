@@ -230,8 +230,7 @@ async function isLeased(folder: string): Promise<boolean> {
   try {
     names = await readdir(join(folder, leases));
   } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-      return false;
+    if (isErrno(error, 'ENOENT')) return false;
     throw error;
   }
   return names.some(

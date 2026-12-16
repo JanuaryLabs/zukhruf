@@ -1,3 +1,4 @@
+import { isErrno } from '@zukhruf/fs';
 import { StartError } from '@zukhruf/process';
 
 import type { CommitMsg } from './commit-message.ts';
@@ -71,12 +72,7 @@ export class ConsumerItems extends Step<CommitMsg> {
     } catch (error) {
       // Without the CLI the step checks the form of the trailer only, so a
       // commit works on a machine with no agent-backlog (Ezz, 2026-12-15).
-      if (
-        error instanceof StartError &&
-        Error.isError(error.cause) &&
-        'code' in error.cause &&
-        error.cause.code === 'ENOENT'
-      ) {
+      if (error instanceof StartError && isErrno(error.cause, 'ENOENT')) {
         if (problems.length > 0)
           return this.fail(`${changes} ${problems.join(' ')} ${ask}`);
         return this.pass(

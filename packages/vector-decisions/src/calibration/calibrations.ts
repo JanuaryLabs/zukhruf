@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { isErrno } from '@zukhruf/fs';
 import { dumpsJson } from '@zukhruf/python';
 
 // The types of question whose temperature decide reads. IndexApply reads the
@@ -31,8 +32,7 @@ export class Calibrations {
     try {
       text = await readFile(path, 'utf8');
     } catch (error) {
-      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-        return new Calibrations(path, new Map());
+      if (isErrno(error, 'ENOENT')) return new Calibrations(path, new Map());
       throw error;
     }
     return new Calibrations(path, Calibrations.#parse(path, text));
