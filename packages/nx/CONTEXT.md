@@ -177,7 +177,7 @@ A folder `migrations/<timestamp>_<name>` of a db package with one `migration.sql
 _Avoid_: Changeset, database patch
 
 **Schema replay**:
-What `applySchema` of `<db package>/testing` does: it runs each committed `migration.sql` in order on an empty test database, with no `_prisma_migrations` record. `prisma migrate deploy` applies migrations everywhere else.
+What `migrated` of `<db package>/testing` builds: it runs each committed `migration.sql` in order, once per server, into a template database with no `_prisma_migrations` record, and each test database is a clone of that template. `prisma migrate deploy` applies migrations everywhere else.
 _Avoid_: Migrate, seed, reset
 
 **Shadow database**:
