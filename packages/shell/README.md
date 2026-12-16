@@ -189,8 +189,8 @@ Ezz ruled on each decision on 2026-12-16 ("Approve, build it"). Each decision na
 | agent-plugin `coding/subagents/src/shell.ts`                                 | `simpleCommands` on shell-quote (`:296`) and its `WRAPPERS` (`:47`) go; `gitSubcommand` (`:393`) stays (git grammar)                                                                             | #6301  |
 | agent-plugin `skills/housekeeping/scripts/lib/session.mjs`                   | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                                                                              | #6301  |
 | agent-plugin `coding/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts` | `programsOf` (`failures.ts:92`) and `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) go                                                                                         | #6301  |
-| agent-backlog `apps/eval/src/build/agent-searches.ts`                        | `simpleCommands`/`parsed` (`:305`, `:320`) on shell-quote go                                                                                                                                     | #8104  |
-| agent-backlog `apps/sqlite-bench/src/weights.ts`                             | the copy (`:30`, `:45`) goes; ledger `docs/copied-code.md` C8 closes                                                                                                                             | #8104  |
+| agent-backlog `apps/eval/src/build/agent-searches.ts`                        | moved in agent-backlog 795c81f (#8104): `backlogCommands` walks each line, and shell-quote is gone                                                                                               | #8104  |
+| agent-backlog `apps/sqlite-bench/src/weights.ts`                             | moved in 795c81f (#8104); ledger `docs/copied-code.md` C8 is closed                                                                                                                              | #8104  |
 
 Before and after, agent-backlog `agent-searches.ts`:
 
@@ -229,25 +229,26 @@ function simpleCommands(line: string): string[][] {
 }
 
 function backlogCommands(line: string): ProgramCommand[] {
-  let parsed: ShellLine;
+  const commands: ProgramCommand[] = [];
   try {
-    parsed = ShellLine.parse(line, 'bash');
+    // A transcript was recorded on a machine whose home and environment the eval does not know.
+    for (const item of ShellLine.parse(line, 'bash').walk({
+      cwd: null,
+      home: null,
+      environment: new Map(),
+    })) {
+      if (item.kind === 'program' && item.name === 'agent-backlog')
+        commands.push(item);
+    }
   } catch (error) {
-    if (error instanceof ShellSyntaxError) return [];
-    throw error;
+    if (!(error instanceof ShellSyntaxError)) throw error;
   }
-  // A transcript was recorded on a machine whose home and environment the eval does not know.
-  return [
-    ...parsed.walk({ cwd: null, home: null, environment: new Map() }),
-  ].filter(
-    (item): item is ProgramCommand =>
-      item.kind === 'program' && item.name === 'agent-backlog',
-  );
+  return commands;
 }
 // backlogCall reads command.args; a query word with kind 'unknown' replaces query.includes(UNKNOWN)
 ```
 
-What changes in its numbers: shell-quote does not split at `$( )`, does not read `bash -c` or `eval`, and finds `agent-backlog` anywhere in the words (`npx agent-backlog`, `echo agent-backlog`). After the move, `echo agent-backlog list` is no call, `bash -c 'agent-backlog list'` is one, and `npx agent-backlog list` is one, since `npx` is a wrapper (D6). Replay the 14 days before and after, as #6301 asks.
+What changes in its numbers: shell-quote does not split at `$( )`, does not read `bash -c` or `eval`, and finds `agent-backlog` anywhere in the words (`npx agent-backlog`, `echo agent-backlog`). After the move, `echo agent-backlog list` is no call, `bash -c 'agent-backlog list'` is one, and `npx agent-backlog list` is one, since `npx` is a wrapper (D6). The 14-day replay in 795c81f (#8104) measured the change: show 9,265 → 9,880 calls, update 2,870 → 2,952, add 1,569 → 1,605, done 830 → 848, list 2,911 → 2,922, list --search 1,666 → 1,675; the one line that now yields no call is a line that bash -n refuses too.
 
 Before and after, agent-plugin `shell-traps.ts` `shellTrap` (`:1756-1792`):
 
