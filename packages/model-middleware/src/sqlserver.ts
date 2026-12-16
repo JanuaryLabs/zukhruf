@@ -1,8 +1,33 @@
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+import {
+  type SqlServerQueryable,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
 
 import type { ModelCacheStore } from './store.ts';
-import { sqlServerTableName } from './table-name.ts';
+
+const sqlServerName = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The schema and the name of a SQL Server table. A declared table names its
+ * schema, and the ledger of schema-drift goes in that schema. The name goes
+ * into the SQL text, so only letters, digits and underscores pass.
+ */
+function sqlServerTableName(table: string): {
+  readonly schema: string;
+  readonly quoted: string;
+} {
+  if (!sqlServerName.test(table))
+    throw new TypeError(
+      `The table name ${JSON.stringify(table)} is not a schema and a name: use letters, digits and underscores, with the schema before a dot.`,
+    );
+  const dot = table.indexOf('.');
+  const schema = table.slice(0, dot);
+  return {
+    schema,
+    quoted: `${quoteIdentifier(schema)}.${quoteIdentifier(table.slice(dot + 1))}`,
+  };
+}
 
 /**
  * Keeps each value in a SQL Server table, `[key] VARCHAR(64) PRIMARY KEY,

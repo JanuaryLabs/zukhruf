@@ -230,3 +230,28 @@ void test.each(
       );
     }),
 );
+
+test('a host that installs no mssql imports /sqlite and keeps a value in its store, so the SQLite entry never loads the SQL Server driver', async () => {
+  // Act
+  const result = await run(`
+    import { registerHooks } from 'node:module';
+    import { DatabaseSync } from 'node:sqlite';
+    registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === 'mssql' || specifier.startsWith('mssql/'))
+          throw Object.assign(new Error("Cannot find package 'mssql'"), { code: 'ERR_MODULE_NOT_FOUND' });
+        return nextResolve(specifier, context);
+      },
+    });
+    const { SqliteModelCacheStore } = await import('@zukhruf/model-middleware/sqlite');
+    const database = new DatabaseSync(':memory:');
+    SqliteModelCacheStore.declaration('model_cache').apply(database, { rows: 'replace' });
+    const store = new SqliteModelCacheStore({ database, table: 'model_cache' });
+    await store.set(new Map([['k', new Uint8Array([1, 2, 3])]]));
+    const kept = await store.get(['k']);
+    console.log(JSON.stringify([...kept.get('k')]));
+  `);
+
+  // Assert
+  assert.deepEqual(result, [1, 2, 3]);
+});

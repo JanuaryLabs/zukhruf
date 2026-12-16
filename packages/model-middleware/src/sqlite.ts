@@ -3,7 +3,21 @@ import type { DatabaseSync } from 'node:sqlite';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
 import type { ModelCacheStore } from './store.ts';
-import { sqliteTableName } from './table-name.ts';
+
+const sqliteName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The name of a SQLite table, quoted. The declaration reads its table from
+ * the main database, so the name has no schema. The name goes into the SQL
+ * text, so only letters, digits and underscores pass.
+ */
+function sqliteTableName(table: string): string {
+  if (!sqliteName.test(table))
+    throw new TypeError(
+      `The table name ${JSON.stringify(table)} is not an identifier: use letters, digits and underscores, with no schema.`,
+    );
+  return `"${table}"`;
+}
 
 /**
  * Keeps each value in a SQLite table, `key TEXT PRIMARY KEY, value BLOB`.
