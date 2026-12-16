@@ -64,6 +64,7 @@ export default defineConfig(
       'zukhruf/nx-project-json',
       'zukhruf/tsconfig',
       'zukhruf/github-actions',
+      'zukhruf/markdown',
       'island/recommended',
       'manifest/recommended',
     ],
