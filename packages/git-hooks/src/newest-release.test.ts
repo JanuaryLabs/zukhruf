@@ -508,6 +508,34 @@ process.exitCode = 1;
   assert.equal(await repo.installed('.'), '1.0.0');
 });
 
+test('a pre-commit hook of the repo that runs NoOutsideLinks passes on the bump, whose snapshot mirrors the moved install in the state folder, so the bump is committed and the next push passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    preCommit: `import { NoOutsideLinks, preCommit } from '@zukhruf/git-hooks';
+await preCommit([new NoOutsideLinks()]);
+`,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(await repo.remoteHead(), bump);
+});
+
 test('a package.json that the move writes, with an edit that is not committed, skips the step, names the file, and writes nothing', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

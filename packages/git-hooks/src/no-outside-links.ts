@@ -15,7 +15,9 @@ export interface NoOutsideLinksOptions {
 // staged package-lock.json links a folder outside the repo (`npm link`), or
 // an installed package in node_modules of the root or of a workspace is a
 // link whose real path is outside the repo. The repo then runs code that no
-// release holds. A workspace link points inside the repo, and passes.
+// release holds. A workspace link points inside the repo, and passes. A hook
+// in a snapshot (the bump of NewestRelease) reads a mirror of an install, so
+// a link to an entry of another install is judged by that entry.
 export class NoOutsideLinks extends Step<Commit> {
   readonly name = 'outside-links';
   readonly #allowed: readonly string[];

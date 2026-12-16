@@ -185,3 +185,82 @@ test('a link to a checkout that no longer exists is stopped, and the hook names 
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /node_modules\/moved -> .*moved/);
 });
+
+test('a node_modules whose entries link to the entries of the same name in another install, as a snapshot mirrors an install, passes when those entries are installed folders', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  await using install = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, defaults);
+  await repo.write('.gitignore', 'node_modules\n');
+  await packageAt(join(install.path, 'node_modules/plain'), 'plain');
+  await packageAt(
+    join(install.path, 'node_modules/@scope/named'),
+    '@scope/named',
+  );
+  await mkdir(join(repo.root, 'node_modules/@scope'), { recursive: true });
+  await symlink(
+    join(install.path, 'node_modules/plain'),
+    join(repo.root, 'node_modules/plain'),
+  );
+  await symlink(
+    join(install.path, 'node_modules/@scope/named'),
+    join(repo.root, 'node_modules/@scope/named'),
+  );
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('a mirrored install');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+});
+
+test('a mirrored entry whose installed entry links to another checkout is stopped, and the hook names that checkout', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  await using install = await new TemporaryFiles().directory('git-hooks-');
+  await using other = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, defaults);
+  await repo.write('.gitignore', 'node_modules\n');
+  await packageAt(join(other.path, 'linked-checkout'), 'linked');
+  await mkdir(join(install.path, 'node_modules'), { recursive: true });
+  await symlink(
+    join(other.path, 'linked-checkout'),
+    join(install.path, 'node_modules/linked'),
+  );
+  await mkdir(join(repo.root, 'node_modules'));
+  await symlink(
+    join(install.path, 'node_modules/linked'),
+    join(repo.root, 'node_modules/linked'),
+  );
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('a mirror of a linked install');
+
+  // Assert
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /node_modules\/linked -> .*linked-checkout$/m);
+});
+
+test('an installed package that links to a package folder of the same name in another checkout, as npm link writes it, is stopped', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  await using other = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, defaults);
+  await repo.write('.gitignore', 'node_modules\n');
+  await packageAt(join(other.path, 'packages/core'), 'core');
+  await mkdir(join(repo.root, 'node_modules'));
+  await symlink(
+    join(other.path, 'packages/core'),
+    join(repo.root, 'node_modules/core'),
+  );
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('npm link');
+
+  // Assert
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /node_modules\/core -> .*packages\/core$/m);
+});

@@ -1,5 +1,6 @@
+import type { Stats } from 'node:fs';
 import { lstat, readdir, readlink, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { isErrno } from '@zukhruf/fs';
 
@@ -15,8 +16,10 @@ export interface InstalledOutsideLink {
 }
 
 // The packages in `node_modules` of the repo at `repo`, a real path, and in
-// `node_modules` of each of its workspaces, that are links whose real path is
-// outside the repo. A workspace link points inside the repo.
+// `node_modules` of each of its workspaces, that bring in a folder outside the
+// repo. A workspace link points inside the repo. A snapshot's node_modules is
+// a mirror: each entry links to the entry of the same name in the install it
+// mirrors (`linkPackages`), so such a link is judged by that entry.
 export async function installedOutsideLinks(
   repo: string,
 ): Promise<InstalledOutsideLink[]> {
@@ -30,13 +33,52 @@ export async function installedOutsideLinks(
     for (const name of await packageNames(join(repo, folder))) {
       const entry = join(repo, folder, name);
       if (!(await lstat(entry)).isSymbolicLink()) continue;
+      // The real path also throws on a loop of links, before the walk.
       const target = await linkTarget(entry);
-      const inRepo = relative(repo, target);
-      if (inRepo.startsWith('..') || isAbsolute(inRepo))
+      if (await bringsInOutside(repo, entry, name))
         links.push({ folder: join(folder, name), name, target });
     }
   }
   return links;
+}
+
+// Whether the link `entry` of the package `name`, installed in the
+// node_modules of `root`, brings in a folder outside `root`. A link to the
+// entry of the same name in another node_modules mirrors that install: an
+// installed folder there passes, and a link there is judged against its own
+// install, so a mirror of an `npm link` is still refused. The link's own
+// text names that entry; a real path would skip past it to the last folder.
+async function bringsInOutside(
+  root: string,
+  entry: string,
+  name: string,
+): Promise<boolean> {
+  const target = resolve(dirname(entry), await readlink(entry));
+  const mirrored = `${sep}${join('node_modules', name)}`;
+  if (target.endsWith(mirrored)) {
+    const installed = await installedEntry(target);
+    if (installed !== undefined)
+      return (
+        installed.isSymbolicLink() &&
+        (await bringsInOutside(
+          await realpath(target.slice(0, -mirrored.length)),
+          target,
+          name,
+        ))
+      );
+  }
+  const inRoot = relative(root, await linkTarget(entry));
+  return inRoot.startsWith('..') || isAbsolute(inRoot);
+}
+
+// The entry at `path`, unless no entry is there.
+async function installedEntry(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return undefined;
+    throw error;
+  }
 }
 
 // The package names of a node_modules folder: `x` and `@scope/x`. Dot
