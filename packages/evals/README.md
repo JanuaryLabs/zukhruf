@@ -871,6 +871,10 @@ const topic: QueryFormat<Topic> = {
     return { query: text, keywords };
   },
   stringify: ({ query, keywords }) => ({ text: query, keywords }),
+  features: new Map([
+    ['text', { dtype: 'string' }],
+    ['keywords', { list: { dtype: 'string' } }],
+  ]),
 };
 const evidence = new TestCollection({
   ...(await new BeirLayout({ split: 'test', queries: topic }).read(
@@ -1302,7 +1306,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 - It has no LLM judge.
 - `./ranking` reads and writes test-collection files, but downloads no collection and judges no pair. It writes no run from an order alone: trec_eval needs a score on each line, so a host that has only an order gives each document a score that falls with its place, such as `-place`.
 - It weighs no query of a run: each case of `RunSamples` weighs 1, as trec_eval's mean gives each query the same weight.
-- A subpath never imports another subpath.
+- A subpath imports no other subpath, but `./ranking` imports the dataset card of `./hugging-face` ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)).
 
 ## The same concepts in other systems
 

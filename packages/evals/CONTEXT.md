@@ -20,7 +20,7 @@ _Avoid_: output, response, prediction (runner words)
 The kind of value that an answer is: a structured value, a set of labels, a ranked list or a partition. Each shape has one family.
 
 **Family**:
-The scorers of one shape of answer and their rules, under one import path, such as `./classification`. A family imports only the core.
+The scorers of one shape of answer and their rules, under one import path, such as `./classification`. A family imports only the core; `./ranking` also imports the dataset card of `./hugging-face` (ADR 0021).
 _Avoid_: module, plugin
 
 **Reference implementation**:
