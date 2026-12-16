@@ -1,8 +1,6 @@
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import {
-  type SqlServerQueryable,
-  quoteIdentifier,
-} from '@zukhruf/sql/sqlserver';
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 
 import type { ModelCacheStore } from './store.ts';
 
