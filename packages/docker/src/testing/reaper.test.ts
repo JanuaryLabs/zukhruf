@@ -211,9 +211,9 @@ test('the reaper of a killed test process removes each creator lease, of any run
   });
   assert.ok(reaper, 'the test process holds a reaper of its run');
   const removed = reaper.wait({ condition: 'removed', signal: t.signal });
-  // The lease patience of the reaper, 5 s, and a second for the whole
+  // The lease patience of the reaper, 30 s, and two seconds for the whole
   // seconds of a create time.
-  await delay(7_000, undefined, { signal: t.signal });
+  await delay(32_000, undefined, { signal: t.signal });
   const young = await lease();
 
   // Act

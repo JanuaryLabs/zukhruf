@@ -63,8 +63,13 @@ const SETTINGS = {
   firstHolder: 60_000,
   /** The tries of the first hold of the process after its first one, when the reaper ends or closes while the hold starts. */
   retries: 10,
-  /** The time a `created` creator lease gets to start before a reaper removes it (#7238). */
-  leasePatience: 5_000,
+  /**
+   * The time a `created` creator lease gets to start before a reaper removes
+   * it (#7238). Longer than testing's 5 s: its test must make a younger lease
+   * and have the reaper list it within this time, and a loaded CI runner took
+   * more than 5 s from the kill to the list (CI 49833494946).
+   */
+  leasePatience: 30_000,
 } as const;
 
 /** The name of the reaper of the run `runId` on an engine: one reaper for each run (testing ADR 0020, item 7). */
