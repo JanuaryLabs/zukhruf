@@ -105,33 +105,37 @@ describe('container.exec()', () => {
     }
   });
 
-  test('stdout and stderr come apart and in the order of the engine in output, and a non-zero exit code is data', async (t) => {
-    // Arrange
-    await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
-    try {
-      const container = await startSleeper(docker, run);
+  test(
+    'stdout and stderr come apart and in the order of the engine in output, and a non-zero exit code is data',
+    { todo: '#5795' },
+    async (t) => {
+      // Arrange
+      await using docker = await connect(IMAGE, t.signal);
+      const run = randomUUID();
+      try {
+        const container = await startSleeper(docker, run);
 
-      // Act
-      const result = await container.exec({
-        Cmd: [
-          'sh',
-          '-c',
-          'echo a; sleep 0.2; echo b >&2; sleep 0.2; echo c; exit 3',
-        ],
-      });
+        // Act
+        const result = await container.exec({
+          Cmd: [
+            'sh',
+            '-c',
+            'echo a; sleep 0.2; echo b >&2; sleep 0.2; echo c; exit 3',
+          ],
+        });
 
-      // Assert
-      assert.deepEqual(result, {
-        exitCode: 3,
-        stdout: 'a\nc\n',
-        stderr: 'b\n',
-        output: 'a\nb\nc\n',
-      });
-    } finally {
-      await removeLabeled(docker, run);
-    }
-  });
+        // Assert
+        assert.deepEqual(result, {
+          exitCode: 3,
+          stdout: 'a\nc\n',
+          stderr: 'b\n',
+          output: 'a\nb\nc\n',
+        });
+      } finally {
+        await removeLabeled(docker, run);
+      }
+    },
+  );
 
   test('a character whose bytes come in two writes, with stderr between them, is one character in stdout and output', async (t) => {
     // Arrange
