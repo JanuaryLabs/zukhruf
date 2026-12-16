@@ -105,7 +105,7 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 
 - Places: `connectTimeout` in `packages/testing/src/databases/mariadb.ts` (not exported), and the exported `connectTimeout` in `packages/mutex/src/testing/subjects/mariadb.ts`, which `mariadb/mariadb-store.test.ts` imports.
 - Same: the value, 10 000 ms, the MariaDB server's own `connect_timeout`, and its reason: the `mariadb` driver's default, 1000 ms, times the whole handshake, and over an `ssh://` engine the handshake costs about three round trips of the link (#6194). Each connect puts it before the spread of its config, so a caller's `connectTimeout` wins.
-- Differs: the fixture gives it to its own pools and to the connection of its `KILL CONNECTION`. mutex gives it to its one-try `mariadb.createConnection` calls: five in the subject and two in `mariadb-store.test.ts`.
+- Differs: the fixture gives it to its own pools, to the connection of its `KILL CONNECTION`, and to the `connectionString` of each `Mariadb` handle as the driver's URL option `?connectTimeout=10000` (`connectionStringOptions`, 8acaa57a). mutex gives it to its one-try `mariadb.createConnection` calls: five in the subject and two in `mariadb-store.test.ts`.
 - Why it stays: the owner chose not to export it from `@zukhruf/testing/mariadb` (#6194). A change to the value or its reason goes into both files. Backlog #6642 extracts it at a third place.
 
 **The test of a user with few grants.**
