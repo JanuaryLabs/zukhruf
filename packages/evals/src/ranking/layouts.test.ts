@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { FileHandle } from 'node:fs/promises';
+import { type FileHandle, readdir } from 'node:fs/promises';
 
 import {
   DirFileSystem,
@@ -9,7 +9,7 @@ import {
 } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { BeirLayout, JsonQrelsLayout } from './index.ts';
+import { BeirLayout, JsonQrelsLayout, Topics } from './index.ts';
 
 // A folder as a file system that keeps each handle that it gives and each
 // error that an open rejects with, so a test can see whether the layout
@@ -191,6 +191,42 @@ void test.each(
       assert.deepEqual(
         fileSystem.handles.map(({ fd }) => fd),
         [-1, -1],
+      );
+    }),
+);
+
+void test.each(
+  [
+    { name: 'beirLayout', layout: new BeirLayout({ split: 'test' }) },
+    { name: 'jsonQrelsLayout', layout: new JsonQrelsLayout() },
+  ],
+  ({ name, layout }) =>
+    test(`${name}.write of topics with no qrels writes corpus.jsonl and queries.jsonl, which readTopics reads back with every query, and no qrels file`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('topics-');
+      const topics = new Topics({
+        corpus: new Map([
+          ['d1', { title: 'One', text: 'x' }],
+          ['d2', { title: undefined, text: 'y' }],
+        ]),
+        queries: new Map([
+          ['q2', 'two'],
+          ['q1', 'one'],
+        ]),
+        ignoreIdenticalIds: false,
+      });
+
+      // Act
+      await layout.write(topics, folder.path);
+
+      // Assert
+      assert.deepEqual(
+        await layout.readTopics(new DirFileSystem(folder.path)),
+        { corpus: topics.corpus, queries: topics.queries },
+      );
+      assert.deepEqual(
+        (await readdir(folder.path, { recursive: true })).toSorted(),
+        ['corpus.jsonl', 'queries.jsonl'],
       );
     }),
 );

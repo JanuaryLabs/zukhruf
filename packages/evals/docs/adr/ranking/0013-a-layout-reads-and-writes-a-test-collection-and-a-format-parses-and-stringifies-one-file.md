@@ -1,5 +1,7 @@
 # A layout reads and writes a test collection, and a format parses and stringifies one file
 
+Superseded in part on 2026-12-17 (#8326) for `write`. `layout.write(topics, directory)` takes `Topics` and writes the qrels only of a `TopicsWithQrels`, of which a `TestCollection` is one, so a host writes topics with no grades yet and no stand-in judgment ([ranking ADR 0021](./0021-a-layout-writes-topics-and-the-qrels-only-of-topics-that-hold-qrels.md)).
+
 Superseded in part on 2026-12-14 (#8269) for `RunFormat`: its `parse(text, { name })` is given the run's name, since the file of a run that answered no query holds none ([ranking ADR 0009](./0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)).
 
 Superseded in part on 2026-12-13 (#8018) for `read`. `layout.read(fileSystem)` gives the corpus, the queries and the qrels as a `SplitData`, and `new TestCollection({ ...parts, ignoreIdenticalIds })` checks that they agree ([ranking ADR 0014](./0014-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md)).

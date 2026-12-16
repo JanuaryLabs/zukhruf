@@ -67,7 +67,7 @@ export class BeirLayout<Q = string> implements Layout<Q> {
         readonly split: string;
     };
     // (undocumented)
-    write(collection: TestCollection<Q>, directory: string): Promise<void>;
+    write(topics: Topics<Q>, directory: string): Promise<void>;
 }
 
 // @public
@@ -191,7 +191,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         readonly subset?: string;
         readonly split: string;
     };
-    write(collection: TestCollection<Q>, directory: string): Promise<void>;
+    write(topics: Topics<Q>, directory: string): Promise<void>;
 }
 
 // @public (undocumented)
@@ -256,7 +256,7 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
         readonly format: 'json';
     };
     // (undocumented)
-    write(collection: TestCollection<Q>, directory: string): Promise<void>;
+    write(topics: Topics<Q>, directory: string): Promise<void>;
 }
 
 // @public
@@ -275,7 +275,7 @@ export interface Layout<Q = string> {
         readonly format: string;
     };
     // (undocumented)
-    write(collection: TestCollection<Q>, directory: string): Promise<void>;
+    write(topics: Topics<Q>, directory: string): Promise<void>;
 }
 
 // @public

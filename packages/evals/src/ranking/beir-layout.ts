@@ -3,9 +3,8 @@ import type { FileSystem } from '@zukhruf/fs';
 import { BeirQrels } from './beir-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
-import type { TestCollection } from './test-collection.ts';
 import type { SplitData } from './topics-with-qrels.ts';
-import type { TopicsData } from './topics.ts';
+import type { Topics, TopicsData } from './topics.ts';
 
 type Options = { readonly split: string };
 
@@ -38,8 +37,8 @@ export class BeirLayout<Q = string> implements Layout<Q> {
     return this.#files.readTopics(fileSystem);
   }
 
-  write(collection: TestCollection<Q>, directory: string): Promise<void> {
-    return this.#files.write(collection, directory);
+  write(topics: Topics<Q>, directory: string): Promise<void> {
+    return this.#files.write(topics, directory);
   }
 
   toJSON(): { readonly format: 'beir'; readonly split: string } {

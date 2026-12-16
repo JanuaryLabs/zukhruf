@@ -8,9 +8,8 @@ import { JsonLinesQrels } from './json-lines-qrels.ts';
 import { type IdFields, JsonLines, type Row } from './json-lines.ts';
 import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
-import type { TestCollection } from './test-collection.ts';
-import type { SplitData } from './topics-with-qrels.ts';
-import type { Document, TopicsData } from './topics.ts';
+import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
+import type { Document, Topics, TopicsData } from './topics.ts';
 
 type Options = { readonly subset?: string; readonly split: string };
 
@@ -117,37 +116,35 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
    * as `push_to_hub(repo, config_name, split)` does, so several writes build
    * one repository: the corpus and the queries go to the files that their
    * configs name, or to the shared `corpus.jsonl` and `queries.jsonl`, and
-   * gain the rows they lack; the qrels go to `qrels/<subset>/<split>.jsonl`.
-   * The card declares the features of the three configs in `dataset_info`:
-   * the corpus's `_id`, `title` and `text`, the queries' `_id` and the
-   * query format's `features`, and the qrels' `query-id`, `corpus-id` and
-   * `score`, as `push_to_hub` declares the features of each config it writes.
+   * gain the rows they lack; the qrels of a `TopicsWithQrels` (a
+   * `TestCollection` is one) go to `qrels/<subset>/<split>.jsonl`, and
+   * `Topics` with no grades yet write no qrels and leave the card's qrels
+   * config as it is. The card declares the features of each config it writes
+   * in `dataset_info`: the corpus's `_id`, `title` and `text`, the queries'
+   * `_id` and the query format's `features`, and the qrels' `query-id`,
+   * `corpus-id` and `score`, as `push_to_hub` declares the features of each
+   * config it writes.
    */
-  async write(collection: TestCollection<Q>, directory: string): Promise<void> {
+  async write(topics: Topics<Q>, directory: string): Promise<void> {
     const text = await readIfAny(join(directory, CARD));
     const card = DatasetCard.parse(CARD, text ?? NEW_CARD);
     const names = card.names();
     const configs = {
       corpus: this.#corpus(),
       queries: this.#queries(names),
-      qrels: this.#qrels(names) ?? 'default',
     };
-    const paths: Paths = {
+    const paths: TopicsPaths = {
       corpus: names.includes(configs.corpus)
         ? this.#path(card, configs.corpus)
         : 'corpus.jsonl',
       queries: names.includes(configs.queries)
         ? this.#path(card, configs.queries)
         : 'queries.jsonl',
-      qrels:
-        this.#subset === undefined
-          ? `qrels/${this.#split}.jsonl`
-          : `qrels/${this.#subset}/${this.#split}.jsonl`,
     };
     const corpus = await merged(
       directory,
       paths.corpus,
-      collection.corpus,
+      topics.corpus,
       (row): Document => ({ title: row.title(), text: row.text() }),
       (one, other) => one.title === other.title && one.text === other.text,
       // JSON.stringify leaves out a title that is undefined.
@@ -156,7 +153,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const queries = await merged(
       directory,
       paths.queries,
-      collection.queries,
+      topics.queries,
       (row) => row.query(this.#queryFormat, IDS),
       // Two queries are the same when they write the same fields.
       (one, other) =>
@@ -172,28 +169,39 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const withQueries = names.includes(configs.queries)
       ? withCorpus
       : withCorpus.withSplit(configs.queries, 'queries', paths.queries);
-    const next = withQueries
-      .withSplit(configs.qrels, this.#split, paths.qrels)
+    let next = withQueries
       .withFeatures(configs.corpus, CORPUS)
       .withFeatures(
         configs.queries,
         new Map([['_id', { dtype: 'string' }], ...this.#queryFormat.features]),
-      )
-      .withFeatures(configs.qrels, QRELS);
+      );
+    const files: [path: string, text: string][] = [
+      [paths.corpus, corpus],
+      [paths.queries, queries],
+    ];
+    // withSplit changes only the configs and withFeatures only dataset_info,
+    // which the card sorts by config_name, so the qrels config added last
+    // gives the card that adding it beside the corpus and the queries gives.
+    if (topics instanceof TopicsWithQrels) {
+      const config = this.#qrels(names) ?? 'default';
+      const path =
+        this.#subset === undefined
+          ? `qrels/${this.#split}.jsonl`
+          : `qrels/${this.#subset}/${this.#split}.jsonl`;
+      next = next
+        .withSplit(config, this.#split, path)
+        .withFeatures(config, QRELS);
+      files.push([path, new JsonLinesQrels(path).stringify(topics.qrels)]);
+    }
 
     await Promise.all(
-      Object.values(paths).map((path) =>
+      files.map(([path]) =>
         mkdir(dirname(join(directory, path)), { recursive: true }),
       ),
     );
-    await Promise.all([
-      writeFile(join(directory, paths.corpus), corpus),
-      writeFile(join(directory, paths.queries), queries),
-      writeFile(
-        join(directory, paths.qrels),
-        new JsonLinesQrels(paths.qrels).stringify(collection.qrels),
-      ),
-    ]);
+    await Promise.all(
+      files.map(([path, text]) => writeFile(join(directory, path), text)),
+    );
     await writeFile(join(directory, CARD), next.toString());
   }
 

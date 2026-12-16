@@ -6,24 +6,26 @@ import type { FileSystem } from '@zukhruf/fs';
 import { type IdFields, JsonLines } from './json-lines.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import type { QueryFormat } from './query-format.ts';
-import type { TestCollection } from './test-collection.ts';
-import type { SplitData } from './topics-with-qrels.ts';
-import type { Document, TopicsData } from './topics.ts';
+import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
+import type { Document, Topics, TopicsData } from './topics.ts';
 
 /**
  * The files of a test collection, a Data Mapper between its parts and a
  * folder: `read` reads the corpus, the queries and the qrels from a file
  * system, `readTopics` reads the corpus and every query of a folder that has
  * no qrels yet and opens no qrels file, and `write` writes the files that
- * `read` reads back to the same parts. Whether the queries are documents of
- * the corpus is not in the files: the host declares it when it builds the
- * `Topics` or the `TestCollection`. Each query is a `Q`, which the layout's
- * `QueryFormat` reads from its row and writes back (ranking ADR 0019).
+ * `read` reads back to the same parts: the corpus and the queries of any
+ * `Topics`, and the qrels only of a `TopicsWithQrels` (a `TestCollection`
+ * is one), so `readTopics` reads back topics with no grades yet. Whether
+ * the queries are documents of the corpus is not in the files: the host
+ * declares it when it builds the `Topics` or the `TestCollection`. Each
+ * query is a `Q`, which the layout's `QueryFormat` reads from its row and
+ * writes back (ranking ADR 0019).
  */
 export interface Layout<Q = string> {
   read(fileSystem: FileSystem): Promise<SplitData<Q>>;
   readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
-  write(collection: TestCollection<Q>, directory: string): Promise<void>;
+  write(topics: Topics<Q>, directory: string): Promise<void>;
   /** The description of the layout, which a host keys a result by. */
   toJSON(): { readonly format: string };
 }
@@ -77,22 +79,31 @@ export class CollectionFiles<Q> {
     );
   }
 
-  async write(collection: TestCollection<Q>, directory: string): Promise<void> {
-    const corpus = [...collection.corpus].map(
+  // The qrels file is written only for topics that hold qrels: a Topics has
+  // no grades yet, and no stand-in grade is made for it (ranking ADR 0018).
+  async write(topics: Topics<Q>, directory: string): Promise<void> {
+    const corpus = [...topics.corpus].map(
       // JSON.stringify leaves out a title that is undefined.
       ([_id, { title, text }]) => `${JSON.stringify({ _id, title, text })}\n`,
     );
-    const queries = [...collection.queries].map(
+    const queries = [...topics.queries].map(
       ([_id, query]) =>
         `${JSON.stringify({ _id, ...this.#queries.stringify(query) })}\n`,
     );
-    const qrels = join(directory, this.#qrels);
-    await mkdir(dirname(qrels), { recursive: true });
-    await Promise.all([
-      writeFile(join(directory, CORPUS), corpus.join('')),
-      writeFile(join(directory, QUERIES), queries.join('')),
-      writeFile(qrels, this.#format.stringify(collection.qrels)),
-    ]);
+    const files: [name: string, text: string][] = [
+      [CORPUS, corpus.join('')],
+      [QUERIES, queries.join('')],
+    ];
+    if (topics instanceof TopicsWithQrels)
+      files.push([this.#qrels, this.#format.stringify(topics.qrels)]);
+    await Promise.all(
+      files.map(([name]) =>
+        mkdir(dirname(join(directory, name)), { recursive: true }),
+      ),
+    );
+    await Promise.all(
+      files.map(([name, text]) => writeFile(join(directory, name), text)),
+    );
   }
 }
 
