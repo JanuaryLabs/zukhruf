@@ -17,6 +17,7 @@ import * as ts from 'typescript';
 import { type Manifest, typesEntries } from '../../api-report/exports.ts';
 import { addLines } from '../../generators/add-lines.ts';
 import { apiReportPrettierignore } from '../../generators/init/files.ts';
+import { placeStandardPlugin } from '../../generators/init/nx-json.ts';
 import {
   addHookSteps,
   gitHooksImport,
@@ -51,7 +52,7 @@ export default async function addApiReportChecks(tree: Tree): Promise<void> {
   if (ranInit(tree)) {
     if (!hasPlugin(tree, PLUGIN)) {
       updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
-        nxJson.plugins = [...(nxJson.plugins ?? []), PLUGIN];
+        nxJson.plugins = placeStandardPlugin(nxJson.plugins ?? [], PLUGIN);
         return nxJson;
       });
     }

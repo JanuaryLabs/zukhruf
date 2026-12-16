@@ -36,7 +36,7 @@ const namedInputs: Record<string, InputDefinition[]> = {
 
 // @zukhruf/nx/lint must come after @nx/eslint/plugin: it stops with an error
 // when no @nx/eslint/plugin entry is before it.
-const plugins: PluginConfiguration[] = [
+const plugins = [
   {
     plugin: '@nx/js/typescript',
     options: {
@@ -54,10 +54,36 @@ const plugins: PluginConfiguration[] = [
   '@zukhruf/nx/format',
   '@zukhruf/nx/test',
   '@zukhruf/nx/api-report',
-];
+] as const satisfies readonly PluginConfiguration[];
+
+/** A plugin entry of the standard, in the order that nx.json lists them. */
+export type StandardPlugin = (typeof plugins)[number];
 
 export const pluginName = (entry: PluginConfiguration) =>
   typeof entry === 'string' ? entry : entry.plugin;
+
+/**
+ * The plugin entries with `plugin` of the standard right after the last
+ * standard plugin before it that they register, or first when they register
+ * none, so the plugins that a generator added later stay after it. Entries
+ * that register it already come back as they are. init places each standard
+ * plugin with it, and a migration that adds one places it where init would.
+ */
+export function placeStandardPlugin(
+  entries: PluginConfiguration[],
+  plugin: StandardPlugin,
+): PluginConfiguration[] {
+  const indexOf = (name: string) =>
+    entries.findIndex((entry) => pluginName(entry) === name);
+  if (indexOf(pluginName(plugin)) !== -1) return entries;
+  const previous = Math.max(
+    -1,
+    ...plugins
+      .slice(0, plugins.indexOf(plugin))
+      .map((standard) => indexOf(pluginName(standard))),
+  );
+  return entries.toSpliced(previous + 1, 0, plugin);
+}
 
 export const unique = <T>(values: T[]) => {
   const seen = new Set<string>();
@@ -123,20 +149,10 @@ export function mergeNxJson(tree: Tree): void {
       ]);
     }
 
-    const entries = [...(nxJson.plugins ?? [])];
-    let previous = -1;
-    for (const plugin of plugins) {
-      const index = entries.findIndex(
-        (entry) => pluginName(entry) === pluginName(plugin),
-      );
-      if (index === -1) {
-        entries.splice(previous + 1, 0, plugin);
-        previous += 1;
-      } else {
-        previous = Math.max(previous, index);
-      }
-    }
-    nxJson.plugins = entries;
+    nxJson.plugins = plugins.reduce<PluginConfiguration[]>(
+      placeStandardPlugin,
+      nxJson.plugins ?? [],
+    );
 
     // One typecheck runs the whole gate. "..." keeps the ^typecheck of
     // @nx/js/typescript, because a dependsOn list replaces the list of an

@@ -145,6 +145,27 @@ await commitMsg([
   );
 });
 
+test('nx.json gets the plugin right after @zukhruf/nx/test, before the plugins that app generators added, as a fresh init places it', async () => {
+  const fresh = await initializedTree();
+  const apps = [
+    '@nx/js/tsx',
+    { plugin: '@nx/vite/plugin', options: { buildTargetName: 'build' } },
+  ];
+  updateJson<NxJsonConfiguration>(fresh, 'nx.json', (nxJson) => ({
+    ...nxJson,
+    plugins: [...(nxJson.plugins ?? []), ...apps],
+  }));
+  const tree = await olderTree();
+  updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => ({
+    ...nxJson,
+    plugins: [...(nxJson.plugins ?? []), ...apps],
+  }));
+
+  await captureLogs(() => addApiReportChecks(tree));
+
+  assert.deepEqual(plugins(tree), plugins(fresh));
+});
+
 test('a second run changes nothing and logs nothing', async () => {
   const tree = await olderTree();
   await captureLogs(() => addApiReportChecks(tree));
