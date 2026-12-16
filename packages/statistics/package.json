@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/statistics",
   "version": "0.8.70",
-  "description": "Statistics of NumPy, SciPy, statsmodels, graphicalMCP, scikit-learn and krippendorff in JavaScript, to the last bit: bootstrap, paired permutation test, quantiles, Holm and graphical tests, kappa, alpha and tau-b (its asymptotic p within 4 ULP).",
+  "description": "Statistics of NumPy, SciPy, statsmodels, graphicalMCP, scikit-learn and krippendorff in JavaScript: bootstrap, permutation test, quantiles, Holm and graphical tests, kappa, alpha, tau-b, to the last bit; least squares within 1e-9 of statsmodels.",
   "license": "MIT",
   "repository": {
     "type": "git",
