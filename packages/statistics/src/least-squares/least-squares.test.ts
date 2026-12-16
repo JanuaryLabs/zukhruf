@@ -80,15 +80,18 @@ test('LeastSquares refuses as many rows as columns, which leave no residual degr
   });
 });
 
-test('LeastSquares refuses fewer rows than columns as rank deficient', () => {
+test('LeastSquares refuses fewer rows than columns with a RangeError before the QR, where ml-matrix throws a TypeError', () => {
+  // Two sum-coded three-level factors: an intercept and four columns, in three rows.
   const x = [
-    [1, 0, 2],
-    [1, 1, 5],
+    [1, 1, 0, 1, 0],
+    [1, 0, 1, 0, 1],
+    [1, -1, -1, -1, -1],
   ];
 
-  assert.throws(() => new LeastSquares(x, [1, 3]), {
-    name: 'RankDeficientError',
-    dependentColumns: [2],
+  assert.throws(() => new LeastSquares(x, [0, 1, 2]), {
+    name: 'RangeError',
+    message:
+      'Least squares needs at least as many rows as columns, not 3 rows and 5 columns',
   });
 });
 

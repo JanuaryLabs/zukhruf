@@ -10,9 +10,10 @@ import { RankDeficientError } from './rank-deficient-error.ts';
 // Rβ = Qᵀy, the scale s² is the sum of the squared residuals over the
 // residual degrees of freedom n − p, and the covariance of the coefficients
 // is s²·R⁻¹R⁻ᵀ, which is s²·(xᵀx)⁻¹. x holds the intercept column itself,
-// as statsmodels' exog does. The fit exists only with standard errors: x of
-// rank below p throws RankDeficientError, and n = p, which leaves no residual
-// degrees of freedom, throws RangeError (ADR 0009).
+// as statsmodels' exog does. The fit exists only with standard errors: n < p
+// throws RangeError before the QR, whose R ml-matrix cannot give for fewer
+// rows than columns; x of rank below p throws RankDeficientError, and n = p,
+// which leaves no residual degrees of freedom, throws RangeError (ADR 0009).
 export class LeastSquares {
   readonly coefficients: readonly number[];
   readonly standardErrors: readonly number[];
@@ -44,6 +45,11 @@ export class LeastSquares {
         throw new RangeError(
           `y has ${value} at row ${row}, not a finite value`,
         );
+
+    if (x.length < columns)
+      throw new RangeError(
+        `Least squares needs at least as many rows as columns, not ${x.length} rows and ${columns} columns`,
+      );
 
     const qr = new QrDecomposition(new Matrix(x.map((row) => [...row])));
     const r = qr.upperTriangularMatrix;
