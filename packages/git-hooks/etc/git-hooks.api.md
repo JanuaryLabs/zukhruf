@@ -173,14 +173,6 @@ export class LockfileSync extends Step<Commit> {
 }
 
 // @public (undocumented)
-export class MarkdownChecks extends Step<Commit> {
-    // (undocumented)
-    readonly name = "markdown";
-    // (undocumented)
-    run(commit: Commit): Promise<Outcome>;
-}
-
-// @public (undocumented)
 export class MergeUpstream extends Step<Push> {
     // (undocumented)
     readonly name = "pull";
@@ -508,14 +500,6 @@ export type UpstreamMerge = {
 } & Advanced) | ({
     readonly kind: 'fastForwarded';
 } & Advanced);
-
-// @public (undocumented)
-export class WorkflowChecks extends Step<Commit> {
-    // (undocumented)
-    readonly name = "workflows";
-    // (undocumented)
-    run(commit: Commit): Promise<Outcome>;
-}
 
 // (No @packageDocumentation comment for this package)
 

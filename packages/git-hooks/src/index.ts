@@ -10,7 +10,6 @@ export { FixTest } from './fix-test.ts';
 export { Format } from './format.ts';
 export { InstallScriptsReviewed } from './install-scripts-reviewed.ts';
 export { LockfileSync } from './lockfile-sync.ts';
-export { MarkdownChecks } from './markdown-checks.ts';
 export { MergeUpstream } from './merge-upstream.ts';
 export { NewestRelease } from './newest-release.ts';
 export { NoAttributionTrailer } from './no-attribution-trailer.ts';
@@ -42,4 +41,3 @@ export type {
 export { type Outcome, Step } from './step.ts';
 export { Sync } from './sync.ts';
 export type { DiffEntry, Tree, TreeEntry } from './tree.ts';
-export { WorkflowChecks } from './workflow-checks.ts';

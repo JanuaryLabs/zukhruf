@@ -1,6 +1,6 @@
 # @zukhruf/git-hooks
 
-Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project, `WorkflowChecks` lints the staged workflows, and `MarkdownChecks` lints the staged markdown files, with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its fix-test step stops a `fix` commit that changes shipped source of a published package but stages no test of that package. Its consumers step stops a commit that changes the public API of a published package unless a trailer names the agent-backlog items that it filed in the repos that use the package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
+Git hooks written in TypeScript. A pre-commit hook runs steps in order against the staged commit. `Format` checks the staged copy of each file with Prettier and changes nothing. `Sync` runs `nx sync` on the staged commit and stages only the files that sync wrote. `Codegen` builds generated files when nx says that their projects are affected. `AffectedTests` runs the tests of the projects that the staged changes affect. Other steps stop the commit: `NoNumericPins` when a file writes a Node or npm version as a number, `NpmrcPolicy` when `.npmrc` does not decide how npm installs, `LockfileSync` when `package-lock.json` does not record each `package.json`, `OneRuntimeCopy` when the lockfile installs a runtime package in more than one folder, `NoOutsideLinks` when the repo uses a package from another checkout, `InstallScriptsReviewed` when a package has an install script that `allowScripts` does not decide, and `DockerfileInstallsFromLockfile` when a Dockerfile installs packages without the lockfile. `DependencyChecks` lints the `package.json` of each touched project with the ESLint of the commit. A step reads a tree of the commit, and runs its tools in a snapshot of the commit, never in the working tree. A pre-push hook runs steps in order against the push. Its build step builds each pushed commit in a snapshot, never the working tree. `MergeUpstream` merges the remote branch of HEAD's branch when the branch lacks its commits, as git pull does, and stops the push one time, so no agent runs git pull. `NewestRelease` moves the packages of a scope to their newest release in a commit of its own, and stops the push one time. A commit-msg hook runs steps in order against the message of the commit and the staged commit. Its scope step stops a subject that nx release reads with the wrong scope. Its breaking step stops a message that nx release reads as a breaking change. Its release-type step stops a commit that changes shipped files of a published package when nx release makes no version of its type. Its fix-test step stops a `fix` commit that changes shipped source of a published package but stages no test of that package. Its consumers step stops a commit that changes the public API of a published package unless a trailer names the agent-backlog items that it filed in the repos that use the package. Its trailer step stops a message that ends with an attribution trailer, Co-authored-by or Claude-Session. A repo adds a step of its own as a class.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -197,26 +197,6 @@ await preCommit([new NpmrcPolicy(), new InstallScriptsReviewed()]);
 import { DependencyChecks, Format, preCommit } from '@zukhruf/git-hooks';
 
 await preCommit([new Format(), new DependencyChecks()]);
-```
-
-## Lint the staged workflows
-
-`WorkflowChecks` lints each staged workflow and action under `.github` (`.yml` and `.yaml`), with the ESLint and the ESLint config of the commit. It runs ESLint in the snapshot of the staged commit, with the commit's packages. No project holds `.github`, so a lint of the projects never reads these files, and a workflow that breaks a rule, such as `zukhruf/no-manual-workspace-install` of `@zukhruf/eslint`, passes the commit and fails CI after the push. A deleted workflow is not linted. The step changes nothing. It needs `eslint` in the repo, and a config that lints `.github`:
-
-```ts
-import { Format, WorkflowChecks, preCommit } from '@zukhruf/git-hooks';
-
-await preCommit([new Format(), new WorkflowChecks()]);
-```
-
-## Lint the staged markdown
-
-`MarkdownChecks` lints each staged markdown file (`**/*.md`), with the ESLint and the ESLint config of the commit. It runs ESLint in the snapshot of the staged commit, with the commit's packages. Root docs, such as `docs/`, `GLOSSARY.md` and `README.md`, belong to no project, so a lint of the projects never reads them, and a doc that breaks a rule passes the commit. A deleted markdown file is not linted, and a staged one that no config lints passes. The step changes nothing. It needs `eslint` in the repo, and a config that lints markdown; it pairs with the `zukhruf/markdown` config of `@zukhruf/eslint`, which reports a doc's citation of the repo's code by line:
-
-```ts
-import { Format, MarkdownChecks, preCommit } from '@zukhruf/git-hooks';
-
-await preCommit([new Format(), new MarkdownChecks()]);
 ```
 
 ## Build generated files
@@ -1092,8 +1072,6 @@ interface NoOutsideLinksOptions {
 class InstallScriptsReviewed extends Step<Commit> {} // name: 'install-scripts'
 class DockerfileInstallsFromLockfile extends Step<Commit> {} // name: 'docker'
 class DependencyChecks extends Step<Commit> {} // name: 'dependencies'
-class WorkflowChecks extends Step<Commit> {} // name: 'workflows'
-class MarkdownChecks extends Step<Commit> {} // name: 'markdown'
 
 // Pre-push steps.
 class MergeUpstream extends Step<Push> {} // name: 'pull'

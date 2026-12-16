@@ -98,11 +98,6 @@ jobs:
         background: true
         run: npx prettier --check .
 
-      # No Nx project holds these files, so nx affected never lints them.
-      - name: Lint the root package.json, the lockfile and the workflows
-        background: true
-        run: npx eslint package.json package-lock.json nx.json .github
-
       - name: Audit the workflows
         background: true
         uses: zizmorcore/zizmor-action@v0.8.1

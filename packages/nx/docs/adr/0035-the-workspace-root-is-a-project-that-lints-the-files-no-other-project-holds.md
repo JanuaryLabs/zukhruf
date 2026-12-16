@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-16 (backlog #5653).
 
+Update 2026-12-16: the later step of the Consequences is done in 0.8.587. `@zukhruf/git-hooks` no longer has `MarkdownChecks` or `WorkflowChecks`, zukhruf's CI has no separate lint of the root files, `init` writes neither step, and the migration `remove-root-lint-hook-steps` takes both out of a repo's `.husky/pre-commit.ts`. The migration `rename-root-package-that-names-a-project` (0.8.586) renames a root `package.json` whose name another project has.
+
 Decision-makers: the owner, who chose on 2026-12-16 a root project that `@zukhruf/nx/lint` makes, over a root `project.json` in each repo, more hook steps and `implicitDependencies`. The rest follows from the sources and the probes below: the command, the inputs, one target for each `targetName`, the fixed config names and no `lint:overrides` on the root.
 
 `nx affected -t lint` lints only the files of a project. Nx gives a file to the deepest project root above it, and no project holds the root docs (`docs/`, `README.md` and the other root `*.md` files), `.github/**` and the root manifests (`package.json`, `package-lock.json`, `nx.json`). `@nx/eslint/plugin` gives the workspace root no lint unless the root has a `src` or `lib` folder (`node_modules/@nx/eslint/dist/src/plugins/plugin.js:323`), and [ADR 0003](./0003-which-roots-get-targets.md) gave the root no targets. So nothing in Nx lints these files. Two steps of `@zukhruf/git-hooks` patch the gap at commit time: `MarkdownChecks` lints each staged Markdown file and `WorkflowChecks` each staged workflow under `.github`. zukhruf's CI runs `npx eslint package.json package-lock.json nx.json .github` (`.github/workflows/ci.yml:101-104`). A file that is not staged, or a commit made with `--no-verify`, is never linted by the hooks, and every other repo would have to copy the CI step.
@@ -34,7 +36,7 @@ The plugin returns no `name`, so Nx names the project from the root `package.jso
 ## Consequences
 
 - `nx affected -t lint` lints a change to a root doc, a workflow or a root manifest. zukhruf's CI step `Lint the root package.json, the lockfile and the workflows` and the hook steps `MarkdownChecks` and `WorkflowChecks` repeat that work now; removing them is a later step.
-- The root project's name is the `name` of the root `package.json`, and it must not equal the name of another project: Nx stops with "multiple projects named". elt's root `elt` clashes. A migration of a later step renames such a root to `@<name>/source`.
+- The root project's name is the `name` of the root `package.json`, and it must not equal the name of another project. When both names come from `package.json` files, Nx stops with "multiple projects named". When the other name comes from a `project.json`, Nx stops with no error and drops that project: on 0.8.585 elt's graph had no `packages/elt` (its `project.json` names it `elt`, as the root `package.json` does), and `nx show project elt` gave the root with only `lint` (measured 2026-12-16). A migration of a later step renames such a root to `@<name>/source`.
 - A repo's `targetDefaults.lint.options.command` replaces the root command too, as targetDefaults come after the plugins ([ADR 0003](./0003-which-roots-get-targets.md)). Such a repo lints its root files with its own command.
 - `zukhruf/no-line-citation` reads `git ls-files`, a dependency that no lint target declares as an input, so a rename can change the verdict of a cached doc lint (#8751).
 - The root still has no `format:check` of its own files (#8753).

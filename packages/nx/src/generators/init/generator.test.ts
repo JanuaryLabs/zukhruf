@@ -151,10 +151,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
     preCommit,
     /new LockfileSync\(\),\n {2}new OneRuntimeCopy\(\),\n {2}new NoOutsideLinks\(\),\n {2}new InstallScriptsReviewed\(\),\n/,
   );
-  assert.match(
-    preCommit,
-    /new DependencyChecks\(\),\n {2}new WorkflowChecks\(\),\n\]\);/,
-  );
+  assert.match(preCommit, /new DependencyChecks\(\),\n\]\);/);
   assert.match(
     tree.read('.husky/pre-push.ts', 'utf-8') ?? '',
     /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scope: '@zukhruf' \}\),\n {2}new Build\(\{\n {4}targets: \['build', 'api-report'\],\n {4}env: \{ NODE_ENV: 'production' \},\n {2}\}\),\n\]\)/,

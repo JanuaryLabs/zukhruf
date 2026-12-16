@@ -47,11 +47,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/no-numeric-pins.ts` and `src/dockerfile-installs.ts`.
 - Same: a file whose name is `Dockerfile`, or holds it as a part between dots, in any case, such as `Dockerfile.migration`, `api.Dockerfile` or `dockerfile.api`.
 
-**A workflow file of `.github`.**
-
-- Places: `src/no-numeric-pins.ts` (`isWorkflow`) and `src/workflow-checks.ts` (`WORKFLOWS`).
-- Same: a `.yml` or `.yaml` file under `.github/`.
-
 **A fake npm registry that sends npm itself to npmjs (test helper).**
 
 - Places: the registry of `src/newest-release.test.ts` (the source) and the registry of the test "a merge that brings a lockfile whose tarball npm cannot fetch …" in `src/merge-upstream.test.ts` (the copy, 3b718cc7, #8092).

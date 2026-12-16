@@ -135,7 +135,8 @@ export default defineConfig(
       ],
     },
   },
-  // No project holds the lockfile, so CI lints it in its own step.
+  // The workspace root project's lint lints the lockfile (ADR 0035 of
+  // @zukhruf/nx).
   {
     files: ['package-lock.json'],
     languageOptions: { parser: jsonc },

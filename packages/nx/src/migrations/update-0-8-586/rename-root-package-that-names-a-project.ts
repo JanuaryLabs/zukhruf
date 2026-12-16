@@ -33,8 +33,10 @@ interface PackageLock {
 /**
  * ADR 0035: `@zukhruf/nx/lint` makes the workspace root a project, which Nx
  * names from the root package.json `name`. When another project has that
- * name, Nx stops every command with "multiple projects named", the project
- * graph included, so the names are read from the files as Nx reads them. The
+ * name, Nx stops every command with "multiple projects named" (two
+ * package.json names), or drops the other project with no error (a
+ * project.json name: elt lost packages/elt on 0.8.585), so the names are read
+ * from the files as Nx reads them. The
  * root package gets Nx's own name for a workspace root, `@<name>/source`
  * (`@<scope>/source` for `@<scope>/<name>`), in package.json and in the
  * `name` and `packages[""].name` of package-lock.json. A new name that is
