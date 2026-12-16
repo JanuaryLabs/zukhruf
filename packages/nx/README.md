@@ -707,7 +707,7 @@ A project root gets both targets when its `package.json` has a `name`, is not `p
 
 `api-report` fails when a report differs, when a report is missing, and when a report in `etc/` has no entry. `api-report:update` writes each report that differs and deletes each report in `etc/` that no entry gives. The two are separate targets, not one target with a flag: Nx caches by inputs and arguments, so a cached writing run would skip a write after the reports were restored ([ADR 0002](./docs/adr/0002-a-check-never-writes.md)).
 
-The inputs of `api-report` are the project's `package.json`, its `etc/*.api.md`, the declaration files of the outputs of `build`, and the runner: in a workspace that holds `@zukhruf/nx` as its source, the runner's files; installed from npm, the lockfile entries of `@zukhruf/nx` and `@microsoft/api-extractor`.
+The inputs of `api-report` are the project's `package.json`, its `etc/*.api.md`, the declaration files of the outputs of `build`, its `tsconfig.lib.json` with each file that it `extends` (a file of the workspace by its path, a tsconfig installed from npm by the lockfile entry of its package), and the runner: in a workspace that holds `@zukhruf/nx` as its source, the runner's files; installed from npm, the lockfile entries of `@zukhruf/nx` and `@microsoft/api-extractor`.
 
 ### Where each report goes
 
@@ -725,7 +725,7 @@ A subpath pattern, such as `"./*": { "types": "./dist/lock-stores/*/index.d.ts" 
 
 ### What a report holds
 
-Each report holds the public declarations that its entry exports, and a note for each type that the API uses and no entry exports (`ae-forgotten-export`). It holds no release tags and no TSDoc warnings. API Extractor writes each report to a temp folder before it compares, also in a check, so the runner gets `node_modules/.cache/@zukhruf/nx/api-report/<project root>` of the workspace, outside every project. The runner gives API Extractor its configuration as an object, so no project has an `api-extractor.json`, and it reads the entry as a consumer does: `module: nodenext` and each `@types` package that the project sees.
+Each report holds the public declarations that its entry exports, and a note for each type that the API uses and no entry exports (`ae-forgotten-export`). It holds no release tags and no TSDoc warnings. API Extractor writes each report to a temp folder before it compares, also in a check, so the runner gets `node_modules/.cache/@zukhruf/nx/api-report/<project root>` of the workspace, outside every project. The runner gives API Extractor its configuration as an object, so no project has an `api-extractor.json`, and it reads the entry as a consumer does: `module: nodenext`, each `@types` package that the project sees, and the `lib` of the project's `tsconfig.lib.json` with its `extends`, so a package whose API names a global of the `dom` lib gets its report (since f08dedce).
 
 ## opentofu
 

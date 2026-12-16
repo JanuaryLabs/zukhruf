@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';
 
 import {
@@ -7,6 +7,7 @@ import {
   createNodesFromFiles,
   normalizePath,
 } from '@nx/devkit';
+import * as ts from 'typescript';
 
 import { workspaceInput } from '../inputs/workspace-input.ts';
 import { projectRootFiles } from '../project-roots.ts';
@@ -53,6 +54,7 @@ export const createNodes: CreateNodes = [
             '{projectRoot}/package.json',
             '{projectRoot}/etc/*.api.md',
             { dependentTasksOutputFiles: '**/*.d.{ts,mts,cts}' },
+            ...libInputs(context.workspaceRoot, projectRoot),
             ...runner,
           ],
           outputs: [],
@@ -90,6 +92,56 @@ function manifest(projectRoot: string) {
     }
     throw error;
   }
+}
+
+// The runner takes the lib of the project's tsconfig.lib.json with its
+// `extends`, and Nx has no input that follows `extends`, so each file of the
+// chain is an input, as @nx/js/typescript lists them for a build. A file of
+// the workspace is hashed by its path and an installed one is keyed by its
+// package's lockfile entry; Nx hashes no file outside the workspace (#7054).
+function libInputs(
+  workspaceRoot: string,
+  projectRoot: string,
+): NonNullable<TargetConfiguration['inputs']> {
+  const path = join(projectRoot, 'tsconfig.lib.json');
+  const own = '{projectRoot}/tsconfig.lib.json';
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    // A missing file is still an input, so adding it runs the check again.
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      return [own];
+    }
+    throw error;
+  }
+  const source = ts.readJsonConfigFile(path, () => text);
+  ts.parseJsonSourceFileConfigFileContent(
+    source,
+    ts.sys,
+    projectRoot,
+    undefined,
+    path,
+  );
+  const files: string[] = [];
+  const packages: string[] = [];
+  for (const file of source.extendedSourceFiles ?? []) {
+    const located = workspaceInput(workspaceRoot, realpathSync(file));
+    if (located.kind === 'source') {
+      files.push(located.input);
+    } else if (located.kind === 'installed') {
+      const [scope = '', name = ''] = normalizePath(file)
+        .split('/node_modules/')
+        .at(-1)!
+        .split('/');
+      packages.push(scope.startsWith('@') ? `${scope}/${name}` : scope);
+    }
+  }
+  return [
+    own,
+    ...files,
+    ...(packages.length > 0 ? [{ externalDependencies: packages }] : []),
+  ];
 }
 
 // In a workspace that holds this package as its own source, as zukhruf does,

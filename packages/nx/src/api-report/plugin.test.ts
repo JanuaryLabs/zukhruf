@@ -17,6 +17,7 @@ const workspace = (signal: AbortSignal, files: Record<string, string>) =>
     options: { command: string };
     dependsOn?: string[];
     cache?: boolean;
+    inputs?: unknown[];
   }>({
     files,
     plugins: [pluginEntry],
@@ -192,6 +193,52 @@ test("a package whose API names a global of the dom lib gets its report when its
     /export function load\(module: WebAssembly\.Module\): void;/,
   );
   assert.equal(current.exitCode, 0, current.output);
+});
+
+test("api-report's inputs hold the project's tsconfig.lib.json and each file it extends, a workspace file by its path and an installed one by its package, and the tsconfig.lib.json of a project that has none", async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/a/package.json': packageJson(twoEntries),
+    'packages/a/tsconfig.lib.json': `${JSON.stringify({
+      extends: '../../tsconfig.base.json',
+    })}\n`,
+    'tsconfig.base.json': `${JSON.stringify({
+      extends: '@scope/tsconfig/tsconfig.json',
+    })}\n`,
+    'node_modules/@scope/tsconfig/package.json': `${JSON.stringify({
+      name: '@scope/tsconfig',
+      version: '1.0.0',
+    })}\n`,
+    'node_modules/@scope/tsconfig/tsconfig.json': `${JSON.stringify({
+      compilerOptions: { lib: ['ESNext', 'DOM'] },
+    })}\n`,
+    'packages/b/package.json': packageJson({ ...twoEntries, name: '@scope/b' }),
+  });
+  await probe.lockfile({
+    'node_modules/@zukhruf/nx': { version: '0.8.70', license: 'MIT' },
+    'node_modules/@microsoft/api-extractor': {
+      version: '7.61.0',
+      license: 'MIT',
+    },
+    'node_modules/@scope/tsconfig': { version: '1.0.0', license: 'MIT' },
+  });
+
+  const extended = (await probe.targets('@scope/a'))['api-report']?.inputs;
+  const bare = (await probe.targets('@scope/b'))['api-report']?.inputs;
+
+  assert.deepEqual(
+    [
+      extended?.filter((input) => String(input).includes('tsconfig')),
+      extended?.filter((input) =>
+        JSON.stringify(input).includes('@scope/tsconfig'),
+      ),
+      bare?.filter((input) => String(input).includes('tsconfig')),
+    ],
+    [
+      ['{projectRoot}/tsconfig.lib.json', '{workspaceRoot}/tsconfig.base.json'],
+      [{ externalDependencies: ['@scope/tsconfig'] }],
+      ['{projectRoot}/tsconfig.lib.json'],
+    ],
+  );
 });
 
 test('a subpath pattern gives a report for each built declaration file it matches, except a subpath that a null entry hides', async (t) => {
