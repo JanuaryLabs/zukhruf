@@ -420,11 +420,41 @@ suite('walk', () => {
         ],
       ],
       [
-        'an alias on a later line, which bash does not expand by default',
-        'alias g=git\ng push',
+        'an alias on a later line, as written and expanded, since the walk cannot know whether bash expands aliases',
+        'alias g="git push"\ng',
         [
-          '0:bash /start inherited alias g=git',
-          '0:bash /start inherited g push',
+          '0:bash /start inherited alias g=git push',
+          '0:bash /start inherited g',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'an alias on a later line with expand_aliases between, as written and expanded',
+        'alias g="git push"\nshopt -s expand_aliases\ng',
+        [
+          '0:bash /start inherited alias g=git push',
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited g',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'an alias that names itself, which bash does not expand again in its own text',
+        'alias ls="ls -a"\nls',
+        [
+          '0:bash /start inherited alias ls=ls -a',
+          '0:bash /start inherited ls',
+          '0:bash /start inherited ls -a',
+        ],
+      ],
+      [
+        'an alias that changes the folder, which leaves it unknown after the call',
+        'alias c="cd /a"\nc; ls',
+        [
+          '0:bash /start inherited alias c=cd /a',
+          '0:bash /start inherited c',
+          '0:bash /start inherited cd /a',
+          '0:bash null inherited ls',
         ],
       ],
       [
@@ -442,6 +472,7 @@ suite('walk', () => {
         [
           '0:bash /start inherited shopt -s expand_aliases',
           '0:bash /start inherited alias g=git',
+          '0:bash /start inherited g push',
           '0:bash /start inherited git push',
         ],
       ],
@@ -452,15 +483,17 @@ suite('walk', () => {
           '0:bash /start inherited shopt -s expand_aliases',
           '0:bash /start inherited alias g=git',
           '0:bash /start inherited eval g push',
+          '0:bash /start inherited g push',
           '0:bash /start inherited git push',
         ],
       ],
       [
-        'an alias on a later line of sh -c, which expands aliases',
+        'an alias on a later line of sh -c',
         `sh -c 'alias g=git\ng push'`,
         [
           '0:bash /start inherited sh -c alias g=git\ng push',
           '1:posix /start inherited alias g=git',
+          '1:posix /start inherited g push',
           '1:posix /start inherited git push',
         ],
       ],

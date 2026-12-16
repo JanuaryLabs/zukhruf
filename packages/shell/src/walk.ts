@@ -61,12 +61,11 @@ import {
   unwrap,
 } from './wrappers.ts';
 
-// Where a definition (an alias, or bash's expand_aliases) takes effect. bash reads a line,
-// or a compound command, in full before it runs any of it, and expands an alias as it
-// reads (bash(1) ALIASES). So a definition counts in each text being read when it ran
-// (the line, an eval text around it) from the next statement that starts on a later line
-// than the one that holds it, and in any text read after it. The map gives, for each such
-// text, the last line of that statement.
+// Where an alias takes effect. bash reads a line, or a compound command, in full before it
+// runs any of it, and expands an alias as it reads (bash(1) ALIASES). So a definition
+// counts in each text being read when it ran (the line, an eval text around it) from the
+// next statement that starts on a later line than the one that holds it, and in any text
+// read after it. The map gives, for each such text, the last line of that statement.
 type Ready = ReadonlyMap<Script, number>;
 
 interface Alias {
@@ -75,33 +74,28 @@ interface Alias {
 }
 
 // What the walk knows at a statement, with the variables that `export` (or `declare -x`)
-// gave to the commands it runs, until an `unset`, the aliases, whether the shell expands
-// them (null when it does not), the arrays whose every element it knows, and the functions
-// declared so far whose body changes the folder: a call of one leaves it unknown.
+// gave to the commands it runs, until an `unset`, the aliases, the arrays whose every
+// element it knows, and the functions declared so far whose body changes the folder: a
+// call of one leaves it unknown.
 interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
   readonly exported: Set<string>;
   readonly aliases: Map<string, Alias>;
-  aliasing: Ready | null;
   readonly arrays: Map<string, readonly string[]>;
   readonly movers: Set<string>;
 }
 
-// A shell that is not interactive expands aliases in POSIX sh, mksh and zsh, and in bash
-// only after `shopt -s expand_aliases` or `set -o posix` (bash(1) ALIASES).
 const startScope = (
   cwd: string | null,
   home: string | null,
   environment: ReadonlyMap<string, string | null>,
-  variant: ShellVariant,
 ): Scope => ({
   cwd,
   home,
   vars: new Map(environment),
   exported: new Set(environment.keys()),
   aliases: new Map(),
-  aliasing: variant === 'bash' ? null : new Map(),
   arrays: new Map(),
   movers: new Set(),
 });
@@ -112,7 +106,6 @@ const inner = (scope: Scope): Scope => ({
   vars: new Map(scope.vars),
   exported: new Set(scope.exported),
   aliases: new Map(scope.aliases),
-  aliasing: scope.aliasing,
   arrays: new Map(scope.arrays),
   movers: new Set(scope.movers),
 });
@@ -211,7 +204,7 @@ export function walkLine(
     file,
     text,
     variant,
-    startScope(start.cwd, start.home, start.environment, variant),
+    startScope(start.cwd, start.home, start.environment),
     {
       depth: 0,
       filtered: false,
@@ -892,20 +885,50 @@ function* call(
   filtered: boolean,
 ): Generator<Reached, void, undefined> {
   const words = lexemes(walker.source, args, scope);
-  const respelled = respell(walker, args, scope);
-  if (respelled !== null) {
-    const alias = simpleCommand(
-      walker,
-      stmt,
-      words,
-      { at: 0, wrappers: [], cwd: scope.cwd, runs: null },
-      assigns,
-      scope,
-      filtered,
-    );
-    yield* reread(walker, respelled, scope, filtered, alias);
+  const respelled =
+    arrayCommand(walker, args, scope) ?? aliasCommand(walker, args, scope);
+  if (respelled === null) {
+    yield* programCall(walker, stmt, words, assigns, scope, filtered);
     return;
   }
+  const by = simpleCommand(
+    walker,
+    stmt,
+    words,
+    { at: 0, wrappers: [], cwd: scope.cwd, runs: null },
+    assigns,
+    scope,
+    filtered,
+  );
+  if (typeof respelled === 'string') {
+    yield* reread(walker, respelled, scope, filtered, by);
+    return;
+  }
+  // Whether the shell expands aliases the walk cannot know: bash does not unless
+  // `shopt -s expand_aliases` ran, and a sourced snapshot can run it where the line does
+  // not show it. So the call is walked as written and with the alias in its place, and a
+  // folder the two leave apart is unknown. bash does not expand an alias again inside its
+  // own text.
+  const before = scope.cwd;
+  yield* programCall(walker, stmt, words, assigns, scope, filtered);
+  const written = scope.cwd;
+  scope.cwd = before;
+  const alias = scope.aliases.get(respelled.name)!;
+  scope.aliases.delete(respelled.name);
+  yield* reread(walker, respelled.command, scope, filtered, by);
+  scope.aliases.set(respelled.name, alias);
+  if (scope.cwd !== written) scope.cwd = null;
+}
+
+// A call of the program its words name, past the wrappers in front of it.
+function* programCall(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, void, undefined> {
   const timed = walker.timed.has(stmt);
   const found = program(walker, words, scope, WRAPPERS, timed);
   const split = splitCommand(walker, words, found, assigns, scope);
@@ -966,15 +989,6 @@ function* call(
   // leaves the caller in it.
   else if (FOLDER_STACK.has(name) || scope.movers.has(name)) scope.cwd = null;
   else if (name === 'alias') defineAliases(walker, builtin, scope);
-  else if (name === 'shopt') expandAliases(walker, builtin, scope);
-  else if (
-    name === 'set' &&
-    builtin.some(
-      ({ written }, i) =>
-        written === 'posix' && builtin[i - 1]?.written === '-o',
-    )
-  )
-    scope.aliasing ??= readyNow(walker);
   else if (name === 'trap') {
     yield* trap(walker, builtin, command, scope, filtered);
     return;
@@ -1048,20 +1062,6 @@ function defineAliases(
   }
 }
 
-// `shopt -s expand_aliases` makes bash expand aliases in the commands read after it, and
-// `shopt -u expand_aliases` stops it.
-function expandAliases(
-  walker: Walker,
-  words: readonly Lexeme[],
-  scope: Scope,
-): void {
-  if (!words.some(({ written }) => written === 'expand_aliases')) return;
-  if (words.some(({ written }) => /^-\w*u/.test(written)))
-    scope.aliasing = null;
-  else if (words.some(({ written }) => /^-\w*s/.test(written)))
-    scope.aliasing ??= readyNow(walker);
-}
-
 // `trap ACTION SIGNAL…` runs ACTION as a script of this shell when a signal comes or the
 // shell exits: the walk reads it as it reads eval's text, where the trap stands, in a copy
 // of the scope. -l and -p, an action of `-` or of nothing, one operand alone, or a first
@@ -1086,9 +1086,31 @@ function* trap(
   yield* reread(walker, action.value, inner(scope), filtered, by);
 }
 
-// The command an alias or a known array in the program's place spells out: `g reset` after
-// `alias g=git`, `"${a[@]}"` after `a=(git reset --hard)`. Null for any other program.
-function respell(
+// The command an alias in the program's place spells out: `g reset` after `alias g=git`
+// was read. Null for any other program. An alias is a plain word: a quoted one, or one
+// with an expansion, runs the program.
+function aliasCommand(
+  walker: Walker,
+  args: readonly SyntaxWord[],
+  scope: Scope,
+): { readonly name: string; readonly command: string } | null {
+  const [first, ...rest] = args;
+  const [part, ...others] = first?.parts ?? [];
+  if (part?.type !== 'Lit' || others.length > 0) return null;
+  const alias = scope.aliases.get(part.value);
+  if (alias === undefined || !isReady(walker, alias.ready)) return null;
+  return {
+    name: part.value,
+    command: [
+      alias.text,
+      ...rest.map((word) => nodeText(walker.source, word)),
+    ].join(' '),
+  };
+}
+
+// The command a known array in the program's place spells out: `"${a[@]}"` after
+// `a=(git reset --hard)`. Null for any other program.
+function arrayCommand(
   walker: Walker,
   args: readonly SyntaxWord[],
   scope: Scope,
@@ -1098,17 +1120,6 @@ function respell(
   if (first === undefined) return null;
   const words = rest.map((word) => nodeText(source, word));
   const [part, ...others] = first.parts;
-  // An alias is a plain word: a quoted one, or one with an expansion, runs the program.
-  // It counts once the shell expands aliases and both definitions were read before.
-  if (part?.type === 'Lit' && others.length === 0) {
-    const alias = scope.aliases.get(part.value);
-    return alias === undefined ||
-      scope.aliasing === null ||
-      !isReady(walker, scope.aliasing) ||
-      !isReady(walker, alias.ready)
-      ? null
-      : [alias.text, ...words].join(' ');
-  }
   const expansion =
     part?.type === 'DblQuoted' && part.parts.length === 1
       ? part.parts[0]
@@ -1200,7 +1211,7 @@ function* nested(
     parser.parse(script, variant),
     script,
     variant,
-    startScope(start.cwd, start.home, start.environment, variant),
+    startScope(start.cwd, start.home, start.environment),
     {
       depth: walker.depth + 1,
       filtered,
