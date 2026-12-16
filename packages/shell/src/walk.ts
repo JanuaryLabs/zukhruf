@@ -3942,15 +3942,18 @@ function* runs(
         remoteCommand ??= text === 'none' ? null : text;
         continue;
       }
-      if (text !== 'none')
-        yield* nested(
-          walker,
-          text,
-          'bash',
-          shellStart(walker, by),
-          filtered,
-          by,
-        );
+      if (text === 'none') continue;
+      // $SHELL, which the walk does not name, may be bash under a BASH_ENV or zsh.
+      yield { kind: 'unwalked', reason: 'unknown-text', by };
+      yield* nested(
+        walker,
+        text,
+        'bash',
+        shellStart(walker, by),
+        filtered,
+        by,
+        { sourced: true, allexport: false },
+      );
     }
     const remote = {
       ...ELSEWHERE,
@@ -4022,9 +4025,14 @@ function* runs(
     } as const;
     if (after.kind === 'call' && after.script === null)
       yield { kind: 'unwalked', reason: 'unknown-text', by };
-    else if (after.kind === 'call' && after.script !== null)
-      yield* nested(walker, after.script, 'posix', user, filtered, by);
-    else if (after.kind === 'next')
+    else if (after.kind === 'call' && after.script !== null) {
+      // The user's login shell, which the walk does not name, may read a startup file.
+      yield { kind: 'unwalked', reason: 'unknown-text', by };
+      yield* nested(walker, after.script, 'posix', user, filtered, by, {
+        sourced: true,
+        allexport: false,
+      });
+    } else if (after.kind === 'next')
       yield* nestedShell(
         walker,
         stmt,
@@ -4034,6 +4042,7 @@ function* runs(
         scope,
         filtered,
         by,
+        'login',
       );
   } else if (name === 'docker' || name === 'docker-compose') {
     const at = dockerCommand(words.map(({ written }) => written));
@@ -4188,7 +4197,9 @@ function stdinScript(walker: Walker, stmt: Stmt, known: Known): Fed {
 
 // `bash -c '<script>'`, and a heredoc, here-string or piped text fed to a shell, run a
 // script of their own: it is parsed in that shell's language and walked from `start`. This
-// shell fills in the -c word first, so a value with `;` in it changes the script.
+// shell fills in the -c word first, so a value with `;` in it changes the script. A
+// `login` shell is the user's own (su's), which the walk cannot name: it may run any
+// startup file, and its script is read as sh.
 function* nestedShell(
   walker: Walker,
   stmt: Stmt,
@@ -4198,6 +4209,7 @@ function* nestedShell(
   known: Known,
   filtered: boolean,
   by: ProgramCommand,
+  shell: 'named' | 'login' = 'named',
 ): Generator<Reached, void, undefined> {
   let runsString = false;
   let readsStdin = false;
@@ -4206,14 +4218,38 @@ function* nestedShell(
   // option name the walk does not know may be any, allexport and lastpipe too.
   const sets = new Map<string, string>();
   let allexport = false;
+  // zsh emulating sh or ksh reads no zshenv; a word the walk does not know may name zsh.
+  let emulation: string | null = 'zsh';
   for (let i = 1; i < words.length; i += 1) {
-    const text = words[i]!.written;
+    const text = words[i]!.value;
+    // A word the walk does not know may be any option cluster (-x, -c, -s, -a, --rcfile)
+    // or none (an empty word is a script file): the shell may still run the -c word or
+    // stdin after it, so the walk reads on past it as options it does not know. After -c
+    // it is read as the script, which the walk does not know either.
+    if (text === null && !runsString) {
+      yield { kind: 'unwalked', reason: 'unknown-option', by };
+      sets.set(
+        `unknown ${i}`,
+        variant === 'bash' || variant === 'posix'
+          ? 'set -o "$_"; shopt -s "$_"'
+          : 'set -o "$_"',
+      );
+      allexport = true;
+      readsStdin = true;
+      emulation = null;
+      continue;
+    }
+    if (text === null) {
+      operand = words[i];
+      break;
+    }
     // `--` and `-` end the options.
     if (text === '--' || text === '-') {
       operand = words[i + 1];
       break;
     }
     if (SHELL_VALUE_OPTIONS.has(text)) {
+      if (text === '--emulate') emulation = words[i + 1]?.value ?? null;
       i += 1;
       continue;
     }
@@ -4268,7 +4304,9 @@ function* nestedShell(
     }
     const [script] = fields;
     if (script === undefined) return;
-    const sourced = sourcesBashEnv(variant, start.environment);
+    const sourced =
+      shell === 'login' ||
+      readsStartupFile(variant, start.environment, emulation);
     if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     // The options hold before the string runs, as first `set` and `shopt` lines do.
     yield* nested(
@@ -4290,7 +4328,9 @@ function* nestedShell(
   if (script.kind === 'unknown')
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text') {
-    const sourced = sourcesBashEnv(variant, start.environment);
+    const sourced =
+      shell === 'login' ||
+      readsStartupFile(variant, start.environment, emulation);
     if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     yield* nested(
       walker,
@@ -4304,13 +4344,17 @@ function* nestedShell(
   }
 }
 
-// bash with no terminal, before its script, runs the file its environment's BASH_ENV
-// names, after expanding it (`$(…)` runs too): one the walk does not read, where BASH_ENV
-// may be set to a text that is not empty (bash 5.3). sh, bash in POSIX mode, reads none.
-function sourcesBashEnv(
+// Whether a shell runs a file the walk does not read before its script. bash with no
+// terminal runs the file its environment's BASH_ENV names, after expanding it (`$(…)` runs
+// too), where BASH_ENV may be set to a text that is not empty (bash 5.3); sh, bash in POSIX
+// mode, reads none. zsh reads /etc/zshenv, which -f and NO_RCS do not stop, then
+// $ZDOTDIR/.zshenv, unless it emulates sh or ksh (zsh 5.9.1).
+function readsStartupFile(
   variant: ShellVariant,
   environment: Environment,
+  emulation: string | null,
 ): boolean {
+  if (variant === 'zsh') return emulation !== 'sh' && emulation !== 'ksh';
   if (variant !== 'bash') return false;
   const value = environment.variables.get('BASH_ENV');
   if (value === undefined) return environment.rest === 'unknown';

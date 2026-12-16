@@ -823,8 +823,8 @@ suite('walk', () => {
         `zsh -c 'alias g=git\ng push'`,
         [
           '0:bash /start inherited zsh -c alias g=git\ng push',
-          '1:zsh /start inherited alias g=git',
-          '1:zsh /start inherited g push',
+          '1:zsh null inherited alias g=git',
+          '1:zsh null inherited g push',
         ],
       ],
     ] as const,
@@ -1757,8 +1757,8 @@ suite('nested scripts', () => {
           '0:bash /start inherited sh -c ls',
           '1:posix /start inherited ls',
           '0:bash /start inherited zsh -o pipefail -c print ${(f)x}',
-          '1:zsh /start inherited set -o pipefail',
-          '1:zsh /start inherited print ${(f)x}',
+          '1:zsh null inherited set -o pipefail',
+          '1:zsh null inherited print ${(f)x}',
         ],
       ],
       [
@@ -1916,8 +1916,8 @@ suite('nested scripts', () => {
         [
           String.raw`0:bash /start redirected printf cd /a\nls\n`,
           '0:bash /start inherited zsh',
-          '1:zsh /start inherited cd /a',
-          '1:zsh /a inherited ls',
+          '1:zsh null inherited cd /a',
+          '1:zsh null inherited ls',
         ],
       ],
       [
@@ -1939,6 +1939,27 @@ suite('nested scripts', () => {
           '0:bash /start redirected echo ls',
           '0:bash /start inherited bash',
           '1:bash /start inherited pwd',
+        ],
+      ],
+      [
+        'the -c script of a bash past an option word the walk does not know',
+        `bash "$flags" -c 'git push'`,
+        [
+          `0:bash /start inherited bash $flags -c git push`,
+          '1:bash /start inherited set -o $_',
+          '1:bash /start inherited shopt -s $_',
+          '1:bash /start inherited git push',
+        ],
+      ],
+      [
+        'the stdin script of an sh past an option word the walk does not know',
+        `echo 'git push' | sh "$flags" x`,
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited sh $flags x',
+          '1:posix /start inherited set -o $_',
+          '1:posix /start inherited shopt -s $_',
+          '1:posix /start inherited git push',
         ],
       ],
       [
@@ -2134,7 +2155,7 @@ suite('nested scripts', () => {
         `ssh host -o ProxyCommand='git proxy' ls`,
         [
           '0:bash /start inherited ssh host -o ProxyCommand=git proxy ls',
-          '1:bash /start inherited git proxy',
+          '1:bash null inherited git proxy',
           '1:bash ssh inherited ls',
         ],
       ],
@@ -2167,7 +2188,7 @@ suite('nested scripts', () => {
         `su root -- -c 'git push'`,
         [
           '0:bash /start inherited su root -- -c git push',
-          '1:posix /start inherited git push',
+          '1:posix null inherited git push',
         ],
       ],
       [
@@ -2184,7 +2205,7 @@ suite('nested scripts', () => {
         `ssh -o ProxyCommand='rm -rf /tmp/x' host ls`,
         [
           '0:bash /start inherited ssh -o ProxyCommand=rm -rf /tmp/x host ls',
-          '1:bash /start inherited rm -rf /tmp/x',
+          '1:bash null inherited rm -rf /tmp/x',
           '1:bash ssh inherited ls',
         ],
       ],
@@ -2237,9 +2258,9 @@ suite('nested scripts', () => {
       ['bash --init-file ~/.rc', 'bash'],
       ['bash -O extglob', 'bash'],
       ['bash +O extglob', 'bash'],
-      ['zsh --no-rcs', 'zsh'],
+      ['zsh --emulate sh --no-rcs', 'zsh'],
       ['zsh --emulate sh', 'zsh'],
-      ['zsh +-sh-word-split', 'zsh'],
+      ['zsh --emulate sh +-sh-word-split', 'zsh'],
       ['dash', 'posix'],
       ['ash', 'posix'],
       ['/bin/ksh', 'mksh'],
@@ -2264,7 +2285,7 @@ suite('nested scripts', () => {
       [
         'a -c script with no command, from the folder it starts in',
         `cd /a && zsh -c 'status=1'`,
-        [`0:bash /start cd /a && zsh -c 'status=1'`, '1:zsh /a status=1'],
+        [`0:bash /start cd /a && zsh -c 'status=1'`, '1:zsh null status=1'],
       ],
       [
         'a heredoc fed to a shell',
@@ -2274,7 +2295,7 @@ suite('nested scripts', () => {
       [
         'a $( ) as part of the script around it, and a nested shell in it',
         `echo $(zsh -c 'path=x')`,
-        [`0:bash /start echo $(zsh -c 'path=x')`, '1:zsh /start path=x'],
+        [`0:bash /start echo $(zsh -c 'path=x')`, '1:zsh null path=x'],
       ],
       [
         'the remote script of ssh',
@@ -2526,7 +2547,7 @@ suite('environment', () => {
         'su, which sets the variables of the user',
         `export FOO=1; su root -c 'git push'`,
         [],
-        { FOO: UNKNOWN },
+        { FOO: MAYBE_UNSET, IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2938,29 +2959,29 @@ suite('environment', () => {
         'the IFS zsh passes on as its environment gave it',
         `env IFS=: zsh -c 'IFS=q; unset IFS; git push'`,
         [],
-        { IFS: setTo(':') },
-        'unset',
+        { IFS: MAYBE_UNSET },
+        'unknown',
       ],
       [
         'the IFS of a zsh that exported IFS and took the export back, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; typeset +x IFS; git push'`,
         [],
         { IFS: MAYBE_UNSET },
-        'unset',
+        'unknown',
       ],
       [
         'the IFS of a zsh that exports IFS, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; git push'`,
         [],
         { IFS: MAYBE_UNSET },
-        'unset',
+        'unknown',
       ],
       [
         'the IFS of a zsh where one path took an export of IFS back, as maybe unset',
         `env IFS=: zsh -c 'if [ -n "$A" ]; then :; else export IFS=q; typeset +x IFS; fi; git push'`,
         [],
         { IFS: MAYBE_UNSET },
-        'unset',
+        'unknown',
       ],
       [
         'the IFS a mksh passes on, which was not probed, as maybe unset',
@@ -2974,7 +2995,7 @@ suite('environment', () => {
         `env IFS=: zsh -c 'f() { local IFS=q; export IFS; }; f; git push'`,
         [],
         { IFS: MAYBE_UNSET },
-        'unset',
+        'unknown',
       ],
       [
         'the default IFS of an export of IFS from a clean start',
@@ -2994,8 +3015,8 @@ suite('environment', () => {
         'the default IFS of an export of IFS in a zsh of a clean start',
         `env -i zsh -c 'export IFS; git push'`,
         [],
-        { IFS: setTo(' \t\n') },
-        'unset',
+        { IFS: MAYBE_UNSET },
+        'unknown',
       ],
       [
         'a write in bash -o of an option name the walk does not know, as maybe unset',
@@ -3103,6 +3124,97 @@ suite('environment', () => {
         [],
       ],
       [
+        'a bash whose option word the walk does not know, which may be -x before -c',
+        `bash "$flags" -c 'git push'`,
+        [],
+        'unset',
+        [['unknown-option', 'bash']],
+      ],
+      [
+        'an sh whose option word the walk does not know, which may be -s before its stdin',
+        `echo 'git push' | sh "$flags" x`,
+        [],
+        'unset',
+        [['unknown-option', 'sh']],
+      ],
+      [
+        'a bash whose -c word the walk does not know',
+        `bash -c "$x" 'git push'`,
+        [],
+        'unset',
+        [['unknown-text', 'bash']],
+      ],
+      [
+        'a docker exec sh whose option word the walk does not know',
+        `docker exec box sh "$flags" -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-option', 'docker'],
+          ['unknown-text', 'shopt'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested zsh, which reads /etc/zshenv',
+        `zsh -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'zsh'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested zsh -f, which still reads /etc/zshenv',
+        `zsh -f -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'zsh'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested zsh emulating sh, which reads no zshenv',
+        `zsh --emulate sh -c 'git push'`,
+        [],
+        'unset',
+        [],
+      ],
+      [
+        'a nested zsh whose option word the walk does not know, which may not emulate sh',
+        `zsh --emulate sh "$o" -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-option', 'zsh'],
+          ['unknown-text', 'zsh'],
+          ['unknown-text', 'set'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        "ssh's ProxyCommand, which runs through the user's $SHELL",
+        `ssh -o 'ProxyCommand=nc %h %p' host ''`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'ssh'],
+          ['unknown-text', 'nc'],
+        ],
+      ],
+      [
+        "su's words after the user, which go to the user's login shell",
+        `su root -- -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'su'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
         'a nested sh under an unknown rest, which may give any function',
         `export "$n"; sh -c 'git push'`,
         [],
@@ -3121,7 +3233,10 @@ suite('environment', () => {
         `export "$n"; zsh -c 'git push'`,
         [],
         'unset',
-        [],
+        [
+          ['unknown-text', 'zsh'],
+          ['unknown-text', 'git'],
+        ],
       ],
       [
         'a command of a start whose rest is unknown',
@@ -3135,7 +3250,11 @@ suite('environment', () => {
         `su root -c 'git push && ls'`,
         [],
         'unset',
-        [['unknown-text', 'git']],
+        [
+          ['unknown-text', 'su'],
+          ['unknown-text', 'git'],
+          ['unknown-text', 'ls'],
+        ],
       ],
     ] as const,
     ([shape, text, variables, rest, expected]) =>
@@ -4235,7 +4354,7 @@ suite('control flow', () => {
         'f(){ a; }; export -f f; zsh -c f; ls',
         [
           '0:bash /start inherited zsh -c f',
-          '1:zsh /start inherited f',
+          '1:zsh null inherited f',
           '0:bash /start inherited ls',
         ],
         {},
@@ -4272,9 +4391,9 @@ suite('control flow', () => {
         'f(){ a; }; export -f f; zsh -c "f; cd sub; git push"',
         [
           '0:bash /start inherited zsh -c f; cd sub; git push',
-          '1:zsh /start inherited f',
-          '1:zsh /start inherited cd sub',
-          '1:zsh /start/sub inherited git push',
+          '1:zsh null inherited f',
+          '1:zsh null inherited cd sub',
+          '1:zsh null inherited git push',
         ],
         {},
       ],
