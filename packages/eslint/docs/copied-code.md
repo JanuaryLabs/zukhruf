@@ -4,6 +4,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
+**Running Nx's `dependency-checks` per project.**
+
+- Places: `create()` of `src/island/dependency-checks.ts` and of `src/manifest/dependency-checks.ts`.
+- Same: each finds the linted manifest's project node (`projectOf`, then `cachedProjectGraph()`, then `projectNodeAt`) and hands Nx's rule a context with per-project options (`Object.create(context, { options })`).
+- Differs: the island rule adds `testSupportFiles(…)` to the `ignoredFiles` of `dependencyPolicy()`; the manifest rule builds the whole `manifestPolicy()`.
+- Extraction waits for a third place (backlog #8740, "a third consumer").
+
 **A config object of a host's flat config (`isConfig`).**
 
 - Places: `isConfig` in `src/overrides/host-config.ts` and in `src/overrides/preset-blocks.ts`.

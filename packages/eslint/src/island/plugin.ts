@@ -1,4 +1,3 @@
-import nx from '@nx/eslint-plugin';
 import type { ESLint, Linter } from 'eslint';
 import * as jsonc from 'jsonc-eslint-parser';
 import tseslint from 'typescript-eslint';
@@ -17,8 +16,8 @@ import {
   TYPESCRIPT,
 } from '../files.ts';
 import { dependencyPolicy } from '../nx-policy/dependency-policy.ts';
-import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import type { Namespace } from '../presets.ts';
+import dependencyChecks from './dependency-checks.ts';
 import { inIsland, inLibrary } from './island-scope.ts';
 import jsdomVirtualConsole from './jsdom-virtual-console.ts';
 import noAmbientTime from './no-ambient-time.ts';
@@ -36,10 +35,7 @@ const rules = {
     ruleOf(tseslint.plugin, 'no-explicit-any'),
     inIsland,
   ),
-  'dependency-checks': scopedRule(
-    withInstalledVersions(ruleOf(nx, 'dependency-checks')),
-    inIsland,
-  ),
+  'dependency-checks': scopedRule(dependencyChecks, inIsland),
   'no-process-env': scopedRule(noProcessEnv, inLibrary),
   'no-console': scopedRule(noConsole, inLibrary),
   'no-ambient-time': scopedRule(noAmbientTime, inLibrary),
