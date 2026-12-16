@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { cp, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { build } from 'esbuild';
 import { BinCmdOperator } from 'sh-syntax';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -180,10 +181,12 @@ suite('ShellParser.parse', () => {
   });
 
   // A bundling host ships its bundle and sh-syntax's main.wasm, with no node_modules: the
-  // bundle holds sh-syntax/sync, and nothing resolves the package sh-syntax. The copy of
-  // the built package stands for the bundle; the resolve hook inlines sh-syntax/sync as the
-  // bundler does. After an overflow breaks the runtime, the next one starts from the module
-  // the host gave, not from a main.wasm the package would look up.
+  // bundle holds the package with its dependencies, and nothing resolves the package
+  // sh-syntax. esbuild bundles the built package as the hosts do, with the require shim
+  // that nopt and @npmcli/config need in an ES module; the resolve hook inlines
+  // sh-syntax/sync, which a host's build points at its own main.wasm. After an overflow
+  // breaks the runtime, the next one starts from the module the host gave, not from a
+  // main.wasm the package would look up.
   test('a parser restarts from the module of its host in a bundle with no node_modules', async (t) => {
     // Arrange
     const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -201,7 +204,7 @@ registerHooks({
       ? { url: ${JSON.stringify(import.meta.resolve('sh-syntax/sync'))}, shortCircuit: true }
       : next(specifier, context),
 });
-const { ShellParser } = await import('./index.js');
+const { ShellParser } = await import('./shell.js');
 const shell = new ShellParser(
   await WebAssembly.compile(readFileSync(new URL('./main.wasm', import.meta.url))),
 );
@@ -229,10 +232,17 @@ console.log(JSON.stringify(later));
 `,
       },
     });
-    // The built modules of the package, without its compiled tests.
-    await cp(dist, bundle.path, {
-      recursive: true,
-      filter: (source) => source !== join(dist, 'spec'),
+    await build({
+      entryPoints: [join(dist, 'index.js')],
+      outfile: join(bundle.path, 'shell.js'),
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      external: ['sh-syntax/sync'],
+      banner: {
+        js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+      },
+      logLevel: 'silent',
     });
 
     // Act
@@ -441,18 +451,6 @@ suite('walk', () => {
         'bash',
       ],
       [
-        'an option of npm that nopt reads after the command of npm exec',
-        `npm exec tsc -c 'git push'`,
-        'unknown-option',
-        'npm',
-      ],
-      [
-        'an option of npm that nopt reads after the command of npx --no',
-        `npx --no prettier -c 'git push'`,
-        'unknown-option',
-        'npx',
-      ],
-      [
         'a trap action it does not know',
         'trap "$x" EXIT',
         'unknown-text',
@@ -483,16 +481,83 @@ suite('walk', () => {
         'sudo',
       ],
       [
-        'an option npx does not have',
+        'an option of npm whose name the walk does not know',
+        'npx -$x tsc',
+        'unknown-option',
+        'npx',
+      ],
+      // npm 12 refuses these, npm 11 warns and runs the command.
+      [
+        'an option npm does not know',
         `npx --bogus -c 'git push'`,
         'unknown-option',
         'npx',
       ],
       [
-        'an option npm does not have before exec',
+        'an option npm does not know before exec',
         'npm --bogus exec git push',
         'unknown-option',
         'npm',
+      ],
+      [
+        'an option npm does not know after the command',
+        'npm exec nx run a --skip',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npm exec with --no- before a key npm does not know',
+        'npm exec git push --no-verify',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npx --no with an option of the command, which npm reads',
+        'npx --no tsc --noEmit',
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'npx with a shorthand of two letters after one -',
+        'npx git push -ws',
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'npm exec with an abbreviated option',
+        'npm exec git push --regist x',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npm exec with a switch of npm given a value after =, which npm runs as the command',
+        'npm exec --json=git push',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npx with a shorthand given a value after =, which npx runs as the command',
+        'npx -y=git push',
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'npm exec with a word it does not know after the command, which npm may read as --',
+        'npm exec git push $y --force',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npm with a subcommand it does not know',
+        'npm $sub git push',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npx --shell, the program that npm runs the command with',
+        'npx --shell=/bin/evil tsc a',
+        'unknown-option',
+        'npx',
       ],
       [
         'an option xargs does not have',
@@ -1300,7 +1365,8 @@ suite('wrappers', () => {
       ['npx -y --package=tsx tsx a.ts', 'tsx', ['npx -y --package=tsx']],
       ['npx -p pkg -- cmd --flag', 'cmd', ['npx -p pkg --']],
       ['npm exec agent-backlog list', 'agent-backlog', ['npm exec']],
-      ['npm exec -y -p pkg -- cmd --flag', 'pkg', ['npm exec -y -p']],
+      ['npm exec -y -p pkg -- cmd --flag', 'pkg', ['npm exec -y -p --']],
+      ['npm exec tsc --offline -- --noEmit', 'tsc', ['npm exec --offline --']],
       [
         'npm -w app exec --package=tsx tsx a.ts',
         'tsx',
@@ -1421,13 +1487,162 @@ suite('wrappers', () => {
       }),
   );
 
+  // Each row was run in npm 12.2.3 first, with a stub bin in the place of the program.
   void test.each(
     [
-      ['npx -c', `npx -c 'git push && ls'`, '/start'],
-      ['npm exec -c', `npm exec -c 'git push && ls'`, '/start'],
+      [
+        'npm exec, with the -- after the command that npm drops',
+        'npm exec nx run a -- --flag',
+        ['null nx run a --flag'],
+      ],
+      [
+        'npm exec, with a -- after the command',
+        'npm exec git -- push',
+        ['null git push'],
+      ],
+      [
+        'npm exec, with a switch of npm after the command',
+        'npm exec tsc --json x',
+        ['null tsc x'],
+      ],
+      [
+        'npm exec, with letters that npm reads as its shorthands -f -l -a -g',
+        'npm exec tsc --flag',
+        ['null tsc'],
+      ],
+      [
+        'npm exec --, which gives the command every word after it',
+        'npm exec -- tsc --json x',
+        ['null tsc --json x'],
+      ],
+      [
+        'npm exe, the abbreviation of exec',
+        'npm exe git push',
+        ['null git push'],
+      ],
+      [
+        'npm exec --package, with a switch of npm after the command',
+        'npm exec --package=pkg cmd a --json',
+        ['null cmd a'],
+      ],
+      [
+        'npx, which puts -- before the command',
+        'npx tsc --noEmit',
+        ['null tsc --noEmit'],
+      ],
+      [
+        'npx, with a -c of the command',
+        `npx tsc -c 'git push'`,
+        ['null tsc -c git push'],
+      ],
+      [
+        'npx --yes, with an option of the command',
+        'npx --yes tsc --bogus',
+        ['null tsc --bogus'],
+      ],
+      [
+        'npx --no, which takes the command as its value, with a switch of npm',
+        'npx --no tsc --json x',
+        ['null tsc x'],
+      ],
+      [
+        'npx --no, with words after the command',
+        'npx --no prettier a b',
+        ['null prettier a b'],
+      ],
+      ['npx -p pkg cmd', 'npx -p pkg cmd a --json', ['null cmd a --json']],
+      [
+        'npm exec with a command it does not know, which is the program',
+        'npm exec $x a',
+        ['null $x a'],
+      ],
+      [
+        'npx with options of npm in a value that the shell splits',
+        `x='--yes git'; npx $x push`,
+        ['null git push'],
+      ],
+      [
+        'npx with no command, whose shell reads its script from stdin',
+        String.raw`printf 'git push\n' | npx`,
+        [String.raw`/start printf git push\n`, 'null npx', 'null git push'],
+      ],
+      [
+        'npx with a script-shell from the environment',
+        'npm_config_script_shell=/bin/evil npx tsc a',
+        ['null tsc a', 'unwalked unknown-option'],
+      ],
+      [
+        'npx with no command and a call from the environment',
+        `NPM_CONFIG_CALL='git push' npx`,
+        ['null npx', 'unwalked unknown-text'],
+      ],
+      [
+        'npm exec -w, in the folder of the workspace',
+        'npm exec -w app git push',
+        ['null git push'],
+      ],
+      [
+        'npm exec with --call and a command, a usage error',
+        `npm exec tsc -c 'git push'`,
+        ['/start npm exec tsc -c git push'],
+      ],
+      [
+        'npm exec with a command and then --call, a usage error',
+        `npm exec -c 'git push' tsc`,
+        ['/start npm exec -c git push tsc'],
+      ],
+      [
+        'npx --no with --call after the command, a usage error',
+        `npx --no prettier -c 'git push'`,
+        ['/start npx --no prettier -c git push'],
+      ],
+      [
+        'npm exec with -h after the command',
+        'npm exec git push -h',
+        ['/start npm exec git push -h'],
+      ],
+      [
+        'npm exec with --version after the command',
+        'npm exec git push --version',
+        ['/start npm exec git push --version'],
+      ],
+      [
+        'npm ex, which names no subcommand',
+        'npm ex git push',
+        ['/start npm ex git push'],
+      ],
+    ] as const,
+    ([shape, text, seen]) =>
+      test(`${shape} runs what npm 12 runs`, () => {
+        // Act
+        const items = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk(START)
+          .toArray();
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'script'
+              ? []
+              : item.kind === 'unwalked'
+                ? [`unwalked ${item.reason}`]
+                : [
+                    `${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+                  ],
+          ),
+          seen,
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      ['npx -c', `npx -c 'git push && ls'`, 'null'],
+      ['npm exec -c', `npm exec -c 'git push && ls'`, 'null'],
       ['pnpm exec in shell mode', `pnpm -C /p exec -c 'git push && ls'`, '/p'],
       ['pnpx in shell mode', `pnpx -c 'git push && ls'`, '/start'],
-      ['npm x -c', `npm x -c 'git push && ls'`, '/start'],
+      ['npm x -c', `npm x -c 'git push && ls'`, 'null'],
       ['pnpm dlx in shell mode', `pnpm dlx -c 'git push && ls'`, '/start'],
       ['flock -c after its file', `flock /tmp/l -c 'git push && ls'`, '/start'],
       ['script -c', `script -q -c 'git push && ls' log`, '/start'],

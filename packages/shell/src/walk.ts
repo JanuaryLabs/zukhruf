@@ -2231,22 +2231,29 @@ interface Taken {
 
 // What a script runs besides the program: env -S's string, read again in this shell (null
 // when the walk does not know it); the script that a runner's -c gives sh (null when the
-// walk does not know it); or the words after an option that the wrapper's synopsis does
-// not have, which the walk cannot read.
+// walk does not know it); the shell npm starts with no command, which reads its script
+// from stdin; or the words after an option that the wrapper's synopsis does not have,
+// which the walk cannot read.
 type Runs =
   | { readonly kind: 'split'; readonly script: string | null }
   | { readonly kind: 'sh'; readonly script: string | null }
+  | { readonly kind: 'stdin' }
   | { readonly kind: 'unknown-option' };
 
 // The program word of a simple command, past wrappers such as sudo, env and timeout, or
 // past only the precommands that keep a builtin in this shell (command, builtin, noglob,
 // time), with the folder that env -C, sudo -D or pnpm -C gives it. `timed` says a `time`
-// keyword holds the statement, whose words begin with time's options.
+// keyword holds the statement, whose words begin with time's options. `words` are the
+// words as the wrappers pass them on, which npm reorders. `reads` is the end of the words
+// the wrappers read before the program runs: the words up to the program word, or every
+// word for npm, which reads its options anywhere before a `--`.
 interface Found {
   readonly at: number;
   readonly wrappers: readonly Taken[];
   readonly cwd: string | null;
   readonly runs: Runs | null;
+  readonly words: readonly Lexeme[];
+  readonly reads: number;
 }
 
 function moved(
@@ -2264,15 +2271,25 @@ function moved(
 
 function program(
   walker: Walker,
-  words: readonly Lexeme[],
+  given: readonly Lexeme[],
   scope: Known,
   table: typeof WRAPPERS = WRAPPERS,
   timed = false,
 ): Found {
+  let words = given;
   const written = (i: number) => nodeText(walker.source, words[i]!.node);
   const wrappers: Taken[] = [];
   let at = 0;
   let cwd = scope.cwd;
+  let npm = false;
+  const found = (runs: Runs | null, folder = cwd): Found => ({
+    at,
+    wrappers,
+    cwd: folder,
+    runs,
+    words,
+    reads: npm ? words.length : at + 1,
+  });
   if (timed) {
     const options = unwrap(TIME, words, 0, written);
     if (options?.kind === 'next' && options.at < words.length) {
@@ -2285,55 +2302,50 @@ function program(
     const wrapper = table.get(name);
     if (wrapper === undefined || (name !== words[at]!.written && !wrapper.path))
       break;
+    if ('runs' in wrapper) npm = true;
     const next = unwrap(wrapper, words, at + 1, written);
     if (next === null) break;
     if (next.kind === 'unknown-option')
-      return { at, wrappers, cwd, runs: { kind: 'unknown-option' } };
+      return found({ kind: 'unknown-option' });
     if (next.kind === 'split')
-      return {
-        at,
-        wrappers,
-        cwd,
-        runs: {
-          kind: 'split',
-          script:
-            next.string === null
-              ? null
-              : [
-                  'env',
-                  ...next.options,
-                  next.string,
-                  ...words.slice(next.at).map((_, i) => written(next.at + i)),
-                ].join(' '),
-        },
-      };
+      return found({
+        kind: 'split',
+        script:
+          next.string === null
+            ? null
+            : [
+                'env',
+                ...next.options,
+                next.string,
+                ...words.slice(next.at).map((_, i) => written(next.at + i)),
+              ].join(' '),
+      });
     if (next.kind === 'call')
-      return {
-        at,
-        wrappers,
-        cwd: moved(cwd, next.folders),
-        runs: { kind: 'sh', script: next.script },
-      };
+      return found(
+        { kind: 'sh', script: next.script },
+        moved(cwd, next.folders),
+      );
     if (next.kind === 'shell')
-      return {
-        at,
-        wrappers,
-        cwd: moved(cwd, next.folders),
-        runs: {
+      return found(
+        {
           kind: 'sh',
           script:
             next.at < words.length
               ? joinedScript(walker, words.slice(next.at), scope)
               : null,
         },
-      };
+        moved(cwd, next.folders),
+      );
+    if (next.kind === 'stdin')
+      return found({ kind: 'stdin' }, moved(cwd, next.folders));
     // A wrapper with no command after it runs on its own: it is the program.
     if (next.at >= words.length) break;
     cwd = moved(cwd, next.folders);
+    if (next.kind === 'reordered') words = next.words;
     wrappers.push({ name, from: at + 1, to: next.at });
     at = next.at;
   }
-  return { at, wrappers, cwd, runs: null };
+  return found(null);
 }
 
 function redirection(
@@ -2441,9 +2453,10 @@ function joinedScript(
   return parts.every((part) => part !== null) ? parts.join(' ') : null;
 }
 
-// The command as text again when field splitting changes a word up to its program word
-// (`x="rm -rf"; $x /`): that word becomes its fields, quoted, and every other word and
-// assignment stays as written. Null when no word changes.
+// The command as text again when field splitting changes a word the wrappers read
+// (`found.reads`: up to the program word, or every word npm reads): `x="rm -rf"; $x /`.
+// That word becomes its fields, quoted, and every other word and assignment stays as
+// written. Null when no word changes.
 function splitCommand(
   walker: Walker,
   words: readonly Lexeme[],
@@ -2453,7 +2466,7 @@ function splitCommand(
 ): string | null {
   const written = (node: Assign | SyntaxWord) => nodeText(walker.source, node);
   let split = false;
-  const head = words.slice(0, found.at + 1).map((lexeme) => {
+  const head = words.slice(0, found.reads).map((lexeme) => {
     const fields = wordFields(
       walker.source,
       lexeme.node,
@@ -2473,7 +2486,7 @@ function splitCommand(
     ? [
         ...assigns.map(written),
         ...head,
-        ...words.slice(found.at + 1).map(({ node }) => written(node)),
+        ...words.slice(found.reads).map(({ node }) => written(node)),
       ].join(' ')
     : null;
 }
@@ -2495,7 +2508,7 @@ function* call(
     walker,
     stmt,
     words,
-    { at: 0, wrappers: [], cwd: scope.cwd, runs: null },
+    { at: 0, wrappers: [], cwd: scope.cwd, runs: null, words, reads: 1 },
     assigns,
     scope,
     filtered,
@@ -2539,13 +2552,14 @@ function* call(
 function* programCall(
   walker: Walker,
   stmt: Stmt,
-  words: readonly Lexeme[],
+  given: readonly Lexeme[],
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
 ): Generator<Reached, Ends, undefined> {
   const timed = walker.timed.has(stmt);
-  const found = program(walker, words, scope, WRAPPERS, timed);
+  const found = program(walker, given, scope, WRAPPERS, timed);
+  const { words } = found;
   const split = splitCommand(walker, words, found, assigns, scope);
   if (split !== null) {
     const unsplit = simpleCommand(
@@ -2656,8 +2670,9 @@ function* programRuns(
     return found.wrappers.every(({ name }) => SHELL_PRECOMMANDS.has(name))
       ? unreadEnds(walker, scope, walker.reach)
       : next(scope);
-  if (found.runs !== null) {
-    yield* runner(walker, found.runs, command, filtered);
+  const runs = configuredRuns(found, command);
+  if (runs !== null) {
+    yield* runner(walker, stmt, runs, command, scope, filtered);
     return next(scope);
   }
   return yield* builtinCall(
@@ -2760,7 +2775,14 @@ function functionAt(
     const called = lookupFunction(walker, name, scope);
     if (called !== undefined)
       return {
-        found: { at, wrappers, cwd: scope.cwd, runs: null },
+        found: {
+          at,
+          wrappers,
+          cwd: scope.cwd,
+          runs: null,
+          words,
+          reads: at + 1,
+        },
         called,
       };
     if (!FUNCTION_PRECOMMANDS.has(name)) return undefined;
@@ -2811,11 +2833,12 @@ function* clauseCall(
   // reported where it ran, and the call leaves the scope as it does.
   if (called.kind === 'any')
     return merge(clause(scope), unreadEnds(walker, other, OUTSIDE));
+  const words = lexemes(walker.source, args, scope);
   const command = simpleCommand(
     walker,
     stmt,
-    lexemes(walker.source, args, scope),
-    { at: 0, wrappers: [], cwd: scope.cwd, runs: null },
+    words,
+    { at: 0, wrappers: [], cwd: scope.cwd, runs: null, words, reads: 1 },
     assigns,
     scope,
     filtered,
@@ -3300,14 +3323,65 @@ const isIntmax = (text: string): boolean =>
 
 // What env -S or a package runner's -c runs once the command is yielded: a string the
 // walk does not know is an unwalked script.
+const npmRuns = (name: string) => {
+  const wrapper = WRAPPERS.get(name);
+  return wrapper !== undefined && 'runs' in wrapper;
+};
+
+// Whether npm's environment may set a key of its config: @npmcli/config's loadEnv reads
+// each non-empty npm_config_* variable, in any case, with `_` for `-`.
+function npmConfigMaySet(by: ProgramCommand, key: string): boolean {
+  if (by.place.kind === 'remote') return true;
+  const { variables, rest } = by.place.environment;
+  if (rest !== 'unset') return true;
+  const name = new RegExp(`^npm_config_${key.replaceAll('-', '[-_]')}$`, 'i');
+  return [...variables].some(
+    ([variable, value]) =>
+      name.test(variable) && !(value.kind === 'set' && value.value === ''),
+  );
+}
+
+// What runs past the wrappers, with npm's config from its environment: a script-shell
+// there makes npm run that program with the command as its script (npm exec runs each
+// command through it), and a call there gives npm with no command its script.
+function configuredRuns(found: Found, by: ProgramCommand): Runs | null {
+  const npm =
+    found.wrappers.some(({ name }) => npmRuns(name)) ||
+    (found.runs !== null && npmRuns(by.name));
+  if (!npm) return found.runs;
+  if (found.runs?.kind === 'unknown-option') return found.runs;
+  if (npmConfigMaySet(by, 'script-shell')) return { kind: 'unknown-option' };
+  if (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call'))
+    return { kind: 'sh', script: null };
+  return found.runs;
+}
+
 function* runner(
   walker: Walker,
+  stmt: Stmt,
   runs: Runs,
   by: ProgramCommand,
+  known: Known,
   filtered: boolean,
 ): Generator<Reached, void, undefined> {
   if (runs.kind === 'unknown-option') {
     yield { kind: 'unwalked', reason: 'unknown-option', by };
+    return;
+  }
+  if (runs.kind === 'stdin') {
+    // The shell of npm exec with no command: with no tty, sh reads its script from stdin.
+    const script = stdinScript(walker, stmt, known);
+    if (script.kind === 'unknown')
+      yield { kind: 'unwalked', reason: 'unknown-text', by };
+    else if (script.kind === 'text')
+      yield* nested(
+        walker,
+        script.text,
+        'posix',
+        shellStart(walker, by),
+        filtered,
+        by,
+      );
     return;
   }
   if (runs.script === null) {
@@ -3879,7 +3953,7 @@ function* runs(
     if (at === null) return;
     const inside = words.slice(at.at);
     const found = program(walker, inside, scope);
-    const command = inside.slice(found.at);
+    const command = found.words.slice(found.at);
     const variant = SHELL_LANGUAGES.get(baseName(command[0]?.written ?? ''));
     const container = {
       ...ELSEWHERE,
@@ -3918,14 +3992,29 @@ function* runs(
 function* started(
   walker: Walker,
   stmt: Stmt,
-  words: readonly Lexeme[],
+  given: readonly Lexeme[],
   cwd: string | null,
   scope: Scope,
   filtered: boolean,
 ): Generator<Reached, void, undefined> {
-  if (words.length === 0) return;
+  if (given.length === 0) return;
   const child = { ...clone(scope), cwd };
-  const found = program(walker, words, child);
+  const found = program(walker, given, child);
+  const { words } = found;
+  const split = splitCommand(walker, words, found, [], child);
+  if (split !== null) {
+    const unsplit = simpleCommand(
+      walker,
+      stmt,
+      words,
+      found,
+      [],
+      child,
+      filtered,
+    );
+    yield* reread(walker, split, child, filtered, unsplit);
+    return;
+  }
   if (found.runs?.kind === 'split' && found.runs.script !== null) {
     const env = simpleCommand(walker, stmt, words, found, [], child, filtered);
     yield* reread(walker, found.runs.script, child, filtered, env);
@@ -3942,8 +4031,9 @@ function* started(
   );
   yield command;
   if (command.kind === 'unknown-program') return;
-  if (found.runs !== null) {
-    yield* runner(walker, found.runs, command, filtered);
+  const configured = configuredRuns(found, command);
+  if (configured !== null) {
+    yield* runner(walker, stmt, configured, command, child, filtered);
     return;
   }
   yield* runs(walker, stmt, words.slice(found.at), command, child, filtered);
@@ -3973,7 +4063,7 @@ function literalOutput(
   const words = lexemes(walker.source, stmt.cmd.args, scope);
   const found = program(walker, words, scope);
   if (found.runs !== null) return null;
-  const [name, ...operands] = words.slice(found.at);
+  const [name, ...operands] = found.words.slice(found.at);
   if (name?.written === 'cat') {
     const fed = stdinFed(walker.source, stmt, scope);
     return operands.length === 0 && fed.kind === 'text' ? fed.text : null;

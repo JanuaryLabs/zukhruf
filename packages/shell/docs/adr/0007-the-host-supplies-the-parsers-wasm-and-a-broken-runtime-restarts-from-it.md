@@ -1,6 +1,6 @@
 # The host supplies the parser's wasm, and a broken runtime restarts from it
 
-Status: Accepted 2026-12-16 (backlog #8742, G7). Amended 2026-12-16 (step 5 of the walk redesign, #8791): [`ShellParser.load()` compiles the installed wasm](#amendment-2026-12-16-shellparserload-compiles-the-installed-wasm).
+Status: Accepted 2026-12-16 (backlog #8742, G7). Amended 2026-12-16 (step 5 of the walk redesign, #8791): [`ShellParser.load()` compiles the installed wasm](#amendment-2026-12-16-shellparserload-compiles-the-installed-wasm). Amended 2026-12-16 (step 7 of the walk redesign, #8781): [a bundle defines `require` for nopt and @npmcli/config](#amendment-2026-12-16-a-bundle-defines-require-for-nopt-and-npmcliconfig).
 
 Decision-makers: Ezz, on 2026-12-16 (option a), on the change to callers (`ShellLine.parse` goes, `new ShellParser(module).parse` comes).
 
@@ -38,7 +38,11 @@ Three hosts that run from node_modules wrote the same lines to make a parser: ag
 
 Confirmation of the amendment: `src/shell-line.test.ts`, "a parser loaded from the sh-syntax installed beside the package parses a line"; `mutate.mjs` resolving another file of sh-syntax is caught.
 
+## Amendment 2026-12-16: a bundle defines `require` for nopt and @npmcli/config
+
+Step 7 of the walk redesign reads npm's options with npm's own parser ([ADR 0006](./0006-the-wrapper-table-holds-only-programs-whose-synopsis-runs-the-command-after-their-options.md), fourth amendment), so the package depends on `nopt` and `@npmcli/config`. Both are CommonJS modules that `require` Node's builtins (`path`, `fs`). esbuild bundles them into an ES module with a `require` shim that throws `Dynamic require of "path" is not supported` unless the module defines `require` (probed 2026-12-16 with esbuild 0.28.2). A host that bundles the package now adds the line that agent-plugin's `REQUIRE_SHIM` holds as its banner: `import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);`. ezzs-way-of-coding and subagents pass it already; shell-guard (`apps/coding/hooks/shell-guard/build.ts`) does not. A host that runs from node_modules needs nothing.
+
 ## Confirmation
 
-- `src/shell-line.test.ts`: "a failure of the parser leaves its next parse readable, wherever the stack overflows" and "a parser restarts from the module of its host in a bundle with no node_modules"; the second runs a copy of the built `dist/` with `main.wasm` beside it and no node_modules, and fails with `Cannot find package 'sh-syntax'` when the restart resolves the package (probed 2026-12-16).
+- `src/shell-line.test.ts`: "a failure of the parser leaves its next parse readable, wherever the stack overflows" and "a parser restarts from the module of its host in a bundle with no node_modules"; the second bundles the built `dist/` with esbuild and the `require` banner, as a host does, and runs it with `main.wasm` beside it and no node_modules, and fails with `Cannot find package 'sh-syntax'` when the restart resolves the package (probed 2026-12-16).
 - `mutate.mjs`: removing the restart, or restarting on the broken runtime, is caught.

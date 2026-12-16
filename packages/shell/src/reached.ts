@@ -200,7 +200,7 @@ interface SimpleCommand {
   readonly assignments: readonly Assignment[];
   /** The wrappers in front of the program word, in order. */
   readonly wrappers: readonly Wrapped[];
-  /** The words after the program word. */
+  /** The words after the program word, as the wrappers pass them: npm drops its own options and the `--` that ends them. */
   readonly args: readonly Word[];
   /** The redirections of the statement. */
   readonly redirects: readonly Redirection[];

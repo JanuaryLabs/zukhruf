@@ -43,11 +43,14 @@
     "access": "public"
   },
   "dependencies": {
+    "@npmcli/config": "^11.2.1",
+    "nopt": "^10.0.1",
     "sh-syntax": "^0.8.7"
   },
   "devDependencies": {
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/process": "^0.8.70"
+    "@zukhruf/process": "^0.8.70",
+    "esbuild": "0.28.2"
   }
 }
