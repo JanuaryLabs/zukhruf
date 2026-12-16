@@ -100,7 +100,7 @@ function paramValue(
 }
 
 // A decimal integer as bash's arithmetic reads it: a leading 0 would make it octal.
-const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
+export const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
 
 // The value of an arithmetic expression of decimal integers and variables that hold one,
 // joined by + - * / % and unary + -, in bash's 64-bit integers. Null for any other

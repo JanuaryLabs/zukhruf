@@ -2,10 +2,10 @@ import { isAbsolute, resolve } from 'node:path/posix';
 
 import {
   type ArithmExpr,
-  type ArrayExpr,
   type Assign,
   BinAritOperator,
   BinCmdOperator,
+  BinTestOperator,
   type BinaryCmd,
   type CmdSubst,
   type Command,
@@ -18,6 +18,7 @@ import {
   type Stmt,
   type Word as SyntaxWord,
   UnAritOperator,
+  UnTestOperator,
   walk,
 } from 'sh-syntax/sync';
 
@@ -38,6 +39,7 @@ import type {
 import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import {
+  DECIMAL,
   type Fed,
   type Known,
   arithmValue,
@@ -88,7 +90,8 @@ interface Alias {
 // for each function declared so far that writes variables, those it writes, each with
 // whether it exports it. `exit` holds each EXIT trap set so far. `namerefs` gives, for each
 // variable that `declare -n` made a nameref, the variable it names (null when the walk does
-// not know it).
+// not know it). `integers` names each variable that `declare -i` gave the integer
+// attribute, whose writes bash evaluates as arithmetic.
 interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
@@ -101,6 +104,7 @@ interface Scope extends Known {
   readonly setters: Map<string, ReadonlyMap<string, boolean>>;
   readonly exit: ExitTrap[];
   readonly namerefs: Map<string, string | null>;
+  readonly integers: Set<string>;
 }
 
 // The action of `trap ACTION EXIT`, which the shell runs when it exits: in the folder it is
@@ -130,6 +134,7 @@ const startScope = (
   setters: new Map(),
   exit: [],
   namerefs: new Map(),
+  integers: new Set(),
 });
 
 const inner = (scope: Scope): Scope => ({
@@ -145,6 +150,7 @@ const inner = (scope: Scope): Scope => ({
   setters: new Map(scope.setters),
   exit: [...scope.exit],
   namerefs: new Map(scope.namerefs),
+  integers: new Set(scope.integers),
 });
 
 // The variable that a write to `name` changes: the one a nameref names, past a nameref that
@@ -162,15 +168,27 @@ function target(scope: Scope, name: string): string | null {
   return at;
 }
 
-// Writes `value` (null when the walk cannot know it) to the variable a write to `name`
-// changes, or forgets every variable when the walk does not know which one that is.
+// Writes the text `value` (null when the walk cannot know it) to the variable a write to
+// `name` changes, as bash stores it there (see `integerValue`), or forgets every variable
+// when the walk does not know which one that is.
 function setVariable(scope: Scope, name: string, value: string | null): void {
+  storeVariable(scope, name, (variable) =>
+    scope.integers.has(variable) ? integerValue(scope, value) : value,
+  );
+}
+
+// Writes the value `stored` gives for the variable a write to `name` changes.
+function storeVariable(
+  scope: Scope,
+  name: string,
+  stored: (variable: string) => string | null,
+): void {
   const variable = target(scope, name);
   if (variable === null) {
     forgetAll(scope);
     return;
   }
-  scope.vars.set(variable, value);
+  scope.vars.set(variable, stored(variable));
   scope.arrays.delete(variable);
   scope.written.add(variable);
 }
@@ -178,6 +196,49 @@ function setVariable(scope: Scope, name: string, value: string | null): void {
 // A variable whose value a command sets where the walk cannot know it.
 function forget(scope: Scope, name: string): void {
   setVariable(scope, name, null);
+}
+
+// A variable that arithmetic sets to a number the walk does not know: no text is
+// evaluated, so the integer attribute changes nothing.
+function forgetNumber(scope: Scope, name: string): void {
+  storeVariable(scope, name, () => null);
+}
+
+// The array and index of an element that a builtin's word names (`a[i]`), or null.
+function elementName(
+  word: string | null,
+): { readonly name: string; readonly index: string } | null {
+  const element = /^([A-Za-z_]\w*)\[(.*)\]$/s.exec(word ?? '');
+  return element === null ? null : { name: element[1]!, index: element[2]! };
+}
+
+// How deep `holdsNoWrite` follows a name whose value is another name.
+const NAME_DEPTH = 16;
+
+// Whether bash, evaluating `text` as arithmetic, writes no variable. It evaluates the value
+// of a variable an expression reads as an expression too (`y='x=5'; (( y ))` sets x), so
+// only an empty text, a number, or a name whose known value is one of these is known to
+// hold no assignment.
+function holdsNoWrite(scope: Scope, text: string, depth = 0): boolean {
+  const value = text.trim();
+  if (value === '' || /^(?:0[Xx][\dA-Fa-f]+|\d+(?:#[\w@]+)?)$/.test(value))
+    return true;
+  if (!/^[A-Za-z_]\w*$/.test(value) || depth === NAME_DEPTH) return false;
+  const named = scope.vars.get(value) ?? null;
+  return named !== null && holdsNoWrite(scope, named, depth + 1);
+}
+
+// The value bash stores for the text `value` in a variable with the integer attribute: the
+// text evaluated as arithmetic (`declare -i n; n=git` stores git's value, 0 when unset).
+// The walk knows it for a decimal integer, or an empty text (0); any other text leaves it
+// unknown and, when it may hold an assignment, forgets every variable.
+function integerValue(scope: Scope, value: string | null): string | null {
+  const text = value?.trim() ?? null;
+  if (text === '') return '0';
+  if (text !== null && DECIMAL.test(text))
+    return BigInt.asIntN(64, BigInt(text)).toString();
+  if (text === null || !holdsNoWrite(scope, text)) forgetAll(scope);
+  return null;
 }
 
 // A write to a variable the walk cannot name: any variable may hold anything after it.
@@ -463,7 +524,7 @@ function expansionWrite(walker: Walker, node: Node, scope: Scope): void {
       ? undefined
       : /^[A-Za-z_]\w*(?=\[|$)/.exec(nodeText(walker.source, assigned))?.[0];
   if (name === undefined) forgetAll(scope);
-  else forget(scope, name);
+  else forgetNumber(scope, name);
 }
 
 // A word of arithmetic that is one plain name or number, which no write hides in.
@@ -497,6 +558,98 @@ function arithmeticAssignments(
   }
 }
 
+// The `[[ ]]` operators that compare their sides as arithmetic: -eq, -ne, -lt and the others.
+const ARITHMETIC_TESTS: ReadonlySet<number> = new Set([
+  BinTestOperator.TsEql,
+  BinTestOperator.TsNeq,
+  BinTestOperator.TsLss,
+  BinTestOperator.TsLeq,
+  BinTestOperator.TsGtr,
+  BinTestOperator.TsGeq,
+]);
+
+// The arithmetic that `node` evaluates: of `$(( ))`, `(( ))`, let and a C-style for, an
+// index (`${a[i]}`, `a[i]=v`, `([i]=v)`) or offset (`${s:i:n}`), and the sides of
+// `[[ a -eq b ]]`. `@` and `*` name every element.
+function arithmeticOf(node: Node): readonly (ArithmExpr | null)[] {
+  switch (node.type) {
+    case 'ArithmExp':
+    case 'ArithmCmd':
+      return [node.x];
+    case 'LetClause':
+      return node.exprs;
+    case 'CStyleLoop':
+      return [node.init, node.cond, node.post];
+    case 'Assign':
+    case 'ArrayElem':
+      return [node.index];
+    case 'ParamExp': {
+      const index =
+        node.index?.type === 'Word' &&
+        node.index.parts.length === 1 &&
+        node.index.parts[0]!.type === 'Lit' &&
+        /^[@*]$/.test(node.index.parts[0]!.value)
+          ? null
+          : node.index;
+      return [index, node.slice?.offset ?? null, node.slice?.length ?? null];
+    }
+    case 'BinaryTest':
+      return ARITHMETIC_TESTS.has(node.op)
+        ? [node.x, node.y].map((side) => (side?.type === 'Word' ? side : null))
+        : [];
+    default:
+      return [];
+  }
+}
+
+// Whether `[[ -v a[i] ]]` may write a variable: bash evaluates the index as arithmetic.
+function testedElementHidesWrites(
+  walker: Walker,
+  node: Node,
+  scope: Scope,
+): boolean {
+  if (
+    node.type !== 'UnaryTest' ||
+    node.op !== UnTestOperator.TsVarSet ||
+    node.x?.type !== 'Word'
+  )
+    return false;
+  const value = wordValue(walker.source, node.x, scope);
+  const element = elementName(value);
+  return (
+    value === null || (element !== null && !holdsNoWrite(scope, element.index))
+  );
+}
+
+// Whether evaluating `exprs` may write a variable its text does not name, as a value it
+// reads holds an assignment (see `holdsNoWrite`). The left side of `=` is not read.
+function hidesWrites(
+  walker: Walker,
+  exprs: readonly (ArithmExpr | null)[],
+  scope: Scope,
+): boolean {
+  return exprs.some((expr) => {
+    if (expr === null) return false;
+    switch (expr.type) {
+      case 'Word': {
+        const value = wordValue(walker.source, expr, scope);
+        return value === null || !holdsNoWrite(scope, value);
+      }
+      case 'ParenArithm':
+      case 'UnaryArithm':
+        return hidesWrites(walker, [expr.x], scope);
+      case 'BinaryArithm':
+        return hidesWrites(
+          walker,
+          expr.op === BinAritOperator.Assgn ? [expr.y] : [expr.x, expr.y],
+          scope,
+        );
+      default:
+        return true;
+    }
+  });
+}
+
 // The $( ), backticks and <( ) inside `node` (a word, an assignment, a test or
 // arithmetic expression of `stmt`) run in a subshell whose stdout the outer command reads.
 // A variable an expansion in it writes is forgotten (see `expansionWrite`).
@@ -509,6 +662,11 @@ function* substitutions(
   const found: (CmdSubst | ProcSubst)[] = [];
   walk(node, (child: Node) => {
     if (child.type !== 'CmdSubst' && child.type !== 'ProcSubst') {
+      if (
+        hidesWrites(walker, arithmeticOf(child), scope) ||
+        testedElementHidesWrites(walker, child, scope)
+      )
+        forgetAll(scope);
       expansionWrite(walker, child, scope);
       return;
     }
@@ -693,18 +851,27 @@ function* command(
     }
     case 'DeclClause':
       yield* substitutions(walker, stmt, cmd.args, scope);
-      if (declaresNamerefs(walker, cmd, scope))
+      // `-i` and `+i` count for the values the clause assigns.
+      setIntegers(walker, cmd, scope);
+      if (declares(walker, cmd, scope, /^-\w*n/))
         defineNamerefs(walker, cmd, scope);
-      else
+      else {
         for (const assign of cmd.args)
           if (!assign.naked) assignVariable(walker, assign, scope);
+        // `+n` takes the nameref back after the clause writes through it.
+        if (declares(walker, cmd, scope, /^\+\w*n/)) dropNamerefs(cmd, scope);
+      }
       exportVariables(walker, cmd, scope);
       return;
-    case 'ArithmCmd':
+    case 'ArithmCmd': {
+      // A write a value hides may come after an assignment the text shows, and change it.
+      const hidden = hidesWrites(walker, [cmd.x], scope);
       yield* substitutions(walker, stmt, cmd, scope);
-      arithmeticAssignments(walker, [cmd.x], scope);
+      if (!hidden) arithmeticAssignments(walker, [cmd.x], scope);
       return;
-    case 'LetClause':
+    }
+    case 'LetClause': {
+      const hidden = hidesWrites(walker, cmd.exprs, scope);
       yield* substitutions(walker, stmt, cmd, scope);
       // let evaluates the text of a word it did not parse (`let "x = 1"`) as arithmetic,
       // which can write any variable.
@@ -712,8 +879,9 @@ function* command(
         cmd.exprs.some((expr) => expr.type === 'Word' && !isPlainArithm(expr))
       )
         forgetAll(scope);
-      else arithmeticAssignments(walker, cmd.exprs, scope);
+      else if (!hidden) arithmeticAssignments(walker, cmd.exprs, scope);
       return;
+    }
     case 'TestClause':
     case 'TestDecl':
       yield* substitutions(walker, stmt, cmd, scope);
@@ -850,40 +1018,101 @@ function* mayRun(
     if (!before.has(name)) scope.exported.delete(name);
 }
 
-function assignVariable(
-  walker: Walker,
-  assign: {
-    readonly name: { readonly value: string } | null;
-    readonly value: SyntaxWord | null;
-    readonly array: ArrayExpr | null;
-  },
+// The value a write of `text` stores in `name`: the text as bash stores it there (see
+// `integerValue`), or with `+=` that value added to `old`, the one it holds (a sum for an
+// integer).
+function writtenValue(
   scope: Scope,
-): void {
+  name: string,
+  text: string | null,
+  old: string | null | undefined,
+  append: boolean,
+): string | null {
+  const integer = scope.integers.has(name);
+  const value = integer ? integerValue(scope, text) : text;
+  if (!append) return value;
+  if (!integer) return old == null || value === null ? null : old + value;
+  const before = integerValue(scope, old ?? null);
+  return before === null || value === null
+    ? null
+    : BigInt.asIntN(64, BigInt(before) + BigInt(value)).toString();
+}
+
+// `NAME=v`, `NAME+=v`, `NAME[i]=v` and `NAME=(…)` write NAME, or the variable a nameref
+// NAME names. `$NAME` reads element 0 of an array, which `vars` holds.
+function assignVariable(walker: Walker, assign: Assign, scope: Scope): void {
   if (assign.name === null) return;
   const name = target(scope, assign.name.value);
   if (name === null) {
     forgetAll(scope);
     return;
   }
-  scope.arrays.delete(name);
   scope.written.add(name);
-  if (assign.array === null) {
-    scope.vars.set(
-      name,
-      assign.value ? wordValue(walker.source, assign.value, scope) : '',
-    );
+  if (assign.array !== null) {
+    // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
+    // not know is not kept. `a+=(…)` adds elements after the last and keeps element 0.
+    const values = assign.array.elems.map((element) => {
+      const value = writtenValue(
+        scope,
+        name,
+        element.value ? wordValue(walker.source, element.value, scope) : '',
+        undefined,
+        false,
+      );
+      return element.index === null ? value : null;
+    });
+    const before = assign.append ? scope.arrays.get(name) : [];
+    if (!assign.append) scope.vars.set(name, null);
+    if (before !== undefined && values.every((value) => value !== null))
+      scope.arrays.set(name, [...before, ...values]);
+    else scope.arrays.delete(name);
     return;
   }
-  scope.vars.set(name, null);
-  // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
-  // not know is not kept.
-  const elements = assign.array.elems.map((element) =>
-    element.index === null && element.value
-      ? wordValue(walker.source, element.value, scope)
-      : null,
+  const text = assign.value
+    ? wordValue(walker.source, assign.value, scope)
+    : '';
+  if (assign.index === null) {
+    scope.vars.set(
+      name,
+      writtenValue(scope, name, text, scope.vars.get(name), assign.append),
+    );
+    scope.arrays.delete(name);
+    return;
+  }
+  // `a[1]=git` writes one element. Only a decimal index is read: bash evaluates any other
+  // as arithmetic in an indexed array but takes it as text in an associative one
+  // (`a[i]`), and a negative one counts from the end. zsh counts from 1, and indexes the
+  // characters of a scalar.
+  const written = nodeText(walker.source, assign.index);
+  if (walker.variant === 'zsh' || !/^(?:0|[1-9]\d*)$/.test(written)) {
+    writtenValue(scope, name, text, undefined, false);
+    scope.vars.set(name, null);
+    scope.arrays.delete(name);
+    return;
+  }
+  const index = Number(written);
+  const elements = scope.arrays.get(name);
+  const value = writtenValue(
+    scope,
+    name,
+    text,
+    elements === undefined
+      ? index === 0
+        ? scope.vars.get(name)
+        : undefined
+      : elements[index],
+    assign.append,
   );
-  if (elements.every((element) => element !== null))
-    scope.arrays.set(name, elements);
+  if (index === 0) scope.vars.set(name, value);
+  if (elements === undefined) return;
+  if (value === null || index > elements.length) scope.arrays.delete(name);
+  else
+    scope.arrays.set(
+      name,
+      index < elements.length
+        ? elements.with(index, value)
+        : [...elements, value],
+    );
 }
 
 // The option words of a `declare`, `export`, `local`… clause.
@@ -894,17 +1123,42 @@ const declFlags = (walker: Walker, cmd: DeclClause, scope: Scope): string[] =>
       : [],
   );
 
-// Whether `declare -n`, `typeset -n` or `local -n` makes its names namerefs.
-function declaresNamerefs(
+// Whether `declare`, `typeset` or `local` has an option word that `option` matches:
+// `/^-\w*n/` for `-n`, which makes its names namerefs.
+function declares(
   walker: Walker,
   cmd: DeclClause,
   scope: Scope,
+  option: RegExp,
 ): boolean {
   const variant = cmd.variant?.value;
   return (
     (variant === 'declare' || variant === 'typeset' || variant === 'local') &&
-    declFlags(walker, cmd, scope).some((flag) => /^-\w*n/.test(flag))
+    declFlags(walker, cmd, scope).some((flag) => option.test(flag))
   );
+}
+
+// `declare -i n` gives n the integer attribute, and `declare +i n` takes it back.
+function setIntegers(walker: Walker, cmd: DeclClause, scope: Scope): void {
+  const gives = declares(walker, cmd, scope, /^-\w*i/);
+  if (!gives && !declares(walker, cmd, scope, /^\+\w*i/)) return;
+  for (const { name } of cmd.args) {
+    const variable = name === null ? null : target(scope, name.value);
+    if (variable === null) continue;
+    if (gives) scope.integers.add(variable);
+    else scope.integers.delete(variable);
+  }
+}
+
+// `declare +n r` makes r a plain variable again, which holds the name it referred to.
+function dropNamerefs(cmd: DeclClause, scope: Scope): void {
+  for (const { name } of cmd.args) {
+    if (name === null || !scope.namerefs.has(name.value)) continue;
+    scope.vars.set(name.value, scope.namerefs.get(name.value) ?? null);
+    scope.namerefs.delete(name.value);
+    scope.arrays.delete(name.value);
+    scope.written.add(name.value);
+  }
 }
 
 // `declare -n r=x` makes r a nameref of x: a write to r writes x, and `$r` reads x, which
@@ -1350,6 +1604,9 @@ function joinWorlds(scope: Scope, expanded: Scope): void {
   ]))
     if (scope.namerefs.get(name) !== expanded.namerefs.get(name))
       scope.namerefs.set(name, null);
+  // A variable that may have the integer attribute is read as one that has it, whose
+  // writes the walk knows less often.
+  for (const name of expanded.integers) scope.integers.add(name);
 }
 
 // A call of the program its words name, past the wrappers in front of it.
@@ -1425,8 +1682,15 @@ function* programCall(
     name === 'unset' &&
     !builtin.some(({ written }) => /^-\w*f/.test(written))
   )
-    for (const { written } of builtin.slice(1)) {
-      // A nameref's unset removes the variable it names.
+    for (const { written, value } of builtin.slice(1)) {
+      // `unset 'a[i]'` removes one element, at an index bash evaluates as arithmetic.
+      const element = elementName(value);
+      if (element !== null) {
+        if (!holdsNoWrite(scope, element.index)) forgetAll(scope);
+        forgetNumber(scope, element.name);
+        continue;
+      }
+      // A nameref's unset removes the variable it names, and its attributes.
       const variable = target(scope, written);
       if (variable === null) {
         forgetAll(scope);
@@ -1435,6 +1699,7 @@ function* programCall(
       scope.vars.delete(variable);
       scope.arrays.delete(variable);
       scope.exported.delete(variable);
+      scope.integers.delete(variable);
       scope.written.add(variable);
     }
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
@@ -1530,8 +1795,13 @@ function writeVariables(
     return;
   }
   const values = rest.map(({ value }) => value!);
-  for (const name of [...extra, ...values])
+  for (const name of [...extra, ...values]) {
+    // `read 'a[i]'` evaluates the index as arithmetic.
+    const element = elementName(name);
+    if (element !== null && !holdsNoWrite(scope, element.index))
+      forgetAll(scope);
     if (/^[A-Za-z_]/.test(name)) forget(scope, /^\w+/.exec(name)![0]);
+  }
   if (printfTarget !== null) {
     const [name, ...printed] = printfTarget[1]
       ? [printfTarget[1], ...values.slice(1)]
