@@ -2,6 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 
+import { join as shellJoin } from 'shlex';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
@@ -155,6 +157,5 @@ function underScript(argv: readonly string[]): readonly string[] {
   if (process.platform === 'darwin') {
     return ['script', '-q', '/dev/null', ...argv];
   }
-  const quoted = argv.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`);
-  return ['script', '-q', '-e', '-c', quoted.join(' '), '/dev/null'];
+  return ['script', '-q', '-e', '-c', shellJoin(argv), '/dev/null'];
 }

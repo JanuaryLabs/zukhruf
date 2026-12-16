@@ -76,6 +76,7 @@
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/pipes": "^0.8.70"
+    "@zukhruf/pipes": "^0.8.70",
+    "shlex": "^3.0.1"
   }
 }

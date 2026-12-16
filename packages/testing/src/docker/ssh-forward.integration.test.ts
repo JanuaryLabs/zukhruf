@@ -6,13 +6,15 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { quote } from 'shlex';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 import { ExitError as SshExitError } from '@zukhruf/ssh';
 import type { Environment } from '@zukhruf/ssh/config';
 
 import { type Sshd, startSshd } from '../testing/sshd.ts';
-import { DockerHost, engineHost, quote } from './host.ts';
+import { DockerHost, engineHost } from './host.ts';
 
 /** The path of `command` on this machine, as `command -v` of sh gives it. */
 async function which(command: string): Promise<string> {

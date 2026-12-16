@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { posix } from 'node:path';
 
+import { quote } from 'shlex';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { DockerHost, quote } from './host.ts';
+import { DockerHost } from './host.ts';
 import { directoryParent, directoryPrefix } from './run-records.ts';
 
 /** A disposable fixture directory on the selected daemon's host filesystem. */

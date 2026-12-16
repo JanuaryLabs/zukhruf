@@ -3,11 +3,12 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { quote } from 'shlex';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError, ProcessEndedError } from '@zukhruf/process';
 
 import { docker } from '../testing/engine-client.ts';
-import { quote } from './host.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
 
 // The sshd and the test containers of the programs run this image.

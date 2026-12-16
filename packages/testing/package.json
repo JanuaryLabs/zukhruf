@@ -153,7 +153,8 @@
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/ssh": "^0.8.70",
     "p-memoize": "^9.0.0",
-    "p-retry": "^9.0.0"
+    "p-retry": "^9.0.0",
+    "shlex": "^3.0.1"
   },
   "peerDependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",

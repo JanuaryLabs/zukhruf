@@ -8,9 +8,6 @@ import { parseHost } from '@zukhruf/docker';
 import type { Client } from '@zukhruf/ssh';
 import { type Environment, OpenSshConfig } from '@zukhruf/ssh/config';
 
-export const quote = (value: string): string =>
-  `'${value.replaceAll("'", "'\\''")}'`;
-
 /** Local Unix sockets, Docker Desktop's named pipe on Windows, and SSH engines. A `tcp://` engine may be on another machine. */
 const supportedEndpoints = ['unix://', 'npipe://', 'ssh://'];
 
