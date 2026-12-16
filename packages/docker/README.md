@@ -1328,6 +1328,7 @@ Each call sends these requests of the Engine API:
 - [ADR 0016](./docs/adr/0016-an-image-build-sends-a-tar-context-to-buildkit-through-the-engine-api-and-the-caller-pulls-each-base-image-first.md): an image build sends a tar context to BuildKit through the Engine API, and the caller pulls each base image first.
 - [ADR 0017](./docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md): watch() opens a Node stream of events at the engine clock before its request, so it loses no event after it resolves.
 - [ADR 0018](./docs/adr/0018-a-connect-to-a-unix-socket-whose-queue-is-full-connects-again-for-at-most-a-quarter-second.md): a connect to a Unix socket whose queue is full connects again for at most a quarter second.
+- [ADR 0019](./docs/adr/0019-a-killed-test-process-leaves-nothing-because-its-reaper-ends-with-its-hold-not-with-an-age.md): a killed test process leaves nothing, because its reaper ends with its hold, not with an age.
 
 **Copied code**
 
