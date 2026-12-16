@@ -342,13 +342,14 @@ export type EdgeLayout = {
 
 // @public (undocumented)
 export type Font = {
-    face: FontFace;
+    face: FontFace_2;
     size: number;
     weight: FontWeight;
 };
 
 // @public (undocumented)
-export type FontFace = 'sans' | 'mono';
+type FontFace_2 = 'sans' | 'mono';
+export { FontFace_2 as FontFace }
 
 // @public (undocumented)
 export type FontWeight = 400 | 500 | 600 | 700;
