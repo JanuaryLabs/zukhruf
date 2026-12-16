@@ -392,6 +392,8 @@ export class QrelsVarsCase implements CaseReader<QrelsCase> {
 
 // @public
 export interface QueryFormat<Q> {
+    // Warning: (ae-forgotten-export) The symbol "Features" needs to be exported by the entry point index.d.ts
+    readonly features: Features;
     parse(fields: Readonly<Record<string, unknown>>): Q;
     stringify(query: Q): Readonly<Record<string, unknown>>;
 }
@@ -572,6 +574,8 @@ export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
 
 // @public
 export class TextQuery implements QueryFormat<string> {
+    // (undocumented)
+    readonly features: Features;
     // (undocumented)
     parse(fields: Readonly<Record<string, unknown>>): string;
     // (undocumented)

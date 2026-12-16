@@ -13,12 +13,13 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                                                |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                                            |
 | `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON and BEIR folders and the texts of their parts (ranking ADRs 0006 to 0012), and compares runs from their per-query scores (ranking ADR 0017).                                                |
+| `@zukhruf/evals/hugging-face`       | The `README.md` card of a Hugging Face dataset repository: the files of each config (`configs`) and the features of each config (`dataset_info`), read and written as datasets' `MetadataConfigs` and `DatasetInfosDict` do (ADR 0021).                                                                                                                                                           |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                                               |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Build`, `Throughput`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108). |
 
 > **Design for review (#6108).** [docs/report.md](docs/report.md) adds a run log, a run pair, sections and primitives to the core, an adapter of promptfoo runs to `./promptfoo`, `./report` (a page, its renderers and the building blocks of every family), and the building blocks of structured answers to `./structured`. With it, the package also shows the results that the runner stores. Built so far: the run log and run pair of the core, `PromptfooSamples`, the primitives of the core, `Page`, `HtmlRenderer` and `MarkdownRenderer` of `./report`, its building blocks of one run, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost` and `Influence` (offers-evals #4282), the building blocks of a run pair `Verdicts`, `TestsMoved` and `Influence` (#6462), `Cutoffs` (of one run or a run pair) and `TestScores` (of a run pair) (#6112, report ADR 0007), the building blocks of many runs `Trend` and `AllPairs` (#7795, report ADR 0009), `Build` (of one run or many, each with the one-off work it did before its samples, core ADR 0016, #7167), `Latency` of one run or many at p50, p95 and p99, and `Throughput` (of one run or many, each with its wall time, core ADR 0017, #8093), and `FieldErrors` and `FieldDiff` (of one run and of a run pair) of `./structured`. Every building block is built; the hosts move onto them next (docs/report.md, "The order of the work", step 7).
 
-A subpath imports only the core. It never imports another subpath.
+A subpath imports only the core. It never imports another subpath, but for one: `./ranking` imports `./hugging-face`, the card that `HfDatasetLayout` reads and writes ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)).
 
 The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts`, `AllPairsVerdicts`, `RiskAwareDecision` and `byName`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
@@ -981,7 +982,7 @@ The parts keep `q1` only: the qrels judge no other query. An error of a file nam
 
 #### Build a Hugging Face dataset one split at a time
 
-`HfDatasetLayout` reads the same through `DirFileSystem` and through `HfFileSystem`, so a dataset that a host builds in a folder reads the same after its upload to the Hub. Each `write` writes one split and merges its configs into `README.md`, as `push_to_hub` does; the splits share one `corpus.jsonl` and one `queries.jsonl`.
+`HfDatasetLayout` reads the same through `DirFileSystem` and through `HfFileSystem`, so a dataset that a host builds in a folder reads the same after its upload to the Hub. Each `write` writes one split and merges its configs into `README.md`, as `push_to_hub` does; the splits share one `corpus.jsonl` and one `queries.jsonl`. The card declares the features of the three configs in `dataset_info`, so `load_dataset` casts each row to them: the corpus's `_id`, `title` and `text`, the queries' `_id` and the `features` of the `QueryFormat`, and the qrels' `query-id`, `corpus-id` and `score` (an `int64`).
 
 ```ts title="hf.ts"
 import { readFile } from 'node:fs/promises';
@@ -1029,6 +1030,29 @@ Output (`node --conditions=@zukhruf/source hf.ts`, Node 26.14.0):
 
 ```
 ---
+dataset_info:
+- config_name: search-corpus
+  features:
+  - name: _id
+    dtype: string
+  - name: title
+    dtype: string
+  - name: text
+    dtype: string
+- config_name: search-qrels
+  features:
+  - name: query-id
+    dtype: string
+  - name: corpus-id
+    dtype: string
+  - name: score
+    dtype: int64
+- config_name: search-queries
+  features:
+  - name: _id
+    dtype: string
+  - name: text
+    dtype: string
 configs:
 - config_name: search-corpus
   data_files:
@@ -1052,6 +1076,79 @@ RangeError: README.md has no config "similar-corpus"; its configs are search-cor
 ```
 
 The split `test` reads the shared corpus, the shared queries and its own qrels, and keeps the query that they judge. The card has no config of the subset `similar`, so its read is a `RangeError` that names the configs.
+
+## Read and write a Hugging Face dataset card
+
+`DatasetCard` of `./hugging-face` is the `README.md` of a Hugging Face dataset repository: the YAML front matter and the text after it. `configs` names the files of each split of each config, and `dataset_info` declares the features of each config, the columns that `load_dataset` casts each row to ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)). A card is immutable: `withSplit` and `withFeatures` give a new card, and `toString` writes it, with no `configs` when the card has no config and no `dataset_info` when it has no entry, as datasets writes them. The card of a repository with no `README.md` yet is `DatasetCard.parse(name, '---\n---\n')`.
+
+- `features(config)` reads `dataset_info` written as one mapping (one config; no `config_name` is the config `default`) or as a list of configs, as datasets' `DatasetInfosDict.from_dataset_card_data` does.
+- `withFeatures(config, features)` replaces the features of that config and keeps its other keys, every other config's entry and every other key of the card. It writes `dataset_info` as a list of configs sorted by name, and each column as `Features._to_yaml_list` does: `{ name, dtype }`, `{ name, list: <dtype> }`, `{ name, list: [ … ] }` for a list of structs, and `{ name, struct: [ … ] }`.
+- A `Feature` is `{ dtype }`, `{ list }` or `{ struct }`, and a `Dtype` is a dtype of datasets' `Value`. A read takes the older `sequence` key as datasets does: a `sequence` of a feature is a list of it, and a `sequence` of named columns is a struct of a list of each column. A read refuses another dtype, such as a `class_label` or a timestamp with a time zone, and a `large_list`, with an error that names the card, the config and the column.
+
+```ts title="card.ts"
+import { DatasetCard, type Features } from '@zukhruf/evals/hugging-face';
+
+const history: Features = new Map([
+  ['_id', { dtype: 'string' }],
+  ['created_at_ms', { dtype: 'int64' }],
+  [
+    'events',
+    {
+      list: {
+        struct: new Map([
+          ['session', { dtype: 'string' }],
+          ['at_ms', { dtype: 'int64' }],
+        ]),
+      },
+    },
+  ],
+]);
+
+const card = DatasetCard.parse('README.md', '---\n---\n')
+  .withSplit('item-history', 'train', 'item-history.jsonl')
+  .withFeatures('item-history', history);
+console.log(card.toString());
+
+const read = DatasetCard.parse('README.md', card.toString());
+console.log([...(read.features('item-history')?.keys() ?? [])]);
+
+try {
+  DatasetCard.parse(
+    'README.md',
+    '---\ndataset_info:\n  features:\n  - name: at\n    dtype: datetime\n---\n',
+  ).features('default');
+} catch (error) {
+  console.log(String(error));
+}
+```
+
+Output (`node --conditions=@zukhruf/source card.ts`, Node 26.14.0):
+
+```
+---
+dataset_info:
+- config_name: item-history
+  features:
+  - name: _id
+    dtype: string
+  - name: created_at_ms
+    dtype: int64
+  - name: events
+    list:
+    - name: session
+      dtype: string
+    - name: at_ms
+      dtype: int64
+configs:
+- config_name: item-history
+  data_files:
+  - split: train
+    path: item-history.jsonl
+---
+
+[ '_id', 'created_at_ms', 'events' ]
+TypeError: The column "at" of the config "default" of README.md has the dtype "datetime", which is none of the dtypes of a Value of Hugging Face datasets: null, bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64, string, large_string, binary, large_binary, date32, date64, timestamp[s], timestamp[ms], timestamp[us], timestamp[ns]
+```
 
 ## Use it with promptfoo
 
@@ -2054,6 +2151,8 @@ export interface Layout<Q = string> {
 }
 /** Reads a query from the fields of its row and writes it back (ir_datasets queries_cls()); a layout reads each query with it (ranking ADR 0019). */
 export interface QueryFormat<Q> {
+  /** The type of each field that stringify writes beside _id; HfDatasetLayout declares them in the card (ADR 0021). */
+  readonly features: Features;
   parse(fields: Readonly<Record<string, unknown>>): Q;
   stringify(query: Q): Readonly<Record<string, unknown>>;
 }
@@ -2076,7 +2175,7 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
   constructor();
   toJSON(): { readonly format: 'json' };
 }
-/** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names. */
+/** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names; write declares the features of each config it writes. */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
   constructor(options: {
     readonly subset?: string;
@@ -2241,6 +2340,52 @@ export function confidenceScores(scores: readonly number[]): {
   readonly std: number;
   readonly diff1: number;
 };
+// @zukhruf/evals/hugging-face
+
+/** A dtype of datasets' Value (features.py:511-543). */
+export type Dtype =
+  | 'null'
+  | 'bool'
+  | 'int8'
+  | 'int16'
+  | 'int32'
+  | 'int64'
+  | 'uint8'
+  | 'uint16'
+  | 'uint32'
+  | 'uint64'
+  | 'float16'
+  | 'float32'
+  | 'float64'
+  | 'string'
+  | 'large_string'
+  | 'binary'
+  | 'large_binary'
+  | 'date32'
+  | 'date64'
+  | `timestamp[${'s' | 'ms' | 'us' | 'ns'}]`;
+/** The type of one column: a Value, a List of a feature, or a struct of named features. */
+export type Feature =
+  | { readonly dtype: Dtype }
+  | { readonly list: Feature }
+  | { readonly struct: Features };
+/** The columns of a config, or of a struct, in the card's order. */
+export type Features = ReadonlyMap<string, Feature>;
+/** The paths of each split of one config. */
+export type DataFiles = ReadonlyMap<string, readonly string[]>;
+/** README.md of a Hugging Face dataset repository: its configs and the dataset_info features of each config. */
+export class DatasetCard {
+  /** parse(name, '---\n---\n') is the card of a repository with no README.md yet. */
+  static parse(name: string, text: string): DatasetCard;
+  names(): string[];
+  dataFiles(config: string): DataFiles | undefined;
+  /** dataset_info as one mapping or a list of configs (DatasetInfosDict.from_dataset_card_data). */
+  features(config: string): Features | undefined;
+  withSplit(config: string, split: string, path: string): DatasetCard;
+  /** Replaces that config's features and keeps every other entry and key (info.py:421-459). */
+  withFeatures(config: string, features: Features): DatasetCard;
+  toString(): string;
+}
 ```
 
 ## Who uses each part
@@ -2313,6 +2458,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0018: the cost of runs is one row per run, and a sample lists its paid model calls beside its own call](docs/adr/0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)
 - [ADR 0019: a verdict carries a simultaneous interval compatible with its graph](docs/adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)
 - [ADR 0020: a decision ships a change only when its success measures win and its guardrails hold](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)
+- [ADR 0021: a Hugging Face dataset card is a subpath that ranking imports](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)
 
 **Decisions of `./ranking`**
 

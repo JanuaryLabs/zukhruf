@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 
 import { type FileSystem, isErrno } from '@zukhruf/fs';
 
-import { DatasetCard } from './dataset-card.ts';
+import { DatasetCard, type Features } from '../hugging-face/dataset-card.ts';
 import { JsonLinesQrels } from './json-lines-qrels.ts';
 import { type IdFields, JsonLines, type Row } from './json-lines.ts';
 import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
@@ -19,11 +19,24 @@ type TopicsPaths = { readonly corpus: string; readonly queries: string };
 type Paths = TopicsPaths & { readonly qrels: string };
 
 const CARD = 'README.md';
-// The card of a repository with no README.md yet: no config and no text.
+// The card of a repository with no README.md yet: no config, no dataset_info
+// and no text.
 const NEW_CARD = '---\n---\n';
 // MTEB renames _id to id (retrieval_dataset_loaders.py:159-162), and its v2
 // repositories write id.
 const IDS: IdFields = ['_id', 'id'];
+// The columns of the corpus and of the qrels that write gives each row:
+// MTEB's corpus row, and the score a number (JsonLinesQrels.stringify).
+const CORPUS: Features = new Map([
+  ['_id', { dtype: 'string' }],
+  ['title', { dtype: 'string' }],
+  ['text', { dtype: 'string' }],
+]);
+const QRELS: Features = new Map([
+  ['query-id', { dtype: 'string' }],
+  ['corpus-id', { dtype: 'string' }],
+  ['score', { dtype: 'int64' }],
+]);
 // A split name of Hugging Face datasets (datasets/naming.py:29).
 const SPLIT = /^\w+(\.\w+)*$/;
 // The wildcards of fsspec's glob, which datasets resolves a path with.
@@ -105,6 +118,10 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
    * one repository: the corpus and the queries go to the files that their
    * configs name, or to the shared `corpus.jsonl` and `queries.jsonl`, and
    * gain the rows they lack; the qrels go to `qrels/<subset>/<split>.jsonl`.
+   * The card declares the features of the three configs in `dataset_info`:
+   * the corpus's `_id`, `title` and `text`, the queries' `_id` and the
+   * query format's `features`, and the qrels' `query-id`, `corpus-id` and
+   * `score`, as `push_to_hub` declares the features of each config it writes.
    */
   async write(collection: TestCollection<Q>, directory: string): Promise<void> {
     const text = await readIfAny(join(directory, CARD));
@@ -155,7 +172,14 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const withQueries = names.includes(configs.queries)
       ? withCorpus
       : withCorpus.withSplit(configs.queries, 'queries', paths.queries);
-    const next = withQueries.withSplit(configs.qrels, this.#split, paths.qrels);
+    const next = withQueries
+      .withSplit(configs.qrels, this.#split, paths.qrels)
+      .withFeatures(configs.corpus, CORPUS)
+      .withFeatures(
+        configs.queries,
+        new Map([['_id', { dtype: 'string' }], ...this.#queryFormat.features]),
+      )
+      .withFeatures(configs.qrels, QRELS);
 
     await Promise.all(
       Object.values(paths).map((path) =>

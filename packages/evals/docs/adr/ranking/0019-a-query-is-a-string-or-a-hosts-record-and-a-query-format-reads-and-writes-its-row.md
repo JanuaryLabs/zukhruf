@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-14 (backlog #8168, step 1, approved by Ezz). It supersedes [ranking ADR 0008](./0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md), rule 2, in part: a layout reads a row of `queries.jsonl` with its `QueryFormat`, and only the default, `TextQuery`, reads `text` and ignores the other fields.
 
+Amended 2026-12-16 by [ADR 0021](../0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): a `QueryFormat` also declares the `features` of the fields it writes.
+
 Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a query record (a plain string-like default), so a host's structured query (Meddit's bundle) travels to its system with no side file." The zukhruf session of #8168, on the shape, from the sources below.
 
 `Topics` held each query as a string, and every layout read only `text` from a row of `queries.jsonl` (ranking ADR 0008, rule 2). A host whose query holds more than its text, such as Meddit's evidence search, whose query is a question with its keywords and a PubMed search, kept the other fields in a side file and joined them back by the question's text.

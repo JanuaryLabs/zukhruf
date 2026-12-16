@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { DatasetCard } from '../hugging-face/index.ts';
 import {
   HfDatasetLayout,
   JsonQrels,
@@ -592,4 +593,66 @@ void test('write refuses a row that the shared file holds with other fields, and
     await readFile(join(folder.path, 'corpus.jsonl'), 'utf8'),
     SCIFACT['corpus.jsonl'],
   );
+});
+
+void test('write declares the features of the corpus, the queries and the qrels configs in the dataset_info of the card, and keeps the features of another config', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('features-', {
+    files: {
+      'README.md': `---
+dataset_info:
+  config_name: item-history
+  features:
+  - name: _id
+    dtype: string
+configs:
+- config_name: item-history
+  data_files: item-history.jsonl
+---
+`,
+    },
+  });
+  const collection = new TestCollection({
+    corpus: AGENT_BACKLOG_CORPUS,
+    queries: new Map([['lookup-1', 'workers']]),
+    qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]])),
+    ignoreIdenticalIds: false,
+  });
+
+  // Act
+  await new HfDatasetLayout({ subset: 'search', split: 'dev' }).write(
+    collection,
+    folder.path,
+  );
+
+  // Assert
+  const card = DatasetCard.parse(
+    'README.md',
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+  );
+  const string = { dtype: 'string' } as const;
+  assert.deepEqual(
+    card.features('search-corpus'),
+    new Map([
+      ['_id', string],
+      ['title', string],
+      ['text', string],
+    ]),
+  );
+  assert.deepEqual(
+    card.features('search-queries'),
+    new Map([
+      ['_id', string],
+      ['text', string],
+    ]),
+  );
+  assert.deepEqual(
+    card.features('search-qrels'),
+    new Map([
+      ['query-id', string],
+      ['corpus-id', string],
+      ['score', { dtype: 'int64' }],
+    ]),
+  );
+  assert.deepEqual(card.features('item-history'), new Map([['_id', string]]));
 });

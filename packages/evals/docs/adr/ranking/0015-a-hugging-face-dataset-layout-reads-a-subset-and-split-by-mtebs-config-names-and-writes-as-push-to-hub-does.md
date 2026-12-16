@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-13 (backlog #8021).
 
+Amended 2026-12-16 by [ADR 0021](../0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): the card moved to `./hugging-face`, and a write also declares the features of the three configs in `dataset_info`.
+
 Decision-makers: Ezz, on 2026-12-13 (#8021, "Go, build it"), on the paper `~/.claude/plans/hf-dataset-shape.md` section 2: `new HfDatasetLayout({ subset?, split })`, a read by MTEB's config names over any `FileSystem`, a write of one split that merges its config into `README.md`, `_id` in the written rows, globs and Parquet refused. The implementer session of #8021, on the details below that the paper leaves open: the qrels config of a new repository with no subset, one file for each split, and the refusal of a changed row in a shared file.
 
 A test collection on the Hugging Face Hub is a dataset repository. Its `README.md` starts with YAML front matter whose `configs` name the files of each split of each config, and a reader picks a config and a split. BEIR's folder (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`, ranking ADR 0008) has no subsets: mteb/scifact names `qrels/test.jsonl` in its configs, and `BeirLayout` reads `qrels/test.tsv`, a file that no config names. retrieval-eval reads SciFact from the Hub, and agent-backlog needs three subsets (search, similar, duplicate) that share one corpus.

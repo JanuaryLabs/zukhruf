@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { DatasetCard } from '../hugging-face/index.ts';
 import {
   BeirLayout,
   HfDatasetLayout,
@@ -21,6 +22,10 @@ import {
 type Topic = { readonly query: string; readonly keywords: readonly string[] };
 
 const topicFormat: QueryFormat<Topic> = {
+  features: new Map([
+    ['text', { dtype: 'string' }],
+    ['keywords', { list: { dtype: 'string' } }],
+  ]),
   parse({ text, keywords }) {
     if (typeof text !== 'string')
       throw new TypeError(`text is a string, not ${JSON.stringify(text)}`);
@@ -197,5 +202,28 @@ void test('hfDatasetLayout.write of a second split adds nothing for a record que
   await assert.rejects(
     refused,
     /queries\.jsonl holds the row "q1" with other fields/,
+  );
+});
+
+void test('hfDatasetLayout.write declares the features of a QueryFormat, after _id, in the queries config of the card', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('features-');
+  const layout = new HfDatasetLayout({ split: 'test', queries: topicFormat });
+
+  // Act
+  await layout.write(topics(), folder.path);
+
+  // Assert
+  const card = DatasetCard.parse(
+    'README.md',
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+  );
+  assert.deepEqual(
+    card.features('queries'),
+    new Map([
+      ['_id', { dtype: 'string' }],
+      ['text', { dtype: 'string' }],
+      ['keywords', { list: { dtype: 'string' } }],
+    ]),
   );
 });

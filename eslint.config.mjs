@@ -353,6 +353,18 @@ export default defineConfig(
                 'The renderers of @zukhruf/evals draw the primitives of the core and import no family or adapter (ADR 0008).',
             },
             {
+              target: './hugging-face',
+              from: [
+                './structured',
+                './classification',
+                './ranking',
+                './promptfoo',
+                './report',
+              ],
+              message:
+                'The Hugging Face card of @zukhruf/evals imports no family or adapter (ADR 0021).',
+            },
+            {
               target: [
                 './index.ts',
                 './aggregation',
@@ -366,6 +378,7 @@ export default defineConfig(
                 './ranking',
                 './promptfoo',
                 './report',
+                './hugging-face',
               ],
               message:
                 'The core of @zukhruf/evals imports no subpath (ADR 0001, rule 1).',

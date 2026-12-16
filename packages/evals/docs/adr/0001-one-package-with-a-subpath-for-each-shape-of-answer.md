@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-07 by Ezz ("Approved, start #3888").
 
+Amended 2026-12-16 by [ADR 0021](0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): `./hugging-face` is a subpath that is not a family, and `./ranking` imports it (rule 1).
+
 ## Context
 
 On 2026-11-06, a search found eight evals in four repositories: offers-evals, the offers and the page kinds of startup-credits, the SQL eval of text2sql, the ambient replay, the event-detection eval, the relevance-filtering eval and memory-retrieval-eval. Ezz wants promptfoo to run them: "I would prefer not to do everything myself, that's why I created the scorers." So the package owns the scorers, and promptfoo owns the runner, the store and the viewer. Each eval moves beside its old eval and takes its place a little at a time (a Strangler Fig).
