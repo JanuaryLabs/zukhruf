@@ -51,6 +51,7 @@ export class Mysql extends MysqlFamilyServer<MysqlPool, MysqlPoolOptions> {
     //
     // (undocumented)
     protected readonly collector: MysqlFamilyCollector;
+    protected readonly connectionStringOptions: {};
     // (undocumented)
     protected environment(password: string, database: string): {
         MYSQL_ROOT_PASSWORD: string;

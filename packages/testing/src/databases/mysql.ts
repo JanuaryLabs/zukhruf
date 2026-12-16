@@ -87,6 +87,8 @@ export function mysqlPool(
 export class Mysql extends MysqlFamilyServer<MysqlPool, MysqlPoolOptions> {
   protected override readonly collector = collector;
   protected override readonly scheme = 'mysql';
+  /** mysql2's own connectTimeout is already 10 s. */
+  protected override readonly connectionStringOptions = {};
 
   constructor({ image = 'mysql:lts', ...options }: MysqlOptions) {
     super({ ...options, image });

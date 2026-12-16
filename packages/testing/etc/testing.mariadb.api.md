@@ -52,6 +52,9 @@ export class Mariadb extends MysqlFamilyServer<MariadbPool, MariadbPoolOptions> 
     //
     // (undocumented)
     protected readonly collector: MysqlFamilyCollector;
+    protected readonly connectionStringOptions: {
+        connectTimeout: string;
+    };
     // (undocumented)
     protected environment(password: string, database: string): {
         MARIADB_ROOT_PASSWORD: string;

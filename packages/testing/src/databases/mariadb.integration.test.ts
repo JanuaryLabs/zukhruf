@@ -207,6 +207,26 @@ test('a pool of a MariaDB database connects through a link whose handshake takes
   assert.equal(row.one, 1);
 });
 
+test("the driver connects with a MariaDB database's connection string through a link whose handshake takes longer than 1 s", async () => {
+  // Arrange: the driver's own connectTimeout is 1 s; the proxy forwards what the client sends 1.5 s late.
+  await using database = await mariadbServer.database();
+  await using proxy = new Proxy(database, { clock: globalThis });
+  await using hop = await new Server(proxy.forward, {
+    allowHalfOpen: true,
+  }).serve(new TcpEndpoint());
+  proxy.add(new Latency({ stream: 'upstream', latency: 1_500 }));
+  const url = new URL(database.connectionString);
+  url.hostname = hop.address.address;
+  url.port = String(hop.address.port);
+
+  // Act
+  await using connection = await mariadb.createConnection(url.href);
+
+  // Assert
+  const [row] = await connection.query('SELECT 1 AS one');
+  assert.equal(row.one, 1);
+});
+
 test('a MariaDB pool whose options set connectTimeout gives up after that time', async () => {
   // Arrange
   await using database = await mariadbServer.database();

@@ -92,8 +92,9 @@ export interface PoolAccount {
  * A template method for servers that speak MySQL's protocol and client flags:
  * acquisitions, readiness, queries, the batch parser and the order of the
  * disposal stay the same. A subclass names its collector (its kind and the
- * client in its image), the connection string's scheme, the environment and
- * the pool of its driver, and passes its default image to this constructor.
+ * client in its image), the connection string's scheme and options, the
+ * environment and the pool of its driver, and passes its default image to this
+ * constructor.
  */
 export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   readonly #docker: DockerTestbed;
@@ -105,6 +106,10 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
 
   protected abstract readonly collector: MysqlFamilyCollector;
   protected abstract readonly scheme: string;
+  /** The driver's options in the connection string's query. */
+  protected abstract readonly connectionStringOptions: Readonly<
+    Record<string, string>
+  >;
   protected abstract environment(
     password: string,
     database: string,
@@ -259,8 +264,9 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     const { host, port } = container;
     const pools = new OwnedPools<Pool>('connection');
     const cleanup = () => pools.dispose(release);
+    const query = new URLSearchParams(this.connectionStringOptions).toString();
     return {
-      connectionString: `${this.scheme}://${user}:${password}@${urlHost(host)}:${port}/${database}`,
+      connectionString: `${this.scheme}://${user}:${password}@${urlHost(host)}:${port}/${database}${query && `?${query}`}`,
       image,
       user,
       password,

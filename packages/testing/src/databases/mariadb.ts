@@ -118,6 +118,10 @@ export class Mariadb extends MysqlFamilyServer<
 > {
   protected override readonly collector = collector;
   protected override readonly scheme = 'mariadb';
+  /** The driver reads its options from the connection string's query. */
+  protected override readonly connectionStringOptions = {
+    connectTimeout: String(connectTimeout),
+  };
 
   constructor({ image = 'mariadb:lts', ...options }: MariadbOptions) {
     super({ ...options, image });
