@@ -142,8 +142,8 @@ The coefficients β that make the sum of the squared residuals y − xβ smalles
 _Avoid_: regression (also logistic and other models), OLS (in prose)
 
 **Residual degrees of freedom**:
-n − p: the rows of x less its columns. The scale s² divides the sum of the squared residuals by it, and the t quantile of an interval reads it. With 0, a fit has no standard errors, so `LeastSquares` refuses it.
+n − p: the rows of x less its columns. The scale s² divides the sum of the squared residuals by it, and the t quantile of an interval reads it. At 0 or below (fewer rows than columns), a fit has no standard errors, so `LeastSquares` refuses it with `RangeError`.
 
 **Rank-deficient**:
-x whose columns are not linearly independent: a column is a linear combination of the columns before it, within NumPy's tolerance on the diagonal of R. Least squares then has no one solution, so `LeastSquares` throws `RankDeficientError`.
+x whose columns are not linearly independent: a column is a linear combination of the columns before it, within NumPy's tolerance on the diagonal of R. Least squares then has no one solution, so `LeastSquares` throws `RankDeficientError`; fewer rows than columns are refused before that, with `RangeError`.
 _Avoid_: singular (a square matrix), collinear (also near, not exact, dependence)

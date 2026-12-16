@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #8819): Ezz approved the API of search-space ADR 0015, which places this fit here.
 
+Amended on 2026-12-17 (250c8630): fewer rows than columns no longer reach the QR. ml-matrix's `QrDecomposition` gives no R there and threw a `TypeError` from `upperTriangularMatrix`, so `LeastSquares` now refuses n < p with `RangeError` before the QR. Decision 3's "(fewer rows than columns included)" and the Confirmation's "for fewer rows than columns" under `RankDeficientError` describe the first build; `least-squares.test.ts` now asserts the `RangeError` for 3 rows of 5 columns.
+
 Decision-makers: Ezz, on the draft of `@zukhruf/search-space` ADR 0015 (main effects are estimated in the package's analysis module, and the least squares fit lives in `@zukhruf/statistics`, on ml-matrix's QR with NumPy's rank tolerance); the implementer session of #8819, on the API and the refusals, from the evidence below.
 
 A screening design of `@zukhruf/search-space` is read by its main effects: how much each level moves the response from the mean of its branch. The fit under the main effects is ordinary least squares. Coding configurations by branch is knowledge of the search space, but least squares is not, so the fit lives here, beside the other statistics of statsmodels (ADR 0003). The reference is statsmodels 0.15.0 `OLS(y, x).fit(method="qr")`: x = QR, β = solve(R, Qᵀy), df_resid = n − rank, the scale s² = SSR / df_resid, the covariance s²·(xᵀx)⁻¹ = s²·R⁻¹R⁻ᵀ, and each standard error the square root of a diagonal entry of the covariance.
