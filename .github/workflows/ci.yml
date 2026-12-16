@@ -302,8 +302,19 @@ jobs:
         id: sqlserver-image
         run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
+      # The action pulls its BuildKit image from Docker Hub by default, and
+      # Docker Hub's token endpoint answered the runner's anonymous pull with
+      # 429 Too Many Requests in runs 49897708862 and 49905207656, so no test
+      # ran (#8831). mirror.gcr.io, the Docker Hub mirror that Docker's
+      # documentation names for GitHub Actions, serves the same image from
+      # Google's cache, outside Docker Hub's pull limits. The tag is the
+      # BuildKit release and the digest is the one Docker Hub serves for it, so
+      # the mirror cannot hand over another image.
+      # .github/actions/ghcr-image pins the same image: bump both together.
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # A healthy build takes under 2 minutes. One runner read the 506 MB base
       # layer from the GitHub Actions cache at 0.2 MB/s, while two other
