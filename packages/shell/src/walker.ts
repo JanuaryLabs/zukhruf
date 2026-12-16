@@ -1,0 +1,138 @@
+// A walker: where the walk stands in a script, and the paths out of a statement.
+import type { Stmt } from 'sh-syntax/sync';
+
+import type {
+  PathFrame,
+  RemotePlace,
+  Script,
+  Substitution,
+} from './reached.ts';
+import { type Alias, type Ready, type Scope, join } from './scope.ts';
+import type { ShellParser } from './shell-parser.ts';
+import type { ShellVariant } from './shell-variant.ts';
+
+// Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
+// function (`return`), or out of the loop that many loops up (`break N`, `continue N`).
+export type Edge =
+  'next' | 'exit' | 'return' | `break ${number}` | `continue ${number}`;
+
+// The paths out of a statement, by the edge each leaves on, with the join of their scopes.
+// An edge no path takes is absent: its paths are unreachable (bottom, which joins to the
+// other side).
+export type Ends = Map<Edge, Scope>;
+
+export const next = (scope: Scope): Ends => new Map([['next', scope]]);
+
+// Adds a path to `ends` on `edge`: where one already reaches it, their scopes join.
+export function add(ends: Ends, edge: Edge, scope: Scope): Ends {
+  ends.set(edge, join(ends.get(edge), scope));
+  return ends;
+}
+
+// Adds the paths of `more` to `ends`.
+export function merge(ends: Ends, more: Ends): Ends {
+  for (const [edge, scope] of more) add(ends, edge, scope);
+  return ends;
+}
+
+// Takes the paths that fall through to the next statement out of `ends`, leaving its jumps.
+export function takeNext(ends: Ends): Scope | undefined {
+  const fallen = ends.get('next');
+  ends.delete('next');
+  return fallen;
+}
+
+// The scope of every path out of a statement, whatever edge it leaves on; undefined when
+// none leaves it.
+export const joined = (ends: Ends): Scope | undefined =>
+  [...ends.values()].reduce<Scope | undefined>(join, undefined);
+
+// The paths that fall through to the next statement after `scope` and the jumps of `ends`.
+export const falling = (ends: Ends, scope: Scope | undefined): Ends =>
+  scope === undefined ? ends : merge(ends, next(scope));
+
+// Where the jumps of a command go: how many loops of this shell stand around it, and
+// whether a function's body holds it. bash ignores a `break` or `continue` outside a loop,
+// and a `return` outside a function, with an error (bash 5.3). A function's body, a
+// subshell and each side of a pipe start in no loop; a nested shell starts in neither.
+export interface Reach {
+  readonly loops: number;
+  readonly function: boolean;
+}
+
+export const OUTSIDE: Reach = { loops: 0, function: false };
+
+// The line, from 1, of a byte offset in a script's text.
+const lineNumber = (source: Buffer, offset: number): number =>
+  source.subarray(0, offset).toString().split('\n').length;
+
+// The moment a definition runs in `walker`: the last line of the statement being read in
+// its text and in each text around it that eval, an alias or env -S read.
+export function readyNow(walker: Walker): Ready {
+  const ready = new Map<Script, number>();
+  for (let at: Walker | null = walker; at !== null; at = at.outer)
+    if (at.top !== null)
+      ready.set(
+        at.script,
+        at.oneRead ? Infinity : lineNumber(at.source, at.top.end),
+      );
+  return ready;
+}
+
+// Whether a definition counts at the statement `walker` reads: its text was read after the
+// definition ran, or its statement starts on a later line.
+export function isReady(walker: Walker, ready: Ready): boolean {
+  const line = ready.get(walker.script);
+  return (
+    line === undefined ||
+    (walker.top !== null && lineNumber(walker.source, walker.top.start) > line)
+  );
+}
+
+export interface Walker {
+  readonly parser: ShellParser;
+  readonly source: Buffer;
+  readonly variant: ShellVariant;
+  readonly depth: number;
+  // How many scripts that eval, an alias or env -S make stand around this one, and the
+  // walker of the one around it (null for a line or a nested shell's script).
+  readonly rereads: number;
+  readonly outer: Walker | null;
+  // zsh reads a -c string in one go, as one line.
+  readonly oneRead: boolean;
+  // The statement of the script's own list being walked.
+  top: Stmt | null;
+  // The host of ssh or the container of docker, for a script that runs there.
+  readonly remote: RemotePlace | null;
+  readonly repeated: boolean;
+  readonly home: string | null;
+  readonly script: Script;
+  // The statements a `time` keyword holds, whose words begin with time's options.
+  readonly timed: Set<Stmt>;
+  // The script that the left side of a pipe writes, by the statement on its right side
+  // (null when it is not literal text): a shell there with no script of its own runs it.
+  readonly piped: Map<Stmt, string | null>;
+  path: PathFrame[];
+  substitution: Substitution | null;
+  reach: Reach;
+  // How many function calls stand around the commands (see CALL_DEPTH).
+  readonly calls: number;
+  // A pass of a loop that only finds the scope at its head (see `fixpoint`).
+  silent: boolean;
+  // The aliases bash expanded in a function's body as it read the declaration; null for
+  // any other text, which expands the aliases of its scope.
+  readonly expands: ReadonlyMap<string, Alias> | null;
+  // The loop whose pass is being walked, null outside any loop of this shell (see
+  // LoopMemo).
+  memo: LoopMemo | null;
+}
+
+// What the walk keeps of a loop of this shell while the loops around it run their passes:
+// the head its last fixpoint reached, and the loops one pass of its body reaches, in the
+// order it reaches them (a loop in a function the body calls twice counts twice). The
+// next time a pass reaches it, its fixpoint starts from that head (see `fixpoint`).
+export interface LoopMemo {
+  head: Scope | undefined;
+  readonly inner: LoopMemo[];
+  visits: number;
+}

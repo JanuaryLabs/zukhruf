@@ -7,5 +7,10 @@
     "rewriteRelativeImportExtensions": false,
     "tsBuildInfoFile": "out-tsc/scripts/tsconfig.scripts.tsbuildinfo"
   },
-  "include": ["scripts/**/*.ts"]
+  "include": ["scripts/**/*.ts"],
+  "references": [
+    {
+      "path": "./tsconfig.lib.json"
+    }
+  ]
 }

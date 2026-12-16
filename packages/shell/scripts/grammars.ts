@@ -16,19 +16,7 @@ import { format, resolveConfig } from 'prettier';
 import { Backoff } from '@zukhruf/async';
 import { Command } from '@zukhruf/process';
 
-type Argument = 'none' | 'required' | 'optional';
-
-interface LongOption {
-  readonly name: string;
-  readonly arg: Argument;
-  readonly alias?: string;
-}
-
-interface Grammar {
-  readonly short: string;
-  readonly long: readonly LongOption[];
-  readonly permute: boolean | 'owners-differ';
-}
+import type { Argument, Grammar, LongOption } from '../src/getopt.ts';
 
 // Where an owner's sources live and how its releases are found: `ref` is the pinned tag
 // or commit and `label` names it in the generated file. `releases` reads the owner's

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-16 (backlog #8791, #8770 items 1 and 2). Its rules for loops and functions are replaced by [ADR 0009](./0009-the-walk-reaches-a-fixpoint-in-loops-and-walks-functions-at-their-calls.md), and its rule for exports by [ADR 0010](./0010-the-environment-gives-each-variable-as-set-unknown-or-maybe-unset.md).
 
+Amended 2026-12-17 (#8803): the join of each variable is `joinVariable` in `src/variables.ts`; `src/scope.ts` joins the rest of the scope with it. The rule is unchanged.
+
 Decision-makers: Ezz, on 2026-12-16 (option B of the walk redesign: "the walk becomes an abstract interpreter over the AST", with the change to callers it names: more unknown programs and null folders after branches). The research run shell-walk-design-2026-12-16 wrote the design.
 
 The walk read each branch of an `if`, `case`, `&&` and `||` one after another on one mutable scope, so the last branch walked won: `x=git; if test -n "$A"; then x=ls; fi; $x push` yielded `ls push`, and bash runs `git push` when A is empty (probed against GNU bash 5.3.9, research Findings "The walk has no join"). A folder set in a branch stayed known (`cd /a; if c; then cd /b; fi; git push` ran at `/b`), `exit` ended nothing (`git status; exit; git push` yielded `git push`), and `trap - EXIT` cleared nothing. Two join rules disagreed: `mayRun` dropped an export made in a branch, and `joinWorlds`, used only by the two readings of an alias, kept the union. Step 1 of the redesign landed 23 red rows for these (7b9ac9f7).

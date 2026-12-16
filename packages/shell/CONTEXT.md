@@ -99,3 +99,7 @@ _Avoid_: Branch (one side of one construct), flow
 **Join**:
 The scope where paths meet: a fact they give one value keeps it, and one they give two values is unknown (ADR 0008). ShellCheck's and Semgrep's dataflow call this merge a join.
 _Avoid_: Merge, union (a union keeps both values, the join keeps neither)
+
+**Variable** (of the scope):
+What the walk knows of one shell variable at a statement, as one value: where it is set (on every path, on some, or on none) and to what text, with its elements when it is an array whose every element the walk knows; where it is exported; where it has the integer attribute of `declare -i`; and the variable it names when `declare -n` made it a nameref. A join joins the two values of each variable, and every name the scope holds no fact of is what its **unlisted** fact says: unset, set to a value not known, or exported (ADR 0010).
+_Avoid_: Partly set (now set on `some` paths), hidden (what `local` hides is the caller's variable)

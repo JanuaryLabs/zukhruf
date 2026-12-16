@@ -3032,6 +3032,20 @@ suite('environment', () => {
         { G: MAYBE_UNSET },
         'unset',
       ],
+      [
+        'an export of a maybe-unset variable of the start that one branch writes, as maybe unset',
+        'if a; then G=1; fi; export G; git push',
+        [['G', MAYBE_UNSET]],
+        { G: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'no unset variable for an export of a name the walk does not know',
+        'export A=1; unset A; export "$n"; git push',
+        [],
+        { IFS: MAYBE_UNSET },
+        'unknown',
+      ],
     ] as const,
     ([shape, text, start, expected, rest]) =>
       test(`the environment of a command holds ${shape}`, () => {

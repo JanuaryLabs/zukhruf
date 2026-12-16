@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-16 (backlog #8791, step 5 of the walk redesign). It replaces the rule of [ADR 0008](./0008-the-walk-joins-its-scope-at-every-merge-point-in-the-flat-lattice-of-shellcheck-and-semgrep.md) that a variable stays exported only when every path exports it.
 
+Amended 2026-12-17 (#8803): the facts this ADR names as Scope fields (`partlySet`, `unlisted`, the `exported` map) are one `Variable` value per name in `src/variables.ts`, joined by `joinVariable`; the rules here are unchanged.
+
 Decision-makers: Ezz, on 2026-12-16 (the walk redesign's dialog: "LocalPlace.environment: a union per variable, {kind:'set', value} | {kind:'unknown'} | {kind:'maybe-unset'}", with no alias for the old type; and, after the review of step 5, `Environment = { variables, rest: 'unset' | 'unknown' }` for `LocalPlace` and `Start`, Semgrep's environment); `Start.environment` taking the same type by zukhruf-66, under the house rules Ezz delegated (one concept, one type).
 
 `LocalPlace.environment` was a `ReadonlyMap<string, string | null>`: a name it held was in the environment, with its value or `null` for a value the walk did not know. It had no state for a variable that some paths into a command set and others do not. Since the join of ADR 0008, `if test -n "$A"; then export GIT_INDEX_FILE=/tmp/b; fi; git commit` dropped `GIT_INDEX_FILE` from the environment of `git commit`, and bash runs it with `/tmp/b` when A is set (probed against GNU bash 5.3.9). A guard that reads the environment (block-git-mutation reads `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE`) then saw no variable where bash may set one: the join failed open.

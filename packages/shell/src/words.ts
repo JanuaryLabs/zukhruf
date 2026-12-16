@@ -10,14 +10,15 @@ import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
 import type { Word } from './reached.ts';
 import type { ShellVariant } from './shell-variant.ts';
+import type { Variables } from './variables.ts';
 
 // What a word's value depends on: the folder (null once a `cd` goes where the text does
 // not say), the home folder (null when the host does not know it) and the variables
-// assigned so far (null for a value not known).
+// assigned so far.
 export interface Known {
   readonly cwd: string | null;
   readonly home: string | null;
-  readonly vars: ReadonlyMap<string, string | null>;
+  readonly variables: Variables;
 }
 
 // Node offsets (`start`, `end`) count UTF-8 bytes, not string indexes, so a node's text
@@ -93,7 +94,8 @@ function paramValue(
   );
   const key = name?.[1] ?? name?.[2];
   if (key === undefined) return null;
-  if (known.vars.has(key)) return known.vars.get(key) ?? null;
+  const value = known.variables.value(key);
+  if (value !== undefined) return value;
   if (key === 'HOME') return known.home;
   if (key === 'PWD') return known.cwd;
   return null;
@@ -119,7 +121,7 @@ export function arithmValue(
       part.type === 'ParamExp'
         ? paramValue(source, part, known)
         : part.type === 'Lit' && /^[A-Za-z_]\w*$/.test(part.value)
-          ? (known.vars.get(part.value) ?? null)
+          ? (known.variables.value(part.value) ?? null)
           : part.type === 'Lit'
             ? part.value
             : null;
@@ -257,9 +259,9 @@ export function wordFields(
     .join('');
   if (BRACES.test(unquoted) || PATTERN.test(unquoted)) return null;
   let ifs: string | null = DEFAULT_IFS;
-  if (known.vars.has('IFS')) {
-    const value = known.vars.get('IFS') ?? null;
-    ifs = variant === 'zsh' && value !== DEFAULT_IFS ? null : value;
+  const set = known.variables.value('IFS');
+  if (set !== undefined) {
+    ifs = variant === 'zsh' && set !== DEFAULT_IFS ? null : set;
   }
   const fields: string[] = [];
   let field = '';
