@@ -257,8 +257,10 @@ export function wordFields(
     .join('');
   if (BRACES.test(unquoted) || PATTERN.test(unquoted)) return null;
   let ifs: string | null = DEFAULT_IFS;
-  if (known.vars.has('IFS'))
-    ifs = variant === 'zsh' ? null : (known.vars.get('IFS') ?? null);
+  if (known.vars.has('IFS')) {
+    const value = known.vars.get('IFS') ?? null;
+    ifs = variant === 'zsh' && value !== DEFAULT_IFS ? null : value;
+  }
   const fields: string[] = [];
   let field = '';
   let open = false;

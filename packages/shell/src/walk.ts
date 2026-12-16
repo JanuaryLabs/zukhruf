@@ -259,9 +259,13 @@ function forgetAll(scope: Scope): void {
 // and none is removed, any builtin may be shadowed, and each call being walked may have
 // hidden any variable.
 function unread(walker: Walker, scope: Scope): Scope {
+  return unreadFrom(readyNow(walker), scope);
+}
+
+// The scope after a script the walk did not read, which ran at `now` (see Ready).
+function unreadFrom(now: Ready, scope: Scope): Scope {
   scope.cwd = null;
   forgetAll(scope);
-  const now = readyNow(walker);
   for (const [name, alias] of scope.aliases)
     scope.aliases.set(name, { text: null, ready: joinReady(alias.ready, now) });
   scope.unaliased.clear();
@@ -283,7 +287,7 @@ function unread(walker: Walker, scope: Scope): Scope {
       ),
     );
   }
-  shadowEvery(walker, scope);
+  if (!('since' in scope.shadowed)) scope.shadowed = { since: now };
   return scope;
 }
 
@@ -481,6 +485,13 @@ function exportedEnvironment(scope: Scope): Environment {
     variables.set(
       exportedFunction(name),
       paths === 'all' ? UNKNOWN : MAYBE_UNSET,
+    );
+  // zsh passes its environment's IFS on, whatever the line does to its own, until the
+  // line exports IFS; it then passes the one the line exports, or none (zsh 5.9.1).
+  if (scope.passedIFS !== undefined)
+    variables.set(
+      'IFS',
+      scope.exported.has('IFS') ? MAYBE_UNSET : scope.passedIFS,
     );
   return {
     variables,
@@ -2020,7 +2031,7 @@ function exportVariables(
   for (const name of declNames(cmd, written)) {
     const variable = target(scope, name);
     if (variable === null) continue;
-    if (unexport) scope.exported.delete(variable);
+    if (unexport) unexportVariable(scope, variable);
     else scope.exported.set(variable, 'all');
   }
   if (written === null) {
@@ -2753,8 +2764,11 @@ function lookupFunction(
   if (name.includes('/') || BUILTINS_FIRST.get(walker.variant)?.has(name))
     return undefined;
   const declared = scope.functions.get(name);
-  if (declared === undefined)
-    return 'since' in scope.shadowed ? { kind: 'any' } : undefined;
+  if (declared === undefined) {
+    if ('since' in scope.shadowed) return { kind: 'any' };
+    // The environment may have given a function of any name.
+    return scope.importsAny ? { kind: 'unknown', paths: 'some' } : undefined;
+  }
   return declared.kind === 'declared' &&
     walker.variant === 'posix' &&
     POSIX_EITHER.has(name)
@@ -3048,7 +3062,8 @@ function reveal(scope: Scope, name: string, was: Hidden | null): void {
   }
   restore(scope.vars, name, was.value);
   restore(scope.arrays, name, was.array);
-  restore(scope.exported, name, was.exported);
+  if (was.exported === undefined) unexportVariable(scope, name);
+  else scope.exported.set(name, was.exported);
   restore(scope.integers, name, was.integer);
   restore(scope.namerefs, name, was.nameref);
   if (was.partly) scope.partlySet.add(name);
@@ -3212,9 +3227,21 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
     scope.vars.delete(variable);
     scope.partlySet.delete(variable);
     scope.arrays.delete(variable);
-    scope.exported.delete(variable);
+    unexportVariable(scope, variable);
     scope.integers.delete(variable);
   }
+}
+
+// The variable `name` is no longer exported. Once zsh exported IFS, it passes no IFS on
+// where the export is taken back (zsh 5.9.1): whether it passes one is no longer known.
+function unexportVariable(scope: Scope, name: string): void {
+  if (
+    name === 'IFS' &&
+    scope.passedIFS !== undefined &&
+    scope.exported.has(name)
+  )
+    scope.passedIFS = MAYBE_UNSET;
+  scope.exported.delete(name);
 }
 
 // The functions of `names` may have been unset: each is declared, and exported, on some
@@ -3782,7 +3809,15 @@ const ELSEWHERE = {
   oneRead: false,
 } as const;
 
-// Walks the script that a shell started by `by` runs, from `start`.
+// What a shell does as it starts, before its script: run a startup file the walk does not
+// read (`sourced`), and, started with -a, export each variable it sets then, which the walk
+// does not list (bash 5.3 exports BASH, IFS, UID and more), so every name may be exported.
+interface Startup {
+  readonly sourced: boolean;
+  readonly allexport: boolean;
+}
+
+// Walks the script that a shell started by `by` runs, from `start` and its `startup`.
 function* nested(
   walker: Walker,
   script: string,
@@ -3790,6 +3825,7 @@ function* nested(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
+  startup: Startup = { sourced: false, allexport: false },
 ): Generator<Reached, void, undefined> {
   // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
   if (walker.silent) return;
@@ -3797,11 +3833,14 @@ function* nested(
     yield { kind: 'unwalked', reason: 'depth', by };
     return;
   }
+  const scope = startScope(start.cwd, start.home, start.environment, variant);
+  if (startup.allexport) scope.unlisted = 'exported';
   yield* walkScript(
     walker.parser.parse(script, variant).file,
     script,
     variant,
-    startScope(start.cwd, start.home, start.environment, variant),
+    // The file ran before the script was read: what it defines counts from its first line.
+    startup.sourced ? unreadFrom(new Map(), scope) : scope,
     {
       parser: walker.parser,
       depth: walker.depth + 1,
@@ -4163,8 +4202,10 @@ function* nestedShell(
   let runsString = false;
   let readsStdin = false;
   let operand: Lexeme | undefined;
-  // The options that change the walk, as `set` and `shopt` lines before the script.
+  // The options that change the walk, as `set` and `shopt` lines before the script; an
+  // option name the walk does not know may be any, allexport and lastpipe too.
   const sets = new Map<string, string>();
+  let allexport = false;
   for (let i = 1; i < words.length; i += 1) {
     const text = words[i]!.written;
     // `--` and `-` end the options.
@@ -4181,19 +4222,31 @@ function* nestedShell(
       const on = text.startsWith('-');
       if (on && text.includes('c')) runsString = true;
       if (on && text.includes('s')) readsStdin = true;
-      if (on && text.includes('a')) sets.set('allexport', 'set -a');
+      if (on && text.includes('a')) {
+        sets.set('allexport', 'set -a');
+        allexport = true;
+      }
       // -o and -O take an option name, one word each.
       const takes = text.match(/[oO]/g) ?? [];
       takes.forEach((option, k) => {
-        const name = words[i + 1 + k]?.written ?? '';
-        if (!on) return;
-        if (option === 'O' && name === 'lastpipe')
+        const word = words[i + 1 + k];
+        if (!on || word === undefined) return;
+        const name = word.value;
+        if (name === null) {
+          sets.set(
+            `${option} ${i + 1 + k}`,
+            `${option === 'O' ? 'shopt -s' : 'set -o'} "$_"`,
+          );
+          if (option === 'o') allexport = true;
+        } else if (option === 'O' && name === 'lastpipe')
           sets.set(name, 'shopt -s lastpipe');
         else if (
           option === 'o' &&
           (name === 'pipefail' || name === 'allexport')
-        )
+        ) {
           sets.set(name, `set -o ${name}`);
+          if (name === 'allexport') allexport = true;
+        }
       });
       i += takes.length;
       continue;
@@ -4215,14 +4268,17 @@ function* nestedShell(
     }
     const [script] = fields;
     if (script === undefined) return;
+    const sourced = sourcesBashEnv(variant, start.environment);
+    if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     // The options hold before the string runs, as first `set` and `shopt` lines do.
     yield* nested(
       walker,
       [...sets.values(), script].join('\n'),
       variant,
-      { ...exporting(start, sets), oneRead: variant === 'zsh' },
+      { ...start, oneRead: variant === 'zsh' },
       filtered,
       by,
+      { sourced, allexport },
     );
     return;
   }
@@ -4233,23 +4289,30 @@ function* nestedShell(
   const script = stdinScript(walker, stmt, known);
   if (script.kind === 'unknown')
     yield { kind: 'unwalked', reason: 'unknown-text', by };
-  else if (script.kind === 'text')
+  else if (script.kind === 'text') {
+    const sourced = sourcesBashEnv(variant, start.environment);
+    if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     yield* nested(
       walker,
       [...sets.values(), script.text].join('\n'),
       variant,
-      exporting(start, sets),
+      start,
       filtered,
       by,
+      { sourced, allexport },
     );
+  }
 }
 
-// A shell started with -a exports each variable it sets as it starts, which the walk does
-// not list (bash 5.3 exports BASH, IFS, UID and more): every other name may be exported.
-const exporting = (
-  start: NestedStart,
-  sets: ReadonlyMap<string, string>,
-): NestedStart =>
-  sets.has('allexport')
-    ? { ...start, environment: { ...start.environment, rest: 'unknown' } }
-    : start;
+// bash with no terminal, before its script, runs the file its environment's BASH_ENV
+// names, after expanding it (`$(…)` runs too): one the walk does not read, where BASH_ENV
+// may be set to a text that is not empty (bash 5.3). sh, bash in POSIX mode, reads none.
+function sourcesBashEnv(
+  variant: ShellVariant,
+  environment: Environment,
+): boolean {
+  if (variant !== 'bash') return false;
+  const value = environment.variables.get('BASH_ENV');
+  if (value === undefined) return environment.rest === 'unknown';
+  return value.kind !== 'set' || value.value !== '';
+}

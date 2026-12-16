@@ -567,7 +567,7 @@ suite('walk', () => {
       ],
       [
         'ssh -F, whose config file may name a ProxyCommand',
-        'ssh -F ./cfg host ls',
+        "ssh -F ./cfg host ''",
         'unknown-text',
         'ssh',
       ],
@@ -928,7 +928,7 @@ suite('walk', () => {
       ],
       [
         'an IFS whose value the walk does not know',
-        'IFS="$IFS,"; x="git,push"; $x',
+        'IFS="$1,"; x="git,push"; $x',
         'bash',
         [['unknown', '$x']],
       ],
@@ -1196,6 +1196,21 @@ suite('walk', () => {
         'x="git push"; $x',
         'zsh',
         [['unknown', '$x']],
+      ],
+      [
+        'a value with no blank in zsh',
+        'x=git; $x push',
+        'zsh',
+        [['git', 'push']],
+      ],
+      [
+        'an IFS of the environment of a mksh, which was not probed',
+        `env IFS=: ksh -c 'x=git; $x push'`,
+        'bash',
+        [
+          ['ksh', '-c', 'x=git; $x push'],
+          ['unknown', '$x'],
+        ],
       ],
     ] as const,
     ([shape, text, variant, expected]) =>
@@ -1701,7 +1716,6 @@ suite('wrappers', () => {
       ['pnpm dlx in shell mode', `pnpm dlx -c 'git push && ls'`, '/start'],
       ['flock -c after its file', `flock /tmp/l -c 'git push && ls'`, '/start'],
       ['script -c', `script -q -c 'git push && ls' log`, '/start'],
-      ['su -c after its user', `su root -c 'git push && ls'`, '/start'],
       [
         'su - with -c, in the home of that user',
         `su - root -c 'git push && ls'`,
@@ -2601,21 +2615,21 @@ suite('environment', () => {
         'an export of a name the walk does not know, as maybe unset',
         'B=1; export "$n"; git push',
         [],
-        { B: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, B: MAYBE_UNSET },
         'unknown',
       ],
       [
         'an export before an eval of a text the walk does not know, as maybe unset',
         'export A=1; eval "$x"; git push',
         [],
-        { A: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, A: MAYBE_UNSET },
         'unknown',
       ],
       [
         'an export after an eval of a text the walk does not know, which may unset the variable, as maybe unset',
         'export A=1; eval "$x"; export A; git push',
         [],
-        { A: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, A: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2692,35 +2706,35 @@ suite('environment', () => {
         'an export of a name the walk does not know, as an unknown rest',
         'export "$n"; git push',
         [],
-        {},
+        { IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
         'declare -x of a name the walk does not know, as an unknown rest',
         'declare -x "$n"; git push',
         [],
-        {},
+        { IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
         'local -x of a name the walk does not know, as an unknown rest',
         'f(){ local -x "$n"; git push; }; f',
         [],
-        {},
+        { IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
         'a write to a name the walk does not know under set -a, as an unknown rest',
         'H=1; set -a; read "$n" <<< /x; git push',
         [],
-        { H: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, H: MAYBE_UNSET },
         'unknown',
       ],
       [
         'the unknown rest of the shell that starts a nested shell',
         `export "$n"; bash -c 'git push'`,
         [],
-        {},
+        { IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2868,7 +2882,7 @@ suite('environment', () => {
         'an export of a name the walk does not know on the failing path of ||, as an unknown rest',
         '[ -n "$A" ] || export "$n"; git push',
         [],
-        {},
+        { IFS: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2889,14 +2903,14 @@ suite('environment', () => {
         'declare -gx of a name the walk does not know under a local, as maybe unset',
         'export G=1; f(){ local G=2; declare -gx "$n"; }; f; git push',
         [],
-        { G: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, G: MAYBE_UNSET },
         'unknown',
       ],
       [
         'a function exported after an eval of a text the walk does not know, which may unset it, as maybe unset',
         'f(){ :; }; eval "$x"; export -f f; git push',
         [],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2918,6 +2932,83 @@ suite('environment', () => {
         'git push',
         [['IFS', setTo(':')]],
         { IFS: setTo(' \t\n') },
+        'unset',
+      ],
+      [
+        'the IFS zsh passes on as its environment gave it',
+        `env IFS=: zsh -c 'IFS=q; unset IFS; git push'`,
+        [],
+        { IFS: setTo(':') },
+        'unset',
+      ],
+      [
+        'the IFS of a zsh that exported IFS and took the export back, as maybe unset',
+        `env IFS=: zsh -c 'export IFS=q; typeset +x IFS; git push'`,
+        [],
+        { IFS: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'the IFS of a zsh that exports IFS, as maybe unset',
+        `env IFS=: zsh -c 'export IFS=q; git push'`,
+        [],
+        { IFS: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'the IFS of a zsh where one path took an export of IFS back, as maybe unset',
+        `env IFS=: zsh -c 'if [ -n "$A" ]; then :; else export IFS=q; typeset +x IFS; fi; git push'`,
+        [],
+        { IFS: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'the IFS a mksh passes on, which was not probed, as maybe unset',
+        `env IFS=: ksh -c 'git push'`,
+        [],
+        { IFS: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'the IFS of a zsh whose function exported a local IFS, as maybe unset',
+        `env IFS=: zsh -c 'f() { local IFS=q; export IFS; }; f; git push'`,
+        [],
+        { IFS: MAYBE_UNSET },
+        'unset',
+      ],
+      [
+        'the default IFS of an export of IFS from a clean start',
+        'export IFS; git push',
+        [],
+        { IFS: setTo(' \t\n') },
+        'unset',
+      ],
+      [
+        'no IFS after an unset IFS is exported',
+        'unset IFS; export IFS; git push',
+        [],
+        {},
+        'unset',
+      ],
+      [
+        'the default IFS of an export of IFS in a zsh of a clean start',
+        `env -i zsh -c 'export IFS; git push'`,
+        [],
+        { IFS: setTo(' \t\n') },
+        'unset',
+      ],
+      [
+        'a write in bash -o of an option name the walk does not know, as maybe unset',
+        `bash -o "$o" -c 'G=1; git push'`,
+        [],
+        { G: MAYBE_UNSET },
+        'unknown',
+      ],
+      [
+        'an export in the last command of a pipe of bash -O of an option name the walk does not know, as maybe unset',
+        `bash -O "$o" -c 'echo x | export G=1; git push'`,
+        [],
+        { G: MAYBE_UNSET },
         'unset',
       ],
     ] as const,
@@ -2962,6 +3053,113 @@ suite('environment', () => {
         // Assert
         assert.ok(command?.place.kind === 'local');
         assert.equal(command.place.environment.rest, rest);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'a nested bash under a start BASH_ENV, which runs that file first',
+        `bash -c 'git push'`,
+        [['BASH_ENV', setTo('/env.sh')]],
+        'unset',
+        [
+          ['unknown-text', 'bash'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested bash fed its script under a BASH_ENV that may be set',
+        `[ -n "$A" ] && export BASH_ENV=/env.sh; echo 'git push' | bash`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'bash'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested bash under an unknown rest, which may hold a BASH_ENV',
+        `export "$n"; bash -c 'git push'`,
+        [],
+        'unset',
+        [
+          ['unknown-text', 'bash'],
+          ['unknown-text', 'git'],
+        ],
+      ],
+      [
+        'a nested bash under an empty BASH_ENV',
+        `BASH_ENV= bash -c 'git push'`,
+        [],
+        'unset',
+        [],
+      ],
+      [
+        'a nested sh under a BASH_ENV',
+        `BASH_ENV=/env.sh sh -c 'git push'`,
+        [],
+        'unset',
+        [],
+      ],
+      [
+        'a nested sh under an unknown rest, which may give any function',
+        `export "$n"; sh -c 'git push'`,
+        [],
+        'unset',
+        [['unknown-text', 'git']],
+      ],
+      [
+        'a special builtin of a nested sh under an unknown rest',
+        `export "$n"; sh -c 'export G=1'`,
+        [],
+        'unset',
+        [],
+      ],
+      [
+        'a nested zsh under an unknown rest',
+        `export "$n"; zsh -c 'git push'`,
+        [],
+        'unset',
+        [],
+      ],
+      [
+        'a command of a start whose rest is unknown',
+        'git push',
+        [],
+        'unknown',
+        [['unknown-text', 'git']],
+      ],
+      [
+        'su -c, whose user may start with any environment',
+        `su root -c 'git push && ls'`,
+        [],
+        'unset',
+        [['unknown-text', 'git']],
+      ],
+    ] as const,
+    ([shape, text, variables, rest, expected]) =>
+      test(`yields the unwalked scripts of ${shape}`, () => {
+        // Act
+        const items = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk({
+            cwd: '/start',
+            home: '/home/me',
+            environment: {
+              variables: new Map<string, EnvironmentValue>(variables),
+              rest,
+            },
+          })
+          .toArray();
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'unwalked' ? [[item.reason, item.by.name]] : [],
+          ),
+          expected,
+        );
       }),
   );
 
@@ -3011,6 +3209,7 @@ suite('environment', () => {
     // Assert
     assert.ok(command?.place.kind === 'local');
     assert.deepEqual(Object.fromEntries(command.place.variables), {
+      IFS: ' \t\n',
       A: '1',
       B: '2',
     });

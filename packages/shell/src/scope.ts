@@ -123,7 +123,12 @@ export const weaker = (a: Unlisted, b: Unlisted): Unlisted =>
 // whether `set -a` holds, which exports each variable and function written after it (null
 // where the paths disagree), and `lastpipe` whether `shopt -s lastpipe` holds, which runs
 // the last command of a pipe in this shell (null where the paths disagree). `unlisted` says
-// what each variable is that the scope holds no fact of.
+// what each variable is that the scope holds no fact of. `importsAny` says whether any name
+// the scope holds no function of may name a function the environment gave, whose body the
+// walk does not read: bash and sh declare each `BASH_FUNC_NAME%%` of the environment, and
+// a start whose rest is unknown may hold any. `passedIFS` is the IFS zsh passes on to the
+// commands it starts: the one its environment gave, as given, until the line exports IFS
+// (zsh 5.9.1); undefined where the environment gave none, or the shell exports its own.
 export interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
@@ -142,6 +147,8 @@ export interface Scope extends Known {
   readonly unaliased: Map<string, Ready>;
   allexport: boolean | null;
   lastpipe: boolean | null;
+  readonly importsAny: boolean;
+  passedIFS: EnvironmentValue | undefined;
 }
 
 // The environment variable through which bash gives an exported function to the shells it
@@ -166,13 +173,20 @@ export function startScope(
     if (name === undefined) variables.set(variable, value);
     else imported.set(name, value.kind === 'maybe-unset' ? 'some' : 'all');
   }
-  // A shell starts with the default IFS, whatever the environment holds; bash and sh keep
-  // an IFS the environment gives exported, with the default value (bash 5.3).
-  const vars = new Map<string, EnvironmentValue>();
-  for (const [name, value] of variables) {
-    if (name !== 'IFS') vars.set(name, value);
-    else if (imports) vars.set(name, { kind: 'set', value: DEFAULT_IFS });
-  }
+  // A shell starts with IFS set to the default, whatever the environment holds, and `export
+  // IFS` exports it (bash 5.3, zsh 5.9.1). bash and sh keep an IFS the environment gives
+  // exported, with the default value; zsh keeps its own unexported and passes the
+  // environment's on. mksh was not probed: its IFS and what it passes on are not known.
+  const ifs = variables.get('IFS');
+  variables.delete('IFS');
+  const vars = new Map<string, EnvironmentValue>(variables);
+  vars.set(
+    'IFS',
+    ifs !== undefined && variant === 'mksh'
+      ? { kind: 'unknown' }
+      : { kind: 'set', value: DEFAULT_IFS },
+  );
+  if (ifs !== undefined && imports) variables.set('IFS', ifs);
   return {
     cwd,
     home,
@@ -211,6 +225,13 @@ export function startScope(
     unaliased: new Map(),
     allexport: false,
     lastpipe: false,
+    importsAny: imports && environment.rest === 'unknown',
+    passedIFS:
+      ifs === undefined || imports
+        ? undefined
+        : variant === 'zsh'
+          ? ifs
+          : { kind: 'maybe-unset' },
   };
 }
 
@@ -237,6 +258,8 @@ export const clone = (scope: Scope): Scope => ({
   unaliased: new Map(scope.unaliased),
   allexport: scope.allexport,
   lastpipe: scope.lastpipe,
+  importsAny: scope.importsAny,
+  passedIFS: scope.passedIFS,
 });
 
 const sameEach = <K, V>(
@@ -353,7 +376,18 @@ export const same = (a: Scope, b: Scope): boolean =>
     : sameSet(a.shadowed, b.shadowed)) &&
   sameEach(a.unaliased, b.unaliased, sameReady) &&
   a.allexport === b.allexport &&
-  a.lastpipe === b.lastpipe;
+  a.lastpipe === b.lastpipe &&
+  a.importsAny === b.importsAny &&
+  samePassed(a.passedIFS, b.passedIFS);
+
+const samePassed = (
+  a: EnvironmentValue | undefined,
+  b: EnvironmentValue | undefined,
+): boolean =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.kind === b.kind &&
+      (a.kind !== 'set' || (b.kind === 'set' && a.value === b.value));
 
 // Each name that `a` or `b` holds, with the value both give it, else what `differ` gives
 // for the two (undefined for a name one does not hold); `differ` returning undefined drops
@@ -535,5 +569,10 @@ export function join(
     ),
     allexport: a.allexport === b.allexport ? a.allexport : null,
     lastpipe: a.lastpipe === b.lastpipe ? a.lastpipe : null,
+    importsAny: a.importsAny || b.importsAny,
+    // Both paths start from one environment: they pass on its IFS, or one stopped.
+    passedIFS: samePassed(a.passedIFS, b.passedIFS)
+      ? a.passedIFS
+      : { kind: 'maybe-unset' },
   };
 }
