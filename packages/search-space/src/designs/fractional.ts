@@ -1,70 +1,14 @@
 import {
   type Configuration,
-  type FactorNode,
   type Factors,
   type Scalar,
   type SearchSpace,
+  Steps,
   compiledTree,
+  isContinuous,
 } from '../space.ts';
+import { branches } from './branches.ts';
 import { ReductionTooLargeError, gsd } from './gsd.ts';
-
-// A factor of a branch in grid order: fixed at the level the branch chose, or free over its values.
-type Slot =
-  | { readonly kind: 'fixed'; readonly name: string; readonly value: Scalar }
-  | {
-      readonly kind: 'free';
-      readonly name: string;
-      readonly values: readonly Scalar[];
-    };
-
-// A branch: one level chosen for every factor that owns factors; the rest is a flat full factorial.
-type Branch = readonly Slot[];
-
-const ownsFactors = (factor: FactorNode) =>
-  factor.kind === 'levels' &&
-  factor.levels.some((level) => level.factors.length > 0);
-
-// The branches of a list of factors, in grid order: the first factor varies slowest (ADR 0004).
-function splitIntoBranches(factors: readonly FactorNode[]): Branch[] {
-  return factors.reduce<Branch[]>(
-    (prefixes, factor) =>
-      prefixes.flatMap((prefix) =>
-        branchesUnder(factor).map((slots) => [...prefix, ...slots]),
-      ),
-    [[]],
-  );
-}
-
-function branchesUnder(factor: FactorNode): Branch[] {
-  if (factor.kind === 'steps')
-    return [
-      [
-        {
-          kind: 'free',
-          name: factor.name,
-          values: Array.from({ length: Number(factor.size) }, (_, step) =>
-            factor.valueAt(step),
-          ),
-        },
-      ],
-    ];
-  if (!ownsFactors(factor))
-    return [
-      [
-        {
-          kind: 'free',
-          name: factor.name,
-          values: factor.levels.map((level) => level.value),
-        },
-      ],
-    ];
-  return factor.levels.flatMap((level) =>
-    splitIntoBranches(level.factors).map((slots) => [
-      { kind: 'fixed', name: factor.name, value: level.value } as const,
-      ...slots,
-    ]),
-  );
-}
 
 // Every row of level indices of a flat full factorial, the last factor fastest.
 const fullFactorial = (counts: readonly number[]): number[][] =>
@@ -108,18 +52,27 @@ export function fractional<const F extends Factors>(
     throw new RangeError(
       `reduction is a whole number of at least 2, not ${reduction}.`,
     );
-  const { factors } = compiledTree(space);
-  return splitIntoBranches(factors).flatMap((branch) => {
-    const free = branch.filter((slot) => slot.kind === 'free');
+  compiledTree(space); // refuses a continuous range, which has no grid
+  // A branch fixes only the factors that own factors; every other factor is free.
+  return branches(space.factors, 'owners').flatMap((branch) => {
+    const free = branch.flatMap((slot): (readonly Scalar[])[] => {
+      if (slot.kind === 'fixed') return [];
+      if (slot.kind === 'levels') return [slot.values];
+      if (isContinuous(slot.range))
+        throw new TypeError(
+          'compiledTree refuses a space with a continuous range.',
+        );
+      return [new Steps(slot.range).values()];
+    });
     return subsetRows(
-      free.map((slot) => slot.values.length),
+      free.map((values) => values.length),
       reduction,
     ).flatMap((row) => {
       const values: Record<string, Scalar> = {};
       let column = 0;
       for (const slot of branch)
         values[slot.name] =
-          slot.kind === 'fixed' ? slot.value : slot.values[row[column++]!]!;
+          slot.kind === 'fixed' ? slot.value : free[column]![row[column++]!]!;
       return space.contains(values) ? [space.configuration(values)] : [];
     });
   });

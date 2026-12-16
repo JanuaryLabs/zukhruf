@@ -7,35 +7,8 @@ import {
   SearchSpaceError,
   Steps,
   isContinuous,
-  isRange,
 } from '../space.ts';
-
-// One factor of a combination: a level that is fixed, or a range the design varies.
-type Slot =
-  | { readonly kind: 'level'; readonly name: string; readonly value: Scalar }
-  | { readonly kind: 'range'; readonly name: string; readonly range: Range };
-
-// Every combination of the levels of `factors`, in grid order (ADR 0004): the first factor slowest,
-// a level's own factors right after it. A range is one slot of each combination.
-function combinations(factors: Factors): Slot[][] {
-  let result: Slot[][] = [[]];
-  for (const [name, factor] of Object.entries(factors)) {
-    const alternatives: Slot[][] = isRange(factor)
-      ? [[{ kind: 'range', name, range: factor }]]
-      : factor.flatMap((level) =>
-          (level.factors ? combinations(level.factors) : [[]]).map(
-            (rest): Slot[] => [
-              { kind: 'level', name, value: level.value },
-              ...rest,
-            ],
-          ),
-        );
-    result = result.flatMap((prefix) =>
-      alternatives.map((alternative) => [...prefix, ...alternative]),
-    );
-  }
-  return result;
-}
+import { branches } from './branches.ts';
 
 type Coded = -1 | 0 | 1;
 
@@ -108,13 +81,14 @@ export function responseSurface<const F extends Factors>(
   options: ResponseSurfaceOptions,
 ): Configuration<F>[] {
   const chosen = new Map<string, Configuration<F>>();
-  for (const combination of combinations(space.factors)) {
+  // Every factor of levels is fixed, so a branch is one combination of levels over its ranges.
+  for (const combination of branches(space.factors, 'levels')) {
     const ranges = combination.filter((slot) => slot.kind === 'range');
     const named = () =>
       JSON.stringify(
         Object.fromEntries(
           combination.flatMap((slot) =>
-            slot.kind === 'level' ? [[slot.name, slot.value]] : [],
+            slot.kind === 'fixed' ? [[slot.name, slot.value]] : [],
           ),
         ),
       );
@@ -131,7 +105,7 @@ export function responseSurface<const F extends Factors>(
       const values: Record<string, Scalar> = {};
       for (const slot of combination)
         values[slot.name] =
-          slot.kind === 'level'
+          slot.kind === 'fixed'
             ? slot.value
             : natural(slot.range, point[position.get(slot.name)!]!);
       if (!space.contains(values)) continue;

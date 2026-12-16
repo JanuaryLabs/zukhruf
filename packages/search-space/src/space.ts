@@ -298,6 +298,13 @@ export class Steps {
     return Number((this.#low + step * this.#width).toFixed(this.#decimals));
   }
 
+  /** Every value of the range, from `low` up. */
+  values(): number[] {
+    return Array.from({ length: Number(this.size) }, (_, step) =>
+      this.valueAt(step),
+    );
+  }
+
   /** The value of the step nearest to `value`. */
   nearest(value: number): number {
     return this.valueAt(Math.round((value - this.#low) / this.#width));
