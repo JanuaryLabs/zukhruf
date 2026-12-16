@@ -6,7 +6,8 @@ import { pipeline } from 'node:stream/promises';
 
 import canonicalize from 'canonicalize';
 
-import { hasCode } from './guards.ts';
+import { isErrno } from '@zukhruf/fs';
+
 import type { Input, JsonValue, RelativePath } from './stage.ts';
 
 /** The fingerprint of a definition: sha256 of its canonical JSON (RFC 8785). */
@@ -65,7 +66,7 @@ async function filesAt(
   try {
     stats = await stat(absolute);
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return [];
+    if (isErrno(error, 'ENOENT')) return [];
     throw error;
   }
   if (stats.isFile()) return [posixPath(relative(root, absolute))];

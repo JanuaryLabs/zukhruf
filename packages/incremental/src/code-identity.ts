@@ -9,8 +9,10 @@ import canonicalize from 'canonicalize';
 import { Visitor, parseSync } from 'oxc-parser';
 import { ResolverFactory } from 'oxc-resolver';
 
+import { isErrno } from '@zukhruf/fs';
+
 import { fileFingerprint, posixPath } from './fingerprint.ts';
-import { hasCode, isRecord } from './guards.ts';
+import { isRecord } from './guards.ts';
 import type { RelativePath } from './stage.ts';
 import type { Reason } from './status.ts';
 
@@ -106,7 +108,7 @@ export async function codeIdentity(
     try {
       file = await realpath(listed);
     } catch (error) {
-      if (!hasCode(error, 'ENOENT')) throw error;
+      if (!isErrno(error, 'ENOENT')) throw error;
       untracked.push(untrackedCode(listed, listed, 'unresolved'));
       continue;
     }
@@ -372,7 +374,7 @@ function dependencyManifest(
   try {
     return findPackageJSON(name, pathToFileURL(declaredIn));
   } catch (error) {
-    if (hasCode(error, 'ERR_MODULE_NOT_FOUND')) return undefined;
+    if (isErrno(error, 'ERR_MODULE_NOT_FOUND')) return undefined;
     throw error;
   }
 }

@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { join, posix, resolve, win32 } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { FileLock } from '@zukhruf/fs';
+import { FileLock, isErrno } from '@zukhruf/fs';
 
 import { CodeReader, codeIdentity } from './code-identity.ts';
 import {
@@ -10,7 +10,6 @@ import {
   inputFingerprints,
   outputFingerprints,
 } from './fingerprint.ts';
-import { hasCode } from './guards.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
 import { type Lock, type LockEntry, readLock, writeLock } from './lock.ts';
 import { MissingOutputError } from './missing-output-error.ts';
@@ -250,7 +249,7 @@ export class Pipeline {
       try {
         await stat(join(this.#root, output));
       } catch (error) {
-        if (hasCode(error, 'ENOENT')) throw new MissingOutputError(output);
+        if (isErrno(error, 'ENOENT')) throw new MissingOutputError(output);
         throw error;
       }
   }

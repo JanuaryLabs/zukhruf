@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 
-import { atomicWrite } from '@zukhruf/fs';
+import { atomicWrite, isErrno } from '@zukhruf/fs';
 
-import { hasCode, isRecord } from './guards.ts';
+import { isRecord } from './guards.ts';
 import { LockFileError } from './lock-file-error.ts';
 import type { RelativePath } from './stage.ts';
 
@@ -47,7 +47,7 @@ export async function readLock(
   try {
     text = await readFile(path, 'utf8');
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return { kind: 'absent' };
+    if (isErrno(error, 'ENOENT')) return { kind: 'absent' };
     throw error;
   }
   let parsed: unknown;
