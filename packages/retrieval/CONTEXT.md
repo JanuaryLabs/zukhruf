@@ -88,6 +88,10 @@ _Avoid_: Full-text search, lexical search, sparse retriever, BM25 (the name of o
 The two parameters of BM25 on the SQLite keyword retriever, as Lucene's `BM25Similarity` names them. `k1` sets how fast the score of a term stops growing with its count in a passage (finite, 0 or more; 1.2 when absent). `b` sets how much the length of a passage lowers its score (0 to 1; 0.75 when absent). A host tunes them on its own queries ([ADR 0034](./docs/adr/0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md)).
 _Avoid_: Saturation and length normalization as option names (the effects, not the parameters)
 
+**Column weight**:
+The weight of one column of the FTS5 table that a SQLite match searches, as the arguments of FTS5's `bm25(index, w1, w2, …)` and the field boosts of BM25F name it. The hits of a match give them as `weights`, in column order; a hit in a column counts as its weight in the frequency of its phrase, and a missing weight is 1 ([ADR 0035](./docs/adr/0035-a-sqlite-match-states-per-column-weights-and-retrieval-bm25-applies-them-as-fts5-does.md)).
+_Avoid_: Field boost (Elasticsearch's name for a query-time boost of a field), column rank
+
 **Keyword index**:
 The index of the passage contract that a keyword retriever searches, which elt writes: an FTS5 table on SQLite, a `tsvector` column on Postgres, a full-text index on SQL Server. `SqliteKeywordIndex({ store, table })`, `PostgresKeywordIndex({ store, column, configuration? })` and `SqlServerKeywordIndex({ store, table })` name it once, and each match over it takes it ([ADR 0027](./docs/adr/0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)).
 _Avoid_: Full-text table, search index

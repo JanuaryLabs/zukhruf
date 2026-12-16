@@ -6,10 +6,21 @@ import type { SqliteKeywordIndex } from './sqlite-keyword-index.ts';
  * The passages that a match finds, as one FTS5 query (sqlite.org/fts5.html
  * section 3). The first `scored` phrases of `match`, in the order they
  * appear, add to the score; the phrases after them only restrict which
- * passages match. `'none'` when no row can match, so no statement runs.
+ * passages match. `weights` weights the columns of the FTS5 table, in the
+ * order of its columns, as FTS5's `bm25(index, w1, w2, …)` does
+ * (sqlite.org/fts5.html section 5.1.1): each time a column holds a phrase
+ * counts as its weight in the term frequency of the phrase, and the length of
+ * the passage stays the tokens of every column. A column with no weight
+ * weighs 1, as in FTS5; each weight is a finite number of 0 or more. `'none'`
+ * when no row can match, so no statement runs.
  */
 export type SqliteHits =
-  { readonly match: string; readonly scored: number } | 'none';
+  | {
+      readonly match: string;
+      readonly scored: number;
+      readonly weights?: readonly number[];
+    }
+  | 'none';
 
 /**
  * The trials a match may run before it gives its hits, in the unit that the

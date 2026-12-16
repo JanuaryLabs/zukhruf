@@ -1,5 +1,7 @@
 # The SQLite keyword retriever scores with Lucene's BM25 through a native FTS5 function, and takes k1 and b
 
+Superseded in part on 2026-12-16 (#8401) for column weights. A match states one weight for each column of the FTS5 table, and `retrieval_bm25(index, k1, b, scored, w1, w2, …)` weights the hits of each column as FTS5's `bm25()` does ([ADR 0035](./0035-a-sqlite-match-states-per-column-weights-and-retrieval-bm25-applies-them-as-fts5-does.md)).
+
 Status: Accepted 2026-12-10 (backlog #7499).
 
 Decision-makers: Ezz, on one split that the evidence did not decide: a native library that every host must load, so each host opens its keyword index connection with `allowExtension: true` (#7499 decision 324, 2026-12-10: "go, the native FTS5 auxiliary function retrieval_bm25 (hosts must open SQLite with allowExtension: true)"); the zukhruf session retrieval-eval-report-page (the design and the probe, 2026-12-10) and the zukhruf session zukhruf-32 (the measurements of 2026-12-16), from the evidence below.

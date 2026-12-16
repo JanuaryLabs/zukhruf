@@ -1684,3 +1684,244 @@ void test.each([Number.NaN, 0, -1, 1.5], (scored) =>
     assert.equal(statements.length, 0);
   }),
 );
+
+// Passages of two columns, title and body, as a host such as agent-backlog
+// indexes its items: an FTS5 table fts5(title, body) over its keywords.
+const fieldedCorpus = [
+  { id: 't1', title: 'cache eviction', body: 'notes on the server pool' },
+  { id: 't2', title: 'server notes', body: 'cache cache eviction policy' },
+  { id: 't3', title: 'memory pressure', body: 'the cache of the server' },
+  { id: 't4', title: 'release notes', body: 'nothing about it' },
+];
+
+/** Writes the passages of two columns into the database, each of its own source, and gives the keyword index over them. */
+function fielded(
+  database: DatabaseSync,
+  passages: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly body: string;
+  }[] = fieldedCorpus,
+): SqliteKeywordIndex {
+  database.exec(`
+    CREATE TABLE docs_keywords (rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, source TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL) STRICT;
+    CREATE VIRTUAL TABLE docs_fielded_fts USING fts5(title, body, content = 'docs_keywords');
+    CREATE TRIGGER docs_keywords_ai AFTER INSERT ON docs_keywords BEGIN INSERT INTO docs_fielded_fts (rowid, title, body) VALUES (new.rowid, new.title, new.body); END;
+    CREATE VIEW docs_passages AS SELECT rowid AS rowid, id, source, 0 AS seq, 0 AS start, length(body) AS "end", body AS text, title FROM docs_keywords;
+  `);
+  const keyword = database.prepare(
+    'INSERT INTO docs_keywords (id, source, title, body) VALUES (?, ?, ?, ?)',
+  );
+  for (const { id, title, body } of passages)
+    keyword.run(id, `doc-${id}`, title, body);
+  return new SqliteKeywordIndex({
+    store: new SqlitePassageStore({
+      database,
+      passages: 'docs_passages',
+      metadata: (columns) => columns,
+    }),
+    table: 'docs_fielded_fts',
+  });
+}
+
+/** A host match: OrMatch's hits, with the column weights given. */
+const weighted = (
+  index: SqliteKeywordIndex,
+  weights: readonly number[],
+): SqliteMatch<Metadata> => ({
+  index,
+  hits: (query) => {
+    const hits = new OrMatch(index).hits(query);
+    return hits === 'none' ? hits : { ...hits, weights };
+  },
+});
+
+// The scores of 'cache eviction' over fieldedCorpus at k1 1.2 and b 0.75, by
+// hand, as FTS5's bm25(index, w1, w2) weights columns: for each word,
+// idf * f / (f + k1 * (1 - b + b * D / avgdl)), with
+// f = w1 * (its count in title) + w2 * (its count in body), and D the words
+// of title and body together. N = 4 and avgdl = 25 / 4 = 6.25; t1, t2 and t3
+// hold 7, 6 and 7 words. cache is in 3 passages, so its idf is
+// ln(1 + 1.5 / 3.5) = 0.3566749439387324; eviction is in 2, so its idf is
+// ln(1 + 2.5 / 2.5) = 0.6931471805599453. t1 holds both once in title, t2
+// cache twice and eviction once in body, t3 cache once in body. Best first.
+const titleAsBody = [
+  ['t2', 0.545766554166808],
+  ['t1', 0.4548622723131186],
+  ['t3', 0.1545385372351527],
+] as const;
+const titleTwice = [
+  ['t1', 0.6347171248480519],
+  ['t2', 0.545766554166808],
+  ['t3', 0.1545385372351527],
+] as const;
+const titleTenfold = [
+  ['t1', 0.92838886142437],
+  ['t2', 0.545766554166808],
+  ['t3', 0.1545385372351527],
+] as const;
+
+void test.each(
+  [
+    [
+      'OrMatch, which gives no weights',
+      (index: SqliteKeywordIndex) => new OrMatch(index),
+      titleAsBody,
+    ],
+    [
+      'weights 1 and 1',
+      (index: SqliteKeywordIndex) => weighted(index, [1, 1]),
+      titleAsBody,
+    ],
+    [
+      'weights 2 and 1',
+      (index: SqliteKeywordIndex) => weighted(index, [2, 1]),
+      titleTwice,
+    ],
+    [
+      'the weight 2 alone, so body weighs 1',
+      (index: SqliteKeywordIndex) => weighted(index, [2]),
+      titleTwice,
+    ],
+    [
+      'weights 10 and 1',
+      (index: SqliteKeywordIndex) => weighted(index, [10, 1]),
+      titleTenfold,
+    ],
+    [
+      'weights 0 and 1, so a word in title adds nothing',
+      (index: SqliteKeywordIndex) => weighted(index, [0, 1]),
+      [
+        ['t2', 0.545766554166808],
+        ['t3', 0.1545385372351527],
+        ['t1', 0],
+      ],
+    ],
+  ] as const,
+  ([name, match, expected]) =>
+    test(`under ${name}, each passage of two columns scores BM25 with each column's count of a word times its weight`, async () => {
+      // Arrange
+      using database = open(':memory:', { allowExtension: true });
+      const retriever = new SqliteBM25Retriever({
+        matching: match(fielded(database)),
+      });
+
+      // Act
+      const results = (await retriever.retrieve('cache eviction')).passages;
+
+      // Assert
+      assertScores(
+        results.map(({ passage, score }) => [passage.id, score]),
+        expected,
+      );
+    }),
+);
+
+test('a host match that weighs title 10 and body 1 ranks a passage that holds the word in its title above one that holds it in its body, which the two tie without weights', async () => {
+  // Arrange: a and b have the same length and hold rotate once each.
+  using database = open(':memory:', { allowExtension: true });
+  const index = fielded(database, [
+    { id: 'a', title: 'logs', body: 'rotate daily' },
+    { id: 'b', title: 'rotate', body: 'logs daily' },
+    { id: 'c', title: 'nothing', body: 'here at all' },
+  ]);
+
+  // Act
+  const plain = (
+    await new SqliteBM25Retriever({ matching: new OrMatch(index) }).retrieve(
+      'rotate',
+    )
+  ).passages;
+  const titled = (
+    await new SqliteBM25Retriever({
+      matching: weighted(index, [10, 1]),
+    }).retrieve('rotate')
+  ).passages;
+
+  // Assert
+  assert.deepEqual(ids(plain), ['a', 'b']);
+  assert.equal(plain[0]?.score, plain[1]?.score);
+  assert.deepEqual(ids(titled), ['b', 'a']);
+});
+
+void test.each(
+  [
+    ['no grouping', undefined],
+    ['a FieldCollapse on source', new FieldCollapse({ field: 'source' })],
+    [
+      'InnerHits over a FieldCollapse on source',
+      new InnerHits({ over: new FieldCollapse({ field: 'source' }), size: 1 }),
+    ],
+  ] as const,
+  ([name, grouping]) =>
+    test(`under ${name}, after the host closes its connection and opens it again, the column weights of a host match score each passage`, async () => {
+      // Arrange: the open connection is a new SQLite connection on the same
+      // DatabaseSync, without retrieval_bm25, and in memory it starts empty.
+      // Each passage has a source of its own, so a head is a passage.
+      using database = open(':memory:', { allowExtension: true });
+      const retriever = new SqliteBM25Retriever({
+        matching: weighted(fielded(database), [10, 1]),
+        grouping,
+      });
+      database.close();
+      database.open();
+      fielded(database);
+
+      // Act
+      const results = (await retriever.retrieve('cache eviction')).passages;
+
+      // Assert
+      assertScores(
+        results.map(({ passage, score }) => [passage.id, score]),
+        titleTenfold,
+      );
+    }),
+);
+
+void test.each([Number.NaN, -1, Number.POSITIVE_INFINITY], (weight) =>
+  test(`a host SqliteMatch whose hits give a weight of ${weight}, not a finite number of 0 or more, rejects with a RangeError that names it before any statement runs`, async () => {
+    // Arrange: the authorizer sees each statement that SQLite compiles.
+    using database = open(':memory:', { allowExtension: true });
+    const index = fielded(database);
+    const retriever = new SqliteBM25Retriever({
+      matching: {
+        index,
+        hits: () => ({ match: '"cache"', scored: 1, weights: [1, weight] }),
+      },
+    });
+    const statements: number[] = [];
+    database.setAuthorizer((action) => {
+      statements.push(action);
+      return constants.SQLITE_OK;
+    });
+
+    // Act
+    const call = retriever.retrieve('cache');
+
+    // Assert
+    await assert.rejects(call, {
+      name: 'RangeError',
+      message: `Each weight of the hits of a SqliteMatch is a finite number of 0 or more, not ${weight}`,
+    });
+    // A length, not deepEqual: deepEqual would narrow statements to never[].
+    assert.equal(statements.length, 0);
+  }),
+);
+
+test('a host SqliteMatch whose hits give more weights than the index has columns rejects with the SQLite error of retrieval_bm25', async () => {
+  // Arrange
+  using database = open(':memory:', { allowExtension: true });
+  const retriever = new SqliteBM25Retriever({
+    matching: weighted(fielded(database), [1, 1, 1]),
+  });
+
+  // Act
+  const call = retriever.retrieve('cache');
+
+  // Assert
+  await assert.rejects(call, {
+    code: 'ERR_SQLITE_ERROR',
+    message:
+      'retrieval_bm25 takes a weight for each column of the index, at most 2, not 3',
+  });
+});

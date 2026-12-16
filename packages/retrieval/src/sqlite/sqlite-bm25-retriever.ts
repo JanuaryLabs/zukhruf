@@ -32,8 +32,9 @@ import type { SqliteCounts, SqliteHits, SqliteMatch } from './sqlite-match.ts';
  * idf * f / (f + k1 * (1 - b + b * D / avgdl)), with
  * idf = ln(1 + (N - n + 0.5) / (n + 0.5)), added over the phrases.
  * N is the rows of the index, n the rows that hold the phrase, f the times
- * the row holds it, D the tokens of the row, and avgdl the tokens of the
- * index divided by N. A higher score is better (ADR 0005), and a score is
+ * the row holds it, each in a column of weight w counted as w (the weights of
+ * the hits, 1 when they give none), D the tokens of the row, and avgdl the
+ * tokens of the index divided by N. A higher score is better (ADR 0005), and a score is
  * never negative. The SQL function `retrieval_bm25`, which
  * `SqliteKeywordIndex` loads, computes it. It checks the call, reads the
  * keyword query of the bundle (ADR 0013) and hands it to its match, a
@@ -242,10 +243,13 @@ export class SqliteBM25Retriever<
   /**
    * The relation of the hits, `"rowid"` and `"score"`: the passages that
    * the FTS5 query of the match finds, each scored by its first `scored`
-   * phrases. The rows are not ordered and not cut, and the filter is not
-   * applied: the retriever does each (ADR 0028). A host match can give any
-   * number as `scored`, so one that is not a whole number of 1 or more is a
-   * RangeError before any statement runs.
+   * phrases, with the column weights of the hits. The rows are not ordered
+   * and not cut, and the filter is not applied: the retriever does each (ADR
+   * 0028). A host match can give any number as `scored` and as a weight, so
+   * a `scored` that is not a whole number of 1 or more, or a weight that is
+   * not a finite number of 0 or more, is a RangeError before any statement
+   * runs. More weights than the index has columns is an error of the
+   * statement, since only FTS5 knows its columns.
    */
   #scored(hits: Exclude<SqliteHits, 'none'>): {
     readonly sql: string;
@@ -255,10 +259,16 @@ export class SqliteBM25Retriever<
       throw new RangeError(
         `The scored of the hits of a SqliteMatch is a whole number of 1 or more, not ${String(hits.scored)}`,
       );
+    const { weights = [] } = hits;
+    for (const weight of weights)
+      if (!(Number.isFinite(weight) && weight >= 0))
+        throw new RangeError(
+          `Each weight of the hits of a SqliteMatch is a finite number of 0 or more, not ${String(weight)}`,
+        );
     const { index } = this.#index;
     return {
-      sql: `SELECT ${index}.rowid AS "rowid", retrieval_bm25(${index}, ?, ?, ?) AS "score" FROM ${index} WHERE ${index} MATCH ?`,
-      parameters: [this.#k1, this.#b, hits.scored, hits.match],
+      sql: `SELECT ${index}.rowid AS "rowid", retrieval_bm25(${index}, ?, ?, ?${', ?'.repeat(weights.length)}) AS "score" FROM ${index} WHERE ${index} MATCH ?`,
+      parameters: [this.#k1, this.#b, hits.scored, ...weights, hits.match],
     };
   }
 

@@ -430,6 +430,8 @@ Choose `k1` and `b` from a measurement on queries of your own, and never take an
 
 The [recipe](./docs/recipes/tune-bm25-k1-and-b-for-your-corpus.md) chooses `k1` and `b` for a corpus on held-out queries.
 
+A match over an FTS5 table of more than one column can weight its columns, as FTS5's `bm25(index, w1, w2, …)` does: its hits give `weights`, one for each column in column order, and a missing one is 1. A hit in a column counts as that column's weight in the frequency of its phrase, and the length of the passage stays the tokens of every column. A host match that ranks a title hit above a body hit over `fts5(title, body)` gives `{ ...hits, weights: [3, 1] }`. A weight that is not a finite number of 0 or more is a `RangeError`, and more weights than columns is an error of the statement ([ADR 0035](./docs/adr/0035-a-sqlite-match-states-per-column-weights-and-retrieval-bm25-applies-them-as-fts5-does.md)). The built-in matches give no weights.
+
 The score comes from `retrieval_bm25`, a native FTS5 function of this package. `SqliteKeywordIndex` loads it into the connection of its store, so the host has a duty:
 
 - **Open each connection that a `SqliteKeywordIndex` is built on with `allowExtension: true`**: `new DatabaseSync(path, { allowExtension: true })`. Without it, `SqliteKeywordIndex` throws a `TypeError`, and there is no fallback to `bm25()`. A read-only connection can load it too: `open(path, { readOnly: true, allowExtension: true })` of `@zukhruf/sqlite-open` loads the library and still refuses a write.
@@ -2112,7 +2114,11 @@ class SqliteKeywordIndex<M extends Metadata = Metadata> {
   }); // loads retrieval_bm25 into the connection of the store: open it with allowExtension: true, else a TypeError
 }
 type SqliteHits =
-  | { readonly match: string; readonly scored: number } // the FTS5 query that finds the passages, and how many of its first phrases score them
+  | {
+      readonly match: string; // the FTS5 query that finds the passages
+      readonly scored: number; // how many of its first phrases score them
+      readonly weights?: readonly number[]; // one weight for each column of the FTS5 table, in column order, as bm25(index, w1, w2, …); a missing one is 1
+    }
   | 'none'; // no row can match, so no statement runs
 interface SqliteCounts {
   holding(match: string, atMost: number): number; // units that hold the FTS5 query: passages, or heads under a grouping
@@ -2373,7 +2379,8 @@ class SqlServerKeywordRetriever<
 - [ADR 0031](./docs/adr/0031-every-passage-carries-the-document-it-comes-from-as-its-source.md): every passage carries the document it comes from, as its source.
 - [ADR 0032](./docs/adr/0032-the-sqlite-embedding-retriever-holds-a-vector-search-in-sql-or-in-memory.md): the SQLite embedding retriever holds a vector search, in SQL or in memory.
 - [ADR 0033](./docs/adr/0033-a-collapse-checks-its-field-by-a-constraint-of-postprocess-so-a-generic-composition-holds-one.md): a Collapse checks its field by a constraint of postprocess, so a generic composition holds one.
-- [ADR 0034](./docs/adr/0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md): the SQLite keyword retriever scores with Lucene's BM25 through a native FTS5 function, and takes k1 and b.
+- [ADR 0034](./docs/adr/0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md): the SQLite keyword retriever scores with Lucene's BM25 through a native FTS5 function, and takes k1 and b (superseded in part by ADR 0035).
+- [ADR 0035](./docs/adr/0035-a-sqlite-match-states-per-column-weights-and-retrieval-bm25-applies-them-as-fts5-does.md): a SQLite match states per-column weights, and retrieval_bm25 applies them as FTS5 does.
 
 ## Development
 

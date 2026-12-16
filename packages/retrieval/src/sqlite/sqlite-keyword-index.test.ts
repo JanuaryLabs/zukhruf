@@ -248,3 +248,25 @@ test('a keyword index over a closed connection rethrows the error of node:sqlite
     },
   );
 });
+
+void test.each([-1, Number.POSITIVE_INFINITY, Number.NaN, '2'], (weight) =>
+  test(`a column weight of ${JSON.stringify(weight)}, not a finite number of 0 or more, is an SQLite error of retrieval_bm25 that names its column`, () => {
+    // Arrange: node:sqlite binds NaN as NULL.
+    using database = indexed(open(':memory:', { allowExtension: true }));
+
+    // Act
+    const run = () =>
+      database
+        .prepare(
+          `SELECT retrieval_bm25(docs_passages_fts, 1.2, 0.75, 1, ?) FROM docs_passages_fts WHERE docs_passages_fts MATCH '"memory"'`,
+        )
+        .all(weight);
+
+    // Assert
+    assert.throws(run, {
+      code: 'ERR_SQLITE_ERROR',
+      message:
+        'retrieval_bm25 takes the weight of column 1 as a finite number of 0 or more',
+    });
+  }),
+);

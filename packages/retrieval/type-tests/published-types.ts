@@ -805,6 +805,16 @@ export const hostSqliteMatch: SqliteMatch<Label> = {
     scored: 1,
   }),
 };
+// A match may weight the columns of the FTS5 table, each weight a number.
+export const hostWeightedMatch: SqliteMatch<Label> = {
+  index: labelsIndex,
+  hits: () => ({ match: '"a" OR "b"', scored: 2, weights: [10, 1] }),
+};
+export const textWeights: SqliteHits = {
+  match: '"a"',
+  scored: 1,
+  weights: ['2'], // TS2322
+};
 export const sqliteIndex = new SqliteBM25Retriever({
   matching: new OrMatch(labelsIndex),
   index: 'labels_fts', // TS2353

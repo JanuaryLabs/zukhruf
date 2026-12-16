@@ -117,6 +117,7 @@ export class SqliteExactSearch<M extends Metadata = Metadata> implements SqliteV
 export type SqliteHits = {
     readonly match: string;
     readonly scored: number;
+    readonly weights?: readonly number[];
 } | 'none';
 
 // @public
