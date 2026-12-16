@@ -650,8 +650,8 @@ suite('walk', () => {
         'an alias that a function defines, which counts once the function is called',
         'f() { alias g=git; }\nf\ng reset --hard',
         [
-          '0:bash /start inherited alias g=git',
           '0:bash /start inherited f',
+          '0:bash /start inherited alias g=git',
           '0:bash /start inherited g reset --hard',
           '0:bash /start inherited git reset --hard',
         ],
@@ -1069,7 +1069,7 @@ suite('walk', () => {
         'a call of a function that sets it',
         'x=git; f() { x=git; }; x=ls; f; $x push',
         'bash',
-        [['f'], ['unknown', '$x']],
+        [['f'], ['git', 'push']],
       ],
       [
         'a value with a blank in zsh, which splits no unquoted parameter by default',
@@ -1954,13 +1954,13 @@ suite('folder', () => {
         'a call of a function that changes the folder',
         'up() { cd ..; }; go() { up; }; keep() { ls; }; keep; pwd; go; pwd',
         [
-          '/start cd',
-          '/start up',
-          '/start ls',
           '/start keep',
+          '/start ls',
           '/start pwd',
           '/start go',
-          'null pwd',
+          '/start up',
+          '/start cd',
+          '/ pwd',
         ],
       ],
     ] as const,
@@ -2329,10 +2329,10 @@ suite('path and substitution', () => {
         'a function body below its declaration',
         'f() { a; b | c; }; f',
         [
+          '0 f: ;1/2',
           '0 a: ;0/2 ;0/2',
           '0 b: ;0/2 ;1/2 |x',
           '0 c: ;0/2 ;1/2 |y',
-          '0 f: ;1/2',
         ],
       ],
     ] as const,
@@ -2482,8 +2482,8 @@ suite('control flow', () => {
       [
         'a while whose second pass runs a value the first pass wrote',
         'x=ls; while :; do $x; x=git; done',
-        ['0:bash /start inherited :', 'unknown $x'],
-        { todo: '#8791' },
+        ['0:bash null inherited :', 'unknown $x'],
+        {},
       ],
       [
         'a cd in an if with no else',
@@ -2547,7 +2547,7 @@ suite('control flow', () => {
         'a function that is never called',
         'f(){ git push; }; ls',
         ['0:bash /start inherited ls'],
-        { todo: '#8791' },
+        {},
       ],
       [
         'a break, which ends the loop',
@@ -2707,8 +2707,8 @@ suite('control flow', () => {
         'a function named exit, which runs in place of the builtin',
         'exit() { a; }; exit; git push',
         [
-          '0:bash /start inherited a',
           '0:bash /start inherited exit',
+          '0:bash /start inherited a',
           '0:bash /start inherited git push',
         ],
         {},
@@ -2792,6 +2792,501 @@ suite('control flow', () => {
         ],
         {},
       ],
+      [
+        'a function whose (( )) reads a value that holds an assignment the line writes later',
+        "f(){ (( y )); }; x=ls; y='x=5'; f; $x push",
+        ['0:bash /start inherited f', 'unknown $x push'],
+        {},
+      ],
+      [
+        'a function whose let reads a value that holds an assignment the line writes later',
+        "f(){ let y; }; x=ls; y='x=5'; f; $x push",
+        ['0:bash /start inherited f', 'unknown $x push'],
+        {},
+      ],
+      [
+        'a function named cd, which runs in place of the builtin',
+        'cd() { :; }; cd sub; git push',
+        [
+          '0:bash /start inherited cd sub',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named unset, which runs in place of the builtin',
+        'unset() { :; }; x=git; unset x; $x push',
+        [
+          '0:bash /start inherited unset x',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named read, which runs in place of the builtin',
+        'read() { :; }; x=git; read x <<< ls; $x push',
+        [
+          '0:bash /start inherited read x',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named eval, which runs in place of the builtin',
+        "eval() { :; }; eval 'git push'; a",
+        [
+          '0:bash /start inherited eval git push',
+          '0:bash /start inherited :',
+          '0:bash /start inherited a',
+        ],
+        {},
+      ],
+      [
+        'a function named trap, which runs in place of the builtin',
+        "trap() { :; }; trap 'git push' EXIT; a",
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited :',
+          '0:bash /start inherited a',
+        ],
+        {},
+      ],
+      [
+        'builtin cd, which runs the builtin past a function of its name',
+        'cd() { a; }; builtin cd sub; git push',
+        [
+          '0:bash /start inherited cd sub',
+          '0:bash /start/sub inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named exit that export -f gives a nested bash',
+        'exit() { a; }; export -f exit; bash -c "exit; git push"',
+        [
+          '0:bash /start inherited bash -c exit; git push',
+          '1:bash /start inherited exit',
+          '1:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named exit that declare -fx gives sh, which finds the special builtin first',
+        'exit() { a; }; declare -fx exit; sh -c "exit; git push"',
+        [
+          '0:bash /start inherited sh -c exit; git push',
+          '1:posix /start inherited exit',
+        ],
+        {},
+      ],
+      [
+        'an exported function that unset -f removes before a nested bash',
+        'exit() { a; }; export -f exit; unset -f exit; bash -c "exit; git push"',
+        [
+          '0:bash /start inherited unset -f exit',
+          '0:bash /start inherited bash -c exit; git push',
+          '1:bash /start inherited exit',
+        ],
+        {},
+      ],
+      [
+        'a function named exit that unset -f removes',
+        'exit() { a; }; unset -f exit; exit; git push',
+        [
+          '0:bash /start inherited unset -f exit',
+          '0:bash /start inherited exit',
+        ],
+        {},
+      ],
+      [
+        'an unset of a name that is a variable and a function, which removes the variable',
+        'exit=1; exit() { a; }; unset exit; exit; git push',
+        [
+          '0:bash /start inherited unset exit',
+          '0:bash /start inherited exit',
+          '0:bash /start inherited a',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an exit that enable gives back after enable -n',
+        'enable -n exit; enable exit; exit; git push',
+        [
+          '0:bash /start inherited enable -n exit',
+          '0:bash /start inherited enable exit',
+          '0:bash /start inherited exit',
+        ],
+        {},
+      ],
+      [
+        'a function that sets an EXIT trap after trap - EXIT',
+        'f() { trap "git push" EXIT; }; trap - EXIT; f',
+        [
+          '0:bash /start inherited trap - EXIT',
+          '0:bash /start inherited f',
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function whose EXIT trap replaces one set before the call',
+        'f() { trap "git push" EXIT; }; trap a EXIT; f; b',
+        [
+          '0:bash /start inherited trap a EXIT',
+          '0:bash /start inherited f',
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited b',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an until whose last statement writes the value its condition runs',
+        'x=no; until $x; do x=git; done',
+        ['unknown $x'],
+        {},
+      ],
+      [
+        'a C-style for whose second pass runs a value the first pass wrote',
+        'x=ls; for ((i=0; i<2; i++)); do $x push; x=git; done',
+        ['unknown $x push'],
+        {},
+      ],
+      [
+        'a for whose pass runs eval, which writes a value the next pass runs',
+        "x=ls; for f in $(a); do $x push; eval 'x=git'; done",
+        [
+          '0:bash /start redirected a',
+          'unknown $x push',
+          '0:bash null inherited eval x=git',
+        ],
+        {},
+      ],
+      [
+        'a local in a function, which the return gives back',
+        'x=git; f(){ local x=ls; }; f; $x push',
+        ['0:bash /start inherited f', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a local with no value, which bash leaves unset in the function',
+        'x=ls; f(){ local x; $x push; }; f',
+        ['0:bash /start inherited f', 'unknown $x push'],
+        {},
+      ],
+      [
+        'a declare in a function, which makes a local',
+        'x=ls; f(){ declare x=a; }; f; $x push',
+        ['0:bash /start inherited f', '0:bash /start inherited ls push'],
+        {},
+      ],
+      [
+        'a declare -g in a function, which writes the caller',
+        'x=ls; f(){ declare -g x=git; }; f; $x push',
+        ['0:bash /start inherited f', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a local of an integer, which has no integer attribute in the call',
+        'declare -i n; f(){ local n=" 5"; cd "d$n"; git push; }; f',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited cd d 5',
+          '0:bash /start/d 5 inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a local that hid an integer, which has it again after the return',
+        'declare -i n; f(){ local n=" 5"; }; f; n=" 5"; cd "d$n"; git push',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited cd d5',
+          '0:bash /start/d5 inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function whose alias bash expanded as it read the body, redefined before the call',
+        'shopt -s expand_aliases\nalias g=git\nf(){ g push; }\nalias g=ls\nf',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited alias g=ls',
+          '0:bash /start inherited f',
+          '0:bash /start inherited g push',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function that reads the stdin a pipe gives its call',
+        'f(){ bash; }; echo "git push" | f',
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited f',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function that an if declares on one path',
+        'if a; then f(){ git push; }; fi; f',
+        [
+          '0:bash /start inherited a',
+          '0:bash /start inherited f',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'command, which runs no function',
+        'f(){ git push; }; command f',
+        ['0:bash /start inherited f'],
+        {},
+      ],
+      [
+        'a function that a variable names',
+        'x=f; f(){ git push; }; $x',
+        ['0:bash /start inherited f', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a function that export -f gives zsh, which does not read it',
+        'f(){ a; }; export -f f; zsh -c f; ls',
+        [
+          '0:bash /start inherited zsh -c f',
+          '1:zsh /start inherited f',
+          '0:bash /start inherited ls',
+        ],
+        {},
+      ],
+      [
+        'a while whose third pass runs a value two passes wrote, one after the other',
+        'x=ls; y=ls; n=0; while test $n != 3; do $x push; x=$y; y=git; n=$((n+1)); done',
+        ['0:bash null inherited test $n != 3', 'unknown $x push'],
+        {},
+      ],
+      [
+        'a C-style for whose post writes a value the next pass runs',
+        'x=ls; for ((; ; x=git)); do $x push; test "$x" = ls || break; done',
+        [
+          'unknown $x push',
+          '0:bash null inherited test $x = ls',
+          '0:bash null inherited break',
+        ],
+        {},
+      ],
+      [
+        'an unset of a name that is a variable and a function named cd, which keeps the function',
+        'cd=1; cd() { :; }; unset cd; cd sub; git push',
+        [
+          '0:bash /start inherited unset cd',
+          '0:bash /start inherited cd sub',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function that export -f gives zsh, which runs the builtin of its name',
+        'f(){ a; }; export -f f; zsh -c "f; cd sub; git push"',
+        [
+          '0:bash /start inherited zsh -c f; cd sub; git push',
+          '1:zsh /start inherited f',
+          '1:zsh /start inherited cd sub',
+          '1:zsh /start/sub inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function that calls another, which reads the local of its caller',
+        'x=a; f(){ local x=b; g; }; g(){ $x; }; f; $x',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited g',
+          '0:bash /start inherited b',
+          '0:bash /start inherited a',
+        ],
+        {},
+      ],
+      [
+        'a function named sudo, which bash runs in place of the wrapper',
+        'sudo(){ git push; }; sudo ls',
+        ['0:bash /start inherited sudo ls', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a function named command, which bash runs in place of the precommand',
+        'command(){ git push; }; command ls',
+        [
+          '0:bash /start inherited command ls',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named builtin, which runs in place of the builtin cd it names',
+        'builtin(){ cd /tmp; }; builtin cd /usr; git push',
+        [
+          '0:bash /start inherited builtin cd /usr',
+          '0:bash /start inherited cd /tmp',
+          '0:bash /tmp inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named timeout, which bash runs in place of the program',
+        'timeout(){ git push; }; timeout 5 ls',
+        [
+          '0:bash /start inherited timeout 5 ls',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named npx, which bash runs in place of the package runner',
+        'npx(){ git push; }; npx foo',
+        ['0:bash /start inherited npx foo', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a function named env, which bash runs in place of the program',
+        'env(){ git push; }; env ls',
+        ['0:bash /start inherited env ls', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a call with an assignment in front of it, which the body reads',
+        'f(){ $x push; }; x=ls; x=git f',
+        ['0:bash /start inherited f', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        "a call with an assignment in front of it, which gives the caller's value back",
+        'f(){ :; }; x=ls; x=git f; $x push',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited :',
+          '0:bash /start inherited ls push',
+        ],
+        {},
+      ],
+      [
+        'a call with an assignment in front of it, which a shell it starts gets',
+        "f(){ bash -c '$x push'; }; x=git f",
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited bash -c $x push',
+          '1:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an unset of a name that may be a variable, which may remove the function cd',
+        'cd(){ :; }; if a; then cd=1; fi; unset cd; cd /tmp; git push',
+        [
+          '0:bash /start inherited a',
+          '0:bash /start inherited unset cd',
+          '0:bash /start inherited cd /tmp',
+          '0:bash /start inherited :',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'set -o allexport, which exports a value written after it',
+        "set -o allexport; x=git; bash -c '$x push'",
+        [
+          '0:bash /start inherited set -o allexport',
+          '0:bash /start inherited bash -c $x push',
+          '1:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'local outside a function, which bash refuses',
+        'x=ls; local x=git; $x push',
+        ['0:bash /start inherited ls push'],
+        {},
+      ],
+      [
+        'declare of a word that names the variable once expanded',
+        'x=ls; n=x; declare "$n=git"; $x push',
+        ['0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'declare of a word the walk does not know, which may write any variable',
+        'x=ls; declare "$n=git"; $x push',
+        ['unknown $x push'],
+        {},
+      ],
+      [
+        'a program word the walk does not know, which may be cd',
+        'x=$(a); $x; git push',
+        [
+          '0:bash /start redirected a',
+          'unknown $x',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named export, which bash runs in place of the clause',
+        'function export { git push; }; export x=1',
+        [
+          '0:bash /start inherited export x=1',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named let, which bash runs in place of the clause',
+        'function let { git push; }; let x=1',
+        ['0:bash /start inherited let x=1', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an unalias on the line before a call',
+        'shopt -s expand_aliases\nalias g=git\nunalias g\ng push',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited unalias g',
+          '0:bash /start inherited g push',
+        ],
+        {},
+      ],
+      [
+        'an unalias -a on the line before a call',
+        'shopt -s expand_aliases\nalias g=git\nunalias -a\ng push',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited unalias -a',
+          '0:bash /start inherited g push',
+        ],
+        {},
+      ],
+      [
+        'an unalias on the line of the call, which bash read with the alias',
+        'shopt -s expand_aliases\nalias g=git\nunalias g; g push',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited unalias g',
+          '0:bash /start inherited g push',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
     ] as const,
     ([shape, text, expected, options]) =>
       test(
@@ -2851,17 +3346,13 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(
-        `a function call runs its commands with ${shape}`,
-        { todo: '#8791' },
-        () => {
-          // Act
-          const seen = commands(text).filter((line) => line.endsWith(' push'));
+      test(`a function call runs its commands with ${shape}`, () => {
+        // Act
+        const seen = commands(text).filter((line) => line.endsWith(' push'));
 
-          // Assert
-          assert.deepEqual(seen, expected);
-        },
-      ),
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
   );
 
   void test.each(
@@ -2890,6 +3381,177 @@ suite('control flow', () => {
         );
       }),
   );
+
+  void test.each(
+    [
+      [
+        'mksh, which finds the special builtin eval before a function',
+        "eval(){ :; }; eval 'cd /tmp'; git push",
+        'mksh',
+        [
+          '0:mksh /start inherited eval cd /tmp',
+          '0:mksh /start inherited cd /tmp',
+          '0:mksh /tmp inherited git push',
+        ],
+      ],
+      [
+        'mksh, which finds the special builtin set before a function',
+        'set(){ git push; }; set -e',
+        'mksh',
+        ['0:mksh /start inherited set -e'],
+      ],
+      [
+        'sh, which gives the value in front of a call back after it',
+        'f(){ :; }; x=ls; x=git f; $x push',
+        'posix',
+        [
+          '0:posix /start inherited f',
+          '0:posix /start inherited :',
+          '0:posix /start inherited ls push',
+        ],
+      ],
+    ] as const,
+    ([shape, text, variant, expected]) =>
+      test(`the commands of ${shape} are the ones it runs`, () => {
+        // Act
+        const seen = commands(text, START, variant);
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'set -a, which exports a function declared after it',
+        'set -a; f(){ git push; }; bash -c f',
+        [
+          '0:bash /start set -a',
+          '0:bash /start bash -c f',
+          '1:bash /start f',
+          'unwalked unknown-text by f',
+        ],
+      ],
+      [
+        'set +a after set -a, which exports no function declared after it',
+        'set -a; set +a; f(){ git push; }; bash -c f',
+        [
+          '0:bash /start set -a',
+          '0:bash /start set +a',
+          '0:bash /start bash -c f',
+          '1:bash /start f',
+        ],
+      ],
+      [
+        'an alias defined by a word the walk does not know, which may be any alias',
+        'shopt -s expand_aliases\nalias "g=$x"\ng push',
+        [
+          '0:bash /start shopt -s expand_aliases',
+          '0:bash /start alias g=$x',
+          '0:bash /start g push',
+          'unwalked unknown-text by g',
+        ],
+      ],
+      [
+        'an eval of a text the walk does not know, after which export may call a function it declared',
+        'eval "$x"; export y=1; git push',
+        [
+          '0:bash /start eval $x',
+          'unwalked unknown-text by eval',
+          '0:bash null git push',
+        ],
+      ],
+      [
+        'an eval of a text the walk does not know, which may cd',
+        'eval "$x"; git push',
+        [
+          '0:bash /start eval $x',
+          'unwalked unknown-text by eval',
+          '0:bash null git push',
+        ],
+      ],
+      [
+        'an eval of a text the walk does not know, which may declare the function a later command calls',
+        'eval "$x"; y=git; a; $y push',
+        [
+          '0:bash /start eval $x',
+          'unwalked unknown-text by eval',
+          '0:bash null a',
+          'unknown $y push',
+        ],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the items after ${shape} are the ones bash may run`, () => {
+        // Act
+        const seen = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk(START)
+          .filter((item) => item.kind !== 'script')
+          .map((item) =>
+            item.kind === 'unwalked'
+              ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
+              : item.kind === 'unknown-program'
+                ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
+                : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+          )
+          .toArray();
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  test('loops in loops, each of which writes a chain of values, are walked in a time that grows with their number', () => {
+    // Arrange
+    let body = '';
+    for (let level = 5; level >= 1; level -= 1) {
+      const name = (i: number) => `v${level}_${i}`;
+      const reset = Array.from({ length: 15 }, (_, i) => `${name(i)}=ls`);
+      const step = Array.from(
+        { length: 14 },
+        (_, i) => `${name(i)}=$${name(i + 1)}`,
+      );
+      body = `${reset.join('; ')}; while :; do ${body}${step.join('; ')}; ${name(14)}=git; done; `;
+    }
+    const deadline = performance.now() + 10_000;
+
+    // Act
+    const seen = new ShellParser(SH_SYNTAX)
+      .parse(`${body}git push`, 'bash')
+      .walk(START)
+      .filter((item) => item.kind === 'program')
+      .map((item) => {
+        assert.ok(performance.now() < deadline, 'the walk took 10 s');
+        return wordText(item.program);
+      })
+      .toArray();
+
+    // Assert
+    assert.deepEqual(seen, [':', ':', ':', ':', ':', 'git']);
+  });
+
+  test('a function that calls itself is read to a depth of 8 calls, and past it is an unwalked script', () => {
+    // Act
+    const seen = new ShellParser(SH_SYNTAX)
+      .parse('f(){ git push; f; }; f', 'bash')
+      .walk(START)
+      .filter((item) => item.kind !== 'script')
+      .map((item) =>
+        item.kind === 'unwalked'
+          ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
+          : wordText(item.program),
+      )
+      .toArray();
+
+    // Assert
+    assert.deepEqual(seen, [
+      ...Array.from({ length: 8 }, () => ['f', 'git']).flat(),
+      'f',
+      'unwalked depth by f',
+    ]);
+  });
 
   test('a return in a function ends its body', () => {
     // Act
@@ -2947,9 +3609,8 @@ suite('control flow', () => {
     assert.deepEqual(seen, [
       'program shopt -s expand_aliases',
       'program a',
-      'program alias g=rm',
-      'program alias g=git',
       'program f',
+      'unwalked unknown-text by f',
       'program g push',
       'unwalked unknown-text by g',
     ]);

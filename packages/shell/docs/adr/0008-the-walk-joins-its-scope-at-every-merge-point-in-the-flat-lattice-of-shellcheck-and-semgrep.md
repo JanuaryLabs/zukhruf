@@ -1,6 +1,6 @@
 # The walk joins its scope at every merge point, in the flat lattice of ShellCheck and Semgrep
 
-Status: Accepted 2026-12-16 (backlog #8791, #8770 items 1 and 2).
+Status: Accepted 2026-12-16 (backlog #8791, #8770 items 1 and 2). Its rules for loops and functions are replaced by [ADR 0009](./0009-the-walk-reaches-a-fixpoint-in-loops-and-walks-functions-at-their-calls.md).
 
 Decision-makers: Ezz, on 2026-12-16 (option B of the walk redesign: "the walk becomes an abstract interpreter over the AST", with the change to callers it names: more unknown programs and null folders after branches). The research run shell-walk-design-2026-12-16 wrote the design.
 

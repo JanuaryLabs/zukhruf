@@ -15,6 +15,8 @@ import {
   type File,
   type ForClause,
   type IfClause,
+  type LetClause,
+  type Lit,
   type Node,
   ParExpOperator,
   type ProcSubst,
@@ -40,11 +42,18 @@ import type {
   Wrapped,
 } from './reached.ts';
 import {
+  type Alias,
+  type Declaration,
+  type Hidden,
   type Ready,
   type Scope,
   type Shadowed,
+  type ShellFunction,
   clone,
+  exportedFunction,
   join,
+  joinReady,
+  same,
   startScope,
 } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
@@ -132,7 +141,7 @@ function storeVariable(
   }
   scope.vars.set(variable, stored(variable));
   scope.arrays.delete(variable);
-  scope.written.add(variable);
+  if (scope.allexport === true) scope.exported.add(variable);
 }
 
 // A variable whose value a command sets where the walk cannot know it.
@@ -185,11 +194,49 @@ function integerValue(scope: Scope, value: string | null): string | null {
 
 // A write to a variable the walk cannot name: any variable may hold anything after it.
 function forgetAll(scope: Scope): void {
-  for (const name of scope.vars.keys()) {
-    scope.vars.set(name, null);
-    scope.written.add(name);
-  }
+  for (const name of scope.vars.keys()) scope.vars.set(name, null);
   scope.arrays.clear();
+}
+
+// The scope after a script the walk did not read ran in this shell, or once the passes of
+// a loop or the calls one in another run out: the folder, each variable, alias text,
+// nameref target, integer attribute, function, what `local` hid and `set -a` are
+// unknown, an alias counts from the next line and none is removed, and any builtin may be
+// shadowed.
+function unread(walker: Walker, scope: Scope): Scope {
+  scope.cwd = null;
+  forgetAll(scope);
+  const now = readyNow(walker);
+  for (const [name, alias] of scope.aliases)
+    scope.aliases.set(name, { text: null, ready: joinReady(alias.ready, now) });
+  scope.unaliased.clear();
+  scope.allexport = null;
+  for (const name of scope.namerefs.keys()) scope.namerefs.set(name, null);
+  for (const name of scope.integers.keys()) scope.integers.set(name, 'some');
+  for (const name of scope.functions.keys())
+    scope.functions.set(name, { kind: 'unknown' });
+  for (const frame of scope.locals)
+    for (const name of frame.keys()) frame.set(name, null);
+  shadowEvery(walker, scope);
+  return scope;
+}
+
+// The paths out of a script the walk did not read that ran in this shell, each with the
+// scope `unread` gives: it may run on, exit, or jump where `reach` lets a command of it
+// jump (`eval "$x"` may break the loop around it). A function it calls returns to it, so
+// a call of one the walk does not read runs on or exits.
+function unreadEnds(walker: Walker, scope: Scope, reach: Reach): Ends {
+  const at = unread(walker, scope);
+  const ends: Ends = new Map([
+    ['next', at],
+    ['exit', clone(at)],
+  ]);
+  if (reach.function) ends.set('return', clone(at));
+  for (let level = 1; level <= reach.loops; level += 1) {
+    ends.set(`break ${level}`, clone(at));
+    ends.set(`continue ${level}`, clone(at));
+  }
+  return ends;
 }
 
 // Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
@@ -280,9 +327,15 @@ function isReady(walker: Walker, ready: Ready): boolean {
   );
 }
 
-// The exported variables, with their values (null when the walk does not know one).
+// The exported variables, with their values (null when the walk does not know one), and
+// the exported functions, whose text the walk does not give.
 function exportedEnvironment(scope: Scope): Map<string, string | null> {
-  return new Map([...scope.vars].filter(([name]) => scope.exported.has(name)));
+  return new Map([
+    ...[...scope.vars].filter(([name]) => scope.exported.has(name)),
+    ...[...scope.exportedFunctions].map(
+      (name) => [exportedFunction(name), null] as const,
+    ),
+  ]);
 }
 
 // A nested shell runs a script that may start a shell again; past this depth the walk
@@ -327,6 +380,26 @@ interface Walker {
   path: PathFrame[];
   substitution: Substitution | null;
   reach: Reach;
+  // How many function calls stand around the commands (see CALL_DEPTH).
+  readonly calls: number;
+  // A pass of a loop that only finds the scope at its head (see `fixpoint`).
+  silent: boolean;
+  // The aliases bash expanded in a function's body as it read the declaration; null for
+  // any other text, which expands the aliases of its scope.
+  readonly expands: ReadonlyMap<string, Alias> | null;
+  // The loop whose pass is being walked, null outside any loop of this shell (see
+  // LoopMemo).
+  memo: LoopMemo | null;
+}
+
+// What the walk keeps of a loop of this shell while the loops around it run their passes:
+// the head its last fixpoint reached, and the loops one pass of its body reaches, in the
+// order it reaches them (a loop in a function the body calls twice counts twice). The
+// next time a pass reaches it, its fixpoint starts from that head (see `fixpoint`).
+interface LoopMemo {
+  head: Scope | undefined;
+  readonly inner: LoopMemo[];
+  visits: number;
 }
 
 interface ScriptStart {
@@ -338,6 +411,9 @@ interface ScriptStart {
   readonly rereads: number;
   readonly outer: Walker | null;
   readonly oneRead: boolean;
+  readonly calls: number;
+  readonly silent: boolean;
+  readonly memo: LoopMemo | null;
 }
 
 export function* walkLine(
@@ -351,7 +427,7 @@ export function* walkLine(
     file,
     text,
     variant,
-    startScope(start.cwd, start.home, start.environment),
+    startScope(start.cwd, start.home, start.environment, variant),
     {
       parser,
       depth: 0,
@@ -361,6 +437,9 @@ export function* walkLine(
       rereads: 0,
       outer: null,
       oneRead: false,
+      calls: 0,
+      silent: false,
+      memo: null,
     },
   );
 }
@@ -387,6 +466,9 @@ function* walkScript(
     rereads,
     outer,
     oneRead,
+    calls,
+    silent,
+    memo,
   }: ScriptStart,
 ): Generator<Reached, Ends, undefined> {
   const source = Buffer.from(text);
@@ -423,6 +505,10 @@ function* walkScript(
     path: [],
     substitution: null,
     reach: outer?.reach ?? OUTSIDE,
+    calls,
+    silent,
+    expands: null,
+    memo,
   };
   const ends = yield* statements(walker, file.stmts, scope, filtered);
   // A shell's own script ends where it exits, on any path; eval's text, an alias or env -S
@@ -784,29 +870,47 @@ function* command(
       return yield* statements(walker, cmd.stmts, scope, filtered);
     case 'IfClause':
       return yield* ifClause(walker, cmd, scope, filtered);
-    case 'WhileClause': {
+    case 'WhileClause':
       // The condition runs, and the body after it on the paths where it passes (fails, for
-      // `until`); the others leave the loop. A `continue` in it tries it again.
-      const status = yield* within(walker, inLoop(walker), () =>
-        condition(walker, cmd.cond, scope, filtered),
-      );
-      const checked = rounded(status.jumped);
-      const [runs, stops] = cmd.until
-        ? [status.failed, status.passed]
-        : [status.passed, status.failed];
-      const out = falling(checked.out, join(stops, checked.again));
-      const entry = join(runs, checked.again);
-      if (entry === undefined) return out;
-      const body = yield* round(walker, clone(entry), (at) =>
-        statements(walker, cmd.do, at, filtered),
-      );
-      return falling(merge(out, body.out), body.again);
-    }
+      // `until`); the others leave the loop. A `continue` in either tries it again.
+      return yield* loop(walker, scope, function* (head) {
+        const status = yield* within(walker, inLoop(walker), () =>
+          condition(walker, cmd.cond, head, filtered),
+        );
+        const checked = rounded(status.jumped);
+        const [runs, stops] = cmd.until
+          ? [status.failed, status.passed]
+          : [status.passed, status.failed];
+        if (runs === undefined) return { ...checked, stops };
+        const body = yield* round(walker, runs, (at) =>
+          statements(walker, cmd.do, at, filtered),
+        );
+        return {
+          again: join(checked.again, body.again),
+          out: merge(checked.out, body.out),
+          stops,
+        };
+      });
     case 'ForClause': {
+      if (cmd.loop?.type === 'CStyleLoop') {
+        // `for ((init; cond; post))`: init runs once, then cond, the body and post in turn.
+        const { init, cond, post } = cmd.loop;
+        yield* arithmetic(walker, stmt, init, scope);
+        return yield* loop(walker, scope, function* (head) {
+          yield* arithmetic(walker, stmt, cond, head);
+          const stops = clone(head);
+          const pass = yield* round(walker, head, (at) =>
+            statements(walker, cmd.do, at, filtered),
+          );
+          if (pass.again !== undefined)
+            yield* arithmetic(walker, stmt, post, pass.again);
+          return { ...pass, stops };
+        });
+      }
       yield* substitutions(walker, stmt, cmd.loop, scope);
-      const loop = loopValues(walker, cmd, scope);
-      if (loop === null || loop.values === null) {
-        const names = loop?.names ?? [];
+      const over = loopValues(walker, cmd, scope);
+      if (over === null || over.values === null) {
+        const names = over?.names ?? [];
         return yield* mayRepeat(walker, scope, (at) => {
           for (const name of names) forget(at, name);
           return statements(walker, cmd.do, at, filtered);
@@ -815,9 +919,9 @@ function* command(
       // A list the walk knows runs the body once for each of its fields, in order.
       const ends: Ends = new Map();
       let at: Scope | undefined = scope;
-      for (const value of loop.values) {
+      for (const value of over.values) {
         if (at === undefined) return ends;
-        for (const name of loop.names) setVariable(at, name, value);
+        for (const name of over.names) setVariable(at, name, value);
         const pass: Round = yield* round(walker, at, (from) =>
           statements(walker, cmd.do, from, filtered),
         );
@@ -857,59 +961,53 @@ function* command(
       );
       return next(scope);
     case 'FuncDecl': {
-      shadow(
-        scope,
-        [cmd.name, ...cmd.names].flatMap((name) => (name ? [name.value] : [])),
-      );
-      if (changesFolder(walker, cmd.body, scope))
-        for (const name of [cmd.name, ...cmd.names])
-          if (name) scope.movers.add(name.value);
-      // The body runs when the function is called: it is read as written, where it stands.
-      // An alias it defines counts in this shell once the function is called.
-      const body = clone(scope);
-      body.written.clear();
-      const end = joined(
-        yield* within(walker, { loops: 0, function: true }, () =>
-          statement(walker, cmd.body, body, filtered),
+      // The body runs at each call (see `functionCall`), and not here.
+      if (cmd.body === null) return next(scope);
+      const declaration: Declaration = {
+        body: cmd.body,
+        script: walker.script,
+        source: walker.source,
+        oneRead: walker.oneRead,
+        top: walker.top,
+        path: [...walker.path],
+        aliases: new Map(
+          [...(walker.expands ?? scope.aliases)].filter(
+            ([name]) => !isRemoved(walker, scope, name),
+          ),
         ),
-      );
-      if (end === undefined) return next(scope);
-      const defined = new Map(
-        [...end.aliases]
-          .filter(([name, alias]) => scope.aliases.get(name) !== alias)
-          .map(([name, alias]) => [name, alias.text]),
-      );
-      for (const name of [cmd.name, ...cmd.names])
-        if (name)
-          if (defined.size > 0) scope.definers.set(name.value, defined);
-          else scope.definers.delete(name.value);
-      // An EXIT trap it sets runs as the shell exits once the function is called, and a
-      // builtin it shadows is shadowed.
-      for (const trap of end.exit) scope.exit.add(trap);
-      shadow(scope, end.shadowed);
-      const writes = new Map(
-        [...end.written].map((name) => [name, end.exported.has(name)]),
-      );
-      for (const name of [cmd.name, ...cmd.names])
-        if (name)
-          if (writes.size > 0) scope.setters.set(name.value, writes);
-          else scope.setters.delete(name.value);
+      };
+      // Under `set -a` bash exports each function it declares, to bash and sh.
+      const exports =
+        scope.allexport !== false &&
+        (walker.variant === 'bash' || walker.variant === 'posix');
+      for (const name of [cmd.name, ...cmd.names]) {
+        if (!name) continue;
+        scope.functions.set(name.value, { kind: 'declared', declaration });
+        if (exports) scope.exportedFunctions.add(name.value);
+      }
       return next(scope);
     }
-    case 'DeclClause':
+    case 'DeclClause': {
       yield* substitutions(walker, stmt, cmd.args, scope);
-      // `-i` and `+i` count for the values the clause assigns.
-      setIntegers(walker, cmd, scope);
-      if (declares(walker, cmd, scope, /^-\w*n/))
-        defineNamerefs(walker, cmd, scope);
-      else {
-        for (const assign of cmd.args)
-          if (!assign.naked) assignVariable(walker, assign, scope);
-        // `+n` takes the nameref back after the clause writes through it.
-        if (declares(walker, cmd, scope, /^\+\w*n/)) dropNamerefs(cmd, scope);
-      }
-      exportVariables(walker, cmd, scope);
-      return next(scope);
+      // mvdan/sh reads `export`, `declare`, `local`, `typeset` and `readonly` as a clause,
+      // but bash runs a function of the name in their place.
+      const called =
+        cmd.variant === null
+          ? undefined
+          : lookupFunction(walker, cmd.variant.value, scope);
+      if (called === undefined || cmd.variant === null)
+        return next(declare(walker, cmd, scope));
+      return yield* clauseCall(
+        walker,
+        stmt,
+        [litWord(cmd.variant), ...cmd.args.map(assignWord)],
+        cmd.assigns,
+        called,
+        scope,
+        filtered,
+        (other) => next(declare(walker, cmd, other)),
+      );
+    }
     case 'ArithmCmd': {
       // A write a value hides may come after an assignment the text shows, and change it.
       const hidden = hidesWrites(walker, [cmd.x], scope);
@@ -918,6 +1016,20 @@ function* command(
       return next(scope);
     }
     case 'LetClause': {
+      const called = lookupFunction(walker, 'let', scope);
+      if (called !== undefined) {
+        yield* substitutions(walker, stmt, cmd, scope);
+        return yield* clauseCall(
+          walker,
+          stmt,
+          [letWord(cmd), ...cmd.exprs.map(arithmWord)],
+          [],
+          called,
+          scope,
+          filtered,
+          next,
+        );
+      }
       const hidden = hidesWrites(walker, cmd.exprs, scope);
       yield* substitutions(walker, stmt, cmd, scope);
       // let evaluates the text of a word it did not parse (`let "x = 1"`) as arithmetic,
@@ -1151,15 +1263,117 @@ function outOfLoop(edge: Edge): Edge {
   return edge;
 }
 
-// A loop whose body runs a number of times the walk does not know: the paths that skip it
-// meet the ones through one pass; a second pass is not walked (#8791).
+// A loop whose body runs a number of times the walk does not know: from its head, the
+// paths that end the list leave it, and the others run the body.
 function* mayRepeat(
   walker: Walker,
   scope: Scope,
   steps: (at: Scope) => Generator<Reached, Ends, undefined>,
 ): Generator<Reached, Ends, undefined> {
-  const pass = yield* round(walker, clone(scope), steps);
-  return falling(merge(pass.out, next(scope)), pass.again);
+  return yield* loop(walker, scope, function* (head) {
+    const stops = clone(head);
+    return { ...(yield* round(walker, head, steps)), stops };
+  });
+}
+
+// One pass of a loop from its head: the paths it goes round with and the ones that leave
+// the loop (see Round), and the paths its test ends, which fall through after it.
+interface Lap extends Round {
+  readonly stops: Scope | undefined;
+}
+
+// A loop that runs `lap` from its head again and again: once the head reaches its
+// fixpoint, one more lap from it yields the commands, and its paths cover every pass.
+function* loop(
+  walker: Walker,
+  scope: Scope,
+  lap: (head: Scope) => Generator<Reached, Lap, undefined>,
+): Generator<Reached, Ends, undefined> {
+  const around = walker.memo;
+  const memo = reached(around);
+  walker.memo = memo;
+  try {
+    const head = fixpoint(walker, memo, scope, function* (at) {
+      return (yield* lap(at)).again;
+    });
+    memo.head = clone(head);
+    memo.visits = 0;
+    const last = yield* lap(head);
+    return falling(last.out, last.stops);
+  } finally {
+    walker.memo = around;
+  }
+}
+
+// The memo of the loop a pass of the loop `around` reaches next, or of a loop outside any
+// loop of this shell, which starts with none.
+function reached(around: LoopMemo | null): LoopMemo {
+  const fresh = (): LoopMemo => ({ head: undefined, inner: [], visits: 0 });
+  if (around === null) return fresh();
+  const memo = (around.inner[around.visits] ??= fresh());
+  around.visits += 1;
+  return memo;
+}
+
+// How many silent passes a loop gets to reach its fixpoint before its head becomes
+// unknown. Each pass that does not reach it changes a fact of the flat lattice, which
+// changes at most once, so a body that writes fewer facts needs fewer.
+const LOOP_PASSES = 16;
+
+// The scope at the head of a loop whose body may run any number of times, the fixpoint of
+// ShellCheck's and Semgrep's dataflow: from `entry`, each pass joins the scope it goes
+// round with (`again`, walked from a copy of the head) into the head, until a pass changes
+// nothing. A pass is silent: what it yields is dropped and it starts no nested shell,
+// though it reads eval, alias and source texts, which change this shell. Past
+// LOOP_PASSES each head is unknown (`unread`), and the passes go on until the facts
+// `unread` cannot make unknown (exports, EXIT traps, alias readiness) stop changing too.
+// A loop that a pass of a loop around it reached before starts from the head it reached
+// then, joined with `entry`: the heads of the loop around only grow from pass to pass, so
+// that head lies under the fixpoint from `entry`, and a head that `entry` adds nothing to
+// is that fixpoint already. Each loop then walks its body about once per pass of the loop
+// around it, where starting from `entry` walked it once per pass of its own fixpoint, a
+// cost that multiplied with each loop in a loop.
+function fixpoint(
+  walker: Walker,
+  memo: LoopMemo,
+  entry: Scope,
+  again: (head: Scope) => Generator<Reached, Scope | undefined, undefined>,
+): Scope {
+  const silent = walker.silent;
+  walker.silent = true;
+  try {
+    let head = memo.head === undefined ? entry : join(clone(memo.head), entry);
+    if (memo.head !== undefined && same(head, memo.head)) return head;
+    for (let pass = 1; ; pass += 1) {
+      memo.visits = 0;
+      const widened = join(head, drain(again(clone(head))));
+      if (same(widened, head)) return head;
+      head = pass < LOOP_PASSES ? widened : unread(walker, widened);
+    }
+  } finally {
+    walker.silent = silent;
+  }
+}
+
+// What `steps` returns once it runs to its end, with what it yields dropped.
+function drain<T>(steps: Generator<Reached, T, undefined>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+// Arithmetic of a C-style for: a write that a value it reads hides forgets every
+// variable, and its substitutions run (see `substitutions`).
+function* arithmetic(
+  walker: Walker,
+  stmt: Stmt,
+  expr: ArithmExpr | null,
+  scope: Scope,
+): Generator<Reached, void, undefined> {
+  if (expr === null) return;
+  if (hidesWrites(walker, [expr], scope)) forgetAll(scope);
+  yield* substitutions(walker, stmt, expr, scope);
 }
 
 // The variables of `for NAME in WORD…` and the value each round of the loop gives them:
@@ -1281,7 +1495,7 @@ function assignVariable(walker: Walker, assign: Assign, scope: Scope): void {
     forgetAll(scope);
     return;
   }
-  scope.written.add(name);
+  if (scope.allexport === true) scope.exported.add(name);
   if (assign.array !== null) {
     // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
     // not know is not kept. `a+=(…)` adds elements after the last and keeps element 0.
@@ -1349,6 +1563,103 @@ function assignVariable(walker: Walker, assign: Assign, scope: Scope): void {
     );
 }
 
+// What `declare`, `export`, `local`, `typeset` or `readonly` does to the scope. bash and
+// sh refuse `local` outside a function, which then assigns nothing (bash 5.3); zsh and
+// mksh take it there.
+function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
+  if (
+    cmd.variant?.value === 'local' &&
+    scope.locals.length === 0 &&
+    (walker.variant === 'bash' || walker.variant === 'posix')
+  )
+    return scope;
+  const written = writtenArgs(walker, cmd, scope);
+  // `export -f`, and `declare -f` or `typeset -f`, name functions.
+  if (declaresFunctions(walker, cmd, scope)) {
+    exportFunctions(walker, cmd, scope, written);
+    return scope;
+  }
+  // A word the walk does not know may assign any variable.
+  if (written === null) forgetAll(scope);
+  localize(walker, cmd, scope, written);
+  // `-i` and `+i` count for the values the clause assigns.
+  setIntegers(walker, cmd, scope, written);
+  if (declares(walker, cmd, scope, /^-\w*n/))
+    defineNamerefs(walker, cmd, scope, written);
+  else {
+    for (const assign of cmd.args)
+      if (!assign.naked) assignVariable(walker, assign, scope);
+    for (const word of written ?? []) assignWritten(scope, word);
+    // `+n` takes the nameref back after the clause writes through it.
+    if (declares(walker, cmd, scope, /^\+\w*n/)) dropNamerefs(cmd, scope);
+  }
+  exportVariables(walker, cmd, scope, written);
+  return scope;
+}
+
+// A word of a clause that names a variable only once expanded (`declare "$n=git"`): the
+// name, and the value after the first `=` (undefined when it holds none).
+interface WrittenArg {
+  readonly name: string;
+  readonly value: string | undefined;
+  readonly append: boolean;
+}
+
+// The words of a clause, past its options, that bash reads as a name or an assignment once
+// expanded; null when one of them is a word the walk does not know.
+function writtenArgs(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+): WrittenArg[] | null {
+  const written: WrittenArg[] = [];
+  for (const { name, value } of cmd.args) {
+    if (name !== null || value === null) continue;
+    const text = wordValue(walker.source, value, scope);
+    if (text === null) return null;
+    if (/^[-+]/.test(text)) continue;
+    const assignment = /^([^=]*?)(\+?)=(.*)$/s.exec(text);
+    written.push(
+      assignment === null
+        ? { name: text, value: undefined, append: false }
+        : {
+            name: assignment[1]!,
+            value: assignment[3]!,
+            append: assignment[2] === '+',
+          },
+    );
+  }
+  return written;
+}
+
+// The names a clause gives: each literal one, and each word that names one once expanded.
+const declNames = (
+  cmd: DeclClause,
+  written: readonly WrittenArg[] | null,
+): string[] => [
+  ...cmd.args.flatMap(({ name }) => (name === null ? [] : [name.value])),
+  ...(written ?? []).map(({ name }) => name),
+];
+
+// `declare "$n=git"` writes the variable n names, as `NAME=v` does (`+=` adds to it); an
+// element (`a[i]=v`) is not kept, and a name bash refuses writes nothing.
+function assignWritten(
+  scope: Scope,
+  { name, value, append }: WrittenArg,
+): void {
+  if (value === undefined) return;
+  const element = elementName(name);
+  if (element !== null) {
+    if (!holdsNoWrite(scope, element.index)) forgetAll(scope);
+    forgetNumber(scope, element.name);
+    return;
+  }
+  if (!/^[A-Za-z_]\w*$/.test(name)) return;
+  storeVariable(scope, name, (variable) =>
+    writtenValue(scope, variable, value, scope.vars.get(variable), append),
+  );
+}
+
 // The option words of a `declare`, `export`, `local`… clause.
 const declFlags = (walker: Walker, cmd: DeclClause, scope: Scope): string[] =>
   cmd.args.flatMap(({ name, value }) =>
@@ -1373,11 +1684,16 @@ function declares(
 }
 
 // `declare -i n` gives n the integer attribute, and `declare +i n` takes it back.
-function setIntegers(walker: Walker, cmd: DeclClause, scope: Scope): void {
+function setIntegers(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
   const gives = declares(walker, cmd, scope, /^-\w*i/);
   if (!gives && !declares(walker, cmd, scope, /^\+\w*i/)) return;
-  for (const { name } of cmd.args) {
-    const variable = name === null ? null : target(scope, name.value);
+  for (const name of declNames(cmd, written)) {
+    const variable = target(scope, name);
     if (variable === null) continue;
     if (gives) scope.integers.set(variable, 'all');
     else scope.integers.delete(variable);
@@ -1391,31 +1707,55 @@ function dropNamerefs(cmd: DeclClause, scope: Scope): void {
     scope.vars.set(name.value, scope.namerefs.get(name.value) ?? null);
     scope.namerefs.delete(name.value);
     scope.arrays.delete(name.value);
-    scope.written.add(name.value);
   }
 }
 
 // `declare -n r=x` makes r a nameref of x: a write to r writes x, and `$r` reads x, which
 // the walk leaves unknown. A nameref with no value, or one the walk does not know, names a
 // variable the walk does not know.
-function defineNamerefs(walker: Walker, cmd: DeclClause, scope: Scope): void {
-  for (const { name, value, naked } of cmd.args) {
-    if (name === null) continue;
-    const named =
-      naked || value === null ? null : wordValue(walker.source, value, scope);
+function defineNamerefs(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
+  const refs = [
+    ...cmd.args.flatMap(({ name, value, naked }) =>
+      name === null
+        ? []
+        : [
+            {
+              name: name.value,
+              named:
+                naked || value === null
+                  ? null
+                  : wordValue(walker.source, value, scope),
+            },
+          ],
+    ),
+    ...(written ?? []).map(({ name, value }) => ({
+      name,
+      named: value ?? null,
+    })),
+  ];
+  for (const { name, named } of refs) {
     scope.namerefs.set(
-      name.value,
+      name,
       named !== null && /^[A-Za-z_]\w*$/.test(named) ? named : null,
     );
-    scope.vars.set(name.value, null);
-    scope.arrays.delete(name.value);
-    scope.written.add(name.value);
+    scope.vars.set(name, null);
+    scope.arrays.delete(name);
   }
 }
 
 // `export NAME[=value]` and `declare -x` (or `typeset -x`) give NAME to the commands
 // this shell runs, or the variable a nameref NAME names.
-function exportVariables(walker: Walker, cmd: DeclClause, scope: Scope): void {
+function exportVariables(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
   const flags = declFlags(walker, cmd, scope);
   const variant = cmd.variant?.value;
   const declares = variant === 'declare' || variant === 'typeset';
@@ -1427,13 +1767,103 @@ function exportVariables(walker: Walker, cmd: DeclClause, scope: Scope): void {
   const unexport =
     (variant === 'export' && flags.some((flag) => /^-\w*n/.test(flag))) ||
     (declares && flags.some((flag) => /^\+\w*x/.test(flag)));
-  for (const { name } of cmd.args) {
-    const variable = name === null ? null : target(scope, name.value);
+  for (const name of declNames(cmd, written)) {
+    const variable = target(scope, name);
     if (variable === null) continue;
     if (unexport) scope.exported.delete(variable);
     else scope.exported.add(variable);
   }
 }
+
+// Whether `export`, `declare` or `typeset` has the option -f, which makes its names
+// functions.
+const declaresFunctions = (
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+): boolean =>
+  ['export', 'declare', 'typeset'].includes(cmd.variant?.value ?? '') &&
+  declFlags(walker, cmd, scope).some((flag) => /^[-+]\w*f/.test(flag));
+
+// `export -f NAME` and `declare -fx NAME` give the function NAME to the shells this one
+// starts, through the environment; `export -nf` and `declare -f +x` take it back. bash
+// exports no name that is not a function.
+function exportFunctions(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
+  const flags = declFlags(walker, cmd, scope);
+  const variant = cmd.variant?.value;
+  const unexport =
+    variant === 'export'
+      ? flags.some((flag) => /^-\w*n/.test(flag))
+      : flags.some((flag) => /^\+\w*x/.test(flag));
+  if (
+    variant !== 'export' &&
+    !unexport &&
+    !flags.some((flag) => /^-\w*x/.test(flag))
+  )
+    return;
+  for (const name of declNames(cmd, written)) {
+    if (unexport) scope.exportedFunctions.delete(name);
+    else if (scope.functions.has(name) || 'since' in scope.shadowed)
+      scope.exportedFunctions.add(name);
+  }
+}
+
+// `local NAME`, and `declare` or `typeset` without -g, in a function make NAME a variable
+// of the call, with no integer attribute or nameref of the caller's (bash 5.3): its value
+// is the caller's again once the call returns. `local NAME` with no value leaves it unset,
+// though a shell started in the call still gets the caller's exported value. An option
+// the walk does not know may be -g, so what the call does to NAME is unknown after it.
+function localize(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+  written: readonly WrittenArg[] | null,
+): void {
+  const frame = scope.locals.at(-1);
+  const variant = cmd.variant?.value;
+  const flags = declFlags(walker, cmd, scope);
+  if (
+    frame === undefined ||
+    (variant !== 'local' && variant !== 'declare' && variant !== 'typeset') ||
+    flags.some((flag) => /^-\w*[gpF]/.test(flag))
+  )
+    return;
+  const naked = new Set([
+    ...cmd.args.flatMap(({ name, naked }) =>
+      name !== null && naked ? [name.value] : [],
+    ),
+    ...(written ?? []).flatMap(({ name, value }) =>
+      value === undefined ? [name] : [],
+    ),
+  ]);
+  for (const name of declNames(cmd, written)) {
+    if (written === null) {
+      frame.set(name, null);
+      continue;
+    }
+    if (!frame.has(name)) frame.set(name, hide(scope, name));
+    scope.integers.delete(name);
+    scope.namerefs.delete(name);
+    if (!naked.has(name)) continue;
+    scope.vars.set(name, null);
+    scope.arrays.delete(name);
+  }
+}
+
+// What a variable of the caller holds, which `local` or an assignment in front of a
+// function call hides until the call returns.
+const hide = (scope: Scope, name: string): Hidden => ({
+  value: scope.vars.get(name),
+  array: scope.arrays.get(name),
+  exported: scope.exported.has(name),
+  integer: scope.integers.get(name),
+  nameref: scope.namerefs.get(name),
+});
 
 // A word before a program: its text, and its value when the walk knows it.
 interface PrefixWord {
@@ -1798,7 +2228,7 @@ function* call(
     scope,
     filtered,
   );
-  const alias = expanded.aliases.get(respelled.name)!;
+  const alias = expanded.aliases.get(respelled.name);
   expanded.aliases.delete(respelled.name);
   let read: Ends;
   if (respelled.command !== null)
@@ -1807,16 +2237,17 @@ function* call(
     yield by.kind === 'program'
       ? { kind: 'unwalked', reason: 'unknown-text', by }
       : by;
-    shadow(expanded, 'every');
-    read = next(expanded);
+    read = unreadEnds(walker, expanded, walker.reach);
   }
   for (const end of read.values())
-    if (!end.aliases.has(respelled.name))
+    if (alias !== undefined && !end.aliases.has(respelled.name))
       end.aliases.set(respelled.name, alias);
   return merge(written, read);
 }
 
-// A call of the program its words name, past the wrappers in front of it.
+// A call of the function its first word names, or else of the program its words name,
+// past the wrappers in front of it: bash looks the first word up as a function before it
+// runs a wrapper (`sudo(){ git push; }; sudo ls` runs git push).
 function* programCall(
   walker: Walker,
   stmt: Stmt,
@@ -1840,6 +2271,74 @@ function* programCall(
     );
     return yield* reread(walker, split, scope, filtered, unsplit);
   }
+  const lookup = functionAt(walker, words, timed, scope);
+  if (lookup === undefined)
+    return yield* programRuns(
+      walker,
+      stmt,
+      words,
+      found,
+      assigns,
+      scope,
+      filtered,
+    );
+  const other = clone(scope);
+  // A function a script the walk did not read may have declared: that script was
+  // reported where it ran, and the call leaves the scope as it does.
+  if (lookup.called.kind === 'any')
+    return merge(
+      yield* programRuns(walker, stmt, words, found, assigns, scope, filtered),
+      unreadEnds(walker, other, OUTSIDE),
+    );
+  const command = simpleCommand(
+    walker,
+    stmt,
+    words,
+    lookup.found,
+    assigns,
+    scope,
+    filtered,
+  );
+  yield command;
+  if (command.kind === 'unknown-program')
+    return unreadEnds(walker, scope, walker.reach);
+  const ran = yield* functionRuns(
+    walker,
+    stmt,
+    lookup.called,
+    command,
+    assigns,
+    scope,
+    filtered,
+  );
+  if (lookup.called.kind === 'declared') return ran;
+  // Where the function may not be declared, the builtin or program of the name runs.
+  return merge(
+    ran,
+    lookup.found.at === found.at && found.runs === null
+      ? yield* builtinCall(walker, stmt, words, found, command, other, filtered)
+      : yield* programRuns(
+          walker,
+          stmt,
+          words,
+          found,
+          assigns,
+          other,
+          filtered,
+        ),
+  );
+}
+
+// The program the words name past the wrappers in front of it, when no function runs.
+function* programRuns(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  found: Found,
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
   if (found.runs?.kind === 'split' && found.runs.script !== null) {
     const env = simpleCommand(
       walker,
@@ -1863,73 +2362,451 @@ function* programCall(
     filtered,
   );
   yield command;
-  if (command.kind === 'unknown-program') return next(scope);
+  // A program word the walk does not know may name any builtin or function, which may
+  // change anything of this shell, unless a wrapper runs it in a process of its own.
+  if (command.kind === 'unknown-program')
+    return found.wrappers.every(({ name }) => SHELL_PRECOMMANDS.has(name))
+      ? unreadEnds(walker, scope, walker.reach)
+      : next(scope);
   if (found.runs !== null) {
     yield* runner(walker, found.runs, command, filtered);
     return next(scope);
   }
+  return yield* builtinCall(
+    walker,
+    stmt,
+    words,
+    found,
+    command,
+    scope,
+    filtered,
+  );
+}
+
+// The words before a program word after which bash may still run a function of its name:
+// zsh's noglob and nocorrect, and the `time` keyword. `command`, `builtin` and any
+// wrapper that starts a program run none.
+const FUNCTION_PRECOMMANDS: ReadonlySet<string> = new Set([
+  'noglob',
+  'nocorrect',
+]);
+
+// The special builtins of POSIX.1-2024 (XCU 2.9.1.4), which a POSIX shell finds before a
+// function of the same name.
+const POSIX_SPECIAL = [
+  'break',
+  ':',
+  '.',
+  'continue',
+  'eval',
+  'exec',
+  'exit',
+  'export',
+  'readonly',
+  'return',
+  'set',
+  'shift',
+  'times',
+  'trap',
+  'unset',
+];
+
+// The builtins each shell finds before a function of the same name, as probed: bash in
+// POSIX mode (sh) and dash 0.5.13 find each special builtin first, mksh R59c those and
+// local, zsh 5.9 the clauses export, readonly, typeset, local and declare, and bash 5.3
+// none.
+const BUILTINS_FIRST: ReadonlyMap<ShellVariant, ReadonlySet<string>> = new Map([
+  ['bash', new Set<string>()],
+  ['posix', new Set(POSIX_SPECIAL)],
+  ['mksh', new Set([...POSIX_SPECIAL, 'local'])],
+  ['zsh', new Set(['export', 'readonly', 'typeset', 'local', 'declare'])],
+]);
+
+// The names that one shell read as sh runs as a builtin and another as a function of the
+// name: bash in POSIX mode finds `source` first, and dash `local`.
+const POSIX_EITHER: ReadonlySet<string> = new Set(['source', 'local']);
+
+// The function a call of `name` runs (bash looks a word up after its expansions, `x=f;
+// $x` calls f, unless it holds a `/`): one of the scope, or any function a script the
+// walk did not read declared (see Shadowed). Undefined when the builtin or program runs.
+type Called = ShellFunction | { readonly kind: 'any' };
+
+function lookupFunction(
+  walker: Walker,
+  name: string,
+  scope: Scope,
+): Called | undefined {
+  if (name.includes('/') || BUILTINS_FIRST.get(walker.variant)?.has(name))
+    return undefined;
+  const declared = scope.functions.get(name);
+  if (declared === undefined)
+    return 'since' in scope.shadowed ? { kind: 'any' } : undefined;
+  return declared.kind === 'declared' &&
+    walker.variant === 'posix' &&
+    POSIX_EITHER.has(name)
+    ? { kind: 'maybe', declaration: declared.declaration }
+    : declared;
+}
+
+// The first word of a command that names a function, past the `time` keyword's options
+// and zsh's noglob and nocorrect, with the words before it, and the function.
+function functionAt(
+  walker: Walker,
+  words: readonly Lexeme[],
+  timed: boolean,
+  scope: Scope,
+): { readonly found: Found; readonly called: Called } | undefined {
+  const written = (i: number) => nodeText(walker.source, words[i]!.node);
+  const wrappers: Taken[] = [];
+  let at = 0;
+  if (timed) {
+    const options = unwrap(TIME, words, 0, written);
+    if (options?.kind === 'next' && options.at < words.length) {
+      wrappers.push({ name: 'time', from: 0, to: options.at });
+      at = options.at;
+    }
+  }
+  for (; at < words.length; at += 1) {
+    const name = words[at]!.value;
+    if (name === null) return undefined;
+    const called = lookupFunction(walker, name, scope);
+    if (called !== undefined)
+      return {
+        found: { at, wrappers, cwd: scope.cwd, runs: null },
+        called,
+      };
+    if (!FUNCTION_PRECOMMANDS.has(name)) return undefined;
+    wrappers.push({ name, from: at + 1, to: at + 1 });
+  }
+  return undefined;
+}
+
+// The call of a function, one the walk reads at the call, or one it does not.
+function* functionRuns(
+  walker: Walker,
+  stmt: Stmt,
+  called: Called,
+  by: ProgramCommand,
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
+  if (called.kind === 'unknown') return yield* unknownCall(walker, by, scope);
+  if (called.kind === 'any') return unreadEnds(walker, scope, OUTSIDE);
+  return yield* functionCall(
+    walker,
+    stmt,
+    called.declaration,
+    by,
+    assigns,
+    scope,
+    filtered,
+  );
+}
+
+// A clause that mvdan/sh reads (`export`, `declare`, `local`, `typeset`, `readonly`,
+// `let`) where a function of its name may run: the call is yielded as a command of its
+// words, and on the paths where no function of the name is declared the clause does what
+// `clause` gives.
+function* clauseCall(
+  walker: Walker,
+  stmt: Stmt,
+  args: readonly SyntaxWord[],
+  assigns: readonly Assign[],
+  called: Called,
+  scope: Scope,
+  filtered: boolean,
+  clause: (scope: Scope) => Ends,
+): Generator<Reached, Ends, undefined> {
+  const other = clone(scope);
+  // A function a script the walk did not read may have declared: that script was
+  // reported where it ran, and the call leaves the scope as it does.
+  if (called.kind === 'any')
+    return merge(clause(scope), unreadEnds(walker, other, OUTSIDE));
+  const command = simpleCommand(
+    walker,
+    stmt,
+    lexemes(walker.source, args, scope),
+    { at: 0, wrappers: [], cwd: scope.cwd, runs: null },
+    assigns,
+    scope,
+    filtered,
+  );
+  yield command;
+  const ran =
+    command.kind === 'program'
+      ? yield* functionRuns(
+          walker,
+          stmt,
+          called,
+          command,
+          assigns,
+          scope,
+          filtered,
+        )
+      : unreadEnds(walker, scope, walker.reach);
+  return called.kind === 'declared' ? ran : merge(ran, clause(other));
+}
+
+// The word a literal of the tree spells.
+const litWord = (lit: Lit): SyntaxWord => ({
+  type: 'Word',
+  start: lit.start,
+  end: lit.end,
+  parts: [lit],
+});
+
+// The word `let` of a let clause, which mvdan/sh keeps as a position.
+const letWord = (cmd: LetClause): SyntaxWord =>
+  litWord({
+    type: 'Lit',
+    start: cmd.let.offset,
+    end: cmd.let.offset + 'let'.length,
+    valuePos: cmd.let,
+    valueEnd: { ...cmd.let, offset: cmd.let.offset + 'let'.length },
+    value: 'let',
+  });
+
+// A word whose value the walk does not give, as written at `node`: an index or an array of
+// a clause's assignment, or an expression of let, which mvdan/sh does not keep as a word.
+// Its one part is a brace expansion with no element, which has no value.
+const unspelled = (node: Node): SyntaxWord => {
+  const at = { offset: node.start, line: 0, column: 0 };
+  return {
+    type: 'Word',
+    start: node.start,
+    end: node.end,
+    parts: [
+      {
+        type: 'BraceExp',
+        start: node.start,
+        end: node.end,
+        lbrace: at,
+        rbrace: at,
+        sequence: false,
+        elems: [],
+      },
+    ],
+  };
+};
+
+// The word an argument of a clause is as a command's argument: an option or a name as
+// written, and `NAME=value` as the name, `=` and the value's parts.
+function assignWord(assign: Assign): SyntaxWord {
+  if (assign.naked)
+    return (
+      assign.value ??
+      (assign.name === null ? unspelled(assign) : litWord(assign.name))
+    );
+  if (assign.name === null || assign.index !== null || assign.array !== null)
+    return unspelled(assign);
+  return {
+    type: 'Word',
+    start: assign.start,
+    end: assign.end,
+    parts: [
+      {
+        ...assign.name,
+        value: `${assign.name.value}${assign.append ? '+=' : '='}`,
+      },
+      ...(assign.value?.parts ?? []),
+    ],
+  };
+}
+
+// An expression of let as a command's argument: a word as it is, any other unspelled.
+const arithmWord = (expr: ArithmExpr): SyntaxWord =>
+  expr.type === 'Word' ? expr : unspelled(expr);
+
+// How many function calls, one in another, the walk reads: past them, as in a function
+// that calls itself without end, a call is an unwalked script and the scope after it
+// unknown.
+const CALL_DEPTH = 8;
+
+// A call of the function `declaration` declares, walked where it is called, ShellCheck's
+// rule (CFGAnalysis.hs): its body runs in this shell, with the caller's folder, variables
+// and traps, read in the script that holds it as bash read it there, and with the stdin
+// of the call. A `return` leaves it, and what its `local` hid is the caller's again.
+function* functionCall(
+  walker: Walker,
+  stmt: Stmt,
+  declaration: Declaration,
+  by: ProgramCommand,
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
+  if (walker.calls >= CALL_DEPTH) {
+    yield { kind: 'unwalked', reason: 'depth', by };
+    return unreadEnds(walker, scope, OUTSIDE);
+  }
+  const stdin = stdinScript(walker, stmt, scope);
+  const body: Walker = {
+    parser: walker.parser,
+    source: declaration.source,
+    variant: declaration.script.variant,
+    depth: walker.depth,
+    rereads: walker.rereads,
+    outer: walker,
+    oneRead: declaration.oneRead,
+    top: declaration.top,
+    remote: walker.remote,
+    repeated: walker.repeated,
+    home: walker.home,
+    script: declaration.script,
+    timed: new Set(),
+    piped: new Map(
+      stdin.kind === 'none'
+        ? []
+        : [[declaration.body, stdin.kind === 'text' ? stdin.text : null]],
+    ),
+    path: [...declaration.path],
+    substitution: walker.substitution,
+    reach: { loops: 0, function: true },
+    calls: walker.calls + 1,
+    silent: walker.silent,
+    expands: declaration.aliases,
+    memo: walker.memo,
+  };
+  // The call's own assignments (`x=git f`) hold for the call, exported to what it runs,
+  // as a `local -x` would (bash 5.3, and sh).
+  const frame = new Map<string, Hidden | null>();
+  scope.locals.push(frame);
+  for (const assign of assigns) {
+    const name = assign.name === null ? null : target(scope, assign.name.value);
+    if (name === null) {
+      forgetAll(scope);
+      continue;
+    }
+    if (!frame.has(name)) frame.set(name, hide(scope, name));
+    assignVariable(walker, assign, scope);
+    scope.exported.add(name);
+  }
+  const ends = yield* statement(body, declaration.body, scope, filtered);
+  const out: Ends = new Map();
+  for (const [edge, at] of ends)
+    if (edge === 'exit') add(out, edge, returned(at, false));
+    else add(out, edge === 'return' ? 'next' : edge, returned(at, true));
+  return out;
+}
+
+// The scope `at` once a call returns: what its `local` hid is the caller's again, unless
+// the path exits the shell, whose EXIT traps run inside the call.
+function returned(at: Scope, gives: boolean): Scope {
+  const scope = clone(at);
+  const hidden = scope.locals.pop() ?? new Map<string, Hidden | null>();
+  if (gives) for (const [name, was] of hidden) reveal(scope, name, was);
+  return scope;
+}
+
+// Gives back to the caller what `local` hid of its variable `name`: when the paths hid
+// two different things, its value is unknown and its export dropped (ADR 0008).
+function reveal(scope: Scope, name: string, was: Hidden | null): void {
+  if (was === null) {
+    scope.vars.set(name, null);
+    scope.arrays.delete(name);
+    scope.exported.delete(name);
+    if (scope.integers.has(name)) scope.integers.set(name, 'some');
+    if (scope.namerefs.has(name)) scope.namerefs.set(name, null);
+    return;
+  }
+  restore(scope.vars, name, was.value);
+  restore(scope.arrays, name, was.array);
+  restore(scope.integers, name, was.integer);
+  restore(scope.namerefs, name, was.nameref);
+  if (was.exported) scope.exported.add(name);
+  else scope.exported.delete(name);
+}
+
+const restore = <V>(
+  map: Map<string, V>,
+  name: string,
+  value: V | undefined,
+): void => {
+  if (value === undefined) map.delete(name);
+  else map.set(name, value);
+};
+
+// A call of a function whose body the walk does not read: an unwalked script, after which
+// the scope is unknown.
+function* unknownCall(
+  walker: Walker,
+  by: ProgramCommand,
+  scope: Scope,
+): Generator<Reached, Ends, undefined> {
+  yield { kind: 'unwalked', reason: 'unknown-text', by };
+  return unreadEnds(walker, scope, OUTSIDE);
+}
+
+// A call of the builtin or program the words name, past the precommands that keep a
+// builtin in this shell (command, builtin, noglob, time): what a builtin the walk reads
+// does to this shell, or the commands a program starts. A builtin that may be turned off
+// (see Shadowed) may not run, and its path also runs on as it was.
+function* builtinCall(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  found: Found,
+  command: ProgramCommand,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
   // A program such as nohup or timeout runs a builtin in a child process: this shell
   // stays in its folder.
-  const kept = program(walker, words, scope, SHELL_PRECOMMANDS, timed);
+  const kept = program(
+    walker,
+    words,
+    scope,
+    SHELL_PRECOMMANDS,
+    walker.timed.has(stmt),
+  );
   const builtin = words.slice(kept.at);
+  const skipped = isShadowed(scope.shadowed, builtin[0]?.written ?? '')
+    ? next(clone(scope))
+    : new Map<Edge, Scope>();
+  return merge(
+    yield* builtinRuns(
+      walker,
+      stmt,
+      words,
+      found,
+      builtin,
+      command,
+      scope,
+      filtered,
+    ),
+    skipped,
+  );
+}
+
+function* builtinRuns(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  found: Found,
+  builtin: readonly Lexeme[],
+  command: ProgramCommand,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
   const name = builtin[0]?.written ?? '';
-  const edges = jumps(walker, builtin) ?? [];
-  // A function or a builtin turned off may run for the name instead, and its path runs on.
-  if (edges.length > 0 && !isShadowed(scope.shadowed, name))
+  const edges = jumps(walker, builtin);
+  if (edges !== null)
     return new Map(
       edges.map((edge, i) => [edge, i === 0 ? scope : clone(scope)]),
     );
-  const jumped: Ends = new Map(edges.map((edge) => [edge, clone(scope)]));
-  for (const [alias, text] of scope.definers.get(name) ?? [])
-    scope.aliases.set(alias, { text, ready: readyNow(walker) });
-  // A function's body runs in this shell: what it writes the walk cannot know here, as it
-  // read the body where the function was declared.
-  for (const [variable, exported] of scope.setters.get(name) ?? []) {
-    forget(scope, variable);
-    if (exported) scope.exported.add(variable);
-  }
   if (name === 'cd') changeFolder(builtin, scope);
-  // `unset NAME` removes the variable and ends what an export gave the commands after it;
-  // -f names a function. An unset IFS splits as the default one does.
-  else if (
-    name === 'unset' &&
-    !builtin.some(({ written }) => /^-\w*f/.test(written))
-  )
-    for (const { written, value } of builtin.slice(1)) {
-      // `unset 'a[i]'` removes one element, at an index bash evaluates as arithmetic.
-      const element = elementName(value);
-      if (element !== null) {
-        if (!holdsNoWrite(scope, element.index)) forgetAll(scope);
-        forgetNumber(scope, element.name);
-        continue;
-      }
-      // A nameref's unset removes the variable it names, and its attributes.
-      const variable = target(scope, written);
-      if (variable === null) {
-        forgetAll(scope);
-        continue;
-      }
-      scope.vars.delete(variable);
-      scope.arrays.delete(variable);
-      scope.exported.delete(variable);
-      scope.integers.delete(variable);
-      scope.written.add(variable);
-    }
+  else if (name === 'unset') unset(builtin, scope);
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
-  // pushd and popd go where the stack says, and a function that changes the folder
-  // leaves the caller in it.
-  else if (FOLDER_STACK.has(name) || scope.movers.has(name)) scope.cwd = null;
+  // pushd and popd go where the stack says.
+  else if (FOLDER_STACK.has(name)) scope.cwd = null;
   else if (name === 'alias') defineAliases(walker, builtin, scope);
-  // `enable -n NAME` turns a builtin off, and `enable -f FILE NAME` loads one.
-  else if (name === 'enable')
-    shadow(
-      scope,
-      builtin.slice(1).every(({ value }) => value !== null)
-        ? builtin.slice(1).map(({ value }) => value!)
-        : 'every',
-    );
-  // A script the walk does not read runs in this shell.
-  else if (name === 'source' || name === '.') shadow(scope, 'every');
+  else if (name === 'unalias') unalias(walker, builtin, scope);
+  else if (name === 'set') setOptions(builtin, scope);
+  else if (name === 'enable') enable(walker, builtin, scope);
+  // A script the walk does not read runs in this shell; its `return` ends it.
+  else if (name === 'source' || name === '.')
+    return unreadEnds(walker, scope, { ...walker.reach, function: false });
   else if (name === 'trap') {
     yield* trap(walker, builtin, command, scope, filtered);
     return next(scope);
@@ -1941,23 +2818,121 @@ function* programCall(
     if (values.every((value) => value !== null))
       return yield* reread(walker, values.join(' '), scope, filtered, command);
     yield { kind: 'unwalked', reason: 'unknown-text', by: command };
-    shadow(scope, 'every');
-    return next(scope);
+    return unreadEnds(walker, scope, walker.reach);
   }
   yield* runs(walker, stmt, words.slice(found.at), command, scope, filtered);
-  return merge(jumped, next(scope));
+  return next(scope);
+}
+
+// `unset NAME` removes the variable NAME, with its export and attributes, or, when it has
+// no variable of that name, its function; -f names functions only and -v variables only.
+// A name the walk does not know may be any. An unset IFS splits as the default one does.
+function unset(words: readonly Lexeme[], scope: Scope): void {
+  let at = 1;
+  let only = '';
+  for (; at < words.length; at += 1) {
+    const flags = words[at]!.value;
+    if (flags === '--') {
+      at += 1;
+      break;
+    }
+    if (flags === null || !/^-[fvn]+$/.test(flags)) break;
+    only += flags;
+  }
+  const functions = only.includes('f');
+  for (const { value } of words.slice(at)) {
+    if (value === null) {
+      if (!functions) forgetAll(scope);
+      if (!only.includes('v')) maybeUnset(scope, [...scope.functions.keys()]);
+      continue;
+    }
+    if (functions) {
+      scope.functions.delete(value);
+      scope.exportedFunctions.delete(value);
+      continue;
+    }
+    // `unset 'a[i]'` removes one element, at an index bash evaluates as arithmetic.
+    const element = elementName(value);
+    if (element !== null) {
+      if (!holdsNoWrite(scope, element.index)) forgetAll(scope);
+      forgetNumber(scope, element.name);
+      continue;
+    }
+    // A nameref's unset removes the variable it names, and its attributes.
+    const variable = target(scope, value);
+    if (variable === null) {
+      forgetAll(scope);
+      continue;
+    }
+    // A variable the walk does not hold, or holds as unknown, may not be set, and then its
+    // function goes.
+    if ((scope.vars.get(variable) ?? null) === null && !only.includes('v'))
+      maybeUnset(scope, [variable]);
+    scope.vars.delete(variable);
+    scope.arrays.delete(variable);
+    scope.exported.delete(variable);
+    scope.integers.delete(variable);
+  }
+}
+
+// The functions of `names` may have been unset: each is declared on some paths only.
+function maybeUnset(scope: Scope, names: readonly string[]): void {
+  for (const name of names) {
+    const declared = scope.functions.get(name);
+    if (declared?.kind === 'declared')
+      scope.functions.set(name, {
+        kind: 'maybe',
+        declaration: declared.declaration,
+      });
+  }
+}
+
+// `enable NAME` gives the builtin NAME back, `enable -n NAME` turns it off, and
+// `enable -f FILE NAME` loads another and `-d` removes a loaded one. -a, -p and -s list
+// them, and may give them back, which the walk does not count on. A word the walk does
+// not know may name any builtin.
+function enable(walker: Walker, words: readonly Lexeme[], scope: Scope): void {
+  const values = words
+    .slice(1)
+    .flatMap(({ value }) => (value === null ? [] : [value]));
+  if (values.length < words.length - 1) {
+    unread(walker, scope);
+    return;
+  }
+  let at = 0;
+  let options = '';
+  for (; at < values.length; at += 1) {
+    const value = values[at]!;
+    if (value === '--') {
+      at += 1;
+      break;
+    }
+    if (!/^-[adfnps]+$/.test(value)) break;
+    options += value;
+    // -f takes the file to load as its value.
+    if (value.includes('f')) at += 1;
+  }
+  const names = values.slice(at);
+  if (/[dfn]/.test(options)) shadow(scope, names);
+  else if (options === '' && !('since' in scope.shadowed))
+    scope.shadowed = scope.shadowed.difference(new Set(names));
 }
 
 // Whether a word may run something other than the builtin `name` (see Shadowed).
 const isShadowed = (shadowed: Shadowed, name: string): boolean =>
-  shadowed === 'every' || shadowed.has(name);
+  'since' in shadowed || shadowed.has(name);
 
-// A function or a builtin turned off now runs for each of `names`.
-function shadow(scope: Scope, names: Iterable<string> | 'every'): void {
-  scope.shadowed =
-    names === 'every' || scope.shadowed === 'every'
-      ? 'every'
-      : scope.shadowed.union(new Set(names));
+// A builtin turned off, or loaded, now runs for each of `names`.
+function shadow(scope: Scope, names: Iterable<string>): void {
+  if (!('since' in scope.shadowed))
+    scope.shadowed = scope.shadowed.union(new Set(names));
+}
+
+// A script the walk does not read ran in this shell: any builtin may be shadowed from
+// now, and any word an alias from the next statement on a later line (see Ready).
+function shadowEvery(walker: Walker, scope: Scope): void {
+  if (!('since' in scope.shadowed))
+    scope.shadowed = { since: readyNow(walker) };
 }
 
 // The edges `exit`, `return`, `break` or `continue` sends its path on: out of the shell;
@@ -2132,12 +3107,61 @@ function defineAliases(
   scope: Scope,
 ): void {
   for (const { value } of words.slice(1)) {
-    const definition = /^([^=\s/$`'"]+)=(.*)$/s.exec(value ?? '');
-    if (definition)
-      scope.aliases.set(definition[1]!, {
-        text: definition[2]!,
-        ready: readyNow(walker),
-      });
+    // A word the walk does not know may define any alias, of a text it does not know.
+    if (value === null) {
+      shadowEvery(walker, scope);
+      continue;
+    }
+    const definition = /^([^=\s/$`'"]+)=(.*)$/s.exec(value);
+    if (!definition) continue;
+    scope.aliases.set(definition[1]!, {
+      text: definition[2]!,
+      ready: readyNow(walker),
+    });
+    scope.unaliased.delete(definition[1]!);
+  }
+}
+
+// `unalias NAME…` removes the aliases it names, and `unalias -a` every one, for the
+// commands read after it (see Ready). A word the walk does not know may name any alias,
+// which then stays.
+function unalias(walker: Walker, words: readonly Lexeme[], scope: Scope): void {
+  const values = words.slice(1).map(({ value }) => value);
+  const names =
+    values[0] === '-a'
+      ? [...scope.aliases.keys()]
+      : values.filter((value) => value !== null && value !== '--');
+  for (const name of names)
+    if (name !== null && scope.aliases.has(name))
+      scope.unaliased.set(name, readyNow(walker));
+}
+
+// Whether `unalias` removed the alias `name` for the statement `walker` reads.
+function isRemoved(walker: Walker, scope: Scope, name: string): boolean {
+  const removed = scope.unaliased.get(name);
+  return removed !== undefined && isReady(walker, removed);
+}
+
+// `set -a` and `set -o allexport` export each variable and function written after them,
+// and `set +a` and `set +o allexport` stop it. A word the walk does not know may be any
+// option, or end them.
+function setOptions(words: readonly Lexeme[], scope: Scope): void {
+  for (let at = 1; at < words.length; at += 1) {
+    const value = words[at]!.value;
+    if (value === null) {
+      scope.allexport = null;
+      return;
+    }
+    if (!/^[-+][^-+]/.test(value)) return;
+    const on = value.startsWith('-');
+    for (const option of value.slice(1)) {
+      if (option === 'a') scope.allexport = on;
+      if (option !== 'o') continue;
+      at += 1;
+      const name = words[at]?.value;
+      if (name === null) scope.allexport = null;
+      else if (name === 'allexport') scope.allexport = on;
+    }
   }
 }
 
@@ -2173,7 +3197,7 @@ function* trap(
   }
   if (action.value === null) {
     yield { kind: 'unwalked', reason: 'unknown-text', by };
-    shadow(scope, 'every');
+    unread(walker, scope);
     return;
   }
   if (namesExit) scope.exit.clear();
@@ -2209,9 +3233,15 @@ function aliasCommand(
   const readyAlias = (word: SyntaxWord | undefined) => {
     const [part, ...others] = word?.parts ?? [];
     if (part?.type !== 'Lit' || others.length > 0) return null;
-    const alias = scope.aliases.get(part.value);
-    return alias !== undefined && isReady(walker, alias.ready)
-      ? { name: part.value, text: alias.text }
+    const alias = (walker.expands ?? scope.aliases).get(part.value);
+    if (alias !== undefined)
+      return isReady(walker, alias.ready) &&
+        (walker.expands !== null || !isRemoved(walker, scope, part.value))
+        ? { name: part.value, text: alias.text }
+        : null;
+    // A script the walk did not read may have defined any alias.
+    return 'since' in scope.shadowed && isReady(walker, scope.shadowed.since)
+      ? { name: part.value, text: null }
       : null;
   };
   const first = readyAlias(args[0]);
@@ -2286,8 +3316,7 @@ function* reread(
     yield by.kind === 'program'
       ? { kind: 'unwalked', reason: 'depth', by }
       : by;
-    shadow(scope, 'every');
-    return next(scope);
+    return unreadEnds(walker, scope, walker.reach);
   }
   return yield* walkScript(
     walker.parser.parse(script, walker.variant).file,
@@ -2303,6 +3332,9 @@ function* reread(
       rereads: walker.rereads + 1,
       outer: walker,
       oneRead: false,
+      calls: walker.calls,
+      silent: walker.silent,
+      memo: walker.memo,
     },
   );
 }
@@ -2335,6 +3367,8 @@ function* nested(
   filtered: boolean,
   by: ProgramCommand,
 ): Generator<Reached, void, undefined> {
+  // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
+  if (walker.silent) return;
   if (walker.depth >= NESTED_DEPTH) {
     yield { kind: 'unwalked', reason: 'depth', by };
     return;
@@ -2343,7 +3377,7 @@ function* nested(
     walker.parser.parse(script, variant).file,
     script,
     variant,
-    startScope(start.cwd, start.home, start.environment),
+    startScope(start.cwd, start.home, start.environment, variant),
     {
       parser: walker.parser,
       depth: walker.depth + 1,
@@ -2353,6 +3387,9 @@ function* nested(
       rereads: 0,
       outer: null,
       oneRead: start.oneRead,
+      calls: 0,
+      silent: false,
+      memo: null,
     },
   );
 }
@@ -2573,26 +3610,6 @@ function* started(
 }
 
 const FOLDER_STACK = new Set(['pushd', 'popd']);
-
-// Whether a function body runs a cd, pushd or popd, or calls a function that does.
-function changesFolder(
-  walker: Walker,
-  body: Stmt | null,
-  scope: Scope,
-): boolean {
-  let changes = false;
-  const known: Known = { cwd: null, home: scope.home, vars: new Map() };
-  walk(body, (child: Node) => {
-    if (changes) return false;
-    if (child.type !== 'CallExpr' || child.args.length === 0) return;
-    const words = lexemes(walker.source, child.args, known);
-    const found = program(walker, words, known);
-    const name = found.runs === null ? (words[found.at]?.written ?? '') : '';
-    changes = name === 'cd' || FOLDER_STACK.has(name) || scope.movers.has(name);
-    return;
-  });
-  return changes;
-}
 
 function changeFolder(words: readonly Lexeme[], scope: Scope): void {
   const target = words

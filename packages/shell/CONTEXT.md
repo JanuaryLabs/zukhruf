@@ -89,7 +89,7 @@ _Avoid_: Filtered (shell-lex's word, which says why a guard cares)
 ### How it walks
 
 **Path**:
-One way through the line that bash may take. The walk does not know which one bash takes, so it walks each: at an `if`, a `case`, the right side of `&&` or `||` and a loop body, each branch is a path of its own, from the scope where it forks. The builtin `exit` ends a path, and so do `return` in a function and `break` or `continue` in a loop; a function of that name, or `enable -n`, lets the path run on.
+One way through the line that bash may take. The walk does not know which one bash takes, so it walks each: at an `if`, a `case`, the right side of `&&` or `||` and a loop body, each branch is a path of its own, from the scope where it forks. The builtin `exit` ends a path, and so do `return` in a function and `break` or `continue` in a loop; a function of that name, or `enable -n`, lets the path run on. A loop's paths reach a fixpoint before the pass that yields its commands, and a function's body is a path of each call, walked where it is called (ADR 0009). A script the walk does not read may take any path out of where it runs, with every fact unknown.
 _Avoid_: Branch (one side of one construct), flow
 
 **Join**:
