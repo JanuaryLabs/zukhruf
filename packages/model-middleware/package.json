@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/model-middleware",
   "version": "0.8.70",
-  "description": "AI SDK middleware: wraps rerank/decision/extraction/speech/transcription, defaults, I/O shaping, timeouts, rate limits, budgets, fallbacks, error mapping, null models, batching, coalescing, image tracing, memory/SQLite/SQL Server cache, per-text calls.",
+  "description": "AI SDK middleware: settings defaults and overrides, system instructions, I/O shaping, timeouts, rate limits, budgets, fallbacks, error mapping, null models, batching, coalescing, image tracing, memory/SQLite/SQL Server cache, per-text calls.",
   "license": "MIT",
   "repository": {
     "type": "git",
