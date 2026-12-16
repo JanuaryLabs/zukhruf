@@ -42,7 +42,26 @@ await durableWrite('/var/lib/app/counter', '42', { clock: globalThis });
 
 Use `durableWrite` when a value must never go back after a crash, for example a counter that gives out fencing tokens. A counter that goes back gives the same token two times.
 
-On Windows, a process cannot open a directory to sync it. Some file systems refuse a sync of a directory with `EINVAL` or `ENOTSUP`. In these cases, the rename is as durable as that system makes it. Each other error of the sync reaches the caller.
+The sync of the directory is `syncDirectory`: see the next section for what it does on Windows and on a file system that refuses it.
+
+## Make a change of a directory durable
+
+A file created, renamed, linked or removed in a directory changes the directory. After the change, the operating system can keep the directory in memory for some time, and a power loss in that time can undo the change. `syncDirectory` puts the entries of the directory on the disk:
+
+```ts
+import { link } from 'node:fs/promises';
+
+import { syncDirectory } from '@zukhruf/fs';
+
+await link('/var/lib/app/files/.pending-1', '/var/lib/app/files/3f2a…');
+await syncDirectory('/var/lib/app/files');
+```
+
+`durableWrite` already does this after its rename. Call `syncDirectory` yourself when you change a directory in another way, for example with a link or a removal, or when you create a directory: then sync its parent too.
+
+The path must be a directory. A path to a file rejects with `ENOTDIR`, and a missing path rejects with `ENOENT`.
+
+On Windows, `syncDirectory` does nothing. Windows can sync a file only through a handle that may write, and Node opens a directory only for reading. Some file systems refuse a sync of a directory with `EINVAL` or `ENOTSUP`. In these cases, the change is as durable as that system makes it. Each other error of the sync reaches the caller.
 
 ## Write bytes, and set the mode of the file
 
@@ -417,6 +436,7 @@ function durableWrite(
   content: string | Uint8Array,
   options: { clock: Clock; mode?: number },
 ): Promise<void>;
+function syncDirectory(path: string): Promise<void>;
 function createExclusive(
   path: string,
   content: string,
@@ -577,3 +597,4 @@ class HfFileSystem implements FileSystem {
 - [ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md): a missing file is a `FileNotFoundError` that `open` rejects with (accepted).
 - [ADR 0014](./docs/adr/0014-a-hugging-face-file-system-reads-only-at-a-commit-through-the-cache-folder-that-the-caller-gives.md): a Hugging Face file system reads only at a commit, through the cache folder that the caller gives (accepted).
 - [ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md): a snapshot names the bytes of a whole file system (accepted).
+- [ADR 0016](./docs/adr/0016-a-directory-sync-is-exported-and-does-nothing-on-windows.md): a directory sync is exported, and it does nothing on Windows (accepted).

@@ -20,6 +20,10 @@ _Avoid_: Atomic (it has more than one meaning), swap, overwrite
 The new content and its replacement are on the disk. They stay after a power loss.
 _Avoid_: Safe, flushed, synced (the sync is the operation, not the result)
 
+**Directory sync**:
+The sync of a directory's entries to the disk (`syncDirectory`, ADR 0016). It makes a file created, renamed, linked or removed in the directory durable. On Windows it does nothing.
+_Avoid_: Flush, fsync of the parent (the caller names the directory itself)
+
 **Create if absent**:
 A write puts its draft at the path only when no file is at the path. When a file is there, the write changes nothing.
 _Avoid_: Exclusive (it also names a lock mode), lock

@@ -15,6 +15,7 @@ export { NetworkDirectoryError } from './network-directory-error.ts';
 export { patiently } from './patiently.ts';
 export { Presence } from './presence.ts';
 export { safeFileName } from './safe-file-name.ts';
+export { syncDirectory } from './sync-directory.ts';
 export {
   type TemporaryDirectory,
   type TemporaryDirectoryOptions,

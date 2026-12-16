@@ -141,6 +141,9 @@ export class Presence implements Disposable {
 // @public
 export function safeFileName(key: string, longestSuffix: number): string;
 
+// @public
+export function syncDirectory(path: string): Promise<void>;
+
 // @public (undocumented)
 export interface TemporaryDirectory extends AsyncDisposable {
     cleanup: () => Promise<void>;

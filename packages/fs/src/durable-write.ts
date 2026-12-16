@@ -4,8 +4,8 @@ import { dirname } from 'node:path';
 import type { Clock } from '@zukhruf/async';
 
 import { draftOf } from './draft.ts';
-import { isErrno } from './errno.ts';
 import { replaceFile } from './replace-file.ts';
+import { syncDirectory } from './sync-directory.ts';
 
 /**
  * Replaces `path` in one step like `atomicWrite`, and returns only once both
@@ -27,6 +27,7 @@ export async function durableWrite(
     await rm(draft, { force: true });
     throw error;
   }
+  // A rename lives in its directory, so the directory must reach the disk too.
   await syncDirectory(dirname(path));
 }
 
@@ -40,19 +41,4 @@ async function writeSynced(
   if (mode !== undefined) await handle.chmod(mode);
   await handle.writeFile(content);
   await handle.sync();
-}
-
-/**
- * A rename lives in its directory, so the directory must reach the disk too.
- * Windows cannot open a directory to sync it, and some file systems refuse to
- * sync one; there the rename is as durable as that system makes it.
- */
-async function syncDirectory(directory: string) {
-  if (process.platform === 'win32') return;
-  await using handle = await open(directory, 'r');
-  try {
-    await handle.sync();
-  } catch (error) {
-    if (!isErrno(error, 'EINVAL') && !isErrno(error, 'ENOTSUP')) throw error;
-  }
 }
