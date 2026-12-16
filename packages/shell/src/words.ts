@@ -9,6 +9,7 @@ import type {
 import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
 import type { Word } from './reached.ts';
+import type { ShellVariant } from './shell-variant.ts';
 
 // What a word's value depends on: the folder (null once a `cd` goes where the text does
 // not say), the home folder (null when the host does not know it) and the variables
@@ -200,15 +201,52 @@ const PATTERN = /[*?]|\[.*\]/s;
 // A `{a,b}` or `{1..3}` that bash's brace expansion makes into several words.
 const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
 
-// The fields bash makes of an unquoted word: each unquoted expansion splits on the default
-// IFS (space, tab and newline), and a word with no quoted part that expands to nothing
-// makes no field. Null when the walk cannot know them: an expansion it cannot resolve, an
-// IFS that the line sets, a brace expansion, or a pattern that the files would resolve
-// (the package never reads the machine, ADR 0004).
+// The IFS a shell starts with: bash, sh and zsh ignore an IFS in the environment.
+const DEFAULT_IFS = ' \t\n';
+const IFS_WHITESPACE = new Set(DEFAULT_IFS);
+
+// The pieces of a value between its IFS delimiters, each with whether the delimiter before
+// it holds an IFS character that is not whitespace: such a delimiter ends a field even an
+// empty one (IFS=, splits `,b` into an empty field and `b`). An empty IFS splits nothing.
+function splitOnIfs(
+  value: string,
+  ifs: string,
+): { readonly piece: string; readonly hard: boolean }[] {
+  const escaped = (chars: string[]) =>
+    chars.map((ch) => String.raw`\u{${ch.codePointAt(0)!.toString(16)}}`);
+  const chars = [...new Set(ifs)];
+  const white = escaped(chars.filter((ch) => IFS_WHITESPACE.has(ch))).join('');
+  const hard = escaped(chars.filter((ch) => !IFS_WHITESPACE.has(ch))).join('');
+  const delimiters = [
+    ...(hard === ''
+      ? []
+      : [white === '' ? `[${hard}]` : `[${white}]*[${hard}][${white}]*`]),
+    ...(white === '' ? [] : [`[${white}]+`]),
+  ];
+  if (delimiters.length === 0) return [{ piece: value, hard: false }];
+  const pieces = [];
+  let from = 0;
+  let hardBefore = false;
+  for (const match of value.matchAll(new RegExp(delimiters.join('|'), 'gu'))) {
+    pieces.push({ piece: value.slice(from, match.index), hard: hardBefore });
+    from = match.index + match[0].length;
+    hardBefore = /[^ \t\n]/.test(match[0]);
+  }
+  pieces.push({ piece: value.slice(from), hard: hardBefore });
+  return pieces;
+}
+
+// The fields a shell makes of an unquoted word: each unquoted expansion splits on IFS
+// (the default one, space, tab and newline, until the line sets it), and a word with no
+// quoted part that expands to nothing makes no field. Null when the walk cannot know them:
+// an expansion it cannot resolve, an IFS whose value it does not know (or any IFS the line
+// sets in zsh, whose options decide whether it splits), a brace expansion, or a pattern
+// that the files would resolve (the package never reads the machine, ADR 0004).
 export function wordFields(
   source: Buffer,
   word: { readonly parts: readonly WordPart[] },
   known: Known,
+  variant: ShellVariant,
 ): readonly string[] | null {
   const unquoted = word.parts
     .map((part) =>
@@ -216,24 +254,25 @@ export function wordFields(
     )
     .join('');
   if (BRACES.test(unquoted) || PATTERN.test(unquoted)) return null;
+  let ifs: string | null = DEFAULT_IFS;
+  if (known.vars.has('IFS'))
+    ifs = variant === 'zsh' ? null : (known.vars.get('IFS') ?? null);
   const fields: string[] = [];
   let field = '';
   let open = false;
   for (const [i, part] of word.parts.entries()) {
-    if (part.type !== 'ParamExp') {
-      // An unquoted $(( )) splits too, on an IFS the line sets.
-      if (part.type === 'ArithmExp' && known.vars.has('IFS')) return null;
-      const value = partValue(source, part, i, known, false);
-      if (value === null) return null;
+    const expands =
+      part.type === 'ParamExp' || (part.type === 'ArithmExp' && !part.unsigned);
+    const value = partValue(source, part, i, known, false);
+    if (value === null) return null;
+    if (!expands) {
       field += value;
       open = true;
       continue;
     }
-    const value = paramValue(source, part, known);
-    if (value === null || known.vars.has('IFS') || PATTERN.test(value))
-      return null;
-    for (const [k, piece] of value.split(/[ \t\n]+/).entries()) {
-      if (k > 0 && open) {
+    if (ifs === null || PATTERN.test(value)) return null;
+    for (const [k, { piece, hard }] of splitOnIfs(value, ifs).entries()) {
+      if (k > 0 && (open || hard)) {
         fields.push(field);
         field = '';
         open = false;
@@ -319,8 +358,9 @@ const literalHeredoc = (delimiter: SyntaxWord | null) =>
 
 // What a redirection of a statement's stdin feeds it: nothing, a text that this shell fills
 // in (a heredoc, whose expansions it fills unless its delimiter is quoted, or a
-// here-string), or a text the walk cannot know (an expansion it cannot resolve, a file
-// with `<`, a file descriptor with `<&`). The last redirection of stdin wins.
+// here-string, or /dev/null, which feeds an empty text), or a text the walk cannot know (an
+// expansion it cannot resolve, any other file with `<`, a file descriptor with `<&`). The
+// last redirection of stdin wins.
 export type Fed =
   | { readonly kind: 'none' }
   | { readonly kind: 'text'; readonly text: string }
@@ -366,12 +406,17 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
     } else if (redirect.op === RedirOperator.WordHdoc && redirect.word) {
       const value = wordValue(source, redirect.word, known);
       fed = value === null ? UNKNOWN : { kind: 'text', text: `${value}\n` };
-    } else if (STDIN_FROM_FILE.has(redirect.op))
+    } else if (redirect.op === RedirOperator.DplIn)
       fed =
-        redirect.op === RedirOperator.DplIn &&
-        redirect.word !== null &&
-        nodeText(source, redirect.word) === '-'
+        redirect.word !== null && nodeText(source, redirect.word) === '-'
           ? { kind: 'none' }
+          : UNKNOWN;
+    else if (STDIN_FROM_FILE.has(redirect.op))
+      // /dev/null reads as empty on every machine; any other file is the machine's.
+      fed =
+        redirect.word !== null &&
+        wordValue(source, redirect.word, known) === '/dev/null'
+          ? { kind: 'text', text: '' }
           : UNKNOWN;
   }
   return fed;

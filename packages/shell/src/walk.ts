@@ -96,7 +96,8 @@ const startScope = (
 ): Scope => ({
   cwd,
   home,
-  vars: new Map(environment),
+  // A shell starts with the default IFS, whatever the environment holds.
+  vars: new Map([...environment].filter(([name]) => name !== 'IFS')),
   exported: new Set(environment.keys()),
   aliases: new Map(),
   arrays: new Map(),
@@ -509,7 +510,9 @@ function loopValues(
   const fields =
     loop.inPos.line === 0 || cmd.select || walker.variant === 'zsh'
       ? null
-      : loop.items.map((item) => wordFields(walker.source, item, scope));
+      : loop.items.map((item) =>
+          wordFields(walker.source, item, scope, walker.variant),
+        );
   return {
     names,
     values: fields?.every((field) => field !== null) ? fields.flat() : [null],
@@ -874,7 +877,7 @@ function simpleCommand(
     return { ...shared, kind: 'unknown-program', program };
   // A brace expansion, a pattern or a split in the program word makes words that the walk
   // does not name (a split one is read again as its fields before it gets here).
-  const fields = wordFields(walker.source, program.node, scope);
+  const fields = wordFields(walker.source, program.node, scope, walker.variant);
   return fields?.length === 1 && fields[0] === program.value
     ? { ...shared, kind: 'program', program, name: baseName(program.value) }
     : {
@@ -895,7 +898,8 @@ function joinedScript(
   known: Known,
 ): string | null {
   const parts = words.map(
-    ({ node }) => wordFields(walker.source, node, known)?.join(' ') ?? null,
+    ({ node }) =>
+      wordFields(walker.source, node, known, walker.variant)?.join(' ') ?? null,
   );
   return parts.every((part) => part !== null) ? parts.join(' ') : null;
 }
@@ -913,7 +917,12 @@ function splitCommand(
   const written = (node: Assign | SyntaxWord) => nodeText(walker.source, node);
   let split = false;
   const head = words.slice(0, found.at + 1).map((lexeme) => {
-    const fields = wordFields(walker.source, lexeme.node, scope);
+    const fields = wordFields(
+      walker.source,
+      lexeme.node,
+      scope,
+      walker.variant,
+    );
     if (
       lexeme.value === null ||
       fields === null ||
@@ -1063,12 +1072,17 @@ function* programCall(
   for (const [alias, text] of scope.definers.get(name) ?? [])
     scope.aliases.set(alias, { text, ready: readyNow(walker) });
   if (name === 'cd') changeFolder(builtin, scope);
-  // `unset NAME` ends what an export gave the commands after it; -f names a function.
+  // `unset NAME` removes the variable and ends what an export gave the commands after it;
+  // -f names a function. An unset IFS splits as the default one does.
   else if (
     name === 'unset' &&
     !builtin.some(({ written }) => /^-\w*f/.test(written))
   )
-    for (const { written } of builtin.slice(1)) scope.exported.delete(written);
+    for (const { written } of builtin.slice(1)) {
+      scope.vars.delete(written);
+      scope.arrays.delete(written);
+      scope.exported.delete(written);
+    }
   // pushd and popd go where the stack says, and a function that changes the folder
   // leaves the caller in it.
   else if (FOLDER_STACK.has(name) || scope.movers.has(name)) scope.cwd = null;
@@ -1670,7 +1684,12 @@ function* nestedShell(
   }
   if (runsString) {
     if (operand === undefined) return;
-    const fields = wordFields(walker.source, operand.node, known);
+    const fields = wordFields(
+      walker.source,
+      operand.node,
+      known,
+      walker.variant,
+    );
     if (fields === null) {
       yield { kind: 'unwalked', reason: 'unknown-text', by };
       return;

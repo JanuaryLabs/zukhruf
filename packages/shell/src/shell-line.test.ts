@@ -415,7 +415,7 @@ suite('walk', () => {
       [
         'a split with an IFS the line sets',
         'IFS=:; x="rm:-rf"; $x /',
-        ['unknown $x /'],
+        ['0:bash /start inherited rm -rf /'],
       ],
       [
         'an alias defined on the same line',
@@ -597,6 +597,115 @@ suite('walk', () => {
             item.kind === 'unknown-program'
               ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
               : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+          )
+          .toArray();
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  void test.each(
+    [
+      ['bash < /dev/null', 'bash'],
+      ['sh -s < /dev/null', 'sh -s'],
+    ] as const,
+    ([text, shell]) =>
+      test(`${text} runs an empty script, one shell deeper`, () => {
+        // Act
+        const seen = ShellLine.parse(text, 'bash')
+          .walk(START)
+          .map((item) =>
+            item.kind === 'script'
+              ? `${item.depth}:script ${JSON.stringify(item.text)}`
+              : item.kind === 'program'
+                ? `${item.depth}:program ${[item.program, ...item.args].map(wordText).join(' ')}`
+                : item.kind,
+          )
+          .toArray();
+
+        // Assert
+        assert.deepEqual(seen, [
+          `0:script ${JSON.stringify(text)}`,
+          `0:program ${shell}`,
+          '1:script ""',
+        ]);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'an IFS the line sets',
+        'IFS=,; x="git,push"; $x',
+        'bash',
+        [['git', 'push']],
+      ],
+      [
+        'an IFS set in one assignment with the value',
+        'IFS=, x="git,push"; $x',
+        'bash',
+        [['git', 'push']],
+      ],
+      [
+        'an IFS of whitespace and a comma',
+        `IFS=', '; x='git , push'; $x`,
+        'bash',
+        [['git', 'push']],
+      ],
+      [
+        'an IFS whose two commas in a row make an empty field',
+        'IFS=,; x="git,,push"; $x',
+        'bash',
+        [['git', '', 'push']],
+      ],
+      [
+        'an empty IFS, which splits nothing',
+        `IFS=''; x='git push'; $x`,
+        'bash',
+        [['git push']],
+      ],
+      [
+        'an IFS the line unsets, which splits as the default one',
+        'IFS=,; unset IFS; x="git push"; $x',
+        'bash',
+        [
+          ['unset', 'IFS'],
+          ['git', 'push'],
+        ],
+      ],
+      [
+        'an exported IFS, which a nested bash resets to the default',
+        `IFS=,; export IFS; bash -c 'x="git,push"; $x'`,
+        'bash',
+        [['bash', '-c', 'x="git,push"; $x'], ['git,push']],
+      ],
+      [
+        'an IFS whose value the walk does not know',
+        'IFS="$IFS,"; x="git,push"; $x',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'an IFS set in zsh, which splits no unquoted value by default',
+        'IFS=,; x="git,push"; $x',
+        'zsh',
+        [['unknown', '$x']],
+      ],
+    ] as const,
+    ([shape, text, variant, expected]) =>
+      test(`the program word of a variable after ${shape} is the one the shell runs`, () => {
+        // Act
+        const seen = ShellLine.parse(text, variant)
+          .walk(START)
+          .filter(
+            (item) =>
+              item.kind === 'program' || item.kind === 'unknown-program',
+          )
+          .map((item) =>
+            item.kind === 'unknown-program'
+              ? ['unknown', item.program.text]
+              : [item.program, ...item.args].map(wordText),
           )
           .toArray();
 
