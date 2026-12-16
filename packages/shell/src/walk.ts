@@ -1,18 +1,23 @@
 import { isAbsolute, resolve } from 'node:path/posix';
 
 import {
+  type ArithmExpr,
   type ArrayExpr,
   type Assign,
+  BinAritOperator,
   BinCmdOperator,
   type BinaryCmd,
   type CmdSubst,
+  type Command,
   type DeclClause,
   type File,
   type ForClause,
   type Node,
+  ParExpOperator,
   type ProcSubst,
   type Stmt,
   type Word as SyntaxWord,
+  UnAritOperator,
   walk,
 } from 'sh-syntax/sync';
 
@@ -35,6 +40,7 @@ import type { ShellVariant } from './shell-variant.ts';
 import {
   type Fed,
   type Known,
+  arithmValue,
   assignedWord,
   nodeText,
   scriptText,
@@ -80,7 +86,9 @@ interface Alias {
 // call of one defines them in this shell. `written` names each variable this scope wrote
 // (a function body's are written in the caller once it is called), and `setters` names,
 // for each function declared so far that writes variables, those it writes, each with
-// whether it exports it. `exit` holds each EXIT trap set so far.
+// whether it exports it. `exit` holds each EXIT trap set so far. `namerefs` gives, for each
+// variable that `declare -n` made a nameref, the variable it names (null when the walk does
+// not know it).
 interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
@@ -92,6 +100,7 @@ interface Scope extends Known {
   readonly written: Set<string>;
   readonly setters: Map<string, ReadonlyMap<string, boolean>>;
   readonly exit: ExitTrap[];
+  readonly namerefs: Map<string, string | null>;
 }
 
 // The action of `trap ACTION EXIT`, which the shell runs when it exits: in the folder it is
@@ -120,6 +129,7 @@ const startScope = (
   written: new Set(),
   setters: new Map(),
   exit: [],
+  namerefs: new Map(),
 });
 
 const inner = (scope: Scope): Scope => ({
@@ -134,13 +144,49 @@ const inner = (scope: Scope): Scope => ({
   written: new Set(),
   setters: new Map(scope.setters),
   exit: [...scope.exit],
+  namerefs: new Map(scope.namerefs),
 });
+
+// The variable that a write to `name` changes: the one a nameref names, past a nameref that
+// names another (`declare -n r=x` makes `r=git` write x). Null when the walk does not know
+// it: a nameref of unknown target, or a loop of namerefs.
+function target(scope: Scope, name: string): string | null {
+  const seen = new Set<string>();
+  let at = name;
+  while (scope.namerefs.has(at)) {
+    const next = scope.namerefs.get(at) ?? null;
+    if (next === null || seen.has(at)) return null;
+    seen.add(at);
+    at = next;
+  }
+  return at;
+}
+
+// Writes `value` (null when the walk cannot know it) to the variable a write to `name`
+// changes, or forgets every variable when the walk does not know which one that is.
+function setVariable(scope: Scope, name: string, value: string | null): void {
+  const variable = target(scope, name);
+  if (variable === null) {
+    forgetAll(scope);
+    return;
+  }
+  scope.vars.set(variable, value);
+  scope.arrays.delete(variable);
+  scope.written.add(variable);
+}
 
 // A variable whose value a command sets where the walk cannot know it.
 function forget(scope: Scope, name: string): void {
-  scope.vars.set(name, null);
-  scope.arrays.delete(name);
-  scope.written.add(name);
+  setVariable(scope, name, null);
+}
+
+// A write to a variable the walk cannot name: any variable may hold anything after it.
+function forgetAll(scope: Scope): void {
+  for (const name of scope.vars.keys()) {
+    scope.vars.set(name, null);
+    scope.written.add(name);
+  }
+  scope.arrays.clear();
 }
 
 // The EXIT traps that a shell set after `before` of them, run as it exits, from the scope
@@ -373,8 +419,87 @@ function* statement(
   if (stmt.cmd) yield* command(walker, stmt, scope, stdoutRedirected);
 }
 
+// The arithmetic operators that assign to their left side: `=`, `+=` and the others.
+const ARITHMETIC_ASSIGNS: ReadonlySet<number> = new Set(
+  Object.entries(BinAritOperator)
+    .filter(([name]) => name.endsWith('Assgn'))
+    .map(([, op]) => op),
+);
+
+// A variable that expanding a word or evaluating arithmetic writes, which the walk forgets
+// before the statement reads its words: `${x:=v}` or `${x=v}` that may assign (x is not
+// known to hold a value they keep), and `=`, `+=`, `++` or `--` in arithmetic. An indirect
+// `${!x:=v}`, or arithmetic whose left side names no variable, forgets every variable.
+function expansionWrite(walker: Walker, node: Node, scope: Scope): void {
+  if (node.type === 'ParamExp') {
+    const op = node.exp?.op;
+    if (
+      op !== ParExpOperator.AssignUnset &&
+      op !== ParExpOperator.AssignUnsetOrNull
+    )
+      return;
+    if (node.excl || node.param === null) {
+      forgetAll(scope);
+      return;
+    }
+    const value = scope.vars.get(node.param.value) ?? null;
+    const kept =
+      node.index === null &&
+      value !== null &&
+      (value !== '' || op === ParExpOperator.AssignUnset);
+    if (!kept) forget(scope, node.param.value);
+    return;
+  }
+  const assigned =
+    node.type === 'BinaryArithm' && ARITHMETIC_ASSIGNS.has(node.op)
+      ? node.x
+      : node.type === 'UnaryArithm' &&
+          (node.op === UnAritOperator.Inc || node.op === UnAritOperator.Dec)
+        ? node.x
+        : undefined;
+  if (assigned === undefined) return;
+  const name =
+    assigned === null
+      ? undefined
+      : /^[A-Za-z_]\w*(?=\[|$)/.exec(nodeText(walker.source, assigned))?.[0];
+  if (name === undefined) forgetAll(scope);
+  else forget(scope, name);
+}
+
+// A word of arithmetic that is one plain name or number, which no write hides in.
+const isPlainArithm = (expr: SyntaxWord): boolean =>
+  expr.parts.length === 1 && expr.parts[0]!.type === 'Lit';
+
+// The values that `(( ))` or `let` gives, in order, once `substitutions` forgot each
+// variable it writes: `NAME = EXPR`, alone or in a `,` list, of an expression the walk
+// knows the value of.
+function arithmeticAssignments(
+  walker: Walker,
+  exprs: readonly (ArithmExpr | null)[],
+  scope: Scope,
+): void {
+  for (const expr of exprs) {
+    if (expr?.type !== 'BinaryArithm') continue;
+    if (expr.op === BinAritOperator.Comma) {
+      arithmeticAssignments(walker, [expr.x, expr.y], scope);
+      continue;
+    }
+    const [part, ...others] = expr.x?.type === 'Word' ? expr.x.parts : [];
+    if (
+      expr.op !== BinAritOperator.Assgn ||
+      part?.type !== 'Lit' ||
+      others.length > 0 ||
+      !/^[A-Za-z_]\w*$/.test(part.value)
+    )
+      continue;
+    const value = arithmValue(walker.source, expr.y, scope);
+    if (value !== null) setVariable(scope, part.value, value.toString());
+  }
+}
+
 // The $( ), backticks and <( ) inside `node` (a word, an assignment, a test or
 // arithmetic expression of `stmt`) run in a subshell whose stdout the outer command reads.
+// A variable an expansion in it writes is forgotten (see `expansionWrite`).
 function* substitutions(
   walker: Walker,
   stmt: Stmt,
@@ -383,7 +508,10 @@ function* substitutions(
 ): Generator<Reached, void, undefined> {
   const found: (CmdSubst | ProcSubst)[] = [];
   walk(node, (child: Node) => {
-    if (child.type !== 'CmdSubst' && child.type !== 'ProcSubst') return;
+    if (child.type !== 'CmdSubst' && child.type !== 'ProcSubst') {
+      expansionWrite(walker, child, scope);
+      return;
+    }
     found.push(child);
     return false;
   });
@@ -420,6 +548,7 @@ function* command(
 ): Generator<Reached, void, undefined> {
   const cmd = stmt.cmd;
   if (cmd === null) return;
+  feedGroup(walker, stmt, compoundLists(cmd), scope);
   switch (cmd.type) {
     case 'CallExpr': {
       yield* substitutions(walker, stmt, cmd.assigns, scope);
@@ -470,14 +599,12 @@ function* command(
       return;
     }
     case 'Subshell': {
-      feedGroup(walker, stmt, cmd.stmts, scope);
       const subshell = inner(scope);
       yield* statements(walker, cmd.stmts, subshell, filtered);
       yield* atExit(walker, subshell, scope.exit.length);
       return;
     }
     case 'Block':
-      feedGroup(walker, stmt, cmd.stmts, scope);
       yield* statements(walker, cmd.stmts, scope, filtered);
       return;
     case 'IfClause': {
@@ -504,11 +631,7 @@ function* command(
         yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
       else
         for (const value of loop.values) {
-          for (const name of loop.names) {
-            scope.vars.set(name, value);
-            scope.arrays.delete(name);
-            scope.written.add(name);
-          }
+          for (const name of loop.names) setVariable(scope, name, value);
           yield* mayRun(scope, () =>
             statements(walker, cmd.do, scope, filtered),
           );
@@ -570,13 +693,28 @@ function* command(
     }
     case 'DeclClause':
       yield* substitutions(walker, stmt, cmd.args, scope);
-      for (const assign of cmd.args)
-        if (!assign.naked) assignVariable(walker, assign, scope);
+      if (declaresNamerefs(walker, cmd, scope))
+        defineNamerefs(walker, cmd, scope);
+      else
+        for (const assign of cmd.args)
+          if (!assign.naked) assignVariable(walker, assign, scope);
       exportVariables(walker, cmd, scope);
       return;
-    case 'TestClause':
     case 'ArithmCmd':
+      yield* substitutions(walker, stmt, cmd, scope);
+      arithmeticAssignments(walker, [cmd.x], scope);
+      return;
     case 'LetClause':
+      yield* substitutions(walker, stmt, cmd, scope);
+      // let evaluates the text of a word it did not parse (`let "x = 1"`) as arithmetic,
+      // which can write any variable.
+      if (
+        cmd.exprs.some((expr) => expr.type === 'Word' && !isPlainArithm(expr))
+      )
+        forgetAll(scope);
+      else arithmeticAssignments(walker, cmd.exprs, scope);
+      return;
+    case 'TestClause':
     case 'TestDecl':
       yield* substitutions(walker, stmt, cmd, scope);
       return;
@@ -641,16 +779,46 @@ function* andList(
   );
 }
 
-// The commands of a `{ }` or `( )` read the stdin of the group: its own heredoc,
-// here-string or file, else what the left side of a pipe writes. Each shell in it with no
-// stdin of its own is read as one fed that text, since any of them may be the one that
-// reads it.
+// The statements of a compound command, each of which reads the stdin of the command: the
+// lists of a `{ }`, `( )`, if (each condition and body), while or until, for or select,
+// case, zsh's repeat and `{ } always { }`, and the statement that `time` holds.
+function compoundLists(cmd: Command): readonly Stmt[] {
+  switch (cmd.type) {
+    case 'Subshell':
+    case 'Block':
+      return cmd.stmts;
+    case 'IfClause': {
+      const lists: Stmt[] = [];
+      for (let clause: typeof cmd | null = cmd; clause; clause = clause.else)
+        lists.push(...clause.cond, ...clause.then);
+      return lists;
+    }
+    case 'WhileClause':
+      return [...cmd.cond, ...cmd.do];
+    case 'ForClause':
+    case 'RepeatClause':
+      return cmd.do;
+    case 'CaseClause':
+      return cmd.items.flatMap((item) => item.stmts);
+    case 'TryClause':
+      return [...(cmd.try?.stmts ?? []), ...(cmd.always?.stmts ?? [])];
+    case 'TimeClause':
+      return cmd.stmt === null ? [] : [cmd.stmt];
+    default:
+      return [];
+  }
+}
+
+// The commands of a compound command read its stdin: its own heredoc, here-string or
+// file, else what the left side of a pipe writes. Each shell in it with no stdin of its
+// own is read as one fed that text, since any of them may be the one that reads it.
 function feedGroup(
   walker: Walker,
   stmt: Stmt,
   inside: readonly Stmt[],
   known: Known,
 ): void {
+  if (inside.length === 0) return;
   const fed = stdinScript(walker, stmt, known);
   if (fed.kind === 'none') return;
   for (const each of inside)
@@ -692,7 +860,11 @@ function assignVariable(
   scope: Scope,
 ): void {
   if (assign.name === null) return;
-  const name = assign.name.value;
+  const name = target(scope, assign.name.value);
+  if (name === null) {
+    forgetAll(scope);
+    return;
+  }
   scope.arrays.delete(name);
   scope.written.add(name);
   if (assign.array === null) {
@@ -714,14 +886,49 @@ function assignVariable(
     scope.arrays.set(name, elements);
 }
 
-// `export NAME[=value]` and `declare -x` (or `typeset -x`) give NAME to the commands
-// this shell runs.
-function exportVariables(walker: Walker, cmd: DeclClause, scope: Scope): void {
-  const flags = cmd.args.flatMap(({ name, value }) =>
+// The option words of a `declare`, `export`, `local`… clause.
+const declFlags = (walker: Walker, cmd: DeclClause, scope: Scope): string[] =>
+  cmd.args.flatMap(({ name, value }) =>
     name === null && value
       ? [wordValue(walker.source, value, scope) ?? '']
       : [],
   );
+
+// Whether `declare -n`, `typeset -n` or `local -n` makes its names namerefs.
+function declaresNamerefs(
+  walker: Walker,
+  cmd: DeclClause,
+  scope: Scope,
+): boolean {
+  const variant = cmd.variant?.value;
+  return (
+    (variant === 'declare' || variant === 'typeset' || variant === 'local') &&
+    declFlags(walker, cmd, scope).some((flag) => /^-\w*n/.test(flag))
+  );
+}
+
+// `declare -n r=x` makes r a nameref of x: a write to r writes x, and `$r` reads x, which
+// the walk leaves unknown. A nameref with no value, or one the walk does not know, names a
+// variable the walk does not know.
+function defineNamerefs(walker: Walker, cmd: DeclClause, scope: Scope): void {
+  for (const { name, value, naked } of cmd.args) {
+    if (name === null) continue;
+    const named =
+      naked || value === null ? null : wordValue(walker.source, value, scope);
+    scope.namerefs.set(
+      name.value,
+      named !== null && /^[A-Za-z_]\w*$/.test(named) ? named : null,
+    );
+    scope.vars.set(name.value, null);
+    scope.arrays.delete(name.value);
+    scope.written.add(name.value);
+  }
+}
+
+// `export NAME[=value]` and `declare -x` (or `typeset -x`) give NAME to the commands
+// this shell runs, or the variable a nameref NAME names.
+function exportVariables(walker: Walker, cmd: DeclClause, scope: Scope): void {
+  const flags = declFlags(walker, cmd, scope);
   const variant = cmd.variant?.value;
   const declares = variant === 'declare' || variant === 'typeset';
   const exports =
@@ -732,10 +939,12 @@ function exportVariables(walker: Walker, cmd: DeclClause, scope: Scope): void {
   const unexport =
     (variant === 'export' && flags.some((flag) => /^-\w*n/.test(flag))) ||
     (declares && flags.some((flag) => /^\+\w*x/.test(flag)));
-  for (const { name } of cmd.args)
-    if (name)
-      if (unexport) scope.exported.delete(name.value);
-      else scope.exported.add(name.value);
+  for (const { name } of cmd.args) {
+    const variable = name === null ? null : target(scope, name.value);
+    if (variable === null) continue;
+    if (unexport) scope.exported.delete(variable);
+    else scope.exported.add(variable);
+  }
 }
 
 // A word before a program: its text, and its value when the walk knows it.
@@ -1135,6 +1344,12 @@ function joinWorlds(scope: Scope, expanded: Scope): void {
   for (const [name, defined] of expanded.definers)
     scope.definers.set(name, defined);
   scope.exit.push(...expanded.exit.slice(scope.exit.length));
+  for (const name of new Set([
+    ...scope.namerefs.keys(),
+    ...expanded.namerefs.keys(),
+  ]))
+    if (scope.namerefs.get(name) !== expanded.namerefs.get(name))
+      scope.namerefs.set(name, null);
 }
 
 // A call of the program its words name, past the wrappers in front of it.
@@ -1211,10 +1426,16 @@ function* programCall(
     !builtin.some(({ written }) => /^-\w*f/.test(written))
   )
     for (const { written } of builtin.slice(1)) {
-      scope.vars.delete(written);
-      scope.arrays.delete(written);
-      scope.exported.delete(written);
-      scope.written.add(written);
+      // A nameref's unset removes the variable it names.
+      const variable = target(scope, written);
+      if (variable === null) {
+        forgetAll(scope);
+        continue;
+      }
+      scope.vars.delete(variable);
+      scope.arrays.delete(variable);
+      scope.exported.delete(variable);
+      scope.written.add(variable);
     }
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
   // pushd and popd go where the stack says, and a function that changes the folder
@@ -1305,8 +1526,7 @@ function writeVariables(
   const printfTarget = /^-v(.*)$/s.exec(rest[0]?.written ?? '');
   if (first!.written === 'printf' && printfTarget === null) return;
   if (rest.some(({ value }) => value === null)) {
-    for (const name of scope.vars.keys()) forget(scope, name);
-    scope.arrays.clear();
+    forgetAll(scope);
     return;
   }
   const values = rest.map(({ value }) => value!);
@@ -1317,7 +1537,7 @@ function writeVariables(
       ? [printfTarget[1], ...values.slice(1)]
       : values.slice(1);
     const output = printfOutput(printed);
-    if (name !== undefined && output !== null) scope.vars.set(name, output);
+    if (name !== undefined && output !== null) setVariable(scope, name, output);
     return;
   }
   const fed = stdinFed(walker.source, stmt, scope);
@@ -1330,7 +1550,8 @@ function writeVariables(
     /^[A-Za-z_]\w*$/.test(named)
   ) {
     const line = fed.text.split('\n')[0]!.replaceAll(/^[ \t]+|[ \t]+$/g, '');
-    if (values[0] === '-r' || !line.includes('\\')) scope.vars.set(named, line);
+    if (values[0] === '-r' || !line.includes('\\'))
+      setVariable(scope, named, line);
   }
 }
 

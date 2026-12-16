@@ -864,6 +864,33 @@ suite('walk', () => {
         ],
       ],
       [
+        'an arithmetic assignment',
+        'x=ls; (( x = 7 )); $x push',
+        'bash',
+        [['7', 'push']],
+      ],
+      [
+        'a let increment',
+        'x=ls; let x++; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'an assignment of a default to an empty variable',
+        'x=; : ${x:=git}; $x push',
+        'bash',
+        [
+          [':', '${x:=git}'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a write through a nameref',
+        'x=ls; declare -n r=x; r=git; $x push',
+        'bash',
+        [['git', 'push']],
+      ],
+      [
         'a read at the end of a pipe in zsh, which runs it in this shell',
         'x=ls; echo git | read x; $x push',
         'zsh',
@@ -1083,7 +1110,7 @@ suite('wrappers', () => {
       ['npx -y --package=tsx tsx a.ts', 'tsx', ['npx -y --package=tsx']],
       ['npx -p pkg -- cmd --flag', 'cmd', ['npx -p pkg --']],
       ['npm exec agent-backlog list', 'agent-backlog', ['npm exec']],
-      ['npm exec -y -p pkg -- cmd --flag', 'cmd', ['npm exec -y -p pkg --']],
+      ['npm exec -y -p pkg -- cmd --flag', 'pkg', ['npm exec -y -p']],
       [
         'npm -w app exec --package=tsx tsx a.ts',
         'tsx',
@@ -1524,6 +1551,26 @@ suite('nested scripts', () => {
         `echo 'git push' | (bash)`,
         [
           '0:bash /start redirected echo git push',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git push',
+        ],
+      ],
+      [
+        'a script piped into a shell in the body of an if',
+        `echo 'git push' | if true; then bash; fi`,
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited true',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git push',
+        ],
+      ],
+      [
+        'a script piped into a shell in the body of a while loop',
+        `echo 'git push' | while true; do bash; done`,
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited true',
           '0:bash /start inherited bash',
           '1:bash /start inherited git push',
         ],

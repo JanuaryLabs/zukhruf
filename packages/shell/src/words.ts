@@ -105,7 +105,7 @@ const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
 // The value of an arithmetic expression of decimal integers and variables that hold one,
 // joined by + - * / % and unary + -, in bash's 64-bit integers. Null for any other
 // expression (an assignment changes a variable) or a division by zero.
-function arithmValue(
+export function arithmValue(
   source: Buffer,
   x: ArithmExpr | null,
   known: Known,

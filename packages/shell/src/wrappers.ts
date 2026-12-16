@@ -143,8 +143,7 @@ const PNPM_EXEC: Wrapper = {
 // npm's config (npm-config(7)), as npm 12.2's @npmcli/config definitions give it: the keys
 // that take no value (`--no-KEY` sets one false), the two that take no value or one of
 // their own (`--color always`), the keys that take a value, after `=` or as the next word,
-// and the shorthands, each of which npm reads as the words it stands for. -p is --package
-// as npx reads it (npm's own table has --parseable).
+// and the shorthands, each of which npm reads as the words it stands for.
 const NPM_SWITCHES = new Set([
   'all',
   'allow-same-version',
@@ -369,7 +368,7 @@ const NPM_SHORTHANDS: ReadonlyMap<string, readonly [string, string?]> = new Map<
   ['L', ['--location']],
   ['l', ['--long']],
   ['m', ['--message']],
-  ['p', ['--package']],
+  ['p', ['--parseable']],
   ['C', ['--prefix']],
   ['S', ['--save']],
   ['B', ['--save-bundle']],
@@ -828,7 +827,8 @@ function npmOptions(
     );
     let attached: string | null | undefined =
       equals === -1 ? undefined : (value?.slice(equals + 1) ?? null);
-    if (runs === 'npx' && key === 'shell') key = 'script-shell';
+    if (runs === 'npx' && key === 'p') key = 'package';
+    else if (runs === 'npx' && key === 'shell') key = 'script-shell';
     else if (runs === 'npx' && key === 'no-install') {
       options.push(['--no-install', null]);
       continue;
@@ -882,8 +882,8 @@ function npmOptions(
 const NPM_EXEC = new Set(['exec', 'x']);
 
 // The command at `at`, or for npm the options of `exec` or `x` there. When nopt may read a
-// later word as an option of npm, a word that starts with `-` after the command leaves the
-// command unknown.
+// later word as an option of npm, a word that starts with `-` after the command and before
+// a `--` leaves the command unknown.
 function npmCommand(
   runs: NpmRunner['runs'] | 'exec',
   words: readonly Lexeme[],
@@ -900,11 +900,12 @@ function npmCommand(
       : after;
   }
   if (at >= words.length) return null;
-  const option = words
-    .slice(at + 1)
-    .find(({ written }) => /^-/.test(unquote(written)));
-  if (loose && option !== undefined)
-    return { kind: 'unknown-option', option: unquote(option.written) };
+  const operands = words.slice(at + 1).map(({ written }) => unquote(written));
+  const end = operands.indexOf('--');
+  const option = operands
+    .slice(0, end === -1 ? undefined : end)
+    .find((word) => /^-/.test(word));
+  if (loose && option !== undefined) return { kind: 'unknown-option', option };
   return { kind: 'next', at, folders: [], options };
 }
 
