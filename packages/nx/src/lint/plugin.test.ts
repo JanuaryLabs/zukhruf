@@ -600,3 +600,76 @@ test('lint:overrides runs again when a file that targetDefaults gives lint chang
   assert.equal(changed.exitCode, 0, changed.output);
   assert.doesNotMatch(changed.output, /Nx read the output from the cache/);
 });
+
+test('the workspace root gets lint, which runs eslint . in the root, cached, with no outputs, and ignores each other project root, nested ones too', async (t) => {
+  await using probe = await temporaryWorkspace<Target>({
+    files: {
+      ...linted,
+      'packages/sqlite/package.json': packageJson('sqlite'),
+      'packages/sqlite/open/project.json': '{ "name": "sqlite-open" }\n',
+      'tools/scripts/project.json': '{ "name": "scripts" }\n',
+    },
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const targets = await probe.targets('probe');
+
+  const { cache, outputs, options, dependsOn } = targets['lint'] ?? {};
+  assert.deepEqual(
+    { command: options?.command, cwd: options?.cwd, cache, outputs, dependsOn },
+    {
+      command:
+        'eslint . --ignore-pattern=packages/a/ --ignore-pattern=packages/sqlite/ --ignore-pattern=packages/sqlite/open/ --ignore-pattern=tools/scripts/',
+      cwd: '.',
+      cache: true,
+      outputs: [],
+      dependsOn: undefined,
+    },
+  );
+  assert.equal(targets['lint:overrides'], undefined);
+});
+
+test('the lint of the workspace root fails on a file that no project holds and passes over a file of a project', async (t) => {
+  const workspaceWith = (path: string) =>
+    temporaryWorkspace<Target>({
+      files: {
+        ...linted,
+        'eslint.config.mjs':
+          "export default [{ rules: { 'no-debugger': 'error' } }];\n",
+        [path]: 'debugger;\n',
+      },
+      plugins: [eslintEntry, pluginEntry],
+      links: ['nx', 'eslint', '@nx/eslint'],
+      packages: installed,
+      signal: t.signal,
+    });
+  await using unowned = await workspaceWith('tools/release.js');
+  await using owned = await workspaceWith('packages/a/release.js');
+
+  const [failed, passed] = await Promise.all(
+    [unowned, owned].map((probe) => probe.nx('run', 'probe:lint')),
+  );
+
+  assert.notEqual(failed?.exitCode, 0, failed?.output);
+  assert.match(failed?.output ?? '', /tools\/release\.js[\s\S]*no-debugger/);
+  assert.equal(passed?.exitCode, 0, passed?.output);
+});
+
+test('a workspace root with no ESLint config is no project', async (t) => {
+  const { 'eslint.config.mjs': _, ...files } = linted;
+  await using probe = await temporaryWorkspace<Target>({
+    files,
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const shown = await probe.nx('show', 'projects', '--json');
+
+  assert.equal(shown.exitCode, 0, shown.output);
+  assert.deepEqual(JSON.parse(shown.stdout), ['a']);
+});

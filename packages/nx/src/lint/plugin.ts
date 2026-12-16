@@ -44,9 +44,31 @@ export const createNodes: CreateNodes = [
       ...eslintPackageInputs(eslint),
       ...testDefaultsInputs(context.workspaceRoot),
     ];
-    const linted = await lintedRoots(context, ours);
+    const entries = eslintEntries(context);
+    const linted = await lintedRoots(context, entries, ours);
+    const nested = projectRootFiles(configFiles, context.workspaceRoot).filter(
+      (file) => dirname(file) !== '.',
+    );
+    const rootConfigs = await rootEslintConfigs(context.workspaceRoot);
+    const rootTargetNames = new Set(
+      entries.entries.map(({ options }) => targetName(options)),
+    );
     return createNodesFromFiles(
       (file) => {
+        if (file === rootManifest) {
+          return {
+            projects: {
+              '.': {
+                targets: Object.fromEntries(
+                  [...rootTargetNames].map((name) => [
+                    name,
+                    rootLint(nested, rootConfigs, ours),
+                  ]),
+                ),
+              },
+            },
+          };
+        }
         const root = dirname(file);
         const lints = linted.get(root);
         if (lints === undefined) {
@@ -81,12 +103,52 @@ export const createNodes: CreateNodes = [
           },
         };
       },
-      projectRootFiles(configFiles, context.workspaceRoot),
+      rootConfigs.length === 0 ? nested : [...nested, rootManifest],
       options,
       context,
     );
   },
 ];
+
+const rootManifest = 'package.json';
+
+/**
+ * The lint of the workspace root: the files that no other project holds.
+ * Nx gives a file to the deepest project root above it, so `eslint .` skips
+ * each other root. `@nx/eslint/plugin` gives the root no lint unless it has a
+ * `src` or `lib` folder (`plugin.js:323`). Nx names the root project from the
+ * root `package.json` (ADR 0035).
+ */
+function rootLint(
+  nested: readonly string[],
+  configs: readonly string[],
+  ours: Inputs,
+): TargetConfiguration {
+  const ignored = [...new Set(nested.map((file) => dirname(file)))]
+    .sort()
+    .map((root) => `--ignore-pattern=${root}/`);
+  return {
+    command: ['eslint .', ...ignored].join(' '),
+    options: { cwd: '.' },
+    cache: true,
+    inputs: [
+      'default',
+      ...ours,
+      ...configs.map((config) => `{workspaceRoot}/${config}`),
+      { externalDependencies: ['eslint'] },
+    ],
+    outputs: [],
+  };
+}
+
+// The flat config names of `@nx/eslint` (`utils/flat-config.js`
+// `eslintFlatConfigFilenames`). Its `./internal` export holds them, but its
+// load adds about 130 ms to each graph (measured 2026-12-16).
+async function rootEslintConfigs(workspaceRoot: string) {
+  return globWithWorkspaceContext(workspaceRoot, [
+    'eslint.config.{js,mjs,cjs,ts,mts,cts}',
+  ]);
+}
 
 /**
  * The roots that each `@nx/eslint/plugin` entry gives its lint target, with
@@ -99,11 +161,14 @@ export const createNodes: CreateNodes = [
  * `include` and `exclude` (`retrieve-workspace-files.js` `globPluginFiles`,
  * `project-configuration-utils.js:64`).
  */
-async function lintedRoots(context: CreateNodesContext, ours: Inputs) {
-  const {
+async function lintedRoots(
+  context: CreateNodesContext,
+  {
     entries,
     eslintNodes: [pattern, eslintNodes],
-  } = eslintEntries(context);
+  }: ReturnType<typeof eslintEntries>,
+  ours: Inputs,
+) {
   const files = await globWithWorkspaceContext(context.workspaceRoot, [
     pattern,
   ]);

@@ -1,5 +1,7 @@
 # The plugin gives targets to the projects of Nx, by the matcher of Nx
 
+Superseded in part on 2026-12-16 (#5653) for the consequence "The workspace root gets no targets in a monorepo". `@zukhruf/nx/lint` makes the workspace root a project when it has a flat ESLint config, and its `lint` lints only the files that no other project holds ([ADR 0035](./0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md)). The format and test areas still give the root no targets.
+
 The plugin must find the projects, tell what each target reads, and let a project replace a target. Nx 23.2.1 (the installed source, paths under `node_modules/nx/dist/src/`) gives these facts:
 
 - Each root that a plugin returns becomes a project. Nx adds a new node for a root that it does not know (`project-graph/utils/project-configuration/project-nodes-manager.js:31-40`), and the name falls back to the name in `package.json` (`target-normalization.js:19-29`).

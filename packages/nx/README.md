@@ -483,7 +483,7 @@ The umbrella item is #3328.
 
 Nx caches the `lint` target. A cached result is correct only when each file and each package that ESLint loads is an input. Seven workspaces write the packages by hand in `targetDefaults.lint.inputs`, and the lists drift: 5 to 15 packages. When a package is not in the list, an update of that package does not change the hash. Nx then replays a cached pass, and the new rules do not run.
 
-The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives. It does not make a `lint` target, and it does not change the command. It reads the packages from `@zukhruf/eslint` and the test defaults of `@zukhruf/nx` (`test.json`), so no workspace writes a list. It also gives each linted project a `lint:overrides` target, which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker than its preset, and `lint` depends on it (see [The lint:overrides target](#the-lintoverrides-target)).
+The `lint` area is an Nx inference plugin. It adds inputs to the `lint` target that `@nx/eslint/plugin` gives, and it does not change that command. It makes one `lint` target itself: on the workspace root, for the files that no other project holds (see [Lint the files that no project holds](#lint-the-files-that-no-project-holds)). It reads the packages from `@zukhruf/eslint` and the test defaults of `@zukhruf/nx` (`test.json`), so no workspace writes a list. It also gives each linted project a `lint:overrides` target, which fails when an ESLint config makes a rule of `@zukhruf/eslint` weaker than its preset, and `lint` depends on it (see [The lint:overrides target](#the-lintoverrides-target)).
 
 ### Use the lint area
 
@@ -543,7 +543,7 @@ The plugin stops with an error in these cases. It does not give `lint` without t
 - `@zukhruf/eslint` does not resolve from the workspace root.
 - `@zukhruf/eslint` resolves to a folder outside the workspace and outside `node_modules`, for example after `npm link`. Nx has no node in the lockfile for such a package, so no input can hash it.
 
-The plugin gives inputs only to a project root (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)) that `@nx/eslint/plugin` lints. A project with no `lint` from `@nx/eslint/plugin` gets no `lint` and no `lint:overrides`.
+The plugin gives inputs only to a project root (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)) that `@nx/eslint/plugin` lints. A project with no `lint` from `@nx/eslint/plugin` gets no `lint` and no `lint:overrides`. The workspace root is the one exception (see [Lint the files that no project holds](#lint-the-files-that-no-project-holds)).
 
 A probe on Nx 23.2.1 (2026-10-30) showed this:
 
@@ -569,6 +569,24 @@ A project config can switch off a rule of `@zukhruf/eslint`, and `eslint .` then
 Nx caches it, and it has no outputs. Its inputs are the inputs of `lint`: those of `@nx/eslint/plugin` and of this plugin, then the `targetDefaults` of the lint target. Nx matches `targetDefaults` by the name of a target, so `targetDefaults.lint` never reaches `lint:overrides` on its own. The plugin resolves them with Nx's `readTargetDefaultsForTarget` (for the target's name, its executor and `@nx/eslint/plugin`) and merges them as Nx does, with `mergeTargetConfigurations`. A `targetDefaults` entry with a `projects` filter and the inputs of a project's own `project.json` do not reach `lint:overrides`: a plugin does not see them.
 
 The plugin cannot read the targets of `@nx/eslint/plugin`. A `lint` with `dependsOn` and no command becomes an `nx:noop` target on a project that `@nx/eslint/plugin` does not lint (`nx/dist/src/project-graph/utils/project-configuration/target-normalization.js:169-181`). So the plugin runs the `createNodes` of `@nx/eslint/plugin` itself, with the options of each `@nx/eslint/plugin` entry, on the files that Nx gives that entry after its `include` and `exclude`. It gives `lint:overrides` only to the projects that get the entry's target. The entry stays in `nx.json`, and `@nx/eslint` is no new peer (see [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md)).
+
+### Lint the files that no project holds
+
+Nx gives a file to the deepest project root above it. The root docs (`docs/`, `README.md`), `.github/**` and the root manifests (`package.json`, `package-lock.json`, `nx.json`) belong to no project, and `@nx/eslint/plugin` gives the workspace root no `lint` unless it has a `src` or `lib` folder (`@nx/eslint/dist/src/plugins/plugin.js:323`). So the plugin makes the workspace root a project when the root has a flat ESLint config (`eslint.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`). Nx names it from the `name` of the root `package.json`: `zukhruf` in zukhruf.
+
+The root gets one target for each `targetName` of the `@nx/eslint/plugin` entries, `lint` by default:
+
+| Key         | Value                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| `command`   | `eslint .` with one `--ignore-pattern=<root>/` for each other project root, a root inside another root too          |
+| `cwd`       | `.`                                                                                                                 |
+| `cache`     | `true`, with no outputs                                                                                             |
+| `inputs`    | `default`, the packages of `@zukhruf/eslint`, the `test.json` of `@zukhruf/nx`, each root flat config, and `eslint` |
+| `dependsOn` | none: the root gets no `lint:overrides`, because its bin would check every project under the root again             |
+
+Thus `nx affected -t lint` lints a change to a root doc or a workflow, and `nx run <root name>:lint` lints all of them.
+
+The name of the root project must differ from the name of each other project, or Nx stops with `multiple projects named`. Rename a root `package.json` whose `name` is the name of a project, for example to `@<name>/source`. A `targetDefaults.lint.options.command` replaces the root command too, because `targetDefaults` comes after the plugins. See [ADR 0035](./docs/adr/0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md).
 
 ### Add a lint package of the workspace
 
@@ -1802,7 +1820,7 @@ Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release
 
 - [ADR 0001](./docs/adr/0001-inferred-targets-not-copied-defaults.md): an inference plugin gives each project its format targets.
 - [ADR 0002](./docs/adr/0002-a-check-never-writes.md): a check target never writes.
-- [ADR 0003](./docs/adr/0003-which-roots-get-targets.md): the plugin gives targets to the projects of Nx, by the matcher of Nx.
+- [ADR 0003](./docs/adr/0003-which-roots-get-targets.md): the plugin gives targets to the projects of Nx, by the matcher of Nx (superseded in part by ADR 0035 for the workspace root).
 - [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md): the plugin gives the test target to each project root that owns node:test files (superseded in part by ADR 0006 for the project roots, and for the default timeout by the owner, #4205, and by ADR 0023 for the cache).
 - [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md): a project with the tag test:docker gets the global setup of @zukhruf/testing (superseded by #7229: every project gets the same command; in part by ADR 0023 for the cache).
 - [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md): the plugin adds the packages of @zukhruf/eslint to the inputs of lint.
@@ -1834,6 +1852,7 @@ Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release
 - [ADR 0032](./docs/adr/0032-the-preset-asks-for-the-repository-and-init-writes-it.md): the preset asks for the repository, and init writes it.
 - [ADR 0033](./docs/adr/0033-the-preset-hooks-keep-a-repo-on-the-newest-release-and-guard-what-a-commit-message-releases.md): the preset hooks keep a repo on the newest release and guard what a commit message releases.
 - [ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md): API Extractor writes one committed API report for each types entry of a published package.
+- [ADR 0035](./docs/adr/0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md): the workspace root is a project that lints the files no other project holds.
 
 **Copied code**
 
