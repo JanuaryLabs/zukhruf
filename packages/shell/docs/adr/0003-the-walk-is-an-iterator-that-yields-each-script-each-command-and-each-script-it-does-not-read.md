@@ -6,11 +6,13 @@ Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D1 as proposed), on th
 
 `walkCommands(command, variant, cwd, visit, onScript)` (`shell-lex.ts:766`) takes a visitor that returns a value to stop, and an `onScript` callback, and returns `Walk<T>` = `stopped` / `finished` / unreadable. Two of its silences let a command through a guard. Probe 2026-12-16: `eval "$x"` gives `finished` with no item for the eval text, and a `bash -c` nested 5 deep gives `finished` without its `git`, because `nested` returns at `NESTED_DEPTH = 4` (`shell-lex.ts:744`, `:1433`).
 
+Amended on 2026-12-16 under D5 ("Refuse them"): the walk never passes over a command it cannot read in silence. Where it cannot know what runs, it yields an `UnwalkedScript` or an `UnknownProgramCommand`, never a wrong `ProgramCommand` and never nothing. The review of c1c309dc found eleven more silences, each probed against bash 5.3. `unknown-text` now also covers a shell's `-c` word, an unquoted heredoc or here-string fed to a shell, ssh's and watch's command, a runner's shell mode, `su -c` and `trap`'s action when they hold a value the walk does not know (this shell fills the value in before the other shell reads it, so a known value with `;` changes the script and is read as such), a file or a program's output fed to a shell or to ssh as its script (`curl x | bash`, `ssh host < s.sh`), and an `ssh -o` whose value is unknown. A third reason, `unknown-option`, covers an option that a wrapper's, `xargs`', `ssh`'s, `watch`'s, `su`'s or `docker`'s synopsis does not have: the walk cannot tell an option's value from the command after it, so it yields the wrapper as the program and then this item. A program word that a brace expansion, a pattern or an `IFS` the line sets would change is an `UnknownProgramCommand`; the walk does not read the machine's files (ADR 0004). The first item of the Decision below is kept as written; this paragraph widens it.
+
 ## Decision
 
 - `ShellLine.walk(start)` returns a `Generator<Reached>`. `Reached = Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript`.
 - A `Script` item comes before the commands of that script, also for a script with no command.
-- An `UnwalkedScript` item (`reason: 'depth' | 'unknown-text'`, `by`: the command that runs it) replaces each silence.
+- An `UnwalkedScript` item (`reason: 'depth' | 'unknown-text'`, `by`: the command that runs it) replaces each silence. (Amended 2026-12-16: `| 'unknown-option'`.)
 - A `break` stops the walk; no later script is parsed.
 
 ## Considered Options

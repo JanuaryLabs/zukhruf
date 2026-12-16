@@ -144,7 +144,7 @@ export interface UnknownWord {
 export interface UnwalkedScript {
     readonly by: ProgramCommand;
     readonly kind: 'unwalked';
-    readonly reason: 'depth' | 'unknown-text';
+    readonly reason: 'depth' | 'unknown-text' | 'unknown-option';
 }
 
 // @public

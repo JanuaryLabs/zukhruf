@@ -224,6 +224,277 @@ suite('walk', () => {
       }),
   );
 
+  void test.each(
+    [
+      [
+        'a bash -c word with a value it does not know',
+        'bash -c "git $x"',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a bash -c word that is a value it does not know',
+        'bash -c "$x"',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a heredoc fed to bash whose value it does not know',
+        'bash <<EOF\ngit $x\nEOF',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a here-string fed to bash whose value it does not know',
+        'bash <<< "git $x"',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'pnpx -c of a script it does not know',
+        'pnpx -c "git $x"',
+        'unknown-text',
+        'pnpx',
+      ],
+      [
+        'pnpm exec in shell mode of words it does not know',
+        'pnpm exec -c "$x"',
+        'unknown-text',
+        'pnpm',
+      ],
+      [
+        "ssh's command with a value it does not know",
+        'ssh h "git $x"',
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        "watch's command with a value it does not know",
+        'watch "git $x"',
+        'unknown-text',
+        'watch',
+      ],
+      [
+        'an ssh -o option it does not know',
+        'ssh -o "$x" h',
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        'a program output piped into bash',
+        'curl https://x | bash',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a file piped into sh -s',
+        'cat script.sh | sh -s',
+        'unknown-text',
+        'sh',
+      ],
+      [
+        'an echo of a value it does not know piped into bash',
+        'echo "git $x" | bash',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a file fed to ssh with <',
+        'ssh host < script.sh',
+        'unknown-text',
+        'ssh',
+      ],
+      ['a file piped into ssh', 'cat s.sh | ssh h', 'unknown-text', 'ssh'],
+      ['a file fed to bash with <', 'bash < script.sh', 'unknown-text', 'bash'],
+      [
+        'a trap action it does not know',
+        'trap "$x" EXIT',
+        'unknown-text',
+        'trap',
+      ],
+      [
+        'su -c of a script it does not know',
+        'su root -c "$x"',
+        'unknown-text',
+        'su',
+      ],
+      [
+        'an option nice does not have',
+        'nice --bogus git push',
+        'unknown-option',
+        'nice',
+      ],
+      [
+        'an option env does not have',
+        'env --bogus git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'an option sudo does not have',
+        'sudo --bogus git push',
+        'unknown-option',
+        'sudo',
+      ],
+      [
+        'an option npx does not have',
+        `npx --bogus -c 'git push'`,
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'an option npm does not have before exec',
+        'npm --bogus exec git push',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'an option xargs does not have',
+        'xargs --bogus git rm',
+        'unknown-option',
+        'xargs',
+      ],
+      [
+        'an option ssh does not have',
+        'ssh -Z host ls',
+        'unknown-option',
+        'ssh',
+      ],
+      [
+        'an option watch does not have',
+        'watch --bogus ls',
+        'unknown-option',
+        'watch',
+      ],
+      [
+        'an option docker run does not have',
+        'docker run --bogus img git push',
+        'unknown-option',
+        'docker',
+      ],
+    ] as const,
+    ([shape, text, reason, by]) =>
+      test(`yields an unwalked script for ${shape}`, () => {
+        // Act
+        const items = ShellLine.parse(text, 'bash').walk(START).toArray();
+
+        // Assert
+        const unwalked = items.filter((item) => item.kind === 'unwalked');
+        assert.deepEqual(
+          unwalked.map((item) => [item.reason, item.by.name]),
+          [[reason, by]],
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'a known value split into fields',
+        'x="rm -rf"; $x /',
+        ['0:bash /start inherited rm -rf /'],
+      ],
+      [
+        'a known empty value that makes no field',
+        'x=""; $x git push',
+        ['0:bash /start inherited git push'],
+      ],
+      ['a brace expansion', '{rm,-rf,/tmp/x}', ['unknown {rm,-rf,/tmp/x}']],
+      ['a pattern', '/usr/bin/gi? push', ['unknown /usr/bin/gi? push']],
+      [
+        'a known value that is a pattern',
+        `x='git*'; $x push`,
+        ['unknown $x push'],
+      ],
+      [
+        'a split with an IFS the line sets',
+        'IFS=:; x="rm:-rf"; $x /',
+        ['unknown $x /'],
+      ],
+      [
+        'an alias defined on the same line',
+        'alias git=true; git push',
+        [
+          '0:bash /start inherited alias git=true',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'an alias on a later line, which bash does not expand by default',
+        'alias g=git\ng push',
+        [
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited g push',
+        ],
+      ],
+      [
+        'an alias after expand_aliases on the same line',
+        'shopt -s expand_aliases; alias g=git; g push',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited g push',
+        ],
+      ],
+      [
+        'an alias on a later line after expand_aliases',
+        'shopt -s expand_aliases; alias g=git\ng push',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'an alias in an eval text read after it',
+        'shopt -s expand_aliases\nalias g=git; eval "g push"',
+        [
+          '0:bash /start inherited shopt -s expand_aliases',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited eval g push',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'an alias on a later line of sh -c, which expands aliases',
+        `sh -c 'alias g=git\ng push'`,
+        [
+          '0:bash /start inherited sh -c alias g=git\ng push',
+          '1:posix /start inherited alias g=git',
+          '1:posix /start inherited git push',
+        ],
+      ],
+      [
+        'an alias on a later line of zsh -c, which zsh reads as one line',
+        `zsh -c 'alias g=git\ng push'`,
+        [
+          '0:bash /start inherited zsh -c alias g=git\ng push',
+          '1:zsh /start inherited alias g=git',
+          '1:zsh /start inherited g push',
+        ],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the program word of ${shape} is the one bash runs`, () => {
+        // Act
+        const seen = ShellLine.parse(text, 'bash')
+          .walk(START)
+          .filter(
+            (item) =>
+              item.kind === 'program' || item.kind === 'unknown-program',
+          )
+          .map((item) =>
+            item.kind === 'unknown-program'
+              ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
+              : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+          )
+          .toArray();
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
   test('yields an unwalked script for a shell nested past depth 4, and not its command', () => {
     // Arrange
     const nest = (script: string) => `bash -c ${JSON.stringify(script)}`;
@@ -411,6 +682,24 @@ suite('wrappers', () => {
         'git',
         ['sudo', 'env A=1', 'timeout 5'],
       ],
+      ['nice -5 git push', 'git', ['nice -5']],
+      ['nice --adjustment=5 git push', 'git', ['nice --adjustment=5']],
+      ['env --debug git push', 'git', ['env --debug']],
+      [
+        'env --default-signal=PIPE git push',
+        'git',
+        ['env --default-signal=PIPE'],
+      ],
+      ['timeout -f 5 git push', 'git', ['timeout -f 5']],
+      ['time -f %e git push', 'git', ['time -f %e']],
+      ['npx --silent agent-backlog close 1', 'agent-backlog', ['npx --silent']],
+      ['setsid -w git push', 'git', ['setsid -w']],
+      ['stdbuf -oL git push', 'git', ['stdbuf -oL']],
+      ['flock -n /tmp/l git push', 'git', ['flock -n /tmp/l']],
+      ['ionice -c3 git push', 'git', ['ionice -c3']],
+      ['chroot /r git push', 'git', ['chroot /r']],
+      ['doas -u root git push', 'git', ['doas -u root']],
+      ['script -q log git push', 'git', ['script -q log']],
     ] as const,
     ([text, name, wrappers]) =>
       test(`${text} runs ${name} behind its wrappers`, () => {
@@ -451,6 +740,14 @@ suite('wrappers', () => {
         './command git',
         'command',
       ],
+      ['sudo -e, which edits files', 'sudo -e /etc/hosts', 'sudo'],
+      ['command -v, which names programs', 'command -v git', 'command'],
+      ['ionice -p, which acts on a running process', 'ionice -p 123', 'ionice'],
+      [
+        'npm with an option before another subcommand',
+        'npm --bogus install',
+        'npm',
+      ],
     ] as const,
     ([shape, text, name]) =>
       test(`${shape} is the program itself`, () => {
@@ -468,6 +765,14 @@ suite('wrappers', () => {
       ['npm exec -c', `npm exec -c 'git push && ls'`, '/start'],
       ['pnpm exec in shell mode', `pnpm -C /p exec -c 'git push && ls'`, '/p'],
       ['pnpx in shell mode', `pnpx -c 'git push && ls'`, '/start'],
+      ['flock -c after its file', `flock /tmp/l -c 'git push && ls'`, '/start'],
+      ['script -c', `script -q -c 'git push && ls' log`, '/start'],
+      ['su -c after its user', `su root -c 'git push && ls'`, '/start'],
+      [
+        'su - with -c, in the home of that user',
+        `su - root -c 'git push && ls'`,
+        'null',
+      ],
     ] as const,
     ([shape, text, cwd]) =>
       test(`${shape} runs its script in sh, one shell deeper`, () => {
@@ -546,7 +851,7 @@ suite('nested scripts', () => {
         'alias l="ls -a"; l x; a=(git log); "${a[@]}" -1',
         [
           '0:bash /start inherited alias l=ls -a',
-          '0:bash /start inherited ls -a x',
+          '0:bash /start inherited l x',
           '0:bash /start inherited git log -1',
         ],
       ],
@@ -576,12 +881,17 @@ suite('nested scripts', () => {
       ],
       [
         "ssh's command on its host, read as bash, with the local values filled in",
-        `D=x; ssh -p 22 host "cd $D && ls $E"`,
+        `D=x; ssh -p 22 host "cd $D && ls"`,
         [
-          '0:bash /start inherited ssh -p 22 host cd $D && ls $E',
+          '0:bash /start inherited ssh -p 22 host cd x && ls',
           '1:bash ssh inherited cd x',
-          '1:bash ssh inherited ls $_',
+          '1:bash ssh inherited ls',
         ],
+      ],
+      [
+        'no ssh command on its host when a local value in it is not known',
+        `ssh -p 22 host "cd $D && ls"`,
+        ['0:bash /start inherited ssh -p 22 host cd $D && ls'],
       ],
       [
         "ssh's heredoc on its host",
@@ -681,6 +991,89 @@ suite('nested scripts', () => {
           '0:bash /start redirected echo ls',
           '0:bash /start inherited bash',
           '1:bash /start inherited pwd',
+        ],
+      ],
+      [
+        'a bash -c word whose value this shell fills in before bash reads it',
+        `sub='push; rm -rf /'; bash -c "git $sub"`,
+        [
+          '0:bash /start inherited bash -c git push; rm -rf /',
+          '1:bash /start inherited git push',
+          '1:bash /start inherited rm -rf /',
+        ],
+      ],
+      [
+        'a bash -c word in single quotes as written',
+        `bash -c 'git $x'`,
+        [
+          '0:bash /start inherited bash -c git $x',
+          '1:bash /start inherited git $x',
+        ],
+      ],
+      [
+        'an unquoted heredoc whose values this shell fills in, but not an escaped one',
+        'x=1; bash <<EOF\ngit $x \\$y\nEOF',
+        ['0:bash /start inherited bash', '1:bash /start inherited git 1 $y'],
+      ],
+      [
+        'a heredoc piped from cat into bash, with its values filled in',
+        'x=1; cat <<EOF | bash\ngit $x\nEOF',
+        [
+          '0:bash /start redirected cat',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git 1',
+        ],
+      ],
+      [
+        "ssh's command with a local value that holds a ;",
+        `x='push; rm -rf /tmp/y'; ssh h "git $x"`,
+        [
+          '0:bash /start inherited ssh h git push; rm -rf /tmp/y',
+          '1:bash ssh inherited git push',
+          '1:bash ssh inherited rm -rf /tmp/y',
+        ],
+      ],
+      [
+        'the action of trap, in this shell',
+        `trap 'git push' EXIT; ls`,
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited git push',
+          '0:bash /start inherited ls',
+        ],
+      ],
+      [
+        'a program docker exec starts in a container',
+        'docker exec c git push',
+        [
+          '0:bash /start inherited docker exec c git push',
+          '1:bash docker inherited git push',
+        ],
+      ],
+      [
+        'the shell after a docker run option that takes no value',
+        `docker run --disable-content-trust alpine sh -c 'git push'`,
+        [
+          '0:bash /start inherited docker run --disable-content-trust alpine sh -c git push',
+          '1:posix docker inherited git push',
+        ],
+      ],
+      [
+        'the command of GNU xargs -i',
+        'ls | xargs -i git rm {}',
+        [
+          '0:bash /start redirected ls',
+          '0:bash /start inherited xargs -i git rm {}',
+          '0:bash /start inherited git rm {}',
+        ],
+      ],
+      [
+        "ssh's ProxyCommand on this machine",
+        `ssh -o ProxyCommand='rm -rf /tmp/x' host ls`,
+        [
+          '0:bash /start inherited ssh -o ProxyCommand=rm -rf /tmp/x host ls',
+          '1:bash /start inherited rm -rf /tmp/x',
+          '1:bash ssh inherited ls',
         ],
       ],
     ] as const,

@@ -189,8 +189,13 @@ export interface UnknownProgramCommand extends SimpleCommand {
 export interface UnwalkedScript {
   /** Tells an unwalked script from the other items. */
   readonly kind: 'unwalked';
-  /** `depth`: past the nesting limit of 4. `unknown-text`: the text holds an expansion the walk cannot resolve. */
-  readonly reason: 'depth' | 'unknown-text';
+  /**
+   * `depth`: past the nesting limit of 4. `unknown-text`: the text holds an expansion the
+   * walk cannot resolve, or it comes from a file or a program's output (`curl … | bash`).
+   * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
+   * synopsis does not have, so the walk cannot tell the command after it.
+   */
+  readonly reason: 'depth' | 'unknown-text' | 'unknown-option';
   /** The command that would run the script (eval, bash -c, ssh…). */
   readonly by: ProgramCommand;
 }

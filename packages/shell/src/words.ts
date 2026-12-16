@@ -97,6 +97,30 @@ function paramValue(
   return null;
 }
 
+// The value of one part of a word: `i` is its place in the word, where `~` at the start
+// is the home folder. Null for an expansion the walk cannot resolve.
+function partValue(
+  source: Buffer,
+  part: WordPart,
+  i: number,
+  known: Known,
+  quoted: boolean,
+): string | null {
+  if (part.type === 'Lit') {
+    const value = quoted ? unescapeDouble(part.value) : unescape(part.value);
+    if (quoted || i !== 0 || !value.startsWith('~')) return value;
+    if (value === '~' || value.startsWith('~/'))
+      return known.home === null ? null : known.home + value.slice(1);
+    // `~user` is another user's home, which the walk does not know.
+    return null;
+  }
+  if (part.type === 'SglQuoted')
+    return part.dollar ? unescapeAnsiC(part.value) : part.value;
+  if (part.type === 'DblQuoted') return wordValue(source, part, known, true);
+  if (part.type === 'ParamExp') return paramValue(source, part, known);
+  return null;
+}
+
 // The value of a word, or null when an expansion the walk cannot resolve sits in it.
 export function wordValue(
   source: Buffer,
@@ -106,26 +130,63 @@ export function wordValue(
 ): string | null {
   let out = '';
   for (const [i, part] of word.parts.entries()) {
-    let value: string | null = null;
-    if (part.type === 'Lit') {
-      value = quoted ? unescapeDouble(part.value) : unescape(part.value);
-      if (!quoted && i === 0 && (value === '~' || value.startsWith('~/')))
-        value = known.home === null ? null : known.home + value.slice(1);
-      // `~user` is another user's home, which the walk does not know.
-      else if (!quoted && i === 0 && value.startsWith('~')) return null;
-    } else if (part.type === 'SglQuoted')
-      value = part.dollar ? unescapeAnsiC(part.value) : part.value;
-    else if (part.type === 'DblQuoted')
-      value = wordValue(source, part, known, true);
-    else if (part.type === 'ParamExp') value = paramValue(source, part, known);
+    const value = partValue(source, part, i, known, quoted);
     if (value === null) return null;
     out += value;
   }
   return out;
 }
 
-// The text after quote removal with expansions kept as written: the script that a
-// nested `-c` word runs (the outer shell fills the expansions in).
+// An unquoted `*`, `?` or `[…]`: a pattern that the files of the machine resolve.
+const PATTERN = /[*?]|\[.*\]/s;
+// A `{a,b}` or `{1..3}` that bash's brace expansion makes into several words.
+const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
+
+// The fields bash makes of an unquoted word: each unquoted expansion splits on the default
+// IFS (space, tab and newline), and a word with no quoted part that expands to nothing
+// makes no field. Null when the walk cannot know them: an expansion it cannot resolve, an
+// IFS that the line sets, a brace expansion, or a pattern that the files would resolve
+// (the package never reads the machine, ADR 0004).
+export function wordFields(
+  source: Buffer,
+  word: { readonly parts: readonly WordPart[] },
+  known: Known,
+): readonly string[] | null {
+  const unquoted = word.parts
+    .map((part) =>
+      part.type === 'Lit' ? part.value.replaceAll(/\\./gs, '_') : '_',
+    )
+    .join('');
+  if (BRACES.test(unquoted) || PATTERN.test(unquoted)) return null;
+  const fields: string[] = [];
+  let field = '';
+  let open = false;
+  for (const [i, part] of word.parts.entries()) {
+    if (part.type !== 'ParamExp') {
+      const value = partValue(source, part, i, known, false);
+      if (value === null) return null;
+      field += value;
+      open = true;
+      continue;
+    }
+    const value = paramValue(source, part, known);
+    if (value === null || known.vars.has('IFS') || PATTERN.test(value))
+      return null;
+    for (const [k, piece] of value.split(/[ \t\n]+/).entries()) {
+      if (k > 0 && open) {
+        fields.push(field);
+        field = '';
+        open = false;
+      }
+      field += piece;
+      if (piece !== '') open = true;
+    }
+  }
+  if (open) fields.push(field);
+  return fields;
+}
+
+// The text after quote removal with expansions kept as written: a Word's `text`.
 export function scriptText(source: Buffer, word: SyntaxWord): string {
   return word.parts
     .map((part) => {
@@ -135,29 +196,6 @@ export function scriptText(source: Buffer, word: SyntaxWord): string {
       if (part.type === 'DblQuoted')
         return unescapeDouble(nodeText(source, part).slice(1, -1));
       return nodeText(source, part);
-    })
-    .join('');
-}
-
-// The text of a word that this shell hands to another shell as part of a joined string
-// (ssh's command, watch's): the expansions are filled in here, so one whose value the walk
-// does not know becomes `$_`, a word of unknown value there, and not text in this shell's
-// language.
-export function filledText(
-  source: Buffer,
-  word: { readonly parts: readonly WordPart[] },
-  known: Known,
-  quoted = false,
-): string {
-  return word.parts
-    .map((part) => {
-      if (part.type === 'Lit')
-        return quoted ? unescapeDouble(part.value) : unescape(part.value);
-      if (part.type === 'SglQuoted')
-        return part.dollar ? unescapeAnsiC(part.value) : part.value;
-      if (part.type === 'DblQuoted')
-        return filledText(source, part, known, true);
-      return wordValue(source, { parts: [part] }, known) ?? '$_';
     })
     .join('');
 }
@@ -207,6 +245,72 @@ export function stdinText(source: Buffer, stmt: Stmt): string | null {
       return scriptText(source, redirect.word);
   }
   return null;
+}
+
+// Inside an unquoted heredoc a backslash quotes only $ ` \ and a newline.
+const unescapeHeredoc = (text: string) =>
+  text.replaceAll(/\\([$`\\\n])/g, (_, ch: string) => (ch === '\n' ? '' : ch));
+
+// A heredoc whose delimiter is quoted in any way (`'EOF'`, `"EOF"`, `\EOF`) is literal.
+const literalHeredoc = (delimiter: SyntaxWord | null) =>
+  delimiter !== null &&
+  delimiter.parts.some(
+    (part) => part.type !== 'Lit' || part.value.includes('\\'),
+  );
+
+// What a redirection of a statement's stdin feeds it: nothing, a text that this shell fills
+// in (a heredoc, whose expansions it fills unless its delimiter is quoted, or a
+// here-string), or a text the walk cannot know (an expansion it cannot resolve, a file
+// with `<`, a file descriptor with `<&`). The last redirection of stdin wins.
+export type Fed =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'unknown' };
+
+const UNKNOWN: Fed = { kind: 'unknown' };
+const STDIN_FROM_FILE = new Set<number>([
+  RedirOperator.RdrIn,
+  RedirOperator.RdrInOut,
+  RedirOperator.DplIn,
+]);
+
+export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
+  let fed: Fed = { kind: 'none' };
+  for (const redirect of stmt.redirs) {
+    if (
+      (redirect.op === RedirOperator.Hdoc ||
+        redirect.op === RedirOperator.DashHdoc) &&
+      redirect.hdoc
+    ) {
+      if (literalHeredoc(redirect.word)) {
+        fed = { kind: 'text', text: heredocBody(source, redirect.hdoc) };
+        continue;
+      }
+      const values = redirect.hdoc.parts.map((part) =>
+        part.type === 'Lit'
+          ? unescapeHeredoc(part.value)
+          : part.type === 'ParamExp'
+            ? paramValue(source, part, known)
+            : null,
+      );
+      fed = values.every((value) => value !== null)
+        ? { kind: 'text', text: values.join('') }
+        : UNKNOWN;
+    } else if (redirect.op === RedirOperator.WordHdoc && redirect.word) {
+      const value = wordValue(source, redirect.word, known);
+      fed = value === null ? UNKNOWN : { kind: 'text', text: `${value}\n` };
+    } else if (
+      STDIN_FROM_FILE.has(redirect.op) &&
+      (redirect.n === null || redirect.n.value === '0')
+    )
+      fed =
+        redirect.op === RedirOperator.DplIn &&
+        redirect.word !== null &&
+        nodeText(source, redirect.word) === '-'
+          ? { kind: 'none' }
+          : UNKNOWN;
+  }
+  return fed;
 }
 
 const STDOUT_TO_FILE = new Set<number>([

@@ -39,15 +39,15 @@ ShellCheck's two answers to "which command is this": the direct command is the f
 _Avoid_: Real command
 
 **Wrapper**:
-A program whose synopsis runs the command after its own options and operands, with the same words: `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `sudo`, `time`, `exec`, `caffeinate`, the zsh precommand modifiers `command`, `builtin`, `noglob`, `nocorrect`, and the package runners `npx`, `npm exec`, `pnpx`, `pnpm exec`, `bunx` (D6, Ezz 2026-12-16). Its options are read from its man page or its docs, so `sudo -u root sed` gives `sed`. `xargs`, `find -exec`, `ssh`, `docker run|exec` and `watch` are not wrappers: they start a command of their own, which the walk yields as another simple command.
+A program whose synopsis runs the command after its own options and operands, with the same words: `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `sudo`, `time`, `exec`, `caffeinate`, the zsh precommand modifiers `command`, `builtin`, `noglob`, `nocorrect`, the package runners `npx`, `npm exec`, `pnpx`, `pnpm exec`, `bunx` (D6, Ezz 2026-12-16), and `setsid`, `stdbuf`, `flock`, `ionice`, `chroot`, `doas`, `script` (ADR 0006). Its options are read from its man page or its docs, so `sudo -u root sed` gives `sed`. `xargs`, `find -exec`, `ssh`, `docker run|exec`, `watch` and `su -c` are not wrappers: they start a command of their own, which the walk yields as another simple command.
 _Avoid_: Prefix, launcher (shell-traps' word for npx and pnpm), runner (a package runner is a wrapper)
 
 **Unknown program**:
-A simple command whose program word holds an expansion the walk cannot resolve: `$TOOL push`, `"$(which git)" status`. PowerShell returns null from `CommandAst.GetCommandName()` for the same case ("may not be known statically").
+A simple command whose program word holds an expansion the walk cannot resolve: `$TOOL push`, `"$(which git)" status`, a brace expansion `{rm,-rf,x}` or a pattern `/usr/bin/gi?`. PowerShell returns null from `CommandAst.GetCommandName()` for the same case ("may not be known statically").
 _Avoid_: Dynamic command, unreadable command (that is a text that does not parse)
 
 **Unwalked script**:
-A script that a command runs and the walk does not read: the text of `eval "$x"`, whose value it does not know, or a script past the depth limit of 4. Its own word, made for this package.
+A script or command that a command runs and the walk does not read: a text whose value it does not know (`eval "$x"`, `bash -c "git $x"`, `curl x | bash`), the command after an option that the wrapper's synopsis does not have, or a script past the depth limit of 4. Its own word, made for this package.
 _Avoid_: Skipped, ignored
 
 ### The words
