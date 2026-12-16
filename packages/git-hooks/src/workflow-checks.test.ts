@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { repository } from './testing/pre-commit-repository.ts';
-import { toolPackages } from './testing/tool-packages.ts';
+import { lintedRepository } from './testing/linted-repository.ts';
 
 const workflowChecksOnly = `import { WorkflowChecks, preCommit } from '@zukhruf/git-hooks';
 await preCommit([new WorkflowChecks()]);
@@ -45,21 +42,14 @@ jobs:
       - run: npx nx affected -t test
 `;
 
-async function workspace(root: string) {
-  const repo = await repository(root, workflowChecksOnly);
-  await toolPackages(root, ['eslint']);
-  await repo.write('.gitignore', 'node_modules\n');
-  await repo.git('add', 'package-lock.json', '.gitignore');
-  await repo.write('eslint.config.mjs', eslintConfig);
-  await mkdir(join(root, '.github/workflows'), { recursive: true });
-  await mkdir(join(root, 'src'), { recursive: true });
-  return repo;
-}
-
 test('a commit that stages a workflow which breaks the repo lint is stopped, and the hook names the workflow, the line and the message', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path);
+  const repo = await lintedRepository(
+    folder.path,
+    workflowChecksOnly,
+    eslintConfig,
+  );
   await repo.write('.github/workflows/ci.yml', banned);
   await repo.git('add', '.');
 
@@ -75,7 +65,11 @@ test('a commit that stages a workflow which breaks the repo lint is stopped, and
 test('a commit that stages no workflow passes, though a committed workflow breaks the lint', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path);
+  const repo = await lintedRepository(
+    folder.path,
+    workflowChecksOnly,
+    eslintConfig,
+  );
   await repo.write('.github/workflows/ci.yml', banned);
   await repo.git('add', '.');
   await repo.git('commit', '--no-verify', '--quiet', '-m', 'base');
@@ -92,7 +86,11 @@ test('a commit that stages no workflow passes, though a committed workflow break
 test('the staged copy of a workflow is judged, not the working tree', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path);
+  const repo = await lintedRepository(
+    folder.path,
+    workflowChecksOnly,
+    eslintConfig,
+  );
   await repo.write('.github/workflows/ci.yml', clean);
   await repo.git('add', '.');
   await repo.write('.github/workflows/ci.yml', banned);
@@ -107,7 +105,11 @@ test('the staged copy of a workflow is judged, not the working tree', async () =
 test('a commit that deletes a workflow passes', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await workspace(folder.path);
+  const repo = await lintedRepository(
+    folder.path,
+    workflowChecksOnly,
+    eslintConfig,
+  );
   await repo.write('.github/workflows/ci.yml', banned);
   await repo.write('.github/workflows/old.yml', clean);
   await repo.git('add', '.');
