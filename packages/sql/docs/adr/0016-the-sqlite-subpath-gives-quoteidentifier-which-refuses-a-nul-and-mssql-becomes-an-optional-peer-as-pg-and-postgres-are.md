@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-16.
 
-Change 1 is built (37883b08), with schema-drift's copy; the other 4 zukhruf places (retrieval, sqlite/federation, sqlite/changefeed, embeddings) move with change 2, since 3 of them would otherwise install mssql through @zukhruf/sql. Change 2 is backlog #8658: it waits for elt #8654 and datahub #8655, whose hosts of `./sqlserver` must list mssql before a release without it reaches a fresh install.
+Change 1 is built (37883b08), with schema-drift's copy; the other 4 zukhruf places (retrieval, sqlite/federation, sqlite/changefeed, embeddings) move with change 2, since 3 of them would otherwise install mssql through @zukhruf/sql. Change 2 is backlog #8658: datahub #8655 is done (a1c81d9b), and it waits for elt #8654, whose hosts of `./sqlserver` must list mssql before a release without it reaches a fresh install.
 
 Decision-makers: Ezz, on 2026-12-16, accepted change 1 'as written' and change 2 '11 hosts follow'. From a cross-repo package survey (`/tmp/pkg-survey-2026-12-16/`) he chose to extract SQL identifier quoting. To the question "Where does the SQLite quoteIdentifier live?" he chose "A: sql/sqlite, mssql peer" over "B: sql/sqlite, mssql stays" (5 SQLite consumers take the SQL Server driver) and "C: sqlite-open exports it" (no new dependency; quoting is not an open concern).
 
