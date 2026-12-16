@@ -156,7 +156,7 @@ Backlog #4919 extracts the predicate at a third place.
 
 The Rule of Three asks to extract the code below. It is not extracted yet. Until it is, a fix to one place goes into each place, and the commit names each file.
 
-**The keep-alive byte of a holder on a Docker engine.** Three places in two packages, as copies by the owner's choice ("All three, as copies", root ADR 0012, #5543); the extraction waits for his go (#5575). The note of `@zukhruf/testing` records them ([copied-code.md](../../testing/docs/copied-code.md)). The place in this package is `claimCommand` and `drained` in `docker/docker-engine-store.ts`.
+**The keep-alive byte of a holder on a Docker engine.** Five places in three packages, as copies by the owner's choice ("All three, as copies", root ADR 0012, #5543; the docker test reaper added two in c71664f6); the extraction waits for his go (#5575, #8564). The note of `@zukhruf/testing` records them ([copied-code.md](../../testing/docs/copied-code.md)). The place in this package is `claimCommand` and `drained` in `docker/docker-engine-store.ts`.
 
 **The class of a warning of a failure that no caller hears.** Eleven places in this repository and two in another, one class for each type, by the maintainer's choice (#3619, backlog #4938; the shape of root ADR 0010, #5472; a class for each type, root ADR 0011, #5474).
 
