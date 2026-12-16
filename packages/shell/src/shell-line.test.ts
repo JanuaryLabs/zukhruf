@@ -307,6 +307,24 @@ suite('walk', () => {
       ['a file piped into ssh', 'cat s.sh | ssh h', 'unknown-text', 'ssh'],
       ['a file fed to bash with <', 'bash < script.sh', 'unknown-text', 'bash'],
       [
+        'a text it does not know piped into a shell in a group',
+        'echo "$x" | { bash; }',
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'an option of npm that nopt reads after the command of npm exec',
+        `npm exec tsc -c 'git push'`,
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'an option of npm that nopt reads after the command of npx --no',
+        `npx --no prettier -c 'git push'`,
+        'unknown-option',
+        'npx',
+      ],
+      [
         'a trap action it does not know',
         'trap "$x" EXIT',
         'unknown-text',
@@ -692,6 +710,73 @@ suite('walk', () => {
         'zsh',
         [['unknown', '$x']],
       ],
+      [
+        'a read of a here-string',
+        'x=ls; read x <<< git; $x push',
+        'bash',
+        [
+          ['read', 'x'],
+          ['git', 'push'],
+        ],
+      ],
+      [
+        'a read of the terminal',
+        'x=ls; read -r x; $x push',
+        'bash',
+        [
+          ['read', '-r', 'x'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'printf -v',
+        'x=ls; printf -v x %s git; $x push',
+        'bash',
+        [
+          ['printf', '-v', 'x', '%s', 'git'],
+          ['git', 'push'],
+        ],
+      ],
+      [
+        'mapfile',
+        'x=ls; mapfile x < f; $x push',
+        'bash',
+        [
+          ['mapfile', 'x'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'getopts',
+        'x=ls; getopts ab x; $x push',
+        'bash',
+        [
+          ['getopts', 'ab', 'x'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a read at the end of a pipe in zsh, which runs it in this shell',
+        'x=ls; echo git | read x; $x push',
+        'zsh',
+        [
+          ['echo', 'git'],
+          ['read', 'x'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a call of a function that sets it',
+        'x=git; f() { x=git; }; x=ls; f; $x push',
+        'bash',
+        [['f'], ['unknown', '$x']],
+      ],
+      [
+        'a value with a blank in zsh, which splits no unquoted parameter by default',
+        'x="git push"; $x',
+        'zsh',
+        [['unknown', '$x']],
+      ],
     ] as const,
     ([shape, text, variant, expected]) =>
       test(`the program word of a variable after ${shape} is the one the shell runs`, () => {
@@ -919,6 +1004,29 @@ suite('wrappers', () => {
       ['chroot /r git push', 'git', ['chroot /r']],
       ['doas -u root git push', 'git', ['doas -u root']],
       ['script -q log git push', 'git', ['script -q log']],
+      ['npx --no-install prettier --check .', 'prettier', ['npx --no-install']],
+      [
+        'npx --no-install --prefix /tmp prettier',
+        'prettier',
+        ['npx --no-install --prefix /tmp'],
+      ],
+      [
+        'npx --no --prefix /tmp prettier',
+        'prettier',
+        ['npx --no --prefix /tmp'],
+      ],
+      [
+        'npx --yes --registry https://r --cache /c --userconfig u tsc',
+        'tsc',
+        ['npx --yes --registry https://r --cache /c --userconfig u'],
+      ],
+      [
+        'npx -y -w app --include-workspace-root --workspaces tsc',
+        'tsc',
+        ['npx -y -w app --include-workspace-root --workspaces'],
+      ],
+      ['npx --loglevel=silent -d tsc -b', 'tsc', ['npx --loglevel=silent -d']],
+      ['npm --prefix /p x -- tsc --noEmit', 'tsc', ['npm --prefix /p x --']],
     ] as const,
     ([text, name, wrappers]) =>
       test(`${text} runs ${name} behind its wrappers`, () => {
@@ -984,6 +1092,8 @@ suite('wrappers', () => {
       ['npm exec -c', `npm exec -c 'git push && ls'`, '/start'],
       ['pnpm exec in shell mode', `pnpm -C /p exec -c 'git push && ls'`, '/p'],
       ['pnpx in shell mode', `pnpx -c 'git push && ls'`, '/start'],
+      ['npm x -c', `npm x -c 'git push && ls'`, '/start'],
+      ['pnpm dlx in shell mode', `pnpm dlx -c 'git push && ls'`, '/start'],
       ['flock -c after its file', `flock /tmp/l -c 'git push && ls'`, '/start'],
       ['script -c', `script -q -c 'git push && ls' log`, '/start'],
       ['su -c after its user', `su root -c 'git push && ls'`, '/start'],
@@ -1253,12 +1363,51 @@ suite('nested scripts', () => {
         ],
       ],
       [
-        'the action of trap, in this shell',
+        'the action of an EXIT trap, as this shell exits',
         `trap 'git push' EXIT; ls`,
         [
           '0:bash /start inherited trap git push EXIT',
-          '0:bash /start inherited git push',
           '0:bash /start inherited ls',
+          '0:bash /start inherited git push',
+        ],
+      ],
+      [
+        'the action of an EXIT trap in the folder the shell exits in',
+        `trap 'git push' EXIT; cd /tmp`,
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited cd /tmp',
+          '0:bash /tmp inherited git push',
+        ],
+      ],
+      [
+        "a subshell's EXIT trap as the subshell exits, and not its parent's",
+        `trap 'git push' EXIT; (trap ls EXIT; cd /usr); cd /var`,
+        [
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited trap ls EXIT',
+          '0:bash /start inherited cd /usr',
+          '0:bash /usr inherited ls',
+          '0:bash /start inherited cd /var',
+          '0:bash /var inherited git push',
+        ],
+      ],
+      [
+        'a script piped into a shell in a group',
+        `echo 'git push' | { bash; }`,
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git push',
+        ],
+      ],
+      [
+        'a script piped into a shell in a subshell',
+        `echo 'git push' | (bash)`,
+        [
+          '0:bash /start redirected echo git push',
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git push',
         ],
       ],
       [

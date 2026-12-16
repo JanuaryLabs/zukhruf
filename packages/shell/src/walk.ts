@@ -55,7 +55,6 @@ import {
   TIME,
   WATCH,
   WRAPPERS,
-  type Wrapper,
   XARGS,
   baseName,
   dockerCommand,
@@ -78,7 +77,10 @@ interface Alias {
 // gave to the commands it runs, until an `unset`, the aliases, the arrays whose every
 // element it knows, the functions declared so far whose body changes the folder (a call
 // of one leaves it unknown), and the aliases each function's body defines, by name: a
-// call of one defines them in this shell.
+// call of one defines them in this shell. `written` names each variable this scope wrote
+// (a function body's are written in the caller once it is called), and `setters` names,
+// for each function declared so far that writes variables, those it writes, each with
+// whether it exports it. `exit` holds each EXIT trap set so far.
 interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
@@ -87,6 +89,18 @@ interface Scope extends Known {
   readonly arrays: Map<string, readonly string[]>;
   readonly movers: Set<string>;
   readonly definers: Map<string, ReadonlyMap<string, string>>;
+  readonly written: Set<string>;
+  readonly setters: Map<string, ReadonlyMap<string, boolean>>;
+  readonly exit: ExitTrap[];
+}
+
+// The action of `trap ACTION EXIT`, which the shell runs when it exits: in the folder it is
+// in then, after its last command. Each one set is kept, as a later trap or `trap - EXIT`
+// can stand in a branch that may not run.
+interface ExitTrap {
+  readonly action: string;
+  readonly by: ProgramCommand;
+  readonly filtered: boolean;
 }
 
 const startScope = (
@@ -103,6 +117,9 @@ const startScope = (
   arrays: new Map(),
   movers: new Set(),
   definers: new Map(),
+  written: new Set(),
+  setters: new Map(),
+  exit: [],
 });
 
 const inner = (scope: Scope): Scope => ({
@@ -114,7 +131,28 @@ const inner = (scope: Scope): Scope => ({
   arrays: new Map(scope.arrays),
   movers: new Set(scope.movers),
   definers: new Map(scope.definers),
+  written: new Set(),
+  setters: new Map(scope.setters),
+  exit: [...scope.exit],
 });
+
+// A variable whose value a command sets where the walk cannot know it.
+function forget(scope: Scope, name: string): void {
+  scope.vars.set(name, null);
+  scope.arrays.delete(name);
+  scope.written.add(name);
+}
+
+// The EXIT traps that a shell set after `before` of them, run as it exits, from the scope
+// it ends with. A subshell runs only its own: it starts with no trap of its parent's.
+function* atExit(
+  walker: Walker,
+  scope: Scope,
+  before: number,
+): Generator<Reached, void, undefined> {
+  for (const { action, by, filtered } of scope.exit.slice(before))
+    yield* reread(walker, action, inner(scope), filtered, by);
+}
 
 // The line, from 1, of a byte offset in a script's text.
 const lineNumber = (source: Buffer, offset: number): number =>
@@ -277,6 +315,11 @@ function* walkScript(
       statement(walker, stmt, scope, filtered),
     );
   }
+  // A shell's own script ends where it exits; eval's text, an alias or env -S end in it.
+  if (outer === null) {
+    walker.top = null;
+    yield* atExit(walker, scope, 0);
+  }
 }
 
 function* framed(
@@ -335,10 +378,24 @@ function* substitutions(
     const { path, substitution } = walker;
     walker.substitution = { stmt, path: [...path], outer: substitution };
     walker.path = [];
-    yield* statements(walker, child.stmts, inner(scope), true);
+    const subshell = inner(scope);
+    yield* statements(walker, child.stmts, subshell, true);
+    yield* atExit(walker, subshell, scope.exit.length);
     walker.path = path;
     walker.substitution = substitution;
   }
+}
+
+// A side of a pipe, which runs in a subshell.
+function* subshell(
+  walker: Walker,
+  stmt: Stmt | null,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, void, undefined> {
+  const own = inner(scope);
+  yield* statement(walker, stmt, own, filtered);
+  yield* atExit(walker, own, scope.exit.length);
 }
 
 function* command(
@@ -361,14 +418,20 @@ function* command(
       return;
     }
     case 'BinaryCmd': {
-      if (cmd.op === BinCmdOperator.Pipe || cmd.op === BinCmdOperator.PipeAll) {
+      const pipe =
+        cmd.op === BinCmdOperator.Pipe || cmd.op === BinCmdOperator.PipeAll;
+      passStdin(walker, stmt, pipe ? [cmd.x] : [cmd.x, cmd.y]);
+      if (pipe) {
         // Each side of a pipe runs in a subshell; the left side's stdout feeds the right.
         if (cmd.y) walker.piped.set(cmd.y, literalOutput(walker, cmd.x, scope));
         yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
-          statement(walker, cmd.x, inner(scope), true),
+          subshell(walker, cmd.x, scope, true),
         );
+        // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x.
         yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-          statement(walker, cmd.y, inner(scope), filtered),
+          walker.variant === 'zsh'
+            ? statement(walker, cmd.y, scope, filtered)
+            : subshell(walker, cmd.y, scope, filtered),
         );
       } else if (cmd.op === BinCmdOperator.AndStmt) {
         // `a && b && c`: each part runs only after the part before it succeeded, so an
@@ -392,10 +455,15 @@ function* command(
       }
       return;
     }
-    case 'Subshell':
-      yield* statements(walker, cmd.stmts, inner(scope), filtered);
+    case 'Subshell': {
+      feedGroup(walker, stmt, cmd.stmts, scope);
+      const subshell = inner(scope);
+      yield* statements(walker, cmd.stmts, subshell, filtered);
+      yield* atExit(walker, subshell, scope.exit.length);
       return;
+    }
     case 'Block':
+      feedGroup(walker, stmt, cmd.stmts, scope);
       yield* statements(walker, cmd.stmts, scope, filtered);
       return;
     case 'IfClause': {
@@ -425,6 +493,7 @@ function* command(
           for (const name of loop.names) {
             scope.vars.set(name, value);
             scope.arrays.delete(name);
+            scope.written.add(name);
           }
           yield* mayRun(scope, () =>
             statements(walker, cmd.do, scope, filtered),
@@ -474,6 +543,15 @@ function* command(
         if (name)
           if (defined.size > 0) scope.definers.set(name.value, defined);
           else scope.definers.delete(name.value);
+      // An EXIT trap it sets runs as the shell exits once the function is called.
+      scope.exit.push(...body.exit.slice(scope.exit.length));
+      const writes = new Map(
+        [...body.written].map((name) => [name, body.exported.has(name)]),
+      );
+      for (const name of [cmd.name, ...cmd.names])
+        if (name)
+          if (writes.size > 0) scope.setters.set(name.value, writes);
+          else scope.setters.delete(name.value);
       return;
     }
     case 'DeclClause':
@@ -536,9 +614,10 @@ function* andList(
       left.cmd.op === BinCmdOperator.AndStmt &&
       left.redirs.length === 0 &&
       !left.negated
-    )
+    ) {
+      passStdin(walker, left, [left.cmd.x, left.cmd.y]);
       yield* andList(walker, left.cmd, scope, filtered, afterFirst);
-    else {
+    } else {
       yield* statement(walker, left, scope, filtered);
       afterFirst();
     }
@@ -546,6 +625,34 @@ function* andList(
   yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
     statement(walker, cmd.y, scope, filtered),
   );
+}
+
+// The commands of a `{ }` or `( )` read the stdin of the group: its own heredoc,
+// here-string or file, else what the left side of a pipe writes. Each shell in it with no
+// stdin of its own is read as one fed that text, since any of them may be the one that
+// reads it.
+function feedGroup(
+  walker: Walker,
+  stmt: Stmt,
+  inside: readonly Stmt[],
+  known: Known,
+): void {
+  const fed = stdinScript(walker, stmt, known);
+  if (fed.kind === 'none') return;
+  for (const each of inside)
+    walker.piped.set(each, fed.kind === 'text' ? fed.text : null);
+}
+
+// The sides of a list or pipe that read the stdin a pipe gives `stmt`: both sides of
+// `&&`, `||` and `;`, the left side of a pipe.
+function passStdin(
+  walker: Walker,
+  stmt: Stmt,
+  sides: readonly (Stmt | null)[],
+): void {
+  if (!walker.piped.has(stmt)) return;
+  const text = walker.piped.get(stmt) ?? null;
+  for (const side of sides) if (side !== null) walker.piped.set(side, text);
 }
 
 // A branch that may not run (an if, elif or else body, a case item, a loop body, the right
@@ -573,6 +680,7 @@ function assignVariable(
   if (assign.name === null) return;
   const name = assign.name.value;
   scope.arrays.delete(name);
+  scope.written.add(name);
   if (assign.array === null) {
     scope.vars.set(
       name,
@@ -729,7 +837,7 @@ function program(
   walker: Walker,
   words: readonly Lexeme[],
   scope: Known,
-  table: ReadonlyMap<string, Wrapper> = WRAPPERS,
+  table: typeof WRAPPERS = WRAPPERS,
   timed = false,
 ): Found {
   const written = (i: number) => nodeText(walker.source, words[i]!.node);
@@ -995,6 +1103,9 @@ function joinWorlds(scope: Scope, expanded: Scope): void {
       scope.exported.has(name) !== expanded.exported.has(name)
     )
       scope.vars.set(name, null);
+  for (const name of expanded.written) scope.written.add(name);
+  for (const [name, writes] of expanded.setters)
+    scope.setters.set(name, writes);
   for (const name of expanded.exported) scope.exported.add(name);
   for (const name of new Set([
     ...scope.arrays.keys(),
@@ -1009,6 +1120,7 @@ function joinWorlds(scope: Scope, expanded: Scope): void {
   for (const name of expanded.movers) scope.movers.add(name);
   for (const [name, defined] of expanded.definers)
     scope.definers.set(name, defined);
+  scope.exit.push(...expanded.exit.slice(scope.exit.length));
 }
 
 // A call of the program its words name, past the wrappers in front of it.
@@ -1071,6 +1183,12 @@ function* programCall(
   const name = builtin[0]?.written ?? '';
   for (const [alias, text] of scope.definers.get(name) ?? [])
     scope.aliases.set(alias, { text, ready: readyNow(walker) });
+  // A function's body runs in this shell: what it writes the walk cannot know here, as it
+  // read the body where the function was declared.
+  for (const [variable, exported] of scope.setters.get(name) ?? []) {
+    forget(scope, variable);
+    if (exported) scope.exported.add(variable);
+  }
   if (name === 'cd') changeFolder(builtin, scope);
   // `unset NAME` removes the variable and ends what an export gave the commands after it;
   // -f names a function. An unset IFS splits as the default one does.
@@ -1082,7 +1200,9 @@ function* programCall(
       scope.vars.delete(written);
       scope.arrays.delete(written);
       scope.exported.delete(written);
+      scope.written.add(written);
     }
+  else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
   // pushd and popd go where the stack says, and a function that changes the folder
   // leaves the caller in it.
   else if (FOLDER_STACK.has(name) || scope.movers.has(name)) scope.cwd = null;
@@ -1144,6 +1264,75 @@ function shellStart(walker: Walker, by: ProgramCommand): NestedStart {
     : { ...ELSEWHERE, remote: walker.remote };
 }
 
+// The builtins that write the variables their words name, with the ones they write
+// besides: read (REPLY when it names none), mapfile and readarray (MAPFILE), getopts
+// (OPTARG and OPTIND), and printf -v.
+const WRITERS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['read', ['REPLY']],
+  ['mapfile', ['MAPFILE']],
+  ['readarray', ['MAPFILE']],
+  ['getopts', ['OPTARG', 'OPTIND']],
+  ['printf', []],
+]);
+
+// The variables a builtin writes become unknown, each word that holds a name (an option's
+// value too, which costs nothing), or every variable when a word is not known. The value
+// is known for `read NAME` and `read -r NAME` of a heredoc or here-string while IFS is the
+// default (its first line without the blanks around it), and for `printf -v NAME` of text
+// the walk knows. printf without -v writes none.
+function writeVariables(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  scope: Scope,
+): void {
+  const [first, ...rest] = words;
+  const extra = WRITERS.get(first!.written) ?? [];
+  const printfTarget = /^-v(.*)$/s.exec(rest[0]?.written ?? '');
+  if (first!.written === 'printf' && printfTarget === null) return;
+  if (rest.some(({ value }) => value === null)) {
+    for (const name of scope.vars.keys()) forget(scope, name);
+    scope.arrays.clear();
+    return;
+  }
+  const values = rest.map(({ value }) => value!);
+  for (const name of [...extra, ...values])
+    if (/^[A-Za-z_]/.test(name)) forget(scope, /^\w+/.exec(name)![0]);
+  if (printfTarget !== null) {
+    const [name, ...printed] = printfTarget[1]
+      ? [printfTarget[1], ...values.slice(1)]
+      : values.slice(1);
+    const output = printfOutput(printed);
+    if (name !== undefined && output !== null) scope.vars.set(name, output);
+    return;
+  }
+  const fed = stdinFed(walker.source, stmt, scope);
+  const named = values.at(-1)!;
+  if (
+    first!.written === 'read' &&
+    fed.kind === 'text' &&
+    !scope.vars.has('IFS') &&
+    (values.length === 1 || (values.length === 2 && values[0] === '-r')) &&
+    /^[A-Za-z_]\w*$/.test(named)
+  ) {
+    const line = fed.text.split('\n')[0]!.replaceAll(/^[ \t]+|[ \t]+$/g, '');
+    if (values[0] === '-r' || !line.includes('\\')) scope.vars.set(named, line);
+  }
+}
+
+// What printf writes for a format and its arguments when the walk knows it: `%s` and
+// `%s\n`, which printf repeats for each argument, or a format with no conversion and no
+// argument, printed with its escapes decoded. Null for any other.
+function printfOutput(values: readonly string[]): string | null {
+  const [format, ...rest] = values;
+  if (format === '%s') return rest.join('');
+  if (format === String.raw`%s\n`)
+    return rest.map((value) => `${value}\n`).join('');
+  return format !== undefined && rest.length === 0 && !format.includes('%')
+    ? unescapeAnsiC(format)
+    : null;
+}
+
 // `alias name=value …` defines aliases for the commands read after it.
 function defineAliases(
   walker: Walker,
@@ -1161,8 +1350,9 @@ function defineAliases(
 }
 
 // `trap ACTION SIGNAL…` runs ACTION as a script of this shell when a signal comes or the
-// shell exits: the walk reads it as it reads eval's text, where the trap stands, in a copy
-// of the scope. -l and -p, an action of `-` or of nothing, one operand alone, or a first
+// shell exits: the walk reads it as it reads eval's text, for a signal where the trap
+// stands, in a copy of the scope, and for EXIT (or 0, or a signal it does not know) as the
+// shell exits. -l and -p, an action of `-` or of nothing, one operand alone, or a first
 // operand that is a number (POSIX) set no action.
 function* trap(
   walker: Walker,
@@ -1181,7 +1371,14 @@ function* trap(
   }
   if (action.value === '' || action.value === '-' || /^\d+$/.test(action.value))
     return;
-  yield* reread(walker, action.value, inner(scope), filtered, by);
+  // bash reads a signal name in any case, with or without SIG.
+  const exits = (signal: string | null) =>
+    signal === null || /^(?:(?:SIG)?EXIT|0)$/i.test(signal);
+  const signals = operands.slice(1).map(({ value }) => value);
+  if (signals.some(exits))
+    scope.exit.push({ action: action.value, by, filtered });
+  if (!signals.every(exits))
+    yield* reread(walker, action.value, inner(scope), filtered, by);
 }
 
 // The command an alias in the program's place spells out: `g reset` after `alias g=git`
@@ -1610,16 +1807,7 @@ function literalOutput(
     return values.some((value) => value.startsWith('-'))
       ? null
       : `${values.join(' ')}\n`;
-  if (name?.written !== 'printf') return null;
-  const [format, ...rest] = values;
-  // printf repeats its format for each argument.
-  if (format === '%s') return rest.join('');
-  if (format === String.raw`%s\n`)
-    return rest.map((value) => `${value}\n`).join('');
-  // A format with no conversion and no argument is printed with its escapes decoded.
-  return format !== undefined && rest.length === 0 && !format.includes('%')
-    ? unescapeAnsiC(format)
-    : null;
+  return name?.written === 'printf' ? printfOutput(values) : null;
 }
 
 // Long options of bash and zsh that take the next word as their value.

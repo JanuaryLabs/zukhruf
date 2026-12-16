@@ -241,7 +241,9 @@ function splitOnIfs(
 // quoted part that expands to nothing makes no field. Null when the walk cannot know them:
 // an expansion it cannot resolve, an IFS whose value it does not know (or any IFS the line
 // sets in zsh, whose options decide whether it splits), a brace expansion, or a pattern
-// that the files would resolve (the package never reads the machine, ADR 0004).
+// that the files would resolve (the package never reads the machine, ADR 0004). zsh splits
+// no unquoted parameter unless its SH_WORD_SPLIT option is set, which the walk cannot
+// know, so a parameter whose value holds a blank is not known there.
 export function wordFields(
   source: Buffer,
   word: { readonly parts: readonly WordPart[] },
@@ -271,6 +273,12 @@ export function wordFields(
       continue;
     }
     if (ifs === null || PATTERN.test(value)) return null;
+    if (variant === 'zsh' && part.type === 'ParamExp') {
+      if (/[ \t\n]/.test(value)) return null;
+      field += value;
+      if (value !== '') open = true;
+      continue;
+    }
     for (const [k, { piece, hard }] of splitOnIfs(value, ifs).entries()) {
       if (k > 0 && (open || hard)) {
         fields.push(field);

@@ -32,8 +32,8 @@ export interface Operands {
 // command starts in (env -C, sudo -D, pnpm -C), and `split` env's -S, whose string env
 // splits into words that it reads in its place. `call` names the options whose value is a
 // script for sh (npx -c), and `shell` the flags that make the command's words a script
-// for sh (pnpm exec -c). `then` is a subcommand that must follow the options, with
-// options of its own (pnpm exec).
+// for sh (pnpm exec -c). `then` names the subcommands of which one must follow the
+// options, each with options of its own (pnpm exec, pnpm dlx); none for a plain wrapper.
 export interface Wrapper {
   readonly flags: string;
   readonly values: string;
@@ -49,7 +49,7 @@ export interface Wrapper {
   readonly split: readonly string[];
   readonly call: readonly string[];
   readonly shell: readonly string[];
-  readonly then: { readonly word: string; readonly wrapper: Wrapper } | null;
+  readonly then: ReadonlyMap<string, Wrapper>;
 }
 
 const noOperands = (_words: readonly Lexeme[], i: number): Operands => ({
@@ -91,7 +91,7 @@ const plain = (path: boolean): Wrapper => ({
   split: [],
   call: [],
   shell: [],
-  then: null,
+  then: new Map(),
 });
 // zsh's precommand modifiers run a builtin such as cd in this shell. `command -v` and
 // `-V` name the programs after them.
@@ -125,18 +125,6 @@ const timeout: Wrapper = {
   longValues: ['--kill-after', '--signal'],
   operands: duration,
 };
-// npm's config options, which npm and npx take before the command (npm-config(7)).
-const NPM_CONFIG = {
-  flags: 'sqd',
-  long: [
-    '--silent',
-    '--quiet',
-    '--prefer-offline',
-    '--prefer-online',
-    '--offline',
-  ],
-  longValues: ['--loglevel', '--registry', '--cache', '--userconfig'],
-} as const;
 // pnpm's options before `exec` (pnpm.io/cli/exec, /filtering, /pnpm-cli), then exec's own.
 const PNPM_EXEC: Wrapper = {
   ...plain(true),
@@ -152,21 +140,266 @@ const PNPM_EXEC: Wrapper = {
   longValues: ['--resume-from', '--filter'],
   shell: ['-c', '--shell-mode'],
 };
-// npm-exec(1): npm exec [--package=<pkg>]… -- <cmd> [args…], npm exec -c '<cmd> [args…]',
-// and its short form npx.
-const NPM_EXEC: Wrapper = {
+// npm's config (npm-config(7)), as npm 12.2's @npmcli/config definitions give it: the keys
+// that take no value (`--no-KEY` sets one false), the two that take no value or one of
+// their own (`--color always`), the keys that take a value, after `=` or as the next word,
+// and the shorthands, each of which npm reads as the words it stands for. -p is --package
+// as npx reads it (npm's own table has --parseable).
+const NPM_SWITCHES = new Set([
+  'all',
+  'allow-same-version',
+  'allow-scripts-pending',
+  'allow-scripts-pin',
+  'allow-unused-patches',
+  'audit',
+  'bin-links',
+  'bypass-2fa',
+  'commit-hooks',
+  'dangerously-allow-all-scripts',
+  'description',
+  'dev',
+  'diff-ignore-all-space',
+  'diff-name-only',
+  'diff-no-prefix',
+  'diff-text',
+  'dry-run',
+  'engine-strict',
+  'expect-results',
+  'force',
+  'foreground-scripts',
+  'format-package-lock',
+  'fund',
+  'git-tag-version',
+  'global',
+  'global-style',
+  'if-present',
+  'ignore-existing',
+  'ignore-extension',
+  'ignore-patch-failures',
+  'ignore-scripts',
+  'include-attestations',
+  'include-staged',
+  'include-workspace-root',
+  'init-private',
+  'install-links',
+  'json',
+  'keep-edit-dir',
+  'legacy-bundling',
+  'legacy-peer-deps',
+  'link',
+  'long',
+  'offline',
+  'omit-lockfile-registry-resolved',
+  'optional',
+  'package-lock',
+  'package-lock-only',
+  'packages-all',
+  'parseable',
+  'prefer-dedupe',
+  'prefer-offline',
+  'prefer-online',
+  'production',
+  'progress',
+  'provenance',
+  'read-only',
+  'rebuild-bundle',
+  'save',
+  'save-bundle',
+  'save-dev',
+  'save-exact',
+  'save-optional',
+  'save-peer',
+  'save-prod',
+  'sign-git-commit',
+  'sign-git-tag',
+  'strict-allow-scripts',
+  'strict-npmrc',
+  'strict-peer-deps',
+  'strict-ssl',
+  'timing',
+  'unicode',
+  'update-notifier',
+  'usage',
+  'version',
+  'versions',
+  'workspaces',
+  'workspaces-update',
+  'yes',
+]);
+const NPM_EITHER = new Set(['browser', 'color']);
+const NPM_VALUES = new Set([
+  '_auth',
+  'access',
+  'allow-directory',
+  'allow-file',
+  'allow-git',
+  'allow-remote',
+  'allow-scripts',
+  'also',
+  'audit-level',
+  'auth-type',
+  'before',
+  'ca',
+  'cache',
+  'cache-max',
+  'cache-min',
+  'cafile',
+  'call',
+  'cert',
+  'cidr',
+  'cpu',
+  'depth',
+  'diff',
+  'diff-dst-prefix',
+  'diff-src-prefix',
+  'diff-unified',
+  'edit-dir',
+  'editor',
+  'expect-result-count',
+  'expires',
+  'extension-file',
+  'fetch-retries',
+  'fetch-retry-factor',
+  'fetch-retry-maxtimeout',
+  'fetch-retry-mintimeout',
+  'fetch-timeout',
+  'git',
+  'global-ignore-file',
+  'globalconfig',
+  'heading',
+  'https-proxy',
+  'include',
+  'init-author-email',
+  'init-author-name',
+  'init-author-url',
+  'init-license',
+  'init-module',
+  'init-type',
+  'init-version',
+  'init.author.email',
+  'init.author.name',
+  'init.author.url',
+  'init.license',
+  'init.module',
+  'init.version',
+  'install-strategy',
+  'key',
+  'libc',
+  'local-address',
+  'location',
+  'lockfile-version',
+  'loglevel',
+  'logs-dir',
+  'logs-max',
+  'maxsockets',
+  'message',
+  'min-release-age',
+  'min-release-age-exclude',
+  'name',
+  'node-gyp',
+  'node-options',
+  'noproxy',
+  'omit',
+  'only',
+  'orgs',
+  'orgs-permission',
+  'os',
+  'otp',
+  'pack-destination',
+  'package',
+  'packages',
+  'packages-and-scopes-permission',
+  'password',
+  'patches-dir',
+  'prefix',
+  'preid',
+  'provenance-file',
+  'proxy',
+  'registry',
+  'replace-registry-host',
+  'save-prefix',
+  'sbom-format',
+  'sbom-type',
+  'scope',
+  'scopes',
+  'script-shell',
+  'searchexclude',
+  'searchlimit',
+  'searchopts',
+  'searchstaleness',
+  'shell',
+  'tag',
+  'tag-version-prefix',
+  'to',
+  'token-description',
+  'umask',
+  'user-agent',
+  'userconfig',
+  'viewer',
+  'which',
+  'workspace',
+]);
+const NPM_SHORTHANDS: ReadonlyMap<string, readonly [string, string?]> = new Map<
+  string,
+  readonly [string, string?]
+>([
+  ['enjoy-by', ['--before']],
+  ['d', ['--loglevel', 'info']],
+  ['dd', ['--loglevel', 'verbose']],
+  ['ddd', ['--loglevel', 'silly']],
+  ['quiet', ['--loglevel', 'warn']],
+  ['q', ['--loglevel', 'warn']],
+  ['s', ['--loglevel', 'silent']],
+  ['silent', ['--loglevel', 'silent']],
+  ['verbose', ['--loglevel', 'verbose']],
+  ['desc', ['--description']],
+  ['help', ['--usage']],
+  ['local', ['--no-global']],
+  ['n', ['--no-yes']],
+  ['no', ['--no-yes']],
+  ['porcelain', ['--parseable']],
+  ['readonly', ['--read-only']],
+  ['reg', ['--registry']],
+  ['iwr', ['--include-workspace-root']],
+  ['ws', ['--workspaces']],
+  ['a', ['--all']],
+  ['c', ['--call']],
+  ['f', ['--force']],
+  ['g', ['--global']],
+  ['L', ['--location']],
+  ['l', ['--long']],
+  ['m', ['--message']],
+  ['p', ['--package']],
+  ['C', ['--prefix']],
+  ['S', ['--save']],
+  ['B', ['--save-bundle']],
+  ['D', ['--save-dev']],
+  ['E', ['--save-exact']],
+  ['O', ['--save-optional']],
+  ['P', ['--save-prod']],
+  ['?', ['--usage']],
+  ['H', ['--usage']],
+  ['h', ['--usage']],
+  ['v', ['--version']],
+  ['w', ['--workspace']],
+  ['y', ['--yes']],
+]);
+// npx is `npm exec` after a pass of its own (npm's bin/npx-cli.js): -p is --package,
+// --shell is --script-shell, --no-install is --no, and npx puts `--` in front of the first
+// word that no option takes. npm reads its config with nopt, which reads an option
+// anywhere before a `--`, so `npm exec tsc -c 'git push'` runs `git push`. `npm x` is
+// `npm exec`.
+export interface NpmRunner {
+  readonly path: true;
+  readonly runs: 'npx' | 'npm';
+}
+// pnpm dlx (pnpm.io/cli/dlx), and its short form pnpx.
+const PNPM_DLX: Wrapper = {
   ...plain(true),
-  flags: `y${NPM_CONFIG.flags}`,
-  values: 'pwc',
-  long: [
-    '--yes',
-    '--no',
-    '--workspaces',
-    '--include-workspace-root',
-    ...NPM_CONFIG.long,
-  ],
-  longValues: ['--package', '--workspace', '--call', ...NPM_CONFIG.longValues],
-  call: ['-c', '--call'],
+  flags: 'cs',
+  long: ['--shell-mode', '--silent'],
+  longValues: ['--package', '--allow-build'],
+  shell: ['-c', '--shell-mode'],
 };
 // util-linux flock(1): flock [options] FILE COMMAND…, or flock [options] FILE -c COMMAND.
 const FLOCK: Wrapper = {
@@ -220,7 +453,10 @@ const SCRIPT: Wrapper = {
   call: ['-c', '--command'],
 };
 // xargs runs its command with more operands from stdin, so it is no wrapper: see the walk.
-export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map([
+export const WRAPPERS: ReadonlyMap<string, Wrapper | NpmRunner> = new Map<
+  string,
+  Wrapper | NpmRunner
+>([
   ...PRECOMMANDS,
   ['exec', { ...plain(false), flags: 'cl', values: 'a' }],
   ['time', TIME],
@@ -359,36 +595,9 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map([
     },
   ],
   ['script', SCRIPT],
-  ['npx', NPM_EXEC],
-  // npm-exec(1): npx is the short form of `npm exec`, which takes the same options.
-  [
-    'npm',
-    {
-      ...plain(true),
-      flags: `y${NPM_CONFIG.flags}`,
-      values: 'w',
-      long: [
-        '--yes',
-        '--no',
-        '--workspaces',
-        '--include-workspace-root',
-        ...NPM_CONFIG.long,
-      ],
-      longValues: ['--workspace', ...NPM_CONFIG.longValues],
-      then: { word: 'exec', wrapper: NPM_EXEC },
-    },
-  ],
-  // pnpx is pnpm dlx (pnpm.io/cli/dlx).
-  [
-    'pnpx',
-    {
-      ...plain(true),
-      flags: 'cs',
-      long: ['--shell-mode', '--silent'],
-      longValues: ['--package', '--allow-build'],
-      shell: ['-c', '--shell-mode'],
-    },
-  ],
+  ['npx', { path: true, runs: 'npx' }],
+  ['npm', { path: true, runs: 'npm' }],
+  ['pnpx', PNPM_DLX],
   [
     'pnpm',
     {
@@ -398,7 +607,10 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map([
       long: ['--recursive', '--workspace-root'],
       longValues: ['--dir', '--filter'],
       folder: ['-C', '--dir'],
-      then: { word: 'exec', wrapper: PNPM_EXEC },
+      then: new Map([
+        ['exec', PNPM_EXEC],
+        ['dlx', PNPM_DLX],
+      ]),
     },
   ],
   // bun.com/docs/pm/bunx.
@@ -448,6 +660,17 @@ export type Unwrapped =
 // synopsis (no command follows, or an option says none does). `source` gives a word as
 // written.
 export function unwrap(
+  wrapper: Wrapper | NpmRunner,
+  words: readonly Lexeme[],
+  from: number,
+  source: (i: number) => string,
+): Unwrapped | null {
+  return 'runs' in wrapper
+    ? npmOptions(wrapper.runs, words, from)
+    : wrapperOptions(wrapper, words, from, source);
+}
+
+function wrapperOptions(
   wrapper: Wrapper,
   words: readonly Lexeme[],
   from: number,
@@ -458,13 +681,11 @@ export function unwrap(
   let shellMode = false;
   let alone = false;
   let j = from;
-  // An option the synopsis does not have. Before a subcommand such as npm's `exec`, it
+  // An option the synopsis does not have. Before a subcommand such as pnpm's `exec`, it
   // matters only when that subcommand follows.
   const unknown = (option: string): Unwrapped | null =>
-    wrapper.then === null ||
-    words
-      .slice(j + 1)
-      .some(({ written }) => unquote(written) === wrapper.then!.word)
+    wrapper.then.size === 0 ||
+    words.slice(j + 1).some(({ written }) => wrapper.then.has(unquote(written)))
       ? { kind: 'unknown-option', option }
       : null;
   for (; j < words.length; j += 1) {
@@ -535,13 +756,13 @@ export function unwrap(
     if (wrapper.folder.includes(option)) folders.push(value);
   }
   if (alone) return null;
-  if (wrapper.then !== null) {
-    if (
-      words[j] === undefined ||
-      unquote(words[j]!.written) !== wrapper.then.word
-    )
-      return null;
-    const after = unwrap(wrapper.then.wrapper, words, j + 1, source);
+  if (wrapper.then.size > 0) {
+    const then =
+      words[j] === undefined
+        ? undefined
+        : wrapper.then.get(unquote(words[j]!.written));
+    if (then === undefined) return null;
+    const after = unwrap(then, words, j + 1, source);
     if (
       after === null ||
       after.kind === 'split' ||
@@ -576,6 +797,115 @@ export function unwrap(
   return shellMode
     ? { kind: 'shell', at: operands.at, folders }
     : { kind: 'next', at: operands.at, folders, options };
+}
+
+// npm's options from `from` on (npm-config(7)), as npx reads them (`runs` is npx) or as npm
+// does before its subcommand, which must be `exec` or `x`. Null when no command follows,
+// or when npm runs another subcommand.
+function npmOptions(
+  runs: NpmRunner['runs'] | 'exec',
+  words: readonly Lexeme[],
+  from: number,
+): Unwrapped | null {
+  const options: (readonly [string, string | null])[] = [];
+  // Whether nopt may read a later word as npm's own option: once npx takes a word that
+  // nopt does not (`--no-yes tsc`), it puts no `--` in front of the command.
+  let loose = runs !== 'npx';
+  const unknown = (option: string, j: number): Unwrapped | null =>
+    runs !== 'npm' ||
+    words.slice(j + 1).some(({ written }) => NPM_EXEC.has(unquote(written)))
+      ? { kind: 'unknown-option', option }
+      : null;
+  for (let j = from; j < words.length; j += 1) {
+    const word = unquote(words[j]!.written);
+    if (word === '--') return npmCommand(runs, words, j + 1, options, false);
+    if (!/^-./.test(word)) return npmCommand(runs, words, j, options, loose);
+    const equals = word.indexOf('=');
+    const value = words[j]!.value;
+    let key = word.slice(
+      word.startsWith('--') ? 2 : 1,
+      equals === -1 ? undefined : equals,
+    );
+    let attached: string | null | undefined =
+      equals === -1 ? undefined : (value?.slice(equals + 1) ?? null);
+    if (runs === 'npx' && key === 'shell') key = 'script-shell';
+    else if (runs === 'npx' && key === 'no-install') {
+      options.push(['--no-install', null]);
+      continue;
+    } else {
+      const shorthand = NPM_SHORTHANDS.get(key);
+      if (shorthand !== undefined) {
+        const [long, given] = shorthand;
+        if (given !== undefined) {
+          if (attached !== undefined) return unknown(word, j);
+          options.push([long, given]);
+          continue;
+        }
+        key = long.slice(2);
+      } else if (!word.startsWith('--')) return unknown(word, j);
+    }
+    const switches = (name: string) =>
+      NPM_SWITCHES.has(name) || NPM_EITHER.has(name);
+    const negated = key.startsWith('no-') && switches(key.slice(3));
+    if (!switches(key) && !negated && !NPM_VALUES.has(key))
+      return unknown(`--${key}`, j);
+    if (attached === undefined && NPM_VALUES.has(key)) {
+      const next = words[j + 1];
+      if (next === undefined) return null;
+      if (/^-/.test(unquote(next.written))) return unknown(`--${key}`, j);
+      attached = next.value;
+      j += 1;
+    } else if (attached === undefined) {
+      const next =
+        words[j + 1] === undefined ? '' : unquote(words[j + 1]!.written);
+      // nopt takes `true`, `false` or `null` after a key that takes no value, and a value
+      // of its own after --color or --browser. npx puts `--` after the key, but npx takes
+      // the word after `--no-KEY` as its value while nopt takes none.
+      if (runs !== 'npx' && /^(?:true|false|null)$/.test(next))
+        return unknown(`--${key}`, j);
+      if (
+        runs !== 'npx' &&
+        NPM_EITHER.has(key) &&
+        !/^-/.test(next) &&
+        next !== ''
+      )
+        return unknown(`--${key}`, j);
+      if (runs === 'npx' && negated) loose = true;
+    }
+    if (key === 'call')
+      return { kind: 'call', script: attached ?? null, folders: [] };
+    options.push([`--${key}`, attached ?? null]);
+  }
+  return null;
+}
+// npm exec's aliases (npm's lib/commands/exec.js).
+const NPM_EXEC = new Set(['exec', 'x']);
+
+// The command at `at`, or for npm the options of `exec` or `x` there. When nopt may read a
+// later word as an option of npm, a word that starts with `-` after the command leaves the
+// command unknown.
+function npmCommand(
+  runs: NpmRunner['runs'] | 'exec',
+  words: readonly Lexeme[],
+  at: number,
+  options: readonly (readonly [string, string | null])[],
+  loose: boolean,
+): Unwrapped | null {
+  if (runs === 'npm') {
+    if (words[at] === undefined || !NPM_EXEC.has(unquote(words[at]!.written)))
+      return null;
+    const after = npmOptions('exec', words, at + 1);
+    return after?.kind === 'next'
+      ? { ...after, options: [...options, ...after.options] }
+      : after;
+  }
+  if (at >= words.length) return null;
+  const option = words
+    .slice(at + 1)
+    .find(({ written }) => /^-/.test(unquote(written)));
+  if (loose && option !== undefined)
+    return { kind: 'unknown-option', option: unquote(option.written) };
+  return { kind: 'next', at, folders: [], options };
 }
 
 // The programs that run a command given in their words, which the walk yields as a
