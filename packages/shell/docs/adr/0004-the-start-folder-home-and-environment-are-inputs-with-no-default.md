@@ -1,0 +1,25 @@
+# The start folder, home and environment are inputs with no default
+
+Status: Proposed 2026-12-16 (backlog #6301).
+
+Decision-makers: the researcher session shell-paper, from the lib-creator rule "The clock, env and paths are required inputs with no default", zukhruf root ADR 0004 (the clock, line 21) and mvdan/sh. Ezz rules on the change to callers (C4).
+
+`shell-lex.ts` takes the start folder, and reads the machine for the rest: `~` and `$HOME` call `os.homedir()` (`:568`, `:586`), `cd` with no operand goes to `homedir()` (`:1625`), and the start environment is empty (`:774`). A transcript recorded on another machine (agent-backlog's eval reads 14 days of Bash calls) then gets this machine's home. Probe 2026-12-16: `cd ~ && pwd` on the Linux devbox gives the folder `/Users/ezzabuzaid` from `homedir()`.
+
+## Decision
+
+- `walk(start)` takes `Start { cwd, home, environment }`. Each field is required. `null` says "not known": `cwd: null` makes each relative `cd` unknown; `home: null` makes `~` and `$HOME` unknown words.
+- The package never reads `os.homedir()`, `process.cwd()` or `process.env`.
+
+## Considered Options
+
+- **Default `home` to `os.homedir()`.** Root ADR 0004 makes the clock a required input with no default (line 21), and the lib-creator skill extends that to env and paths; a default reads the wrong machine for a transcript.
+
+## Consequences
+
+- C4: the hook hosts pass `homedir()` and the hook input's `cwd`; agent-backlog passes `null`.
+
+## Confirmation
+
+- mvdan/sh `expand.Config.Env`: "If nil, there are no environment variables set. Use ListEnviron(os.Environ()...) to use the system's environment variables" (`expand/expand.go:43-46`).
+- Tests to write: `cd ~` with `home: '/h'` gives the folder `/h`; with `home: null` gives `null`.

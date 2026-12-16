@@ -1,0 +1,79 @@
+# Shell
+
+> **Design for review.** The glossary of the paper. zukhruf's docs guide names this file `CONTEXT.md` (`docs/writing-package-docs.md:13`); the lib-creator skill calls it GLOSSARY.md.
+
+How bash runs a command line, read before it runs: the simple commands of the line, the program each one runs, and the folder and environment it runs with. The words are mvdan/sh's and bash(1)'s where they have one. The words below have one meaning each in the documents of this package.
+
+## Language
+
+### The text
+
+**Shell line**:
+The text of one command line as a host gets it, such as the `command` of a Bash tool call: `ShellLine`. It can hold many simple commands, joined by `;`, a newline, `&&`, `||` and `|`.
+_Avoid_: Command (a simple command is one part of a line), command string
+
+**Shell variant**:
+The language that a text is parsed in: `bash`, `posix`, `mksh` or `zsh`. mvdan/sh's `LangVariant` (`LangBash`, `LangPOSIX`, `LangMirBSDKorn`, `LangZsh`).
+_Avoid_: Dialect (agent-plugin's word for the agent's shell), language, sh, ksh
+
+**Script**:
+A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`), or a text that a shell reads again in place (`eval`, an alias, an array in the program's place, `env -S`).
+_Avoid_: Subscript, nested command
+
+**Depth**:
+How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, an alias and `env -S` keep the depth, because the same shell reads them.
+_Avoid_: Level, nesting
+
+### The commands
+
+**Simple command**:
+A sequence of optional variable assignments followed by words and redirections, which the shell runs as one program (bash(1), SHELL GRAMMAR, "Simple Commands"). mvdan/sh's `CallExpr`; ShellCheck's `T_SimpleCommand`; tree-sitter-bash's `command`.
+_Avoid_: Call (shell-lex's word), segment, command
+
+**Program word**:
+The word of a simple command that names what runs, once the wrappers in front of it are taken off. In `timeout 900 env A=1 git push`, the program word is `git`.
+_Avoid_: Command name (tree-sitter's and PowerShell's word, which does not take off wrappers), executable, binary
+
+**Logical command, direct command**:
+ShellCheck's two answers to "which command is this": the direct command is the first word (`exec` in `exec ls`); the logical command is the program word (`ls`) (`ASTLib.hs:535-536`). This package gives the logical command as `name`, and the direct ones as `wrappers`.
+_Avoid_: Real command
+
+**Wrapper**:
+A program whose synopsis runs the command after its own options and operands, with the same words: `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `sudo`, `time`, `exec`, `caffeinate`, and the zsh precommand modifiers `command`, `builtin`, `noglob`, `nocorrect`. Its options are read from its man page, so `sudo -u root sed` gives `sed`. `xargs`, `find -exec`, `ssh`, `docker run|exec` and `watch` are not wrappers: they start a command of their own, which the walk yields as another simple command.
+_Avoid_: Prefix, launcher (shell-traps' word for npx and pnpm)
+
+**Unknown program**:
+A simple command whose program word holds an expansion the walk cannot resolve: `$TOOL push`, `"$(which git)" status`. PowerShell returns null from `CommandAst.GetCommandName()` for the same case ("may not be known statically").
+_Avoid_: Dynamic command, unreadable command (that is a text that does not parse)
+
+**Unwalked script**:
+A script that a command runs and the walk does not read: the text of `eval "$x"`, whose value it does not know, or a script past the depth limit of 4. Its own word, made for this package.
+_Avoid_: Skipped, ignored
+
+### The words
+
+**Word**:
+One word of a simple command after quote removal. A **known word** has a `value`: its text with the expansions the walk resolves filled in (`~` and `$HOME` from the start home, a variable that the line assigned or the start environment gives). An **unknown word** holds an expansion the walk cannot resolve. mvdan/sh's `Word.Lit()` gives "" for such a word (`nodes.go:657`).
+_Avoid_: Literal (a known word can come from an expansion), token, argument
+
+**Text** (of a word):
+The word after quote removal, with each expansion the walk does not resolve kept as written: `"$x/a"` has the text `$x/a`.
+_Avoid_: Raw, source
+
+### Where it runs
+
+**Start**:
+What the host knows about where the line runs: the folder, the home folder and the exported environment. Each is required; null says "not known".
+_Avoid_: Context, options
+
+**Place**:
+Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
+_Avoid_: Machine (shell-lex's word), host
+
+**Environment**:
+The variables a program starts with: the exported variables, then its own `NAME=value` prefix, then each `env` wrapper (`-i` empties it, `-u NAME` drops NAME). bash(1), ENVIRONMENT; env(1).
+_Avoid_: Vars, scope
+
+**Stdout**:
+Where a simple command's standard output goes: `inherited` (to the shell's own stdout) or `redirected` (a pipe, a file, a `$( )`, backticks or `<( )`, on the command or on a group around it).
+_Avoid_: Filtered (shell-lex's word, which says why a guard cares)

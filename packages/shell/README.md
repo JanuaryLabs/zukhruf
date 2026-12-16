@@ -1,0 +1,456 @@
+# @zukhruf/shell
+
+> **Design for review.** This is the API on paper. No code exists yet. Each change that a caller can see is listed in [Changes a caller sees](#changes-a-caller-sees), and each waits for Ezz's ruling (lib-creator step 3). The paper was written on 2026-12-16 from the cross-repo package survey of 2026-12-16.
+
+Read a shell command line the way bash runs it, before it runs. The package parses the line with mvdan/sh (through npm `sh-syntax`, #7492) and walks the tree into its **simple commands**, in the order the shell runs them. For each simple command it gives the **program word** behind the **wrappers** (`env`, `timeout`, `sudo`, `nice`, `nohup`, `time`, `exec`, `command`…), the folder the command runs in after each `cd`, the environment it starts with, and its redirections. It reads the scripts that a command runs in turn: a `bash -c` string, a heredoc fed to a shell, `eval`, an alias, `env -S`, the command of `find -exec` and `xargs`, the remote script of `ssh` and `docker exec`.
+
+The package says what a line runs. It never says whether a command is allowed: that verdict stays in each host (see [Owner table](#owner-table)).
+
+The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
+
+## Use it
+
+```sh
+npm install @zukhruf/shell
+```
+
+```ts
+import { ShellLine } from '@zukhruf/shell';
+
+const line = ShellLine.parse(
+  `env FOO=1 timeout 5 git -C x commit -m "a b" && bash -c 'rm -rf y' | tee z; eval "git push"`,
+  'bash',
+);
+for (const reached of line.walk({
+  cwd: '/work',
+  home: '/home/me',
+  environment: new Map(),
+}))
+  if (reached.kind === 'program')
+    console.log(
+      reached.depth,
+      reached.name,
+      reached.args.map((w) => w.text),
+    );
+```
+
+Output that the design asks for. It is the order and the words that `walkCommands` of agent-plugin `shell-lex.ts` gives for this line today (probed 2026-12-16); `tee`'s place and the `bash`/`eval` rows are as that probe printed them:
+
+```
+0 git [ '-C', 'x', 'commit', '-m', 'a b' ]
+0 bash [ '-c', 'rm -rf y' ]
+1 rm [ '-rf', 'y' ]
+0 tee [ 'z' ]
+0 eval [ 'git push' ]
+0 git [ 'push' ]
+```
+
+sh-syntax alone gives 4 `CallExpr` nodes whose first words are `env`, `bash`, `tee` and `eval`. It does not see `git` behind `env FOO=1 timeout 5`, `rm` inside the `-c` string, or `git push` inside `eval` (probed 2026-12-16). That gap is this package.
+
+## Parse a line
+
+`ShellLine.parse(text, variant)` parses `text` in one **shell variant**: `'bash'`, `'posix'`, `'mksh'` or `'zsh'`, the four languages of mvdan/sh (`syntax.LangBash`, `LangPOSIX`, `LangMirBSDKorn`, `LangZsh`). A text that is not in the language throws `ShellSyntaxError`. mvdan/sh parses all or nothing, so no partial tree exists.
+
+## Walk the simple commands of a line
+
+`line.walk(start)` returns an iterator. It yields four kinds of item, in the order the shell meets them:
+
+| `kind`              | What it is                                                                                                                                         | When                                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `'script'`          | A `Script`: the line itself, or a script that a command runs (`-c` string, heredoc to a shell, eval text…)                                         | Before the commands of that script, also for a script with no command |
+| `'program'`         | A `ProgramCommand`: a simple command whose program word is known                                                                                   | Each simple command                                                   |
+| `'unknown-program'` | An `UnknownProgramCommand`: a simple command whose program word holds an expansion the walk cannot resolve (`$TOOL push`, `"$(which git)" status`) | Each such command                                                     |
+| `'unwalked'`        | An `UnwalkedScript`: a script that a command runs, which the walk does not read                                                                    | `eval "$x"` (text not known), a nesting deeper than the limit         |
+
+Stop the walk with `break`. The iterator stops at once, and parses no more nested scripts.
+
+A nested script that is not in its language throws `ShellSyntaxError` from the iterator, at the item where the walk meets it. The error names the nested text and its variant.
+
+## Find the program behind wrappers
+
+`command.name` is the base name of the program (`/usr/bin/git` → `git`); `command.program` is its word. `command.wrappers` lists each wrapper that the walk took off, in order, with its own words: for `sudo -u root timeout -s KILL 5 nx test`, the wrappers are `sudo -u root` and `timeout -s KILL 5`, and the program is `nx`. A wrapper's options are read from its synopsis (the man page), so `sudo -u root sed -i` gives `sed`, not `root`.
+
+## Read the folder, the environment and the redirections
+
+- `command.place` is a `LocalPlace` (`cwd`, `environment`, `variables`) or a `RemotePlace` (`via: 'ssh' | 'docker'`). A remote command has no folder or environment that this machine knows, so the type has none.
+- `cwd` is the folder after each `cd`, `env -C` and `sudo -D` before the command, or `null` once a `cd` goes where the text does not say.
+- `environment` is the environment the program starts with: the start environment, each `export` before it, its own `NAME=value` prefix and each `env` wrapper (`-i`, `-u NAME`, `NAME=value`). A value is `null` when the walk does not know it.
+- `command.redirects` lists each redirection with its file descriptor, operator and target word. `command.stdin` is the text of a heredoc or here-string on the command, or `null`.
+- `command.stdout` is `'redirected'` when the command's stdout goes to a pipe, a file, or a `$( )`, backticks or `<( )`; else `'inherited'`.
+
+## Read a word
+
+A `Word` is a `KnownWord` (`value`: the text after quote removal and the expansions the walk resolves: `~`, `$HOME`, a variable assigned before) or an `UnknownWord` (an expansion the walk cannot resolve). Both carry `text`: the word after quote removal, with unresolved expansions as written, and `node`: the sh-syntax `Word`.
+
+## Call → what happens underneath
+
+| Call                                                                                                 | What happens underneath                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ShellLine.parse(text, 'zsh')`                                                                       | sh-syntax `sync` `processor(text, { variant: LangVariant.LangZsh })` on the package's one Go runtime. A `ParseError`, or a `ShSyntaxError` with `ErrorCode.Language`, becomes `ShellSyntaxError`. Any other throw drops the runtime so the next parse starts a new one (agent-plugin `shell-lex.ts:411-434` today), then propagates unchanged. |
+| `line.walk(start)`                                                                                   | A generator over `file.stmts`. It keeps a scope (folder, variables, exports, aliases, arrays, functions that change the folder) per statement list, the way bash keeps it: a subshell and each side of a pipe get a copy; the parts of `&&` after the first, a branch of `if`/`case`/`                                                         |     | ` and a loop body keep an export only inside them. |
+| a `CallExpr`                                                                                         | The words get their values; an alias or a known array in the program's place is read again as text; the wrapper table takes off wrappers; `cd`, `pushd`, `popd`, `unset`, `alias` change the scope; `eval` text is walked in the same shell.                                                                                                   |
+| `bash -c 'x'`, `sh <<EOF`, `ssh host cmd`, `docker exec c sh -c x`, `watch x`, `find -exec`, `xargs` | The script is parsed in the variant of that program (`bash`, `sh`→`posix`, `dash`→`posix`, `zsh`, `ksh`/`mksh`→`mksh`) and walked at depth + 1 (find and xargs: same depth, a child process). `ssh` and `docker` give a `RemotePlace`.                                                                                                         |
+| `break` in the `for…of`                                                                              | The generator's `return()` runs; no more scripts parse.                                                                                                                                                                                                                                                                                        |
+
+## Errors
+
+| Error              | When                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ShellSyntaxError` | The text, or a nested script, is not in its shell variant: an unclosed quote, `${(f)x}` in bash, `${!x}` in zsh. `line` and `column` count from 1, as mvdan/sh's messages do. A guard refuses the command; a counter skips the line. |
+| any other error    | The parser's Go runtime or the walk failed (a `RangeError` from a stack overflow on a deep tree, a wasm memory error). It says nothing about the text. The package does not wrap it.                                                 |
+
+## What the package does not do
+
+- **It does not quote or join words.** npm `shlex` (`quote`, `join`, `split`) does that (step 1 verdict, 22/22 round-trip probes).
+- **It does not decide whether a command is allowed.** A git mutation, a `sed -i`, a filtered close-check, the subcommands of agent-backlog: each host decides on the commands that the walk gives.
+- **It does not read a program's own option grammar.** git's `-C`, `-c`, `--git-dir` before the subcommand (three copies in agent-plugin, step 1 K3), npm's `npx`/`pnpm exec`, node's `-e`: the knowledge is git's, npm's or node's, not the shell's. See [ADR 0006](./docs/adr/0006-the-wrapper-table-holds-only-programs-whose-synopsis-runs-the-command-after-their-options.md).
+- **It does not run anything.** It never spawns a shell, reads `PATH`, or resolves a program to a file. mvdan's `interp` and `expand` run and expand; this package reads.
+- **It does not read the machine.** `home`, the start folder and the start environment are inputs ([ADR 0004](./docs/adr/0004-the-start-folder-home-and-environment-are-inputs-with-no-default.md)). It never calls `os.homedir()` or reads `process.env`.
+- **It does not read the bash of just-bash.** deepagents' sandbox guards parse with just-bash, the shell that runs their commands (step 1 K2).
+
+## Owner table
+
+| Job                                                                                                                                                      | Who can know it                                             | Owner                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------- |
+| Parse text in bash, POSIX sh, mksh or zsh                                                                                                                | the grammar of each shell                                   | npm `sh-syntax` (mvdan/sh), #7492                              |
+| The simple commands of a line, in run order, with nested `-c`, heredoc-to-shell, `eval`, alias, array, `env -S` scripts                                  | how bash runs a line (bash(1) SHELL GRAMMAR, EXPANSION)     | `@zukhruf/shell`                                               |
+| The program word behind `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `sudo`, `time`, `exec`, `command`, `builtin`, `noglob`, `nocorrect`, `caffeinate` | the synopsis of each wrapper (man pages, macOS and GNU)     | `@zukhruf/shell`                                               |
+| The commands that `find -exec`, `xargs`, `ssh`, `docker run/exec`, `watch` run                                                                           | find(1), xargs(1), ssh(1), docker run(1), watch(1) synopses | `@zukhruf/shell`                                               |
+| The folder after `cd`, `pushd`, `popd`, `env -C`, `sudo -D`                                                                                              | bash builtins; env(1); sudo(8)                              | `@zukhruf/shell`                                               |
+| The environment a program starts with (`export`, prefix assignments, `env -i/-u`)                                                                        | bash(1) ENVIRONMENT; env(1)                                 | `@zukhruf/shell`                                               |
+| The home folder, the start folder, the start environment                                                                                                 | the host (the agent's hook input, a transcript's record)    | each host passes them                                          |
+| Quote, join and split words                                                                                                                              | the POSIX quoting rules                                     | npm `shlex`                                                    |
+| git's subcommand behind `-C`, `-c`, `--git-dir`                                                                                                          | git(1)                                                      | the hosts (agent-plugin, 3 copies; a strike-3 item of its own) |
+| `npx`, `pnpx`, `pnpm exec`, `bunx` run a package binary                                                                                                  | npm-exec(1) and each runner's docs                          | the hosts (decision D6)                                        |
+| Refuse a git mutation, `sed -i`, a kill by pattern, a filtered close-check                                                                               | Ezz's policy                                                | agent-plugin shell-guard                                       |
+| Count agent-backlog subcommands, find the tests a session ran, name the programs of failed commands                                                      | each app's domain                                           | agent-backlog eval and sqlite-bench, housekeeping, ezzs-way    |
+
+## Now, later, never
+
+| Now (first release)                                                                           | Later (when a consumer needs it, and leaders show the shape)                                                              | Never                                                         |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `ShellLine.parse`, `walk`, the item types, `Word`, `ShellSyntaxError`                         | A `printf`/`echo` text model beyond today's (`literalOutput`: `cat` heredoc, `echo` words, `printf '%s'`)                 | Quoting, joining, splitting (npm `shlex`)                     |
+| The wrapper table of `shell-lex.ts` (13 wrappers + `find`, `xargs`, `ssh`, `docker`, `watch`) | Field splitting and globbing of unquoted words (mvdan `expand.Fields`) when a host needs argv as the shell would build it | Running a command, an interpreter (mvdan `interp`, just-bash) |
+| The scope: folder, variables, exports, aliases, arrays, functions that change the folder      | Other variants that mvdan/sh adds (`LangBats`)                                                                            | A verdict on a command (allowed, mutating, safe)              |
+| Nested scripts to a depth of 4 (shell-lex's `NESTED_DEPTH`)                                   | Language-specific script readers (node `-e`, python `-c`) — they are other languages                                      | git, npm or node option grammar                               |
+
+## Changes a caller sees
+
+The source of the move is agent-plugin `coding/shell-guard/shell-lex.ts` (1,776 lines). Each row is a change against its exports, which `shell-traps.ts` and `block-git-mutation.ts` import.
+
+| #   | Before (`shell-lex.ts`)                                                                                                                                                                                  | After (`@zukhruf/shell`)                                                                                                                            | Cost                                                                                                                                                      |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1  | `walkCommands(command, variant, cwd, visit, onScript)` with a visitor that returns a value to stop, and the result `Walk<T>` = `stopped` / `finished` / `UnreadableCommand` (`shell-lex.ts:717`, `:766`) | `ShellLine.parse(command, variant).walk(start)`: an iterator; stop with `break`; scripts are `kind: 'script'` items                                 | shell-traps `shellTrap` and block-git-mutation `walkGit` move from a callback chain to a `for…of`; `onScript` collectors become a branch on `kind`        |
+| C2  | `UnreadableCommand` returned as a value, with `cause: 'syntax' \| 'failure'` (`:367`)                                                                                                                    | `ShellSyntaxError` thrown for `syntax`; any other error propagates unchanged                                                                        | shell-traps `unreadable()` catches the error; for a non-syntax failure it gets the raw error, not `cause: 'failure'`                                      |
+| C3  | `ShellVariant = 'bash' \| 'sh' \| 'zsh' \| 'ksh'` (`:345`)                                                                                                                                               | `ShellVariant = 'bash' \| 'posix' \| 'mksh' \| 'zsh'`, mvdan/sh's names                                                                             | `'sh'` → `'posix'`, `'ksh'` → `'mksh'` at each call                                                                                                       |
+| C4  | `cwd` only; `~` and `$HOME` read `os.homedir()` (`:568`, `:586`, `:1625`); the start environment is empty (`:774`)                                                                                       | `start: { cwd, home, environment }`, all required; `home: null` makes `~` an unknown word                                                           | each host passes `homedir()` (the hook) or `null` (a transcript read on another machine)                                                                  |
+| C5  | `Call.words: CallWord { node, text }`, where `text` is the value or else the source as written (`:648`)                                                                                                  | `program: KnownWord \| UnknownWord`, `args: Word[]`, each `KnownWord { value }` or `UnknownWord`; the item's `kind` says which program word it has  | `call.words.map(w => w.text)` becomes `[command.name, ...command.args.map(w => w.text)]`; a check that tests `$`-text for an unknown program reads `kind` |
+| C6  | `Call.environment` leaves out the call's own prefix and env wrapper; the host calls `processEnvironment` (`:666-670`, `:1164`)                                                                           | `place.environment` is final; `processEnvironment` is not exported                                                                                  | block-git-mutation drops `callWords` + `processEnvironment` (`block-git-mutation.ts:1255`, `:1396`)                                                       |
+| C7  | `machine: 'local' \| 'other'` beside `cwd` and `environment` that mean nothing for `other` (`:655`)                                                                                                      | `place: LocalPlace \| RemotePlace`                                                                                                                  | `call.machine === 'other'` becomes `command.place.kind === 'remote'` (shell-traps `:319`)                                                                 |
+| C8  | `filtered: boolean` (`:673`)                                                                                                                                                                             | `stdout: 'inherited' \| 'redirected'`                                                                                                               | rename at each read (shell-traps `:1725`)                                                                                                                 |
+| C9  | none: hosts re-read the wrapper words from `stmt.cmd.args` (shell-traps `argTexts` `:819`, `killTimeoutAroundRunner` `:499`; block-git-mutation `callWords` `:1255`)                                     | `wrappers`, `assignments`, `redirects`, `stdin` on each command                                                                                     | the re-reads go                                                                                                                                           |
+| C10 | a script past depth 4 and an `eval` whose text is unknown are skipped in silence (probed: `eval "$x"` → `finished`; a 5-deep `bash -c` never reaches its `git`)                                          | an `UnwalkedScript` item with `reason: 'depth' \| 'unknown-text'`                                                                                   | a guard decides to refuse it; today it lets it through                                                                                                    |
+| C11 | `wordValue`, `scriptText`, `stdinScript`, `processEnvironment`, `parseCommand` exported (`:438`, `:574`, `:602`, `:1164`, `:1667`)                                                                       | not exported: their results are fields (`Word.value`, `Word.text`, `command.stdin`, `place.environment`); `ShellLine.parse` replaces `parseCommand` | shell-traps `trap(script)` reads sh-syntax nodes of a `Script` with its own `wordValue` calls → it reads `Word`s through `script.word(node)` (D4)         |
+| C12 | `sh-syntax` is a dependency of agent-plugin shell-guard, which copies `main.wasm` beside its bundle (`sh-wasm.ts`, `build.ts`)                                                                           | `sh-syntax` is a dependency of `@zukhruf/shell`; a bundling host still copies `main.wasm`                                                           | the bundle recipe moves into this README (open: see the survey)                                                                                           |
+
+## Decisions for review
+
+Each decision names the changes above that it covers. The paper proposes the first option of each.
+
+- **D1 (C1, ADR 0003).** The walk is an iterator with `break`, or stays a visitor with `Walk<T>`.
+- **D2 (C2, ADR 0005).** A syntax error throws `ShellSyntaxError`, or stays a returned `UnreadableCommand` value.
+- **D3 (C3).** The variant names are mvdan/sh's (`posix`, `mksh`), or shell-lex's (`sh`, `ksh`).
+- **D4 (C11, ADR 0002).** The helpers `wordValue`, `scriptText`, `stdinScript`, `processEnvironment` become fields and `Script.word(node)`, or stay exported functions.
+- **D5 (C10, ADR 0003).** An unwalked script is an item that each guard must handle, or stays a silent pass.
+- **D6 (ADR 0006).** `npx`, `pnpx`, `bunx` stay host words, or join the wrapper table.
+- **D7 (C4, ADR 0004).** `home` and the start environment are required, or `home` defaults to `os.homedir()`.
+- **D8 (C6 to C9).** The command carries its final environment, a `Place` union, `stdout` and its wrappers, assignments, redirects and stdin; or the hosts keep re-reading them from the tree.
+
+## Who uses it
+
+| Consumer                                                                     | How                                                                                                                                  | Record |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| agent-plugin `coding/shell-guard/shell-lex.ts`                               | moves here and is deleted                                                                                                            | #6301  |
+| agent-plugin `coding/shell-guard/shell-traps.ts`                             | `walk` in `shellTrap`; `programWords`/`COMMAND_WRAPPERS` (`:659`, `:688`) go, the runners `npx`/`pnpm`/`yarn`/`bunx` stay host words | #6301  |
+| agent-plugin `coding/shell-guard/block-git-mutation.ts`                      | `walk` in `walkGit`; `callWords` and `processEnvironment` go                                                                         | #6301  |
+| agent-plugin `coding/subagents/src/shell.ts`                                 | `simpleCommands` on shell-quote (`:296`) and its `WRAPPERS` (`:47`) go; `gitSubcommand` (`:393`) stays (git grammar)                 | #6301  |
+| agent-plugin `skills/housekeeping/scripts/lib/session.mjs`                   | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                  | #6301  |
+| agent-plugin `coding/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts` | `programsOf` (`failures.ts:92`) and `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) go                             | #6301  |
+| agent-backlog `apps/eval/src/build/agent-searches.ts`                        | `simpleCommands`/`parsed` (`:305`, `:320`) on shell-quote go                                                                         | #8104  |
+| agent-backlog `apps/sqlite-bench/src/weights.ts`                             | the copy (`:30`, `:45`) goes; ledger `docs/copied-code.md` C8 closes                                                                 | #8104  |
+
+Before and after, agent-backlog `agent-searches.ts`:
+
+```ts
+// Before (agent-searches.ts:13, :305-329)
+import parse from 'shell-quote/parse.js';
+
+// backlogCall: words.findIndex((word) => basename(word) === 'agent-backlog'); query.includes(UNKNOWN)
+
+// After
+import {
+  type ProgramCommand,
+  ShellLine,
+  ShellSyntaxError,
+} from '@zukhruf/shell';
+
+const UNKNOWN = '\u0000';
+function parsed(line: string): string[][] {
+  try {
+    return simpleCommands(line);
+  } catch (error) {
+    if (Error.isError(error) && error.message.startsWith('Bad substitution'))
+      return [];
+    throw error;
+  }
+}
+function simpleCommands(line: string): string[][] {
+  const commands: string[][] = [[]];
+  for (const entry of parse(line, () => UNKNOWN)) {
+    if (typeof entry === 'string') commands.at(-1)?.push(entry);
+    else if ('comment' in entry) break;
+    else if (entry.op === 'glob') commands.at(-1)?.push(entry.pattern);
+    else commands.push([]);
+  }
+  return commands.filter((words) => words.length > 0);
+}
+
+function backlogCommands(line: string): ProgramCommand[] {
+  let parsed: ShellLine;
+  try {
+    parsed = ShellLine.parse(line, 'bash');
+  } catch (error) {
+    if (error instanceof ShellSyntaxError) return [];
+    throw error;
+  }
+  // A transcript was recorded on a machine whose home and environment the eval does not know.
+  return [
+    ...parsed.walk({ cwd: null, home: null, environment: new Map() }),
+  ].filter(
+    (item): item is ProgramCommand =>
+      item.kind === 'program' && item.name === 'agent-backlog',
+  );
+}
+// backlogCall reads command.args; a query word with kind 'unknown' replaces query.includes(UNKNOWN)
+```
+
+What changes in its numbers: shell-quote does not split at `$( )`, does not read `bash -c` or `eval`, and finds `agent-backlog` anywhere in the words (`npx agent-backlog`, `echo agent-backlog`). After the move, `echo agent-backlog list` is no call, `bash -c 'agent-backlog list'` is one, and `npx agent-backlog list` is one only if D6 makes `npx` a wrapper. Replay the 14 days before and after, as #6301 asks.
+
+Before and after, agent-plugin `shell-traps.ts` `shellTrap` (`:1756-1792`):
+
+```ts
+// Before
+const scripts: Script[] = [];
+const walked = walkCommands(command, dialect, cwd,
+  (call) => sedInPlace(call) ?? closeCheckFiltered(call) ?? /* … 9 more checks */ undefined,
+  (script) => scripts.push(script));
+if (walked.kind === 'unreadable') return unreadable(walked, dialect);
+if (walked.kind === 'stopped') return walked.value;
+for (const script of scripts) { const reason = trap(script); if (reason) return reason; }
+return null;
+
+// After
+const scripts: Script[] = [];
+try {
+  for (const item of ShellLine.parse(command, dialect).walk({ cwd, home: homedir(), environment: new Map() })) {
+    if (item.kind === 'script') { scripts.push(item); continue; }
+    if (item.kind === 'unwalked') return unwalked(item);           // new: today a silent pass
+    const reason = sedInPlace(item) ?? closeCheckFiltered(item) ?? /* … */ undefined;
+    if (reason) return reason;
+  }
+} catch (error) {
+  if (!(error instanceof ShellSyntaxError)) throw error;           // block-git-mutation fails closed on any throw
+  return unreadable(error, dialect);
+}
+for (const script of scripts) { const reason = trap(script); if (reason) return reason; }
+return null;
+```
+
+## The same concepts in other systems
+
+| Concept                             | Other systems                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parse a line into a tree            | mvdan/sh `syntax.NewParser().Parse` → `*File` ([nodes.go:27](https://github.com/mvdan/sh/blob/master/syntax/nodes.go)); bashlex `bashlex.parse` → `CommandNode` list ([README](https://github.com/idank/bashlex)); PowerShell `Parser.ParseInput(input, out tokens, out errors)` ([docs](https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.language.parser.parseinput)) |
+| Walk a tree                         | mvdan `syntax.Walk(node, func(Node) bool)` ([walk.go:17](https://github.com/mvdan/sh/blob/master/syntax/walk.go)); sh-syntax `walk(value, enter)` (`lib/ast.d.ts:30`); bashlex `ast.nodevisitor` (`ast.py:31`)                                                                                                                                                                                  |
+| Simple command                      | mvdan `CallExpr { Assigns, Args }` (`nodes.go:380`); ShellCheck `T_SimpleCommand` (`AST.hs:263`); tree-sitter-bash `command` with field `name` (`grammar.js:483`); bashlex `CommandNode`                                                                                                                                                                                                        |
+| Program word behind wrappers        | ShellCheck `getCommandNameAndToken`: "If direct, return the actual command (e.g. exec in 'exec ls'). If not, return the logical command" — wrappers `busybox`, `builtin`, `command`, `run`, `exec` (`ASTLib.hs:537-562`)                                                                                                                                                                        |
+| A program word not known statically | PowerShell `CommandAst.GetCommandName()`: "This command name may not be known statically, in which case null is returned" ([docs](https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.language.commandast.getcommandname)); ShellCheck `getCommandName :: Token -> Maybe String`                                                                                          |
+| A word's value, when known          | mvdan `Word.Lit()` ("the word "foo${bar}" will return """, `nodes.go:657`); `expand.Literal(cfg, word)` with `Config.Env` ("If nil, there are no environment variables set", `expand.go:33-46`)                                                                                                                                                                                                 |
+| Fail closed beyond plain commands   | Codex `try_parse_word_only_commands_sequence` returns `None` on any node kind outside its list (`codex-rs/shell-command/src/bash.rs:29`)                                                                                                                                                                                                                                                        |
+
+## Why not an npm package
+
+From the step 1 catalog (2026-12-16): `sh-syntax` gives the tree and `walk`, and no simple-command or wrapper reading. `shell-quote` `parse` expands `$HOME` to `""` with no env and accepts an unclosed quote. `unbash` is bash only. `just-bash` is a whole interpreter (75 packages, 21.6 MB) and the right parser only where it also runs the command. tree-sitter-bash gave a wrong tree with no error for 20.7% of 123,110 real commands (#7492). None of them has a wrapper table or a scope.
+
+## API
+
+```ts
+import type {
+  BinaryCmd,
+  File,
+  Stmt,
+  Redirect as SyntaxRedirect,
+  Word as SyntaxWord,
+} from 'sh-syntax';
+
+/** mvdan/sh's languages. */
+export type ShellVariant = 'bash' | 'posix' | 'mksh' | 'zsh';
+
+/** The text is not in its shell variant. */
+export class ShellSyntaxError extends Error {
+  readonly name: 'ShellSyntaxError';
+  /** The text that did not parse: the line, or a nested script. */
+  readonly text: string;
+  readonly variant: ShellVariant;
+  /** From 1. */
+  readonly line: number;
+  /** From 1. */
+  readonly column: number;
+}
+
+/** Where the line starts. No field has a default (ADR 0004). */
+export interface Start {
+  /** The folder the line starts in; null when not known. */
+  readonly cwd: string | null;
+  /** The home folder for `~` and `$HOME`; null when not known. */
+  readonly home: string | null;
+  /** The exported variables the shell starts with; null for a value not known. */
+  readonly environment: ReadonlyMap<string, string | null>;
+}
+
+export class ShellLine {
+  static parse(text: string, variant: ShellVariant): ShellLine;
+  readonly text: string;
+  readonly variant: ShellVariant;
+  readonly file: File;
+  walk(start: Start): Generator<Reached, void, undefined>;
+}
+
+export type Reached =
+  Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript;
+
+export interface KnownWord {
+  readonly kind: 'known';
+  readonly value: string;
+  readonly text: string;
+  readonly node: SyntaxWord;
+}
+export interface UnknownWord {
+  readonly kind: 'unknown';
+  readonly text: string;
+  readonly node: SyntaxWord;
+}
+export type Word = KnownWord | UnknownWord;
+
+export interface Script {
+  readonly kind: 'script';
+  readonly stmts: readonly Stmt[];
+  readonly text: string;
+  readonly variant: ShellVariant;
+  /** 0 for the line; +1 for each shell that a command starts. eval, alias and env -S keep the depth. */
+  readonly depth: number;
+  readonly place: Place;
+  /** The Word of a node of this script, with what the walk knew at its start. */
+  word(node: SyntaxWord): Word;
+}
+
+export interface LocalPlace {
+  readonly kind: 'local';
+  readonly cwd: string | null;
+  /** What the program starts with: exports, the prefix NAME=value, each env wrapper. */
+  readonly environment: ReadonlyMap<string, string | null>;
+  /** The shell variables at the command, exported or not. */
+  readonly variables: ReadonlyMap<string, string | null>;
+}
+export interface RemotePlace {
+  readonly kind: 'remote';
+  readonly via: 'ssh' | 'docker';
+}
+export type Place = LocalPlace | RemotePlace;
+
+export interface Wrapped {
+  readonly name: string;
+  readonly words: readonly Word[];
+}
+export interface Assignment {
+  readonly name: string;
+  readonly value: Word;
+}
+export interface Redirection {
+  readonly fd: number | null;
+  readonly op: string;
+  readonly target: Word | null;
+  readonly node: SyntaxRedirect;
+}
+
+export type PathFrame =
+  | {
+      readonly kind: 'list';
+      readonly list: readonly Stmt[];
+      readonly index: number;
+    }
+  | {
+      readonly kind: 'binary';
+      readonly cmd: BinaryCmd;
+      readonly side: 'x' | 'y';
+    };
+export interface Substitution {
+  readonly stmt: Stmt;
+  readonly path: readonly PathFrame[];
+  readonly outer: Substitution | null;
+}
+
+interface SimpleCommand {
+  readonly script: Script;
+  readonly stmt: Stmt;
+  readonly depth: number;
+  readonly place: Place;
+  readonly assignments: readonly Assignment[];
+  readonly wrappers: readonly Wrapped[];
+  readonly args: readonly Word[];
+  readonly redirects: readonly Redirection[];
+  readonly stdin: string | null;
+  readonly stdout: 'inherited' | 'redirected';
+  /** watch runs it again and again. */
+  readonly repeated: boolean;
+  readonly path: readonly PathFrame[];
+  readonly substitution: Substitution | null;
+}
+export interface ProgramCommand extends SimpleCommand {
+  readonly kind: 'program';
+  readonly program: KnownWord;
+  /** The base name: /usr/bin/git is git. */
+  readonly name: string;
+}
+export interface UnknownProgramCommand extends SimpleCommand {
+  readonly kind: 'unknown-program';
+  readonly program: UnknownWord;
+}
+export interface UnwalkedScript {
+  readonly kind: 'unwalked';
+  readonly reason: 'depth' | 'unknown-text';
+  /** The command that would run the script (eval, bash -c, ssh…). */
+  readonly by: ProgramCommand;
+}
+```
+
+## Documentation
+
+**Decisions**
+
+- [ADR 0001](./docs/adr/0001-shell-is-a-zukhruf-package-that-walks-the-mvdan-sh-tree-into-simple-commands.md): shell is a zukhruf package that walks the mvdan/sh tree into simple commands.
+- [ADR 0002](./docs/adr/0002-a-word-is-known-or-unknown-and-a-command-whose-program-word-is-unknown-is-its-own-type.md): a word is known or unknown, and a command whose program word is unknown is its own type.
+- [ADR 0003](./docs/adr/0003-the-walk-is-an-iterator-that-yields-each-script-each-command-and-each-script-it-does-not-read.md): the walk is an iterator that yields each script, each command and each script it does not read.
+- [ADR 0004](./docs/adr/0004-the-start-folder-home-and-environment-are-inputs-with-no-default.md): the start folder, home and environment are inputs with no default.
+- [ADR 0005](./docs/adr/0005-a-text-not-in-its-variant-throws-shellsyntaxerror-and-any-other-failure-propagates.md): a text not in its variant throws ShellSyntaxError, and any other failure propagates.
+- [ADR 0006](./docs/adr/0006-the-wrapper-table-holds-only-programs-whose-synopsis-runs-the-command-after-their-options.md): the wrapper table holds only programs whose synopsis runs the command after their options.
+
+## Layers
+
+```
+host verdicts      shell-guard (refuse), subagents (refuse), housekeeping (count tests), ezzs-way (diagnostics), agent-backlog (count)
+                   ─────────────────────────────── depends on ↓
+@zukhruf/shell     ShellLine.parse ─ walk: scope · wrapper table · nested-script readers · Word values
+                   ─────────────────────────────── depends on ↓
+sh-syntax          mvdan/sh (Go → WebAssembly): parse, walk, the node types
+```
