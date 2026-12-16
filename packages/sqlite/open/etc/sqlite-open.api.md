@@ -71,6 +71,9 @@ export const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 // @public (undocumented)
 export const SQLITE_CONSTRAINT_NOTNULL = 1299;
 
+// @public
+export const SQLITE_CONSTRAINT_TRIGGER = 1811;
+
 // @public (undocumented)
 export const SQLITE_CONSTRAINT_UNIQUE = 2067;
 

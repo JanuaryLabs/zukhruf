@@ -9,6 +9,13 @@ export const SQLITE_NOTADB = 26;
 export const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 export const SQLITE_CONSTRAINT_NOTNULL = 1299;
 export const SQLITE_READONLY_DIRECTORY = 1544;
+/**
+ * A trigger refused the write, through RAISE or a foreign key's RESTRICT
+ * action, which SQLite runs as a trigger: a DELETE of a parent row that an
+ * ON DELETE RESTRICT key still references fails with this code, not
+ * {@link SQLITE_CONSTRAINT_FOREIGNKEY}.
+ */
+export const SQLITE_CONSTRAINT_TRIGGER = 1811;
 export const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 /**

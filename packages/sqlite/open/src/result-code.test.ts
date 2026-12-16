@@ -9,6 +9,7 @@ import {
   SQLITE_BUSY,
   SQLITE_CONSTRAINT_FOREIGNKEY,
   SQLITE_CONSTRAINT_NOTNULL,
+  SQLITE_CONSTRAINT_TRIGGER,
   SQLITE_CONSTRAINT_UNIQUE,
   SQLITE_ERROR,
   sqliteResultCode,
@@ -73,6 +74,27 @@ test('a foreign key violation reads as the constraint code with its FOREIGNKEY v
   assert.deepStrictEqual(sqliteResultCode(error), {
     code: SQLITE_CONSTRAINT,
     extendedCode: SQLITE_CONSTRAINT_FOREIGNKEY,
+  });
+});
+
+test('a delete that an ON DELETE RESTRICT key refuses reads as the constraint code with its TRIGGER variant', () => {
+  // Arrange
+  using database = new DatabaseSync(':memory:');
+  database.exec('PRAGMA foreign_keys = ON');
+  database.exec('CREATE TABLE parent (id INTEGER PRIMARY KEY)');
+  database.exec(
+    'CREATE TABLE child (parent INTEGER REFERENCES parent (id) ON DELETE RESTRICT)',
+  );
+  database.exec('INSERT INTO parent VALUES (1)');
+  database.exec('INSERT INTO child VALUES (1)');
+
+  // Act
+  const error = thrownBy(() => database.exec('DELETE FROM parent'));
+
+  // Assert
+  assert.deepStrictEqual(sqliteResultCode(error), {
+    code: SQLITE_CONSTRAINT,
+    extendedCode: SQLITE_CONSTRAINT_TRIGGER,
   });
 });
 
