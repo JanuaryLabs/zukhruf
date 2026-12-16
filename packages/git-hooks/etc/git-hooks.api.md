@@ -31,6 +31,9 @@ export type BranchCommit = {
 } | {
     readonly kind: 'unchanged';
 } | {
+    readonly kind: 'refused';
+    readonly output: string;
+} | {
     readonly kind: 'moved';
     readonly reason: string;
 } | {

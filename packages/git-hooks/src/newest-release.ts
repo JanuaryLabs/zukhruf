@@ -127,10 +127,13 @@ class MigrationError extends Error {
 // version in the peer range. Where the move takes @zukhruf/nx from A to B in a
 // folder with an nx.json, the same commit holds what its Nx
 // migrations of the versions in (A, B] wrote, and a migration that throws
-// stops the push. Else the step never stops a push for a reason outside the
-// push: when npm cannot answer, when a file that the bump writes has changes
-// that are not committed, or when the branch moves while the step runs, it
-// skips. A lockfile that npm cannot install never reaches the branch: the
+// stops the push. The repo's pre-commit hook runs on the move, as on any
+// commit, so the same commit holds what its steps staged, such as the output
+// of Sync and Codegen, and a hook that fails stops the push with its output.
+// Apart from a migration or the hook, the step never stops a push for a reason
+// outside the push: when npm cannot answer, when a file that the bump writes
+// has changes that are not committed, or when the branch moves while the step
+// runs, it skips. A lockfile that npm cannot install never reaches the branch: the
 // private snapshot installs each moved lockfile before the commit, and a
 // tarball that npm's CDN does not serve yet skips the step too (ADR 0007).
 export class NewestRelease extends Step<Push> {
@@ -315,6 +318,10 @@ export class NewestRelease extends Step<Push> {
       case 'unchanged':
         return this.skip(
           `skipped: ${this.#scope} packages are behind ${versions}, but no pin and no lockfile moved: a range of another package excludes the newest version`,
+        );
+      case 'refused':
+        return this.fail(
+          `the pre-commit hook of the repo failed on the move to ${versions}:\n${result.output}`,
         );
       case 'busy':
         return this.skip(

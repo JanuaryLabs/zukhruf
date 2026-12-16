@@ -651,7 +651,14 @@ bump      nx migrate of @zukhruf/nx failed in .:
           …
 ```
 
-Apart from a migration that throws, the step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
+Then the repo's own pre-commit hook runs on the move, in the private snapshot, as `git commit` would run it on that change: the move is staged there, and git runs the hook of the folder that the repo's `core.hooksPath` names (`.husky`, as the commit of the move holds it), or `.git/hooks` without one. So the commit of the move also holds what the steps of the hook staged, such as what `Sync` and `Codegen` generate from the moved packages, and passes the checks of the hook as any commit does. A file that the hook writes must have no changes that are not committed, as for the files of the move. When the hook fails, the push stops with its output, and nothing is committed:
+
+```text
+bump      the pre-commit hook of the repo failed on the move to 0.8.348:
+          …
+```
+
+Apart from a migration or a pre-commit hook that fails, the step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
 
 - When a file that the move writes has changes that are not committed, in the index or in the working tree. Another session is changing it:
 
@@ -1144,7 +1151,7 @@ interface Push {
     options: {
       readonly paths: readonly string[]; // files that work writes, checked before it; each other path it writes is checked after it
       readonly message: string;
-      readonly work: (snapshot: PrivateSnapshot) => Promise<void>; // every new, changed or deleted file is committed
+      readonly work: (snapshot: PrivateSnapshot) => Promise<void>; // then the repo's pre-commit hook runs on what it wrote; every new, changed or deleted file of both is committed
     },
   ): Promise<BranchCommit>;
   distanceFromUpstream(
@@ -1162,6 +1169,7 @@ interface Branch {
 type BranchCommit =
   | { readonly kind: 'uncommitted'; readonly paths: readonly string[] } // changes in the index or the working tree
   | { readonly kind: 'unchanged' }
+  | { readonly kind: 'refused'; readonly output: string } // the repo's pre-commit hook failed: nothing written
   | { readonly kind: 'moved'; readonly reason: string } // the branch moved: nothing written
   | { readonly kind: 'busy' } // another git command holds index.lock: nothing written
   | {

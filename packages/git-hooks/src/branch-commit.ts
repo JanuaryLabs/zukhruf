@@ -15,7 +15,7 @@ import {
   treeEntries,
 } from './old-copy.ts';
 import { PrivateSnapshot } from './snapshot/snapshot.ts';
-import type { Snapshots } from './snapshot/snapshots.ts';
+import type { PrivateClone, Snapshots } from './snapshot/snapshots.ts';
 
 // The branch that HEAD is on, and the commit that it names.
 export interface Branch {
@@ -31,6 +31,9 @@ export type BranchCommit =
   | { readonly kind: 'uncommitted'; readonly paths: readonly string[] }
   // The work changed none of the paths.
   | { readonly kind: 'unchanged' }
+  // The pre-commit hook of the repo exited with an error on the change, so
+  // nothing is committed. `output` is what the hook printed.
+  | { readonly kind: 'refused'; readonly output: string }
   // The branch no longer named the commit when the new commit was to go on
   // it: another session committed while the work ran.
   | { readonly kind: 'moved'; readonly reason: string }
@@ -61,9 +64,11 @@ export interface BranchCommitOptions {
   readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
 }
 
-// Runs `work` in a private snapshot of the commit of `branch`, and commits
-// each path that it wrote there (new, modified and deleted files) on top of
-// that commit, as a commit of its own, without the index or the working tree.
+// Runs `work` in a private snapshot of the commit of `branch`, then the
+// pre-commit hook of the repo there on what the work wrote (`preCommit`), and
+// commits each path that the work and the hook wrote there (new, modified and
+// deleted files) on top of that commit, as a commit of its own, without the
+// index or the working tree.
 // Under the lock of the index, the index entry of each path gets the new
 // content when it is still the old object, and the branch moves to the new
 // commit only when it still names the old one (`git update-ref` compares and
@@ -93,10 +98,20 @@ export async function commitToBranch({
   await work(new PrivateSnapshot(clone));
   // The snapshot links its packages in node_modules folders, which the
   // .gitignore of a repo that does not name node_modules would not hide.
-  const entries = (
-    await written(gitIn(clone.folder, clone.environment), clone.folder)
-  ).filter(({ path }) => !path.split('/').includes('node_modules'));
-  if (entries.length === 0) return { kind: 'unchanged' };
+  const changes = async () =>
+    (
+      await written(gitIn(clone.folder, clone.environment), clone.folder)
+    ).filter(({ path }) => !path.split('/').includes('node_modules'));
+  const worked = await changes();
+  if (worked.length === 0) return { kind: 'unchanged' };
+  const hook = await preCommit(
+    root,
+    environment,
+    clone,
+    worked.map(({ path }) => path),
+  );
+  if (hook.kind === 'refused') return hook;
+  const entries = await changes();
   // Each copy is read again after the work, as late as can be before the
   // branch moves: a path of `paths` that changed while the work ran is left
   // with a notice, and any other path stops the commit.
@@ -155,6 +170,70 @@ export async function commitToBranch({
     placed: advanced.placed,
     notices: advanced.notices,
   };
+}
+
+// Stages `paths`, what a work wrote in the clone, in the index of the clone,
+// and runs the pre-commit hook of the repo there, as `git commit` would run it
+// on that change, and as `npm version` runs it on its own commit: so the steps
+// of the hook judge the change as the staged commit, and each step that
+// generates files stages them in the clone (ADR 0001), where the commit takes
+// them. git runs the hook in the folder of the clone, so a relative
+// core.hooksPath, such as `.husky`, names the hooks of the commit there.
+async function preCommit(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+  clone: PrivateClone,
+  paths: readonly string[],
+): Promise<
+  { readonly kind: 'passed' } | Extract<BranchCommit, { kind: 'refused' }>
+> {
+  await gitIn(clone.folder, clone.environment, `${paths.join('\0')}\0`)(
+    '--literal-pathspecs',
+    'add',
+    '--all',
+    '--pathspec-from-file=-',
+    '--pathspec-file-nul',
+  );
+  const hook = await new Command(
+    'git',
+    [
+      '-c',
+      `core.hooksPath=${await hooksFolder(root, environment)}`,
+      'hook',
+      'run',
+      '--ignore-missing',
+      'pre-commit',
+    ],
+    { env: clone.environment, clock: globalThis, cwd: clone.folder },
+  ).run();
+  if (hook.exitCode === 0) return { kind: 'passed' };
+  return { kind: 'refused', output: `${hook.stdout}${hook.stderr}`.trim() };
+}
+
+// The folder of the hooks of the repo, as git reads it for a commit there:
+// core.hooksPath, as the repo's config and the `-c` of the git command that
+// ran the hook set it, and without one the `hooks` folder of the repo's git
+// folder (git-config(1), core.hooksPath; `git config --get` exits with 1 when
+// the key is not set).
+async function hooksFolder(
+  root: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<string> {
+  const configured = await yesOrNo(root, environment, [
+    'config',
+    '--type=path',
+    '--get',
+    'core.hooksPath',
+  ]);
+  if (configured.yes) return configured.stdout.trim();
+  return (
+    await gitIn(root, environment)(
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'hooks',
+    )
+  ).trim();
 }
 
 // The commit that `mergeUpstream` put on the branch.

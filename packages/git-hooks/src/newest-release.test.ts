@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { isolatedEnvironment } from './testing/hooked-repository.ts';
+import {
+  installHook,
+  isolatedEnvironment,
+} from './testing/hooked-repository.ts';
 import { repository } from './testing/pre-push-repository.ts';
 
 const hook = `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
@@ -136,7 +139,9 @@ async function registry(
 // With `nextPeers`, @zukhruf/x 1.1.0 has these peerDependencies, and the
 // registry released `peer` 1.0.0, 1.1.0, 1.2.0 and 2.0.0. With `peerPin`, the
 // root pins `peer` with it in its devDependencies.
-// `onInstall` runs at each request of an `npm install`.
+// `onInstall` runs at each request of an `npm install`. With `preCommit`, the
+// first commit also holds `.husky/pre-commit`, the hook in `.husky` that the
+// pushes name with core.hooksPath.
 async function releasedRepository(
   top: string,
   {
@@ -147,6 +152,7 @@ async function releasedRepository(
     nextPeers = {},
     peerPin,
     onInstall = async () => {},
+    preCommit,
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
@@ -155,6 +161,7 @@ async function releasedRepository(
     readonly nextPeers?: Readonly<Record<string, string>>;
     readonly peerPin?: string;
     readonly onInstall?: () => Promise<void>;
+    readonly preCommit?: string;
   } = {},
 ) {
   const packHome = join(top, 'pack-home');
@@ -288,6 +295,8 @@ async function releasedRepository(
       JSON.stringify({ name: 'outside', version: '1.0.0' }),
     );
   }
+  if (preCommit !== undefined)
+    await installHook(repo.root, 'pre-commit', preCommit);
   await npm('.', 'install');
   await npm('tool', 'install');
   await repo.commit('first');
@@ -404,6 +413,99 @@ test('a push whose lockfiles install the newest release passes and commits nothi
   assert.match(result.stderr, /^bump\s+@zukhruf packages are at 1\.0\.0$/m);
   assert.equal(await repo.head(), repo.local);
   assert.equal(await repo.remoteHead(), repo.local);
+});
+
+test("the bump commit holds what the repo's pre-commit hook staged on the bump: a step that generates a file from the installed version of a moved package stages it from the moved install", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    preCommit: `import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Step, preCommit } from '@zukhruf/git-hooks';
+import type { Commit } from '@zukhruf/git-hooks';
+
+class InstalledVersion extends Step<Commit> {
+  readonly name = 'version';
+
+  async run(commit: Commit) {
+    const generated = await commit.generate(['version.txt'], async (snapshot) => {
+      const manifest = JSON.parse(
+        await readFile(join(snapshot.folder, 'node_modules/@zukhruf/x/package.json'), 'utf8'),
+      );
+      await writeFile(join(snapshot.folder, 'version.txt'), \`\${manifest.version}\\n\`);
+    });
+    return this.pass(generated.entries.map(({ path }) => path).join(', '));
+  }
+}
+
+await preCommit([new InstalledVersion()]);
+`,
+  });
+  await using _ = repo.registry;
+  await repo.write('version.txt', '1.0.0\n');
+  const local = await repo.commit('the generated version');
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), local);
+  assert.deepEqual(
+    (await repo.git('diff', '--name-only', local, bump)).trim().split('\n'),
+    [
+      'package-lock.json',
+      'package.json',
+      'tool/package-lock.json',
+      'tool/package.json',
+      'version.txt',
+    ],
+  );
+  assert.equal(await repo.git('show', `${bump}:version.txt`), '1.1.0\n');
+  assert.equal(
+    await readFile(join(repo.root, 'version.txt'), 'utf8'),
+    '1.1.0\n',
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(await repo.remoteHead(), bump);
+});
+
+test("a pre-commit hook of the repo that fails on the bump stops the push with the hook's output, and commits and writes nothing", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    preCommit: `console.error('the generator broke on the bump');
+process.exitCode = 1;
+`,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+the pre-commit hook of the repo failed on the move to 1\.1\.0:$/m,
+  );
+  assert.match(result.stderr, /the generator broke on the bump/);
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(
+    await repo.remoteHead(),
+    (await repo.git('rev-parse', `${repo.local}^`)).trim(),
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(await repo.installed('.'), '1.0.0');
 });
 
 test('a package.json that the move writes, with an edit that is not committed, skips the step, names the file, and writes nothing', async () => {
