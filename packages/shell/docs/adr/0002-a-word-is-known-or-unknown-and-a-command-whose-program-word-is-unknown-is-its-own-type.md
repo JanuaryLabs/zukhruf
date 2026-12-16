@@ -1,8 +1,8 @@
 # A word is known or unknown, and a command whose program word is unknown is its own type
 
-Status: Proposed 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301).
 
-Decision-makers: the researcher session shell-paper, from the leaders below. Ezz rules on the change to callers (C5).
+Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D4 as proposed), on the change to callers (C5, C11). The researcher session shell-paper wrote the design from the leaders below.
 
 `shell-lex.ts` gives each word of a call as `CallWord { node, text }`, where `text` is the value when the walk knows it and else the source as written (`shell-lex.ts:648`). A caller cannot tell `$TOOL` the variable from a program named `$TOOL`. Hosts test the text: subagents `readable.ts` refuses a program that matches `/^\$[\w{]/`, and agent-backlog puts a NUL sentinel into each expansion and tests `query.includes(UNKNOWN)` (`agent-searches.ts:187`, `:346`). Probe 2026-12-16: `$TOOL push` and `"$(which git)" status` reach the visitor as words `$TOOL` and `"$(which git)"`.
 

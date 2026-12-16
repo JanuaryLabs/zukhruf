@@ -1,6 +1,6 @@
 # @zukhruf/shell
 
-> **Design for review.** This is the API on paper. No code exists yet. Each change that a caller can see is listed in [Changes a caller sees](#changes-a-caller-sees), and each waits for Ezz's ruling (lib-creator step 3). The paper was written on 2026-12-16 from the cross-repo package survey of 2026-12-16.
+> **Accepted, code follows.** Ezz accepted this API on 2026-12-16 ("Approve, build it"), with the rulings in [Decisions](#decisions). The package exports its types and `ShellSyntaxError` now; `ShellLine.parse` and `walk` follow (#6301). The paper was written on 2026-12-16 from the cross-repo package survey of 2026-12-16.
 
 Read a shell command line the way bash runs it, before it runs. The package parses the line with mvdan/sh (through npm `sh-syntax`, #7492) and walks the tree into its **simple commands**, in the order the shell runs them. For each simple command it gives the **program word** behind the **wrappers** (`env`, `timeout`, `sudo`, `nice`, `nohup`, `time`, `exec`, `command`…), the folder the command runs in after each `cd`, the environment it starts with, and its redirections. It reads the scripts that a command runs in turn: a `bash -c` string, a heredoc fed to a shell, `eval`, an alias, `env -S`, the command of `find -exec` and `xargs`, the remote script of `ssh` and `docker exec`.
 
@@ -68,7 +68,7 @@ A nested script that is not in its language throws `ShellSyntaxError` from the i
 
 ## Find the program behind wrappers
 
-`command.name` is the base name of the program (`/usr/bin/git` → `git`); `command.program` is its word. `command.wrappers` lists each wrapper that the walk took off, in order, with its own words: for `sudo -u root timeout -s KILL 5 nx test`, the wrappers are `sudo -u root` and `timeout -s KILL 5`, and the program is `nx`. A wrapper's options are read from its synopsis (the man page), so `sudo -u root sed -i` gives `sed`, not `root`.
+`command.name` is the base name of the program (`/usr/bin/git` → `git`); `command.program` is its word. `command.wrappers` lists each wrapper that the walk took off, in order, with its own words: for `sudo -u root timeout -s KILL 5 nx test`, the wrappers are `sudo -u root` and `timeout -s KILL 5`, and the program is `nx`. A wrapper's options are read from its synopsis (the man page), so `sudo -u root sed -i` gives `sed`, not `root`. The package runners `npx`, `pnpx`, `pnpm exec` and `bunx` are wrappers too, each with the options of its own docs (D6): `npx agent-backlog list` gives the program `agent-backlog`.
 
 ## Read the folder, the environment and the redirections
 
@@ -103,7 +103,7 @@ A `Word` is a `KnownWord` (`value`: the text after quote removal and the expansi
 
 - **It does not quote or join words.** npm `shlex` (`quote`, `join`, `split`) does that (step 1 verdict, 22/22 round-trip probes).
 - **It does not decide whether a command is allowed.** A git mutation, a `sed -i`, a filtered close-check, the subcommands of agent-backlog: each host decides on the commands that the walk gives.
-- **It does not read a program's own option grammar.** git's `-C`, `-c`, `--git-dir` before the subcommand (three copies in agent-plugin, step 1 K3), npm's `npx`/`pnpm exec`, node's `-e`: the knowledge is git's, npm's or node's, not the shell's. See [ADR 0006](./docs/adr/0006-the-wrapper-table-holds-only-programs-whose-synopsis-runs-the-command-after-their-options.md).
+- **It does not read a program's own option grammar.** git's `-C`, `-c`, `--git-dir` before the subcommand (three copies in agent-plugin, step 1 K3), node's `-e`: the knowledge is git's or node's, not the shell's. The package runners `npx`, `pnpx`, `pnpm exec` and `bunx` are the exception that Ezz ruled on 2026-12-16 (D6): they are wrappers. See [ADR 0006](./docs/adr/0006-the-wrapper-table-holds-only-programs-whose-synopsis-runs-the-command-after-their-options.md).
 - **It does not run anything.** It never spawns a shell, reads `PATH`, or resolves a program to a file. mvdan's `interp` and `expand` run and expand; this package reads.
 - **It does not read the machine.** `home`, the start folder and the start environment are inputs ([ADR 0004](./docs/adr/0004-the-start-folder-home-and-environment-are-inputs-with-no-default.md)). It never calls `os.homedir()` or reads `process.env`.
 - **It does not read the bash of just-bash.** deepagents' sandbox guards parse with just-bash, the shell that runs their commands (step 1 K2).
@@ -121,18 +121,18 @@ A `Word` is a `KnownWord` (`value`: the text after quote removal and the expansi
 | The home folder, the start folder, the start environment                                                                                                 | the host (the agent's hook input, a transcript's record)    | each host passes them                                          |
 | Quote, join and split words                                                                                                                              | the POSIX quoting rules                                     | npm `shlex`                                                    |
 | git's subcommand behind `-C`, `-c`, `--git-dir`                                                                                                          | git(1)                                                      | the hosts (agent-plugin, 3 copies; a strike-3 item of its own) |
-| `npx`, `pnpx`, `pnpm exec`, `bunx` run a package binary                                                                                                  | npm-exec(1) and each runner's docs                          | the hosts (decision D6)                                        |
+| `npx`, `pnpx`, `pnpm exec`, `bunx` run a package binary                                                                                                  | npm-exec(1) and each runner's docs                          | `@zukhruf/shell` (decision D6)                                 |
 | Refuse a git mutation, `sed -i`, a kill by pattern, a filtered close-check                                                                               | Ezz's policy                                                | agent-plugin shell-guard                                       |
 | Count agent-backlog subcommands, find the tests a session ran, name the programs of failed commands                                                      | each app's domain                                           | agent-backlog eval and sqlite-bench, housekeeping, ezzs-way    |
 
 ## Now, later, never
 
-| Now (first release)                                                                           | Later (when a consumer needs it, and leaders show the shape)                                                              | Never                                                         |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `ShellLine.parse`, `walk`, the item types, `Word`, `ShellSyntaxError`                         | A `printf`/`echo` text model beyond today's (`literalOutput`: `cat` heredoc, `echo` words, `printf '%s'`)                 | Quoting, joining, splitting (npm `shlex`)                     |
-| The wrapper table of `shell-lex.ts` (13 wrappers + `find`, `xargs`, `ssh`, `docker`, `watch`) | Field splitting and globbing of unquoted words (mvdan `expand.Fields`) when a host needs argv as the shell would build it | Running a command, an interpreter (mvdan `interp`, just-bash) |
-| The scope: folder, variables, exports, aliases, arrays, functions that change the folder      | Other variants that mvdan/sh adds (`LangBats`)                                                                            | A verdict on a command (allowed, mutating, safe)              |
-| Nested scripts to a depth of 4 (shell-lex's `NESTED_DEPTH`)                                   | Language-specific script readers (node `-e`, python `-c`) — they are other languages                                      | git, npm or node option grammar                               |
+| Now (first release)                                                                                                                        | Later (when a consumer needs it, and leaders show the shape)                                                              | Never                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `ShellLine.parse`, `walk`, the item types, `Word`, `ShellSyntaxError`                                                                      | A `printf`/`echo` text model beyond today's (`literalOutput`: `cat` heredoc, `echo` words, `printf '%s'`)                 | Quoting, joining, splitting (npm `shlex`)                     |
+| The wrapper table of `shell-lex.ts` (13 wrappers + `find`, `xargs`, `ssh`, `docker`, `watch`), and `npx`, `pnpx`, `pnpm exec`, `bunx` (D6) | Field splitting and globbing of unquoted words (mvdan `expand.Fields`) when a host needs argv as the shell would build it | Running a command, an interpreter (mvdan `interp`, just-bash) |
+| The scope: folder, variables, exports, aliases, arrays, functions that change the folder                                                   | Other variants that mvdan/sh adds (`LangBats`)                                                                            | A verdict on a command (allowed, mutating, safe)              |
+| Nested scripts to a depth of 4 (shell-lex's `NESTED_DEPTH`)                                                                                | Language-specific script readers (node `-e`, python `-c`) — they are other languages                                      | git, npm or node option grammar                               |
 
 ## Changes a caller sees
 
@@ -153,31 +153,31 @@ The source of the move is agent-plugin `coding/shell-guard/shell-lex.ts` (1,776 
 | C11 | `wordValue`, `scriptText`, `stdinScript`, `processEnvironment`, `parseCommand` exported (`:438`, `:574`, `:602`, `:1164`, `:1667`)                                                                       | not exported: their results are fields (`Word.value`, `Word.text`, `command.stdin`, `place.environment`); `ShellLine.parse` replaces `parseCommand` | shell-traps `trap(script)` reads sh-syntax nodes of a `Script` with its own `wordValue` calls → it reads `Word`s through `script.word(node)` (D4)         |
 | C12 | `sh-syntax` is a dependency of agent-plugin shell-guard, which copies `main.wasm` beside its bundle (`sh-wasm.ts`, `build.ts`)                                                                           | `sh-syntax` is a dependency of `@zukhruf/shell`; a bundling host still copies `main.wasm`                                                           | the bundle recipe moves into this README (open: see the survey)                                                                                           |
 
-## Decisions for review
+## Decisions
 
-Each decision names the changes above that it covers. The paper proposes the first option of each.
+Ezz ruled on each decision on 2026-12-16 ("Approve, build it"). Each decision names the changes above that it covers.
 
-- **D1 (C1, ADR 0003).** The walk is an iterator with `break`, or stays a visitor with `Walk<T>`.
-- **D2 (C2, ADR 0005).** A syntax error throws `ShellSyntaxError`, or stays a returned `UnreadableCommand` value.
-- **D3 (C3).** The variant names are mvdan/sh's (`posix`, `mksh`), or shell-lex's (`sh`, `ksh`).
-- **D4 (C11, ADR 0002).** The helpers `wordValue`, `scriptText`, `stdinScript`, `processEnvironment` become fields and `Script.word(node)`, or stay exported functions.
-- **D5 (C10, ADR 0003).** An unwalked script is an item that each guard must handle, or stays a silent pass.
-- **D6 (ADR 0006).** `npx`, `pnpx`, `bunx` stay host words, or join the wrapper table.
-- **D7 (C4, ADR 0004).** `home` and the start environment are required, or `home` defaults to `os.homedir()`.
-- **D8 (C6 to C9).** The command carries its final environment, a `Place` union, `stdout` and its wrappers, assignments, redirects and stdin; or the hosts keep re-reading them from the tree.
+- **D1 (C1, ADR 0003).** The walk is an iterator, stopped with `break`. The visitor with `Walk<T>` goes.
+- **D2 (C2, ADR 0005).** A syntax error throws `ShellSyntaxError`. No `UnreadableCommand` value is returned.
+- **D3 (C3).** The variant names are mvdan/sh's: `bash`, `posix`, `mksh`, `zsh`.
+- **D4 (C11, ADR 0002).** `wordValue`, `scriptText`, `stdinScript` and `processEnvironment` become fields and `Script.word(node)`. They are not exported.
+- **D5 (C10, ADR 0003).** An `UnwalkedScript` is an item that each guard refuses ("Refuse them"). It is no longer a silent pass.
+- **D6 (ADR 0006).** `npx`, `pnpx`, `pnpm exec` and `bunx` join the wrapper table, each read with its own options ("Join the table").
+- **D7 (C4, ADR 0004).** `home` and the start environment are required. `home` has no default.
+- **D8 (C6 to C9).** The command carries its final environment, a `Place` union, `stdout`, and its wrappers, assignments, redirects and stdin. The hosts stop re-reading them from the tree.
 
 ## Who uses it
 
-| Consumer                                                                     | How                                                                                                                                  | Record |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| agent-plugin `coding/shell-guard/shell-lex.ts`                               | moves here and is deleted                                                                                                            | #6301  |
-| agent-plugin `coding/shell-guard/shell-traps.ts`                             | `walk` in `shellTrap`; `programWords`/`COMMAND_WRAPPERS` (`:659`, `:688`) go, the runners `npx`/`pnpm`/`yarn`/`bunx` stay host words | #6301  |
-| agent-plugin `coding/shell-guard/block-git-mutation.ts`                      | `walk` in `walkGit`; `callWords` and `processEnvironment` go                                                                         | #6301  |
-| agent-plugin `coding/subagents/src/shell.ts`                                 | `simpleCommands` on shell-quote (`:296`) and its `WRAPPERS` (`:47`) go; `gitSubcommand` (`:393`) stays (git grammar)                 | #6301  |
-| agent-plugin `skills/housekeeping/scripts/lib/session.mjs`                   | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                  | #6301  |
-| agent-plugin `coding/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts` | `programsOf` (`failures.ts:92`) and `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) go                             | #6301  |
-| agent-backlog `apps/eval/src/build/agent-searches.ts`                        | `simpleCommands`/`parsed` (`:305`, `:320`) on shell-quote go                                                                         | #8104  |
-| agent-backlog `apps/sqlite-bench/src/weights.ts`                             | the copy (`:30`, `:45`) goes; ledger `docs/copied-code.md` C8 closes                                                                 | #8104  |
+| Consumer                                                                     | How                                                                                                                                                                                  | Record |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| agent-plugin `coding/shell-guard/shell-lex.ts`                               | moves here and is deleted                                                                                                                                                            | #6301  |
+| agent-plugin `coding/shell-guard/shell-traps.ts`                             | `walk` in `shellTrap`; `programWords`/`COMMAND_WRAPPERS` (`:659`, `:688`) go; the runners `npx`, `pnpx`, `pnpm exec`, `bunx` are wrappers of the walk (D6), `yarn` stays a host word | #6301  |
+| agent-plugin `coding/shell-guard/block-git-mutation.ts`                      | `walk` in `walkGit`; `callWords` and `processEnvironment` go                                                                                                                         | #6301  |
+| agent-plugin `coding/subagents/src/shell.ts`                                 | `simpleCommands` on shell-quote (`:296`) and its `WRAPPERS` (`:47`) go; `gitSubcommand` (`:393`) stays (git grammar)                                                                 | #6301  |
+| agent-plugin `skills/housekeeping/scripts/lib/session.mjs`                   | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                                                                  | #6301  |
+| agent-plugin `coding/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts` | `programsOf` (`failures.ts:92`) and `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) go                                                                             | #6301  |
+| agent-backlog `apps/eval/src/build/agent-searches.ts`                        | `simpleCommands`/`parsed` (`:305`, `:320`) on shell-quote go                                                                                                                         | #8104  |
+| agent-backlog `apps/sqlite-bench/src/weights.ts`                             | the copy (`:30`, `:45`) goes; ledger `docs/copied-code.md` C8 closes                                                                                                                 | #8104  |
 
 Before and after, agent-backlog `agent-searches.ts`:
 
@@ -234,7 +234,7 @@ function backlogCommands(line: string): ProgramCommand[] {
 // backlogCall reads command.args; a query word with kind 'unknown' replaces query.includes(UNKNOWN)
 ```
 
-What changes in its numbers: shell-quote does not split at `$( )`, does not read `bash -c` or `eval`, and finds `agent-backlog` anywhere in the words (`npx agent-backlog`, `echo agent-backlog`). After the move, `echo agent-backlog list` is no call, `bash -c 'agent-backlog list'` is one, and `npx agent-backlog list` is one only if D6 makes `npx` a wrapper. Replay the 14 days before and after, as #6301 asks.
+What changes in its numbers: shell-quote does not split at `$( )`, does not read `bash -c` or `eval`, and finds `agent-backlog` anywhere in the words (`npx agent-backlog`, `echo agent-backlog`). After the move, `echo agent-backlog list` is no call, `bash -c 'agent-backlog list'` is one, and `npx agent-backlog list` is one, since `npx` is a wrapper (D6). Replay the 14 days before and after, as #6301 asks.
 
 Before and after, agent-plugin `shell-traps.ts` `shellTrap` (`:1756-1792`):
 

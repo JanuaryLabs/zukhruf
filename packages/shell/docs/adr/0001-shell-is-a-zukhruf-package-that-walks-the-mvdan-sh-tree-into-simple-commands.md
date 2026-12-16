@@ -1,8 +1,8 @@
 # shell is a zukhruf package that walks the mvdan/sh tree into simple commands
 
-Status: Proposed 2026-12-16 (backlog #6301, #8104).
+Status: Accepted 2026-12-16 (backlog #6301, #8104).
 
-Decision-makers: Ezz, on 2026-12-16: the walker becomes a new public package `@zukhruf/shell` on `sh-syntax`, and quoting is npm `shlex`. Earlier: Ezz, on 2026-12-07 (#7492): "use properly maintained packages and let us not roll our own if we can", which chose mvdan/sh through `sh-syntax`.
+Decision-makers: Ezz, on 2026-12-16 ("Approve, build it", the API of this paper accepted with D1-D8): the walker becomes a new public package `@zukhruf/shell` on `sh-syntax`, and quoting is npm `shlex`. Earlier: Ezz, on 2026-12-07 (#7492): "use properly maintained packages and let us not roll our own if we can", which chose mvdan/sh through `sh-syntax`.
 
 Seven places in two repos read a command line for the same knowledge, how bash runs it (the cross-repo package survey of 2026-12-16, its K1): agent-plugin `coding/shell-guard/shell-lex.ts` (`walkCommands`, the most complete, its wrapper synopses from the man pages), `shell-traps.ts` (`COMMAND_WRAPPERS`, `programWords`), `coding/subagents/src/shell.ts` (`simpleCommands` on shell-quote), `skills/housekeeping/scripts/lib/session.mjs` (a hand lexer), `coding/ezzs-way-of-coding/rules/failures.ts` and `rules/shell.ts` (regex), and agent-backlog `apps/eval/src/build/agent-searches.ts` with its copy `apps/sqlite-bench/src/weights.ts` (#8104). Strike 3 or more. agent-backlog cannot import a module of the agent-plugin plugin, so the home is zukhruf.
 

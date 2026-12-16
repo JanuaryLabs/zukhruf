@@ -1,8 +1,8 @@
 # A text not in its variant throws ShellSyntaxError, and any other failure propagates
 
-Status: Proposed 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301).
 
-Decision-makers: the researcher session shell-paper. Ezz rules on the change to callers (C2).
+Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D2 as proposed), on the change to callers (C2). The researcher session shell-paper wrote the design.
 
 `parseCommand` returns `UnreadableCommand` with `cause: 'syntax' | 'failure'` (`shell-lex.ts:367-409`). sh-syntax throws a `ParseError`, or a `ShSyntaxError` with `ErrorCode.Language` for a feature of another language; a crash of its Go runtime throws a plain error or a `RangeError`. The callers differ in their next step only on syntax: shell-traps asks whether bash text is zsh syntax (`shell-traps.ts:1738-1747`); agent-backlog skips a line shell-quote cannot read and throws on anything else (`agent-searches.ts:305-313`); block-git-mutation fails closed on any throw.
 

@@ -1,8 +1,8 @@
 # The start folder, home and environment are inputs with no default
 
-Status: Proposed 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301).
 
-Decision-makers: the researcher session shell-paper, from the lib-creator rule "The clock, env and paths are required inputs with no default", zukhruf root ADR 0004 (the clock, line 21) and mvdan/sh. Ezz rules on the change to callers (C4).
+Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D7 as proposed), on the change to callers (C4). The researcher session shell-paper wrote the design from the lib-creator rule "The clock, env and paths are required inputs with no default", zukhruf root ADR 0004 (the clock, line 21) and mvdan/sh.
 
 `shell-lex.ts` takes the start folder, and reads the machine for the rest: `~` and `$HOME` call `os.homedir()` (`:568`, `:586`), `cd` with no operand goes to `homedir()` (`:1625`), and the start environment is empty (`:774`). A transcript recorded on another machine (agent-backlog's eval reads 14 days of Bash calls) then gets this machine's home. Probe 2026-12-16: `cd ~ && pwd` on the Linux devbox gives the folder `/Users/ezzabuzaid` from `homedir()`.
 

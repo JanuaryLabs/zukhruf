@@ -193,6 +193,9 @@
     },
     {
       "path": "./packages/search-space"
+    },
+    {
+      "path": "./packages/shell"
     }
   ]
 }

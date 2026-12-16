@@ -1,10 +1,12 @@
 # The wrapper table holds only programs whose synopsis runs the command after their options
 
-Status: Proposed 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301).
 
-Decision-makers: the researcher session shell-paper. Ezz rules on `npx` (decision D6).
+Decision-makers: Ezz, on 2026-12-16, on D6: "Join the table", so `npx`, `pnpx`, `pnpm exec` and `bunx` are wrappers. The researcher session shell-paper wrote the design.
 
 The places disagree on what a wrapper is. `shell-lex.ts` reads 13 from their man pages, each with its flags, valued options and operands (`:79-156`). shell-traps' `COMMAND_WRAPPERS` adds `npx`, `pnpm`, `yarn`, `bunx` and the shell keywords (`:659-684`). subagents adds `npx`, `pnpx` and `xargs` (`shell.ts:47-97`). ezzs-way adds `sudo`, `xargs` and keywords (`failures.ts:72`). housekeeping has `command`, `nohup`, `env`, `time` and keywords (`session.mjs:270`). ShellCheck has `busybox`, `builtin`, `command`, `run` (bats) and `exec` (`ASTLib.hs:554-562`).
+
+Amended on 2026-12-16 by Ezz's ruling on D6 ("Join the table"): `npx`, `pnpx`, `pnpm exec` and `bunx` join the wrapper table. The walk reads each one with its own options, from npm-exec(1), pnpm's `pnpx` and `pnpm exec` docs and bun's `bunx` docs, and yields the package binary as the program word: `npx agent-backlog list` gives `agent-backlog`. `yarn` stays a host word. The last item of the Decision below, the first Considered Option and the Consequences are kept as written; this paragraph overrides them where they disagree.
 
 ## Decision
 

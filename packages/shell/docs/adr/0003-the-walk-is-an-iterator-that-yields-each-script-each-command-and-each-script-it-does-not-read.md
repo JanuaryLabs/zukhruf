@@ -1,8 +1,8 @@
 # The walk is an iterator that yields each script, each command and each script it does not read
 
-Status: Proposed 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301).
 
-Decision-makers: the researcher session shell-paper. Ezz rules on the change to callers (C1, C10).
+Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D1 as proposed), on the change to callers (C1, C10), and on D5: "Refuse them", so each guard refuses an `UnwalkedScript`. The researcher session shell-paper wrote the design.
 
 `walkCommands(command, variant, cwd, visit, onScript)` (`shell-lex.ts:766`) takes a visitor that returns a value to stop, and an `onScript` callback, and returns `Walk<T>` = `stopped` / `finished` / unreadable. Two of its silences let a command through a guard. Probe 2026-12-16: `eval "$x"` gives `finished` with no item for the eval text, and a `bash -c` nested 5 deep gives `finished` without its `git`, because `nested` returns at `NESTED_DEPTH = 4` (`shell-lex.ts:744`, `:1433`).
 
@@ -21,7 +21,7 @@ Decision-makers: the researcher session shell-paper. Ezz rules on the change to 
 
 ## Consequences
 
-- C1 and C10. A guard decides what an unwalked script means; shell-guard today passes it.
+- C1 and C10. Each guard refuses an unwalked script (D5, Ezz 2026-12-16: "Refuse them"); shell-guard today passes it.
 
 ## Confirmation
 
