@@ -218,6 +218,8 @@ function writePackage(tree: Tree, identity: PackageIdentity): void {
     // The migration image installs the CLI from here.
     devDependencies: {
       '@types/pg': versions['@types/pg'],
+      // src/testing.ts builds its template of the migrations with it.
+      '@zukhruf/testing': zukhrufVersion,
       prisma: versions.prisma,
     },
     nx: {

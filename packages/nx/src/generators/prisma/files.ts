@@ -55,14 +55,26 @@ export function createPrisma(options: {
 export * from './prisma/client.ts';
 `;
 
-export const testingTs = `import { readFile, readdir } from 'node:fs/promises';
+export const testingTs = `import { hash } from 'node:crypto';
+import { glob, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
+import { Postgres } from '@zukhruf/testing/postgres';
 import pg from 'pg';
 
 // src/ (development) and dist/ (default) each sit one level below the package
 // root that holds migrations/.
 const migrationsDir = resolve(import.meta.dirname, '..', 'migrations');
+
+// Read once, so the template's key and its build see the same files.
+const migrations = await Promise.all(
+  (await Array.fromAsync(glob('*/migration.sql', { cwd: migrationsDir })))
+    .toSorted()
+    .map(async (file) => ({
+      file,
+      sql: await readFile(join(migrationsDir, file), 'utf8'),
+    })),
+);
 
 /**
  * Builds the schema of the committed migrations in an empty database: it runs
@@ -70,23 +82,28 @@ const migrationsDir = resolve(import.meta.dirname, '..', 'migrations');
  * _prisma_migrations record, because a test database is thrown away and never
  * migrated again. The deploy target applies migrations everywhere else.
  */
-export async function applySchema(connectionString: string): Promise<void> {
-  const migrations = (await readdir(migrationsDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .toSorted();
+async function applySchema(connectionString: string): Promise<void> {
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {
-    for (const migration of migrations) {
-      await client.query(
-        await readFile(join(migrationsDir, migration, 'migration.sql'), 'utf8'),
-      );
-    }
+    for (const { sql } of migrations) await client.query(sql);
   } finally {
     await client.end();
   }
 }
+
+/**
+ * The schema of the committed migrations as a template of the shared test
+ * server: the first \`migrated.database()\` on a server builds it with
+ * applySchema, and each call gives a clone. The migrations then run once for
+ * each server, so no two test databases run their role statements, which are
+ * cluster-wide, at the same time. The key is a hash of the names and contents
+ * of the migration files, so a new or changed migration builds a new template.
+ */
+export const migrated = new Postgres({ environment: process.env }).template({
+  key: hash('sha256', JSON.stringify(migrations)),
+  build: (database) => applySchema(database.connectionString),
+});
 `;
 
 /** The test of the db package, or of a backend that imports it. */
@@ -97,16 +114,11 @@ export function databaseTestTs(imports: {
   return `import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Postgres } from '@zukhruf/testing/postgres';
-
 import { createPrisma } from '${imports.client}';
-import { applySchema } from '${imports.testing}';
-
-const postgres = new Postgres({ environment: process.env });
+import { migrated } from '${imports.testing}';
 
 test('the client answers a query on a database with the schema of the migrations', async () => {
-  await using database = await postgres.database();
-  await applySchema(database.connectionString);
+  await using database = await migrated.database();
   const prisma = createPrisma({ connectionString: database.connectionString });
   try {
     assert.deepEqual(await prisma.$queryRaw\`SELECT 1 AS one\`, [{ one: 1 }]);

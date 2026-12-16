@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { readJson, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
@@ -106,6 +107,7 @@ test('the manifest exports the client and the test helper, and writes no Prisma 
   ]);
   assert.deepEqual(Object.keys(manifest.devDependencies), [
     '@types/pg',
+    '@zukhruf/testing',
     'prisma',
   ]);
   assert.deepEqual(Object.keys(manifest.nx), ['targets']);
@@ -192,32 +194,81 @@ test('the Prisma CLI, client and adapter have one exact stable version', async (
   assert.match(appPackageVersions.prisma, /^\d+\.\d+\.\d+$/);
 });
 
-test('the test of the package applies the migrations to a database of @zukhruf/testing', async () => {
+test('src/testing.ts applies the migrations once into a @zukhruf/testing template keyed by the hash of the migration files', async () => {
   const tree = generatorTree();
 
   await prismaGenerator(tree, { directory: 'packages/db' });
 
-  const testFile = tree.read('packages/db/src/index.test.ts', 'utf-8') ?? '';
-  assert.match(testFile, /from '@zukhruf\/testing\/postgres'/);
-  assert.match(testFile, /from '\.\/index\.ts'/);
-  assert.match(testFile, /from '\.\/testing\.ts'/);
-  assert.match(
-    testFile,
-    /await using database = await postgres\.database\(\);/,
-  );
-  assert.match(testFile, /await applySchema\(database\.connectionString\);/);
   const testing = tree.read('packages/db/src/testing.ts', 'utf-8') ?? '';
+  assert.match(
+    testing,
+    /^import \{ Postgres \} from '@zukhruf\/testing\/postgres';$/m,
+  );
   assert.match(
     testing,
     /resolve\(import\.meta\.dirname, '\.\.', 'migrations'\)/,
   );
-  assert.match(testing, /'migration\.sql'/);
+  assert.match(
+    testing,
+    /glob\('\*\/migration\.sql', \{ cwd: migrationsDir \}\)/,
+  );
+  assert.match(
+    testing,
+    /export const migrated = new Postgres\(\{ environment: process\.env \}\)\.template\(\{\n\s+key: hash\('sha256', JSON\.stringify\(migrations\)\),\n\s+build: \(database\) => applySchema\(database\.connectionString\),\n\}\);/,
+  );
+  assert.doesNotMatch(testing, /export[^\n]*applySchema/);
+  assert.equal(
+    readJson(tree, 'packages/db/package.json').devDependencies[
+      '@zukhruf/testing'
+    ],
+    zukhrufVersion,
+  );
   assert.equal(
     readJson(tree, 'packages/db/tsconfig.lib.json').compilerOptions
       .rewriteRelativeImportExtensions,
     true,
   );
 });
+
+void test.each(
+  [
+    {
+      testFile: 'packages/db/src/index.test.ts',
+      client: './index.ts',
+      testing: './testing.ts',
+    },
+    {
+      testFile: 'apps/backend/src/database.test.ts',
+      client: '@acme/db',
+      testing: '@acme/db/testing',
+    },
+  ],
+  ({ testFile, client, testing }) =>
+    test(`${testFile} takes each database as a clone of the migrated template`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+      await prismaGenerator(tree, {
+        directory: 'packages/db',
+        backend: 'apps/backend',
+      });
+
+      const content = tree.read(testFile, 'utf-8') ?? '';
+      assert.ok(
+        content.includes(`import { createPrisma } from '${client}';`),
+        content,
+      );
+      assert.ok(
+        content.includes(`import { migrated } from '${testing}';`),
+        content,
+      );
+      assert.match(
+        content,
+        /await using database = await migrated\.database\(\);/,
+      );
+      assert.doesNotMatch(content, /applySchema|@zukhruf\/testing\/postgres/);
+    }),
+);
 
 test('the migration image installs the CLI from the lockfile and runs migrate deploy', async () => {
   const tree = generatorTree();
@@ -318,10 +369,6 @@ test('a backend connects to the database before it serves and disconnects on SIG
   );
   assert.equal(manifest.nx.projectType, 'application');
   assert.equal(manifest.nx.tags, undefined);
-  const testFile =
-    tree.read('apps/backend/src/database.test.ts', 'utf-8') ?? '';
-  assert.match(testFile, /import \{ createPrisma \} from '@acme\/db';/);
-  assert.match(testFile, /import \{ applySchema \} from '@acme\/db\/testing';/);
   assert.match(
     tree.read('apps/backend/src/routes/healthz.route.ts', 'utf-8') ?? '',
     /c\.json\(\{ status: 'ok', sha: process\.env\.BUILD_SHA \?\? null \}\)/,
