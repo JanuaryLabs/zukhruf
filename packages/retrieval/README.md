@@ -14,6 +14,8 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/retrieval @zukhruf/vectors ai zod
 ```
 
+`@zukhruf/retrieval/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
+
 This program writes a small passage contract into an in-memory SQLite database and searches it by meaning. In production, elt writes the contract, and the model is an AI SDK embedding model. Here a stand-in model from `ai/test` counts three words, so the program runs offline.
 
 ```ts

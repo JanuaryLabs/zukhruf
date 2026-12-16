@@ -16,6 +16,8 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/schema-drift
 ```
 
+`@zukhruf/schema-drift/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
+
 The package that keeps the tables exports their declaration:
 
 ```ts

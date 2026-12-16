@@ -1,6 +1,7 @@
 import type { SQLOutputValue } from 'node:sqlite';
 
 import type { KeyValue } from '@zukhruf/snapshot-differential';
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 import type { Snapshot } from '@zukhruf/sqlite-snapshot';
 
 import type { Key, Row } from './change-event.ts';
@@ -32,7 +33,7 @@ export function tablesOf(snapshot: Snapshot): Table[] {
     .map(({ name }) => {
       const table = text(name);
       const primaryKey = identifyingPrimaryKey(snapshot, table);
-      const from = `FROM "${table.replaceAll('"', '""')}"`;
+      const from = `FROM ${quoteIdentifier(table)}`;
       // The statement names its columns also when the table has no row.
       const columns = snapshot
         .prepare(`SELECT * ${from}`)

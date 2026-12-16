@@ -66,8 +66,22 @@
     "@zukhruf/sqlite-transaction": "^0.8.70"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
-    "@zukhruf/testing": "^0.8.70"
+    "@zukhruf/testing": "^0.8.70",
+    "mssql": "^12.8.5"
+  },
+  "peerDependencies": {
+    "@types/mssql": "^12.3.2",
+    "mssql": "^12.8.5"
+  },
+  "peerDependenciesMeta": {
+    "@types/mssql": {
+      "optional": true
+    },
+    "mssql": {
+      "optional": true
+    }
   }
 }

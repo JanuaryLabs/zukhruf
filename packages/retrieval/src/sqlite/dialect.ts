@@ -1,11 +1,12 @@
 import type { SQLInputValue } from 'node:sqlite';
 
-import { identifier } from '../sql/identifier.ts';
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
 import type { SqlDialect } from '../sql/where.ts';
 
 /** The filter SQL of SQLite: `?` placeholders in the order of a list. */
 export const dialect: SqlDialect<SQLInputValue[], SQLInputValue> = {
-  identifier,
+  identifier: quoteIdentifier,
   bind: (parameters, value) => {
     parameters.push(value);
     return '?';

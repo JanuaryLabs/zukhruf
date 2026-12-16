@@ -53,25 +53,33 @@
     "!**/*.test.*"
   ],
   "dependencies": {
-    "@types/mssql": "^12.3.2",
-    "@zukhruf/async": "^0.8.70",
-    "mssql": "^12.8.4"
+    "@zukhruf/async": "^0.8.70"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
+    "mssql": "^12.8.5",
     "pg": "^8.23.1",
     "postgres": "^4.3.0",
     "tedious": "^20.4.4"
   },
   "peerDependencies": {
+    "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
+    "mssql": "^12.8.5",
     "pg": "^8.23.1",
     "postgres": "^4.3.0"
   },
   "peerDependenciesMeta": {
+    "@types/mssql": {
+      "optional": true
+    },
     "@types/pg": {
+      "optional": true
+    },
+    "mssql": {
       "optional": true
     },
     "pg": {

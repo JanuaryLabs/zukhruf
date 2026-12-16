@@ -2,8 +2,9 @@ import { readdirSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
 import type { Metadata } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import { type SqlitePassageStore, contractOf } from './sqlite-passage-store.ts';
 
 /** The FTS5 index that a match searches, and the passages it indexes. */
@@ -136,7 +137,7 @@ export class SqliteKeywordIndex<M extends Metadata = Metadata> {
       database,
       passages,
       metadata,
-      index: identifier(options.table),
+      index: quoteIdentifier(options.table),
     };
   }
 }

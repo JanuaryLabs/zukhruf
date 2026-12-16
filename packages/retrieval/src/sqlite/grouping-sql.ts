@@ -1,5 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
 import {
   type FieldOf,
   type Fragment,
@@ -12,13 +14,14 @@ import {
   statementFragments,
 } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 
 const storedFields = new Set(['source', 'seq', 'start', 'end']);
 
 /** The column of the passages that holds a passage field or `metadata.<key>`. */
 const columnOf = (field: string): string =>
-  identifier(storedFields.has(field) ? field : field.slice('metadata.'.length));
+  quoteIdentifier(
+    storedFields.has(field) ? field : field.slice('metadata.'.length),
+  );
 
 /**
  * The grouping SQL of SQLite, over the passages `passages` (one SQLite
@@ -31,7 +34,7 @@ export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
 ): GroupingSql<StoredPassage<M>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
-    sql`${row}.${fragment([identifier(name)])}`;
+    sql`${row}.${fragment([quoteIdentifier(name)])}`;
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${fragment([passages])} p WHERE p."id" = ${column(row, 'id')})`;
   return {

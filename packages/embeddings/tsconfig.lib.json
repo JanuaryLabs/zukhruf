@@ -28,6 +28,9 @@
     },
     {
       "path": "../model-middleware/tsconfig.lib.json"
+    },
+    {
+      "path": "../sql/tsconfig.lib.json"
     }
   ]
 }

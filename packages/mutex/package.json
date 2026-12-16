@@ -58,15 +58,24 @@
     "@zukhruf/sqlite-open": "^0.8.70"
   },
   "peerDependencies": {
-    "@zukhruf/docker": "^0.8.70"
+    "@types/mssql": "^12.3.2",
+    "@zukhruf/docker": "^0.8.70",
+    "mssql": "^12.8.5"
   },
   "peerDependenciesMeta": {
+    "@types/mssql": {
+      "optional": true
+    },
     "@zukhruf/docker": {
+      "optional": true
+    },
+    "mssql": {
       "optional": true
     }
   },
   "devDependencies": {
     "@sinonjs/fake-timers": "15.5.0",
+    "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
     "@zukhruf/chaos": "^0.8.70",
     "@zukhruf/docker": "^0.8.70",
@@ -77,6 +86,7 @@
     "esbuild": "0.28.2",
     "hono": "^4.13.20",
     "mariadb": "^3.5.5",
+    "mssql": "^12.8.5",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1"
   }

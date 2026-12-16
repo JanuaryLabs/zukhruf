@@ -9,8 +9,10 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 ## Use it
 
 ```sh
-npm install @zukhruf/sql
+npm install @zukhruf/sql mssql
 ```
+
+The package installs no driver. `./sqlserver` runs on the host's mssql, and `./postgres` on its postgres.js or pg. `./sqlite` needs none.
 
 This program makes a data source and gives it to the checkpoint store. The store takes the port, `SqlServerQueryable`, and the data source implements it. The options are mssql's config. `await using` closes every connection at the end of the block.
 

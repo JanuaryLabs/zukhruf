@@ -20,7 +20,7 @@ const run = async (source: string): Promise<unknown> => {
   return JSON.parse(consumer.stdout);
 };
 
-test('a consumer imports each subpath by its package name, the package declares ai for /calls, and @opentelemetry/api is an optional peer for /opentelemetry', async () => {
+test('a consumer imports each subpath by its package name, the package declares ai for /calls, @opentelemetry/api is an optional peer for /opentelemetry, and mssql is an optional peer for /sqlserver', async () => {
   // Act
   const result = await run(`
     const root = await import('@zukhruf/model-middleware');
@@ -155,8 +155,16 @@ test('a consumer imports each subpath by its package name, the package declares 
       'ai',
       'dataloader',
     ],
-    peerDependencies: { '@opentelemetry/api': '^1.9.0' },
-    peerDependenciesMeta: { '@opentelemetry/api': { optional: true } },
+    peerDependencies: {
+      '@opentelemetry/api': '^1.9.0',
+      '@types/mssql': '^12.3.2',
+      mssql: '^12.8.5',
+    },
+    peerDependenciesMeta: {
+      '@opentelemetry/api': { optional: true },
+      '@types/mssql': { optional: true },
+      mssql: { optional: true },
+    },
   });
 });
 

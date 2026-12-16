@@ -163,6 +163,7 @@ test('the built package imports only node built-ins, its dependencies and its ow
     [
       '@zukhruf/async',
       '@zukhruf/sql/postgres',
+      '@zukhruf/sql/sqlite',
       '@zukhruf/sql/sqlserver',
       '@zukhruf/statistics',
       '@zukhruf/vectors',

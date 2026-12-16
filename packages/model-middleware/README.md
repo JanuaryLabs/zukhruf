@@ -10,6 +10,8 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/model-middleware ai
 ```
 
+`@zukhruf/model-middleware/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
+
 ```ts
 import { embedMany, wrapEmbeddingModel } from 'ai';
 

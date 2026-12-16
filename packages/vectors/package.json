@@ -54,11 +54,13 @@
     "access": "public"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sql": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
+    "mssql": "^12.8.5",
     "sqlite-vec": "^0.1.9"
   }
 }

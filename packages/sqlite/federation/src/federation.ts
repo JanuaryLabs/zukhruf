@@ -5,6 +5,7 @@ import type {
   SQLTagStore,
 } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { TooManyDatabasesError } from './too-many-databases-error.ts';
@@ -121,14 +122,14 @@ export class Federation implements Disposable {
           if (attached.length === limit)
             throw new TooManyDatabasesError(limit, [...attached, name]);
           this.#connection
-            .prepare(`ATTACH DATABASE ? AS ${quoted(name)}`)
+            .prepare(`ATTACH DATABASE ? AS ${quoteIdentifier(name)}`)
             .run(path);
           attached.push(name);
         }
       }
     } finally {
       for (const name of attached)
-        this.#connection.exec(`DETACH DATABASE ${quoted(name)}`);
+        this.#connection.exec(`DETACH DATABASE ${quoteIdentifier(name)}`);
     }
   }
 
@@ -150,8 +151,4 @@ function missingDatabase(error: unknown): string | undefined {
   if (quote === '"' || quote === "'" || quote === '`')
     return token.slice(1, -1).replaceAll(quote + quote, quote);
   return token;
-}
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
 }

@@ -12,6 +12,8 @@ This project is an experiment.
 npm install @zukhruf/mutex
 ```
 
+`@zukhruf/mutex/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
+
 ```ts
 import { Mutex } from '@zukhruf/mutex';
 import { SqliteStore } from '@zukhruf/mutex/sqlite';

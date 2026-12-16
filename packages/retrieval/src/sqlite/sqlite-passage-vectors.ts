@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
 import type { Metadata } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import { type SqlitePassageStore, contractOf } from './sqlite-passage-store.ts';
 
 /** The passage vectors and the passages that a vector search of SQLite reads. */
@@ -56,7 +57,7 @@ export class SqlitePassageVectors<M extends Metadata = Metadata> {
       database: contract.database,
       passages: contract.passages,
       metadata: contract.metadata,
-      vectors: identifier(options.table),
+      vectors: quoteIdentifier(options.table),
     };
   }
 }

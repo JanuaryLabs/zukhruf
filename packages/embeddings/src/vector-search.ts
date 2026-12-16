@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 import {
   DimensionMismatchError,
   UnitVector,
@@ -37,7 +38,7 @@ export class VectorSearch {
 
   constructor(options: VectorSearchOptions) {
     this.#database = options.database;
-    this.#table = `"${options.table.replaceAll('"', '""')}"`;
+    this.#table = quoteIdentifier(options.table);
   }
 
   // The k documents most similar to the document, by cosine similarity, from

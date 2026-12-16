@@ -1,8 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
 import type { PassageStore } from '../passage-store.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
-import { identifier } from '../sql/identifier.ts';
 import { passageRows } from './passage-rows.ts';
 
 /** The connection and the passages of a SqlitePassageStore, which the SQLite retrievers read through it. */
@@ -68,7 +69,7 @@ export class SqlitePassageStore<
     readonly metadata: (columns: Metadata) => M;
   }) {
     this.#database = options.database;
-    this.#passages = identifier(options.passages);
+    this.#passages = quoteIdentifier(options.passages);
     this.#metadata = options.metadata;
   }
 
