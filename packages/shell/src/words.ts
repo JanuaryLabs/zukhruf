@@ -1,11 +1,12 @@
 import type {
+  ArithmExpr,
   Assign,
   Redirect,
   Stmt,
   Word as SyntaxWord,
   WordPart,
 } from 'sh-syntax/sync';
-import { RedirOperator } from 'sh-syntax/sync';
+import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
 import type { Word } from './reached.ts';
 
@@ -97,6 +98,61 @@ function paramValue(
   return null;
 }
 
+// A decimal integer as bash's arithmetic reads it: a leading 0 would make it octal.
+const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
+
+// The value of an arithmetic expression of decimal integers and variables that hold one,
+// joined by + - * / % and unary + -, in bash's 64-bit integers. Null for any other
+// expression (an assignment changes a variable) or a division by zero.
+function arithmValue(
+  source: Buffer,
+  x: ArithmExpr | null,
+  known: Known,
+): bigint | null {
+  if (x === null) return null;
+  if (x.type === 'ParenArithm') return arithmValue(source, x.x, known);
+  if (x.type === 'Word') {
+    const [part, ...others] = x.parts;
+    if (part === undefined || others.length > 0) return null;
+    const value =
+      part.type === 'ParamExp'
+        ? paramValue(source, part, known)
+        : part.type === 'Lit' && /^[A-Za-z_]\w*$/.test(part.value)
+          ? (known.vars.get(part.value) ?? null)
+          : part.type === 'Lit'
+            ? part.value
+            : null;
+    return value !== null && DECIMAL.test(value)
+      ? BigInt.asIntN(64, BigInt(value))
+      : null;
+  }
+  if (x.type === 'UnaryArithm') {
+    const value = arithmValue(source, x.x, known);
+    if (value === null || x.post) return null;
+    if (x.op === UnAritOperator.Plus) return value;
+    return x.op === UnAritOperator.Minus ? BigInt.asIntN(64, -value) : null;
+  }
+  if (x.type !== 'BinaryArithm') return null;
+  const left = arithmValue(source, x.x, known);
+  const right = arithmValue(source, x.y, known);
+  if (left === null || right === null) return null;
+  const divides = x.op === BinAritOperator.Quo || x.op === BinAritOperator.Rem;
+  if (divides && right === 0n) return null;
+  const value =
+    x.op === BinAritOperator.Add
+      ? left + right
+      : x.op === BinAritOperator.Sub
+        ? left - right
+        : x.op === BinAritOperator.Mul
+          ? left * right
+          : x.op === BinAritOperator.Quo
+            ? left / right
+            : x.op === BinAritOperator.Rem
+              ? left % right
+              : null;
+  return value === null ? null : BigInt.asIntN(64, value);
+}
+
 // The value of one part of a word: `i` is its place in the word, where `~` at the start
 // is the home folder. Null for an expansion the walk cannot resolve.
 function partValue(
@@ -118,6 +174,8 @@ function partValue(
     return part.dollar ? unescapeAnsiC(part.value) : part.value;
   if (part.type === 'DblQuoted') return wordValue(source, part, known, true);
   if (part.type === 'ParamExp') return paramValue(source, part, known);
+  if (part.type === 'ArithmExp' && !part.unsigned)
+    return arithmValue(source, part.x, known)?.toString() ?? null;
   return null;
 }
 
@@ -163,6 +221,8 @@ export function wordFields(
   let open = false;
   for (const [i, part] of word.parts.entries()) {
     if (part.type !== 'ParamExp') {
+      // An unquoted $(( )) splits too, on an IFS the line sets.
+      if (part.type === 'ArithmExp' && known.vars.has('IFS')) return null;
       const value = partValue(source, part, i, known, false);
       if (value === null) return null;
       field += value;
@@ -232,18 +292,17 @@ function heredocBody(source: Buffer, word: SyntaxWord): string {
     .join('');
 }
 
-// The text a heredoc or here-string on `stmt` feeds to its stdin, or null.
+// The text the heredoc or here-string on `stmt` feeds to its stdin, or null when none
+// does: the last redirection of fd 0 is the one bash feeds.
 export function stdinText(source: Buffer, stmt: Stmt): string | null {
-  for (const redirect of stmt.redirs) {
-    if (
-      (redirect.op === RedirOperator.Hdoc ||
-        redirect.op === RedirOperator.DashHdoc) &&
-      redirect.hdoc
-    )
-      return heredocBody(source, redirect.hdoc);
-    if (redirect.op === RedirOperator.WordHdoc && redirect.word)
-      return scriptText(source, redirect.word);
-  }
+  const redirect = stmt.redirs.findLast(
+    (redirect) =>
+      (redirect.n === null || redirect.n.value === '0') &&
+      (STDIN_TEXT.has(redirect.op) || STDIN_FROM_FILE.has(redirect.op)),
+  );
+  if (redirect?.hdoc) return heredocBody(source, redirect.hdoc);
+  if (redirect?.op === RedirOperator.WordHdoc && redirect.word)
+    return scriptText(source, redirect.word);
   return null;
 }
 
@@ -273,10 +332,16 @@ const STDIN_FROM_FILE = new Set<number>([
   RedirOperator.RdrInOut,
   RedirOperator.DplIn,
 ]);
+const STDIN_TEXT = new Set<number>([
+  RedirOperator.Hdoc,
+  RedirOperator.DashHdoc,
+  RedirOperator.WordHdoc,
+]);
 
 export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
   let fed: Fed = { kind: 'none' };
   for (const redirect of stmt.redirs) {
+    if (redirect.n !== null && redirect.n.value !== '0') continue;
     if (
       (redirect.op === RedirOperator.Hdoc ||
         redirect.op === RedirOperator.DashHdoc) &&
@@ -291,7 +356,9 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
           ? unescapeHeredoc(part.value)
           : part.type === 'ParamExp'
             ? paramValue(source, part, known)
-            : null,
+            : part.type === 'ArithmExp' && !part.unsigned
+              ? (arithmValue(source, part.x, known)?.toString() ?? null)
+              : null,
       );
       fed = values.every((value) => value !== null)
         ? { kind: 'text', text: values.join('') }
@@ -299,10 +366,7 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
     } else if (redirect.op === RedirOperator.WordHdoc && redirect.word) {
       const value = wordValue(source, redirect.word, known);
       fed = value === null ? UNKNOWN : { kind: 'text', text: `${value}\n` };
-    } else if (
-      STDIN_FROM_FILE.has(redirect.op) &&
-      (redirect.n === null || redirect.n.value === '0')
-    )
+    } else if (STDIN_FROM_FILE.has(redirect.op))
       fed =
         redirect.op === RedirOperator.DplIn &&
         redirect.word !== null &&

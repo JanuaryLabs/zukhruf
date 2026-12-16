@@ -372,6 +372,12 @@ suite('walk', () => {
         'unknown-option',
         'docker',
       ],
+      [
+        'an option docker compose exec does not have',
+        'docker compose exec --bogus web git push',
+        'unknown-option',
+        'docker',
+      ],
     ] as const,
     ([shape, text, reason, by]) =>
       test(`yields an unwalked script for ${shape}`, () => {
@@ -495,6 +501,77 @@ suite('walk', () => {
           '1:posix /start inherited alias g=git',
           '1:posix /start inherited g push',
           '1:posix /start inherited git push',
+        ],
+      ],
+      [
+        'an alias whose value ends in a blank, which makes bash expand the next word as an alias',
+        "alias sudo='sudo '\nalias g=git\nsudo g reset --hard",
+        [
+          '0:bash /start inherited alias sudo=sudo ',
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited g reset --hard',
+          '0:bash /start inherited git reset --hard',
+        ],
+      ],
+      [
+        'a variable that only the expanded alias sets, which is unknown after the call',
+        "sub=reset\nalias s='sub=status'\ns; git $sub --hard",
+        [
+          '0:bash /start inherited alias s=sub=status',
+          '0:bash /start inherited s',
+          '0:bash /start inherited git $sub --hard',
+        ],
+      ],
+      [
+        'an alias that a function defines, which counts once the function is called',
+        'f() { alias g=git; }\nf\ng reset --hard',
+        [
+          '0:bash /start inherited alias g=git',
+          '0:bash /start inherited f',
+          '0:bash /start inherited g reset --hard',
+          '0:bash /start inherited git reset --hard',
+        ],
+      ],
+      [
+        'a for loop over words it knows, whose body runs once for each',
+        'for p in a b; do bash -c "cd packages/$p && npm test"; done',
+        [
+          '0:bash /start inherited bash -c cd packages/a && npm test',
+          '1:bash /start inherited cd packages/a',
+          '1:bash /start/packages/a inherited npm test',
+          '0:bash /start inherited bash -c cd packages/b && npm test',
+          '1:bash /start inherited cd packages/b',
+          '1:bash /start/packages/b inherited npm test',
+        ],
+      ],
+      [
+        'a for loop over words it does not know, whose variable is unknown',
+        'p=z; for p in $(ls); do git $p; done',
+        ['0:bash /start redirected ls', '0:bash /start inherited git $p'],
+      ],
+      [
+        'an arithmetic expansion of known numbers',
+        'bash -c "echo $((1+2*3)); ls $((7/-2))"',
+        [
+          '0:bash /start inherited bash -c echo 7; ls -3',
+          '1:bash /start inherited echo 7',
+          '1:bash /start inherited ls -3',
+        ],
+      ],
+      [
+        'docker compose exec',
+        'docker compose -f c.yml exec -T web git reset --hard',
+        [
+          '0:bash /start inherited docker compose -f c.yml exec -T web git reset --hard',
+          '1:bash docker inherited git reset --hard',
+        ],
+      ],
+      [
+        'a heredoc to a shell before a heredoc on fd 3',
+        "bash <<'EOF' 3<<'X'\ngit reset --hard\nEOF\nls\nX",
+        [
+          '0:bash /start inherited bash',
+          '1:bash /start inherited git reset --hard',
         ],
       ],
       [
@@ -1602,6 +1679,10 @@ suite('redirections and stdout', () => {
       ['a heredoc', "cat <<'EOF'\nline $x\nEOF", 'line $x\n'],
       ['a here-string', `grep a <<< 'b a'`, 'b a'],
       ['no heredoc', 'cat f', null],
+      ['the last of two heredocs', "cat <<'A' <<'B'\none\nA\ntwo\nB", 'two\n'],
+      ['a here-string, not one on fd 3 after it', 'cat <<< x 3<<< y', 'x'],
+      ['no here-string on fd 0', 'cat 3<<< y', null],
+      ['a file after a here-string', 'cat <<< x < f', null],
     ] as const,
     ([shape, text, stdin]) =>
       test(`stdin gives the text of ${shape}`, () => {

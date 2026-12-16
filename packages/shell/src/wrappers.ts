@@ -662,8 +662,15 @@ export const FIND_RUNS: ReadonlyMap<string, 'here' | 'file'> = new Map([
   ['-execdir', 'file'],
   ['-okdir', 'file'],
 ]);
-// The options of `docker run` and `docker exec` (`docker run --help`, Docker 28): the
-// ones that take no value, and the ones that take one, after `=` or as the next word.
+// The options of a docker command: the long ones that take no value and those that take
+// one, after `=` or as the next word, and the letters of the short ones of each kind.
+interface DockerOptions {
+  readonly flags: ReadonlySet<string>;
+  readonly values: ReadonlySet<string>;
+  readonly shortFlags: string;
+  readonly shortValues: string;
+}
+// The options of `docker run` and `docker exec` (`docker run --help`, Docker 28).
 const DOCKER_FLAGS = new Set([
   '--detach',
   '--disable-content-trust',
@@ -769,8 +776,97 @@ const DOCKER_VALUES = new Set([
   '--workdir',
 ]);
 // -d, -i, -t, -P and -q take no value; -a, -c, -e, -h, -l, -m, -p, -u, -v and -w take one.
-const DOCKER_SHORT_FLAGS = 'ditPq';
-const DOCKER_SHORT_VALUES = 'acehlmpuvw';
+const DOCKER_RUN: DockerOptions = {
+  flags: DOCKER_FLAGS,
+  values: DOCKER_VALUES,
+  shortFlags: 'ditPq',
+  shortValues: 'acehlmpuvw',
+};
+// `docker compose`'s own options before its subcommand (`docker compose --help`, Compose
+// 5.6), with the hidden --verbose and -v.
+const COMPOSE: DockerOptions = {
+  flags: new Set([
+    '--all-resources',
+    '--compatibility',
+    '--dry-run',
+    '--help',
+    '--verbose',
+    '--version',
+  ]),
+  values: new Set([
+    '--ansi',
+    '--env-file',
+    '--file',
+    '--parallel',
+    '--profile',
+    '--progress',
+    '--project-directory',
+    '--project-name',
+  ]),
+  shortFlags: 'v',
+  shortValues: 'fp',
+};
+// The options of `docker compose exec` and `docker compose run` (their --help, Compose
+// 5.6), with exec's hidden -i and -t; -T is also spelled --no-TTY.
+const COMPOSE_COMMANDS = new Map<string, DockerOptions>([
+  [
+    'exec',
+    {
+      flags: new Set([
+        '--detach',
+        '--dry-run',
+        '--help',
+        '--interactive',
+        '--no-TTY',
+        '--no-tty',
+        '--privileged',
+        '--tty',
+      ]),
+      values: new Set(['--env', '--index', '--user', '--workdir']),
+      shortFlags: 'ditT',
+      shortValues: 'euw',
+    },
+  ],
+  [
+    'run',
+    {
+      flags: new Set([
+        '--build',
+        '--detach',
+        '--dry-run',
+        '--help',
+        '--interactive',
+        '--no-TTY',
+        '--no-deps',
+        '--no-tty',
+        '--quiet',
+        '--quiet-build',
+        '--quiet-pull',
+        '--remove-orphans',
+        '--rm',
+        '--service-ports',
+        '--tty',
+        '--use-aliases',
+      ]),
+      values: new Set([
+        '--cap-add',
+        '--cap-drop',
+        '--entrypoint',
+        '--env',
+        '--env-from-file',
+        '--label',
+        '--name',
+        '--publish',
+        '--pull',
+        '--user',
+        '--volume',
+        '--workdir',
+      ]),
+      shortFlags: 'diqtPT',
+      shortValues: 'elpuvw',
+    },
+  ],
+]);
 // docker's own options before the subcommand.
 const DOCKER_GLOBAL_FLAGS = new Set(['-D', '--debug', '--tls', '--tlsverify']);
 const DOCKER_GLOBAL_VALUES = new Set([
@@ -786,46 +882,71 @@ const DOCKER_GLOBAL_VALUES = new Set([
   '--tlskey',
 ]);
 
-// Where the command of `docker [container] run|exec … <image|container> <command>` starts;
-// an option docker's synopsis does not have, after which the walk cannot tell the image
-// from a value; or null when the words are no such call.
+type DockerOptionsEnd =
+  | { readonly kind: 'at'; readonly at: number }
+  | { readonly kind: 'unknown-option'; readonly option: string };
+
+// The index of the first word from `i` that is no option of `options` (past a `--`).
+function pastOptions(
+  words: readonly string[],
+  i: number,
+  options: DockerOptions,
+): DockerOptionsEnd {
+  for (; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word === '--') return { kind: 'at', at: i + 1 };
+    if (!word.startsWith('-')) break;
+    if (word.startsWith('--')) {
+      const option = word.split('=')[0]!;
+      if (options.flags.has(option)) continue;
+      if (!options.values.has(option))
+        return { kind: 'unknown-option', option };
+      if (!word.includes('=')) i += 1;
+      continue;
+    }
+    // A cluster such as -it, or one that ends in an option with a value: -itu root.
+    let k = 1;
+    while (k < word.length && options.shortFlags.includes(word[k]!)) k += 1;
+    if (k === word.length) continue;
+    if (!options.shortValues.includes(word[k]!))
+      return { kind: 'unknown-option', option: `-${word[k]}` };
+    if (k === word.length - 1) i += 1;
+  }
+  return { kind: 'at', at: i };
+}
+
+// Where the command of `docker [container] run|exec … <image|container> <command>`, or of
+// `docker compose exec|run … <service> <command>` (also `docker-compose`), starts; an
+// option docker's synopsis does not have, after which the walk cannot tell the image from
+// a value; or null when the words are no such call.
 export function dockerCommand(
   words: readonly string[],
 ):
   | { readonly kind: 'command'; readonly at: number }
   | { readonly kind: 'unknown-option'; readonly option: string }
   | null {
+  const compose = baseName(words[0] ?? '') === 'docker-compose';
   let i = 1;
-  for (; i < words.length && words[i]!.startsWith('-'); i += 1) {
-    const word = words[i]!;
-    if (word.includes('=') || DOCKER_GLOBAL_FLAGS.has(word)) continue;
-    if (!DOCKER_GLOBAL_VALUES.has(word))
-      return { kind: 'unknown-option', option: word };
-    i += 1;
-  }
-  if (words[i] === 'container') i += 1;
-  if (words[i] !== 'run' && words[i] !== 'exec') return null;
-  for (i += 1; i < words.length; i += 1) {
-    const word = words[i]!;
-    if (word === '--') {
+  if (!compose)
+    for (; i < words.length && words[i]!.startsWith('-'); i += 1) {
+      const word = words[i]!;
+      if (word.includes('=') || DOCKER_GLOBAL_FLAGS.has(word)) continue;
+      if (!DOCKER_GLOBAL_VALUES.has(word))
+        return { kind: 'unknown-option', option: word };
       i += 1;
-      break;
     }
-    if (!word.startsWith('-')) break;
-    if (word.startsWith('--')) {
-      const option = word.split('=')[0]!;
-      if (DOCKER_FLAGS.has(option)) continue;
-      if (!DOCKER_VALUES.has(option)) return { kind: 'unknown-option', option };
-      if (!word.includes('=')) i += 1;
-      continue;
-    }
-    // A cluster such as -it, or one that ends in an option with a value: -itu root.
-    let k = 1;
-    while (k < word.length && DOCKER_SHORT_FLAGS.includes(word[k]!)) k += 1;
-    if (k === word.length) continue;
-    if (!DOCKER_SHORT_VALUES.includes(word[k]!))
-      return { kind: 'unknown-option', option: `-${word[k]}` };
-    if (k === word.length - 1) i += 1;
+  let options: DockerOptions | undefined = DOCKER_RUN;
+  if (compose || words[i] === 'compose') {
+    const end = pastOptions(words, compose ? i : i + 1, COMPOSE);
+    if (end.kind === 'unknown-option') return end;
+    i = end.at;
+    options = COMPOSE_COMMANDS.get(words[i] ?? '');
+  } else {
+    if (words[i] === 'container') i += 1;
+    if (words[i] !== 'run' && words[i] !== 'exec') options = undefined;
   }
-  return i + 1 < words.length ? { kind: 'command', at: i + 1 } : null;
+  if (options === undefined) return null;
+  const end = pastOptions(words, i + 1, options);
+  if (end.kind === 'unknown-option') return end;
+  return end.at + 1 < words.length ? { kind: 'command', at: end.at + 1 } : null;
 }

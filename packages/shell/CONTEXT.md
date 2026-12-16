@@ -17,11 +17,11 @@ The language that a text is parsed in: `bash`, `posix`, `mksh` or `zsh`. mvdan/s
 _Avoid_: Dialect (agent-plugin's word for the agent's shell), language, sh, ksh
 
 **Script**:
-A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`), or a text that a shell reads again in place (`eval`, an alias, an array in the program's place, `env -S`).
+A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`, `su USER -c x`, `flock FILE -c x`, `script -c x`), or a text that a shell reads again in place (`eval`, `trap`'s action, an alias, an array in the program's place, `env -S`).
 _Avoid_: Subscript, nested command
 
 **Depth**:
-How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, an alias and `env -S` keep the depth, because the same shell reads them.
+How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, `trap`'s action, an alias, an array in the program's place and `env -S` keep the depth, because the same shell reads them.
 _Avoid_: Level, nesting
 
 ### The commands

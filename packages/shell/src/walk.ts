@@ -8,6 +8,7 @@ import {
   type CmdSubst,
   type DeclClause,
   type File,
+  type ForClause,
   type Node,
   type ProcSubst,
   type Stmt,
@@ -75,8 +76,9 @@ interface Alias {
 
 // What the walk knows at a statement, with the variables that `export` (or `declare -x`)
 // gave to the commands it runs, until an `unset`, the aliases, the arrays whose every
-// element it knows, and the functions declared so far whose body changes the folder: a
-// call of one leaves it unknown.
+// element it knows, the functions declared so far whose body changes the folder (a call
+// of one leaves it unknown), and the aliases each function's body defines, by name: a
+// call of one defines them in this shell.
 interface Scope extends Known {
   cwd: string | null;
   readonly vars: Map<string, string | null>;
@@ -84,6 +86,7 @@ interface Scope extends Known {
   readonly aliases: Map<string, Alias>;
   readonly arrays: Map<string, readonly string[]>;
   readonly movers: Set<string>;
+  readonly definers: Map<string, ReadonlyMap<string, string>>;
 }
 
 const startScope = (
@@ -98,6 +101,7 @@ const startScope = (
   aliases: new Map(),
   arrays: new Map(),
   movers: new Set(),
+  definers: new Map(),
 });
 
 const inner = (scope: Scope): Scope => ({
@@ -108,6 +112,7 @@ const inner = (scope: Scope): Scope => ({
   aliases: new Map(scope.aliases),
   arrays: new Map(scope.arrays),
   movers: new Set(scope.movers),
+  definers: new Map(scope.definers),
 });
 
 // The line, from 1, of a byte offset in a script's text.
@@ -409,10 +414,23 @@ function* command(
       yield* statements(walker, cmd.cond, scope, filtered);
       yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
       return;
-    case 'ForClause':
+    case 'ForClause': {
       yield* substitutions(walker, stmt, cmd.loop, scope);
-      yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
+      const loop = loopValues(walker, cmd, scope);
+      if (loop === null)
+        yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
+      else
+        for (const value of loop.values) {
+          for (const name of loop.names) {
+            scope.vars.set(name, value);
+            scope.arrays.delete(name);
+          }
+          yield* mayRun(scope, () =>
+            statements(walker, cmd.do, scope, filtered),
+          );
+        }
       return;
+    }
     case 'RepeatClause':
       yield* substitutions(walker, stmt, cmd.count, scope);
       yield* mayRun(scope, () => statements(walker, cmd.do, scope, filtered));
@@ -438,13 +456,25 @@ function* command(
     case 'CoprocClause':
       yield* statement(walker, cmd.stmt, scope, filtered);
       return;
-    case 'FuncDecl':
+    case 'FuncDecl': {
       if (changesFolder(walker, cmd.body, scope))
         for (const name of [cmd.name, ...cmd.names])
           if (name) scope.movers.add(name.value);
       // The body runs when the function is called: it is read as written, where it stands.
-      yield* statement(walker, cmd.body, inner(scope), filtered);
+      // An alias it defines counts in this shell once the function is called.
+      const body = inner(scope);
+      yield* statement(walker, cmd.body, body, filtered);
+      const defined = new Map(
+        [...body.aliases]
+          .filter(([name, alias]) => scope.aliases.get(name) !== alias)
+          .map(([name, alias]) => [name, alias.text]),
+      );
+      for (const name of [cmd.name, ...cmd.names])
+        if (name)
+          if (defined.size > 0) scope.definers.set(name.value, defined);
+          else scope.definers.delete(name.value);
       return;
+    }
     case 'DeclClause':
       yield* substitutions(walker, stmt, cmd.args, scope);
       for (const assign of cmd.args)
@@ -458,6 +488,32 @@ function* command(
       yield* substitutions(walker, stmt, cmd, scope);
       return;
   }
+}
+
+// The variables of `for NAME in WORD…` and the value each round of the loop gives them:
+// the fields of the words when the walk knows them all, else one round where they are
+// unknown, as they are for `for NAME` (the positional parameters), `select` (the user's
+// choice) and zsh, which splits no unquoted expansion and reads `for a b in …` two at a
+// time. Null for a C-style loop.
+function loopValues(
+  walker: Walker,
+  cmd: ForClause,
+  scope: Scope,
+): {
+  readonly names: readonly string[];
+  readonly values: readonly (string | null)[];
+} | null {
+  const loop = cmd.loop;
+  if (loop?.type !== 'WordIter' || loop.name === null) return null;
+  const names = [loop.name, ...loop.names].map(({ value }) => value);
+  const fields =
+    loop.inPos.line === 0 || cmd.select || walker.variant === 'zsh'
+      ? null
+      : loop.items.map((item) => wordFields(walker.source, item, scope));
+  return {
+    names,
+    values: fields?.every((field) => field !== null) ? fields.flat() : [null],
+  };
 }
 
 // The parts of an `&&` list, which mvdan/sh nests on the left: `afterFirst` runs once
@@ -906,18 +962,44 @@ function* call(
   }
   // Whether the shell expands aliases the walk cannot know: bash does not unless
   // `shopt -s expand_aliases` ran, and a sourced snapshot can run it where the line does
-  // not show it. So the call is walked as written and with the alias in its place, and a
-  // folder the two leave apart is unknown. bash does not expand an alias again inside its
-  // own text.
-  const before = scope.cwd;
+  // not show it. So the call is walked as written and with the alias in its place, each
+  // from the scope before it, and what the two leave apart is unknown after it. bash does
+  // not expand an alias again inside its own text.
+  const expanded = inner(scope);
   yield* programCall(walker, stmt, words, assigns, scope, filtered);
-  const written = scope.cwd;
-  scope.cwd = before;
-  const alias = scope.aliases.get(respelled.name)!;
-  scope.aliases.delete(respelled.name);
-  yield* reread(walker, respelled.command, scope, filtered, by);
-  scope.aliases.set(respelled.name, alias);
-  if (scope.cwd !== written) scope.cwd = null;
+  const alias = expanded.aliases.get(respelled.name)!;
+  expanded.aliases.delete(respelled.name);
+  yield* reread(walker, respelled.command, expanded, filtered, by);
+  expanded.aliases.set(respelled.name, alias);
+  joinWorlds(scope, expanded);
+}
+
+// The scope after a call that `scope` walked as written and `expanded` with its alias: a
+// folder, variable or array they leave apart is unknown, a variable either exports may be
+// in the environment with a value not known, and the aliases and functions either
+// defines count after it.
+function joinWorlds(scope: Scope, expanded: Scope): void {
+  if (scope.cwd !== expanded.cwd) scope.cwd = null;
+  for (const name of new Set([...scope.vars.keys(), ...expanded.vars.keys()]))
+    if (
+      scope.vars.get(name) !== expanded.vars.get(name) ||
+      scope.exported.has(name) !== expanded.exported.has(name)
+    )
+      scope.vars.set(name, null);
+  for (const name of expanded.exported) scope.exported.add(name);
+  for (const name of new Set([
+    ...scope.arrays.keys(),
+    ...expanded.arrays.keys(),
+  ]))
+    if (
+      scope.arrays.get(name)?.join('\0') !==
+      expanded.arrays.get(name)?.join('\0')
+    )
+      scope.arrays.delete(name);
+  for (const [name, alias] of expanded.aliases) scope.aliases.set(name, alias);
+  for (const name of expanded.movers) scope.movers.add(name);
+  for (const [name, defined] of expanded.definers)
+    scope.definers.set(name, defined);
 }
 
 // A call of the program its words name, past the wrappers in front of it.
@@ -978,6 +1060,8 @@ function* programCall(
   const kept = program(walker, words, scope, SHELL_PRECOMMANDS, timed);
   const builtin = words.slice(kept.at);
   const name = builtin[0]?.written ?? '';
+  for (const [alias, text] of scope.definers.get(name) ?? [])
+    scope.aliases.set(alias, { text, ready: readyNow(walker) });
   if (name === 'cd') changeFolder(builtin, scope);
   // `unset NAME` ends what an export gave the commands after it; -f names a function.
   else if (
@@ -1088,22 +1172,39 @@ function* trap(
 
 // The command an alias in the program's place spells out: `g reset` after `alias g=git`
 // was read. Null for any other program. An alias is a plain word: a quoted one, or one
-// with an expansion, runs the program.
+// with an expansion, runs the program. An alias whose value ends in a blank makes bash
+// expand the word after it as an alias too (bash(1) ALIASES): `sudo g` after
+// `alias sudo='sudo '` and `alias g=git`.
 function aliasCommand(
   walker: Walker,
   args: readonly SyntaxWord[],
   scope: Scope,
 ): { readonly name: string; readonly command: string } | null {
-  const [first, ...rest] = args;
-  const [part, ...others] = first?.parts ?? [];
-  if (part?.type !== 'Lit' || others.length > 0) return null;
-  const alias = scope.aliases.get(part.value);
-  if (alias === undefined || !isReady(walker, alias.ready)) return null;
+  const readyAlias = (word: SyntaxWord | undefined) => {
+    const [part, ...others] = word?.parts ?? [];
+    if (part?.type !== 'Lit' || others.length > 0) return null;
+    const alias = scope.aliases.get(part.value);
+    return alias !== undefined && isReady(walker, alias.ready)
+      ? { name: part.value, text: alias.text }
+      : null;
+  };
+  const first = readyAlias(args[0]);
+  if (first === null) return null;
+  let command = first.text;
+  let at = 1;
+  for (
+    let next = readyAlias(args[at]);
+    next !== null && /[ \t]$/.test(command);
+    next = readyAlias(args[at])
+  ) {
+    command += next.text;
+    at += 1;
+  }
   return {
-    name: part.value,
+    name: first.name,
     command: [
-      alias.text,
-      ...rest.map((word) => nodeText(walker.source, word)),
+      command,
+      ...args.slice(at).map((word) => nodeText(walker.source, word)),
     ].join(' '),
   };
 }
@@ -1360,7 +1461,7 @@ function* runs(
         by,
       );
     }
-  } else if (name === 'docker') {
+  } else if (name === 'docker' || name === 'docker-compose') {
     const at = dockerCommand(words.map(({ written }) => written));
     if (at?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };

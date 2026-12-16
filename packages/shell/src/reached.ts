@@ -158,7 +158,7 @@ interface SimpleCommand {
   readonly args: readonly Word[];
   /** The redirections of the statement. */
   readonly redirects: readonly Redirection[];
-  /** The text of a heredoc or here-string on the statement; null when none. */
+  /** The text of the heredoc or here-string that the last redirection of fd 0 feeds; null when none. */
   readonly stdin: string | null;
   /** `redirected` when stdout goes to a pipe, a file, or a `$( )`, backticks or `<( )`. */
   readonly stdout: 'inherited' | 'redirected';
