@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe } from 'node:test';
 
@@ -13,7 +12,13 @@ import {
   DockerError,
   type EngineApi,
 } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
 
 /**
@@ -424,7 +429,7 @@ describe('docker.watch() on the engine of the environment', () => {
   test('a container created right after watch() resolved gives the first create event, and one created before watch() does not', async (t) => {
     // Arrange: a container of the run that was created and removed before the stream.
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const labels = { [TEST_LABEL]: run };
     try {
       const before = await docker.containers.create({
@@ -461,7 +466,7 @@ describe('docker.watch() on the engine of the environment', () => {
   test('a since of the Created of a container gives its create event, which came before watch()', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await docker.containers.create({
         Image: IMAGE,

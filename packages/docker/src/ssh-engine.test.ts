@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -23,7 +22,7 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { IMAGE, TEST_LABEL, removeLabeled } from './testing/engine.ts';
+import { IMAGE, TEST_LABEL, heldRun, removeLabeled } from './testing/engine.ts';
 import {
   ENTRY,
   inheritedEnvironment,
@@ -388,7 +387,7 @@ describe('the process of a client of an ssh:// host', () => {
       await using local = await localEngine(t.signal);
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
       const sshFlags = await clientFlags(sshd);
-      const label = randomUUID();
+      const label = await heldRun(t.signal);
       const scenario = `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({
@@ -440,7 +439,7 @@ console.log(JSON.stringify(await attached.collect()));
       const sshFlags = await clientFlags(sshd);
       const source = join(sshd.directory, 'bind-source');
       await mkdir(source);
-      const label = randomUUID();
+      const label = await heldRun(t.signal);
       const scenario = `
 import { subscribe } from 'node:diagnostics_channel';
 import { rmdirSync } from 'node:fs';
@@ -500,7 +499,7 @@ try {
       await using local = await localEngine(t.signal);
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
       const sshFlags = await clientFlags(sshd);
-      const label = randomUUID();
+      const label = await heldRun(t.signal);
       const scenario = `
 import { Docker } from ${JSON.stringify(ENTRY)};
 const docker = await Docker.connect({
@@ -554,7 +553,7 @@ describe('the input of an exec over an ssh:// host', () => {
         sshFlags: await clientFlags(sshd),
         signal: t.signal,
       });
-      const label = randomUUID();
+      const label = await heldRun(t.signal);
       try {
         const container = await docker.containers.create(
           {

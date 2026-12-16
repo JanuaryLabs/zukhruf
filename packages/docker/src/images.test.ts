@@ -16,7 +16,12 @@ import {
   ImageNotFoundError,
   UnsupportedEngineError,
 } from './index.ts';
-import { TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
 
 const HELLO = 'hello-world';
@@ -326,7 +331,7 @@ describe('docker.images', () => {
   test('tag() gives the image a second name that inspect() and list() find, tag() of a missing image is an ImageNotFoundError, and remove() of the name resolves twice', async (t) => {
     // Arrange
     await using docker = await connect(HELLO, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:x`;
     const missing = `zukhruf-missing-${run}:1`;
     try {
@@ -373,7 +378,7 @@ describe('docker.images', () => {
   test('save() and load() carry images: two removed names come back with the same ID', async (t) => {
     // Arrange
     await using docker = await connect(HELLO, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const first = `zukhruf-test-${run}:x`;
     const second = `zukhruf-test-${run}:y`;
     try {
@@ -551,7 +556,7 @@ describe('docker.images', () => {
     });
   });
 
-  test('remove() of an image that a container uses rejects with ImageInUseError', async () => {
+  test('remove() of an image that a container uses rejects with ImageInUseError', async (t) => {
     // Arrange: an image whose content holds the ID of this run, so no other
     // test or run can give its ID a second name. On the classic image store, a
     // removal by ID of an image with a second name meets that name before the
@@ -560,7 +565,7 @@ describe('docker.images', () => {
       clock: globalThis,
       environment: process.env,
     });
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:x`;
     const file = (name: string, data: Uint8Array) => ({
       header: {
@@ -780,7 +785,7 @@ describe('docker.images', () => {
       clock: globalThis,
       environment: process.env,
     });
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
     await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
@@ -811,7 +816,7 @@ describe('docker.images', () => {
       clock: globalThis,
       environment: process.env,
     });
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const tags = [`zukhruf-test-${run}:amd64`, `zukhruf-test-${run}:arm64`];
     await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {
@@ -856,7 +861,7 @@ describe('docker.images', () => {
       clock: globalThis,
       environment: process.env,
     });
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:amd64`;
     await using multiPlatform = await multiPlatformPulls(docker, t.signal);
     try {

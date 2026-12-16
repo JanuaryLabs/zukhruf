@@ -61,7 +61,7 @@ const SETTINGS = {
   requestTimeout: 10_000,
   /** The wait for a first holder, after a start by the engine's restart policy. */
   firstHolder: 60_000,
-  /** The tries of a hold after its first one, when the reaper ends or closes while the hold starts. */
+  /** The tries of the first hold of the process after its first one, when the reaper ends or closes while the hold starts. */
   retries: 10,
 } as const;
 
@@ -644,12 +644,16 @@ interface Held {
  * Holds the reaper of the run over `docker`, trying the sources of its socket
  * in the order of `sources`, and creates it when the run has none on this
  * engine. A reaper that closed is waited for until the engine removed it,
- * and one that ends while the hold starts is tried again: at most
- * `SETTINGS.retries` more times.
+ * and one that ends while the hold starts is tried again: each next try
+ * starts at the end of the one before, at most `tries` tries in all.
  */
-async function take(docker: Docker, sources: readonly string[]): Promise<Held> {
+async function take(
+  docker: Docker,
+  sources: readonly string[],
+  tries: number,
+): Promise<Held> {
   let order = sources;
-  for (let attempt = 0; attempt <= SETTINGS.retries; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     const reply = await answer(docker, order);
     if (reply.kind === 'ended') continue;
     const { socket } = reply;
@@ -658,7 +662,7 @@ async function take(docker: Docker, sources: readonly string[]): Promise<Held> {
     await removed(reply.reaper);
   }
   throw new Error(
-    `The reaper ${reaperName(processRun)} ended or closed on each of ${SETTINGS.retries + 1} tries to hold it`,
+    `The reaper ${reaperName(processRun)} ended or closed on each of ${tries} tries to hold it`,
   );
 }
 
@@ -675,24 +679,34 @@ let processHold: Promise<Held> | undefined;
  * Takes the hold of this process: over the client of `previous`, with the
  * source of its reaper's socket first (testing ADR 0020, item 14), or over a
  * new client. When the hold ends while this process lives, it is taken again
- * at once: on the same reaper, or on the next one when that reaper closed. A
- * read of its output that fails for another reason than the end of its
- * connection rejects, with no caller: the test process fails with it.
+ * at the end of its output: on the same reaper, or on the next one when that
+ * reaper closed. The first take stops after `SETTINGS.retries` more tries and
+ * rejects to its caller; a take again has no caller, so it tries until it
+ * holds, each try at the end of the one before: the end of the reaper's exec
+ * or inspect, or the engine's removal of a reaper that closed. No timer
+ * starts a try (testing polls here). A take again that fails for another
+ * reason, such as an engine that cannot be reached, is not kept, and the next
+ * holdReaper() takes the hold. A read of its output that fails for another
+ * reason than the end of its connection rejects, with no caller: the test
+ * process fails with it.
  */
 function hold(previous: Held | undefined): Promise<Held> {
   const taking = (async () => {
-    const docker =
-      previous?.docker ??
-      (await Docker.connect({ clock: globalThis, environment: process.env }));
-    const sources = socketSources(docker.host);
+    if (previous === undefined) {
+      const docker = await Docker.connect({
+        clock: globalThis,
+        environment: process.env,
+      });
+      return take(docker, socketSources(docker.host), SETTINGS.retries + 1);
+    }
+    const { docker, socket } = previous;
     return take(
       docker,
-      previous === undefined
-        ? sources
-        : [
-            previous.socket,
-            ...sources.filter((source) => source !== previous.socket),
-          ],
+      [
+        socket,
+        ...socketSources(docker.host).filter((source) => source !== socket),
+      ],
+      Number.POSITIVE_INFINITY,
     );
   })();
   processHold = taking;

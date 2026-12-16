@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,7 +7,7 @@ import { describe, test } from 'node:test';
 import { Command, ExitError, type Process } from '@zukhruf/process';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
-import { IMAGE, TEST_LABEL, removeLabeled } from './testing/engine.ts';
+import { IMAGE, TEST_LABEL, heldRun, removeLabeled } from './testing/engine.ts';
 import { localEngineSocket } from './testing/local-engine.ts';
 import { ENTRY, runScenario } from './testing/scenario.ts';
 import { type Sshd, startSshd } from './testing/sshd.ts';
@@ -285,7 +284,7 @@ describe('a container over an ssh:// host', () => {
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await docker.containers.create(
           {
@@ -327,7 +326,7 @@ describe('a container over an ssh:// host', () => {
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await docker.containers.create(
           {
@@ -378,7 +377,7 @@ describe('a container over an ssh:// host', () => {
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await docker.containers.create(
           { Image: IMAGE, Labels: { [TEST_LABEL]: run } },
@@ -423,7 +422,7 @@ describe('the connections to an ssh:// host', () => {
         ['-F', await sshConfig(sshd)],
         t.signal,
       );
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         await Promise.all([
           docker.info({ signal: t.signal }),
@@ -590,7 +589,7 @@ console.log('connected');
         ],
         t.signal,
       );
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await docker.containers.create(
           { Image: IMAGE, Labels: { [TEST_LABEL]: run } },
@@ -629,7 +628,7 @@ console.log('connected');
       await using local = await localEngine(t.signal);
       await using sshd = await startEngineSshd();
       const file = await sshConfig(sshd);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await local.containers.create(
           {

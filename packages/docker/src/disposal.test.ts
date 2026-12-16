@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -14,7 +13,7 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { IMAGE, TEST_LABEL, removeLabeled } from './testing/engine.ts';
+import { IMAGE, TEST_LABEL, heldRun, removeLabeled } from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
 import {
   localEngineSocket,
@@ -63,7 +62,7 @@ console.log(JSON.stringify(await Promise.all(pending)));
 `;
 
 describe('disposal of a client with open streams', () => {
-  test('an open followLogs() and an open spawn() iteration reject with a DockerError that says that the client was disposed', async () => {
+  test('an open followLogs() and an open spawn() iteration reject with a DockerError that says that the client was disposed', async (t) => {
     // Arrange
     await using cleaner = await Docker.connect({
       clock: globalThis,
@@ -71,7 +70,7 @@ describe('disposal of a client with open streams', () => {
     });
     if (!(await cleaner.images.inspect(IMAGE)))
       await cleaner.images.pull(IMAGE);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const docker = await Docker.connect({
         clock: globalThis,
@@ -120,7 +119,7 @@ describe('disposal of a client with open streams', () => {
       if (!(await cleaner.images.inspect(IMAGE))) {
         await cleaner.images.pull(IMAGE);
       }
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(
@@ -156,7 +155,7 @@ describe('disposal of a client with open streams', () => {
       if (!(await cleaner.images.inspect(IMAGE))) {
         await cleaner.images.pull(IMAGE);
       }
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(

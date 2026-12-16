@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { Command } from '@zukhruf/process';
 
+import type { EngineApi } from '../index.ts';
 import { IMAGE, TEST_LABEL, connect } from './engine.ts';
 import { holdReaper, processRun, reaperName } from './reaper.ts';
 import { inheritedEnvironment } from './scenario.ts';
@@ -145,6 +146,103 @@ test('a test process killed with SIGKILL leaves no container, network, volume, b
       ownNetwork: true,
       ownVolume: true,
       ownTag: true,
+    },
+  );
+});
+
+test('a test process whose reaper is removed under its hold holds a new reaper of its run with no call of its own, and that reaper removes its objects once it is killed', async (t) => {
+  // Arrange
+  await using docker = await connect(IMAGE, t.signal);
+  if ((await docker.images.inspect(SHARED, { signal: t.signal })) === undefined)
+    await docker.images.pull(SHARED, { signal: t.signal });
+  await using cleanup = new AsyncDisposableStack();
+  const child = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', TEST_PROCESS],
+    {
+      name: 'the test process',
+      env: inheritedEnvironment(),
+      clock: globalThis,
+    },
+  ).start({ stderr: 'inherit', signal: t.signal });
+  cleanup.use(child);
+  const printed = await child.lines()[Symbol.asyncIterator]().next();
+  assert.equal(printed.done, false, 'the test process printed what it made');
+  const made = madeOn(printed.value);
+  const name = reaperName(made.run);
+  cleanup.defer(async () => {
+    await (
+      await docker.containers.find(made.container)
+    )?.remove({
+      force: true,
+      v: true,
+    });
+    await (await docker.networks.find(made.network))?.remove();
+    await (await docker.volumes.find(made.volume))?.remove({ force: true });
+    await docker.images.remove(made.image, { force: true });
+    await docker.images.remove(made.tag);
+    await (await docker.containers.find(name))?.remove({ force: true });
+  });
+  const first = await docker.containers.find(name, { signal: t.signal });
+  assert.ok(first, 'the test process holds a reaper of its run');
+  const events = await docker.watch({
+    filters: { container: [name] },
+    signal: t.signal,
+  });
+  cleanup.defer(() => {
+    events.destroy();
+  });
+
+  // Act
+  await first.remove({ force: true });
+  // One iterator for both waits: find() would end the stream after the first.
+  const pending: AsyncIterator<EngineApi.EventMessage> =
+    events[Symbol.asyncIterator]();
+  const next = async (
+    wanted: (event: EngineApi.EventMessage) => boolean,
+  ): Promise<EngineApi.EventMessage | undefined> => {
+    for (;;) {
+      const event = await pending.next();
+      if (event.done === true) return undefined;
+      if (wanted(event.value)) return event.value;
+    }
+  };
+  const started = await next(
+    (event) => event.Action === 'start' && event.Actor?.ID !== first.id,
+  );
+  const second = started?.Actor?.ID;
+  assert.ok(second, 'a new reaper of the run started');
+  const held = await next(
+    (event) =>
+      event.Actor?.ID === second &&
+      event.Action?.startsWith('exec_start') === true,
+  );
+  assert.ok(held, 'the test process asked the new reaper for a hold');
+  const reaper = await docker.containers.find(second, { signal: t.signal });
+  assert.ok(reaper, 'the new reaper of the run is on the engine');
+  const removed = reaper.wait({ condition: 'removed', signal: t.signal });
+  child.signal('SIGKILL');
+  await child.ended;
+  await removed;
+
+  // Assert
+  const exists = async (find: Promise<unknown>) => (await find) !== undefined;
+  assert.deepEqual(
+    {
+      container: await exists(docker.containers.find(made.container)),
+      network: await exists(docker.networks.find(made.network)),
+      volume: await exists(docker.volumes.find(made.volume)),
+      image: await exists(docker.images.inspect(made.image)),
+      tag: await exists(docker.images.inspect(made.tag)),
+      shared: await exists(docker.images.inspect(SHARED)),
+    },
+    {
+      container: false,
+      network: false,
+      volume: false,
+      image: false,
+      tag: false,
+      shared: true,
     },
   );
 });

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -16,7 +15,7 @@ import {
   NotAFileError,
   PathNotFoundError,
 } from './index.ts';
-import { TEST_LABEL, removeLabeled } from './testing/engine.ts';
+import { TEST_LABEL, heldRun, removeLabeled } from './testing/engine.ts';
 
 /** A small base at a pinned tag. Each build names linux/amd64, so the base is pulled for it, as ADR 0016 says the caller does. */
 const BASE = 'alpine:3.20.3';
@@ -107,10 +106,10 @@ async function readText(
 }
 
 describe('docker.images.build()', () => {
-  test('a RUN that fails rejects with BuildFailedError, with the name of its step and the last 64 KiB of its output, and tags no image', async () => {
+  test('a RUN that fails rejects with BuildFailedError, with the name of its step and the last 64 KiB of its output, and tags no image', async (t) => {
     // Arrange
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:failed`;
     const command = `head -c 70000 /dev/zero | tr '\\0' x; echo; echo end-${run}; exit 3`;
     try {
@@ -146,10 +145,10 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('a base image that is not on the engine rejects with BuildFailedError, whose step or output names the image', async () => {
+  test('a base image that is not on the engine rejects with BuildFailedError, whose step or output names the image', async (t) => {
     // Arrange
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const missing = `zukhruf-missing-${run}:1`;
     try {
       // Act
@@ -176,10 +175,10 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('a base image that only the engine has builds: the build uses the image that the caller pulled, and does not ask the registry to pull it', async () => {
+  test('a base image that only the engine has builds: the build uses the image that the caller pulled, and does not ask the registry to pull it', async (t) => {
     // Arrange: a name of the base that no registry has.
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const base = `zukhruf-test-${run}-base:1`;
     const name = `zukhruf-test-${run}:local`;
     await docker.images.tag(BASE, base);
@@ -197,10 +196,10 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('an abort of the signal rejects with its reason and stops the running step on the engine, so no image gets the name', async () => {
+  test('an abort of the signal rejects with its reason and stops the running step on the engine, so no image gets the name', async (t) => {
     // Arrange
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:aborted`;
     const controller = new AbortController();
     const reason = new Error('stop the build');
@@ -241,7 +240,7 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('files in memory build: each file and directory is in the image with its mode, a string as UTF-8, and the mtime of the clock', async () => {
+  test('files in memory build: each file and directory is in the image with its mode, a string as UTF-8, and the mtime of the clock', async (t) => {
     // Arrange
     const now = Date.UTC(2003, 4, 6, 7, 8, 9);
     await using docker = await connect({
@@ -250,7 +249,7 @@ describe('docker.images.build()', () => {
       performance: globalThis.performance,
       Date: { now: () => now },
     });
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:files`;
     // The run in the text: the cache key of COPY reads no mtime, so a context that an earlier run sent would give its old mtime.
     const text = `héllo wörld ✓ مرحبا 🐳 ${run}\n`;
@@ -307,12 +306,12 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('a context whose first entry has a name of more than 100 bytes builds, from files and from a folder', async () => {
+  test('a context whose first entry has a name of more than 100 bytes builds, from files and from a folder', async (t) => {
     // Arrange: such a name needs a PAX header, whose records fill the first
     // 1024 bytes of a plain tar that BuildKit reads to tell a tar from a Dockerfile.
     await using docker = await connect();
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const fromFiles = `zukhruf-test-${run}:files`;
     const fromFolder = `zukhruf-test-${run}:folder`;
     // '0' comes before 'Dockerfile' in the byte order of the walk of a folder.
@@ -347,12 +346,12 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('a folder builds as its .dockerignore filters it, with an exception inside an excluded folder, the Dockerfile and .dockerignore always sent, and each mode, mtime, link and owner 0:0', async () => {
+  test('a folder builds as its .dockerignore filters it, with an exception inside an excluded folder, the Dockerfile and .dockerignore always sent, and each mode, mtime, link and owner 0:0', async (t) => {
     // Arrange
     await using docker = await connect();
     await using scratch = await new TemporaryFiles().directory('docker-test-');
     const folder = scratch.path;
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:folder`;
     await writeFile(
       join(folder, 'Dockerfile'),
@@ -412,10 +411,10 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('a tar archive of the caller goes as it is: an uncompressed one builds, and one whose first entry needs a PAX header fails, as the README says', async () => {
+  test('a tar archive of the caller goes as it is: an uncompressed one builds, and one whose first entry needs a PAX header fails, as the README says', async (t) => {
     // Arrange
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}:archive`;
     const pax = `zukhruf-test-${run}:pax`;
     const file = (path: string, text: string) => {
@@ -464,10 +463,10 @@ describe('docker.images.build()', () => {
     }
   });
 
-  test('t, buildargs, labels, target, dockerfile and platform reach the image, and the result is its ID', async () => {
+  test('t, buildargs, labels, target, dockerfile and platform reach the image, and the result is its ID', async (t) => {
     // Arrange: a platform that is not the one of the engine, so that a build that drops it gives another one.
     await using docker = await connect();
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const names = [`zukhruf-test-${run}:a`, `zukhruf-test-${run}:b`];
     const architecture =
       (await docker.info()).Architecture === 'x86_64' ? 'arm64' : 'amd64';

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -22,7 +21,13 @@ import {
   skipWithout,
   startEngineSshd,
 } from './testing/engine-sshd.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 import {
   localEngineSocket,
   skipWithoutLocalEngine,
@@ -47,7 +52,7 @@ describe('container.attach()', () => {
   test('an attach before start() gets all output and the exit code', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await docker.containers.create({
         Image: IMAGE,
@@ -75,7 +80,7 @@ describe('container.attach()', () => {
   test('an attach to a running container gets the output from then on and the exit code when it stops', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await docker.containers.create({
         Image: IMAGE,
@@ -116,7 +121,7 @@ describe('container.attach()', () => {
   test('stdin of an attach reaches the main process, and close() ends its input', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await docker.containers.create({
         Image: IMAGE,
@@ -150,7 +155,7 @@ describe('container.attach()', () => {
   test('an attach to an exited container is a ContainerNotRunningError with the state exited, and to a paused one with the state paused', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const exited = await docker.containers.create({
         Image: IMAGE,
@@ -276,7 +281,7 @@ describe('container.attach({ ref: false })', () => {
       await using cleaner = await Docker.connect({ clock: globalThis, host });
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(
@@ -310,7 +315,7 @@ describe('container.attach({ ref: false })', () => {
       await using cleaner = await Docker.connect({ clock: globalThis, host });
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       const scenario = new Command(
         process.execPath,
         [
@@ -356,7 +361,7 @@ describe('container.attach({ ref: false })', () => {
       });
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(
@@ -393,7 +398,7 @@ describe('container.spawn({ ref: false })', () => {
       await using cleaner = await Docker.connect({ clock: globalThis, host });
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(
@@ -429,7 +434,7 @@ describe('container.spawn({ ref: false })', () => {
       });
       if (!(await cleaner.images.inspect(IMAGE)))
         await cleaner.images.pull(IMAGE);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         // Act
         const result = await runScenario(
@@ -456,7 +461,7 @@ describe('containers.run()', () => {
   test('run() gives the output and a non-zero exit code, keeps the labels and removes its container', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const events = await docker.watch({
       filters: { type: ['container'], label: [`${TEST_LABEL}=${run}`] },
       signal: t.signal,
@@ -494,7 +499,7 @@ describe('containers.run()', () => {
   test('with a TTY, run() gives standard error in stdout', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       // Act
       const result = await docker.containers.run({
@@ -516,7 +521,7 @@ describe('containers.run()', () => {
   test('a cancel while the container runs rejects with the reason and removes the container', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const controller = new AbortController();
     const reason = new Error('the caller stopped waiting');
     const events = await docker.watch({
@@ -550,7 +555,7 @@ describe('containers.run()', () => {
   test('a start that fails rejects with its error and removes the container', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const network = `zukhruf-missing-${run}`;
     try {
       // Act

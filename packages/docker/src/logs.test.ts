@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import { Docker } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 
 /** A container of alpine:3 with the label of this test run that runs `script` and exits. */
 async function startScript(
@@ -26,7 +31,7 @@ describe('container.logs()', () => {
   test('logs() gives stdout, stderr and output in the order of the engine, and takes tail, since and timestamps', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startScript(
         docker,
@@ -63,7 +68,7 @@ describe('container.logs()', () => {
   test('the logs of a container with a TTY are all stdout', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startScript(docker, run, 'echo err >&2', true);
       await container.wait({ condition: 'not-running' });
@@ -84,7 +89,7 @@ describe('container.followLogs()', () => {
   test('the iteration gives the chunks as the container writes them and ends when the container stops', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       // The container writes second only after the test read first.
       const container = await startScript(
@@ -118,7 +123,7 @@ describe('container.followLogs()', () => {
   test('an abort of the signal rejects the iteration with its reason', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startScript(docker, run, 'echo first; sleep 300');
       const controller = new AbortController();
@@ -143,7 +148,7 @@ describe('docker.events()', () => {
   test('the events give the start of a container that a filter selects, and an abort rejects the iteration with its reason', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const controller = new AbortController();
     const reason = new Error('the caller stopped reading');
     try {

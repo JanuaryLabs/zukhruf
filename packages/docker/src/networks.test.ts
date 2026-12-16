@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import {
@@ -11,7 +10,13 @@ import {
   NetworkNotFoundError,
   OwnedNetwork,
 } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 
 /** Removes each container, then each network, with the label of this test run. */
 async function removeLabeledAndNetworks(
@@ -29,7 +34,7 @@ describe('docker.networks', () => {
   test('create() with a taken name rejects with NameConflictError, createOrGet() gives the existing network, and find() and list() give the same ID', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}`;
     const filters = { label: [`${TEST_LABEL}=${run}`] };
     try {
@@ -75,7 +80,7 @@ describe('docker.networks', () => {
   test('createOrGet() with a free name creates the network and gives an OwnedNetwork whose disposal removes it, and a remove() of the removed network resolves', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}`;
     try {
       // Act
@@ -100,7 +105,7 @@ describe('docker.networks', () => {
   test('connect() with an alias makes the alias resolvable from another container on the network, and disconnect() takes it away', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const alias = `db-${run.slice(0, 8)}`;
     try {
       const network = await docker.networks.create({
@@ -143,7 +148,7 @@ describe('docker.networks', () => {
   test('remove() of a network with a running connected container rejects with NetworkInUseError that names the container; without it, the disposal removes the network', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const network = await docker.networks.create({
         Name: `zukhruf-test-${run}`,
@@ -180,8 +185,8 @@ describe('docker.networks', () => {
   test('prune() deletes the network that its filter selects and gives its name; a network that a running container uses, and a network outside the filter, stay', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
-    const other = randomUUID();
+    const run = await heldRun(t.signal);
+    const other = await heldRun(t.signal);
     try {
       const idle = await docker.networks.create({
         Name: `zukhruf-test-${run}-idle`,
@@ -222,7 +227,7 @@ describe('docker.networks', () => {
   test("remove() of the pre-defined network 'bridge' rejects with a DockerEngineError with 403, not NetworkInUseError", async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const bridge = await docker.networks.find('bridge');
     assert.ok(bridge);
     try {
@@ -257,7 +262,7 @@ describe('docker.networks', () => {
   test('inspect() of a removed network, and connect() of a running container to it, reject with NetworkNotFoundError, connect() of a created container to it resolves, and connect() of a removed container rejects with ContainerNotFoundError', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const removed = await docker.networks.create({
         Name: `zukhruf-test-${run}-removed`,

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import {
@@ -9,7 +8,13 @@ import {
   VolumeInUseError,
   VolumeNotFoundError,
 } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 
 /** Removes each container, then each volume, with the label of this test run. */
 async function removeLabeledAndVolumes(
@@ -27,7 +32,7 @@ describe('docker.volumes', () => {
   test('create() with a taken name rejects with NameConflictError, and createOrGet() gives the existing volume, with no disposal, and leaves it in place', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}`;
     try {
       await docker.volumes.create({
@@ -66,7 +71,7 @@ describe('docker.volumes', () => {
   test('createOrGet() with a free name creates the volume and gives an OwnedVolume whose disposal removes it', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const name = `zukhruf-test-${run}`;
     try {
       // Act
@@ -91,7 +96,7 @@ describe('docker.volumes', () => {
   test('remove() of a volume that a container uses rejects with VolumeInUseError', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const volume = await docker.volumes.create({
         Labels: { [TEST_LABEL]: run },
@@ -124,7 +129,7 @@ describe('docker.volumes', () => {
   test('inspect() of a removed volume rejects with VolumeNotFoundError, its remove() resolves, and find() gives undefined', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const volume = await docker.volumes.create({
         Labels: { [TEST_LABEL]: run },
@@ -153,7 +158,7 @@ describe('docker.volumes', () => {
   test('a volume with no name gets one from the engine, list() with a label filter gives it, and the disposal of its OwnedVolume removes it', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const filters = { label: [`${TEST_LABEL}=${run}`] };
     try {
       const volume = await docker.volumes.create({

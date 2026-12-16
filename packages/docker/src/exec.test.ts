@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { describe } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
@@ -14,7 +14,13 @@ import {
   type ExecResult,
   IncompleteOutputError,
 } from './index.ts';
-import { IMAGE, TEST_LABEL, connect, removeLabeled } from './testing/engine.ts';
+import {
+  IMAGE,
+  TEST_LABEL,
+  connect,
+  heldRun,
+  removeLabeled,
+} from './testing/engine.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
 
 /** A started container of alpine:3 with the label of this test run, that sleeps. */
@@ -51,7 +57,7 @@ describe('container.exec()', () => {
   test('stdin reaches the command, and the end of the input ends it: cat gives the input back', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
 
@@ -76,7 +82,7 @@ describe('container.exec()', () => {
   test('a command that does not read all of its input gives its result, or an IncompleteOutputError with its exit code, and never an error of the socket: true and head -c1 with 10 MB of stdin', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const stdin = new Uint8Array(10 * 1024 * 1024).fill(0x61);
@@ -111,7 +117,7 @@ describe('container.exec()', () => {
     async (t) => {
       // Arrange
       await using docker = await connect(IMAGE, t.signal);
-      const run = randomUUID();
+      const run = await heldRun(t.signal);
       try {
         const container = await startSleeper(docker, run);
 
@@ -140,7 +146,7 @@ describe('container.exec()', () => {
   test('a character whose bytes come in two writes, with stderr between them, is one character in stdout and output', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
 
@@ -165,7 +171,7 @@ describe('container.exec()', () => {
   test('1 MB of output arrives byte for byte', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       await container.exec({
@@ -197,7 +203,7 @@ describe('container.exec()', () => {
   test('with a TTY, each chunk is stdout', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
 
@@ -226,7 +232,7 @@ describe('container.exec()', () => {
   test('a signal cancels the wait of exec() with its reason, and the command still runs to its end', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const controller = new AbortController();
@@ -294,7 +300,7 @@ describe('container.exec()', () => {
   test('exec() of a stopped container is a ContainerNotRunningError with the state exited, and of a paused one with the state paused', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const stopped = await startSleeper(docker, run);
       await stopped.stop({ t: 0 });
@@ -690,7 +696,7 @@ describe('container.exec()', () => {
   test('exec() of a removed container is a ContainerNotFoundError with its ID', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       await container.remove({ force: true });
@@ -714,7 +720,7 @@ describe('container.spawn()', () => {
   test('an empty write does not end the input, and close() ends it', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const cat = await container.spawn({ Cmd: ['cat'] }, { stdin: true });
@@ -748,7 +754,7 @@ describe('container.spawn()', () => {
   test('a command that writes faster than the caller reads waits for the caller', async (t) => {
     // Arrange: the command writes 1000 blocks of 64 KB and records each block in a file by a rename, so a read never finds it empty.
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const writer = await container.spawn({
@@ -778,7 +784,7 @@ describe('container.spawn()', () => {
   test('a second iteration of a container process rejects', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const echo = await container.spawn({ Cmd: ['echo', 'once'] });
@@ -802,7 +808,7 @@ describe('container.spawn()', () => {
   test('an iteration that ends early and an exit code that no one reads cause no unhandled rejection', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     const unhandled: unknown[] = [];
     const record = (reason: unknown) => unhandled.push(reason);
     process.on('unhandledRejection', record);
@@ -828,7 +834,7 @@ describe('container.spawn()', () => {
   test('an abort of the signal rejects the iteration with its reason', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const controller = new AbortController();
@@ -856,7 +862,7 @@ describe('execProcess.inspect()', () => {
   test('a command that runs is running, with its process ID and no exit code', async (t) => {
     // Arrange: the first output proves that the process started; the answer of the start does not.
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const shell = await container.spawn({
@@ -880,7 +886,7 @@ describe('execProcess.inspect()', () => {
   test('a command that ended is not running, and has its exit code', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const shell = await container.spawn({ Cmd: ['sh', '-c', 'exit 3'] });
@@ -900,7 +906,7 @@ describe('execProcess.inspect()', () => {
   test('an aborted signal rejects with its reason', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const sleep = await container.spawn({ Cmd: ['sleep', '300'] });
@@ -919,7 +925,7 @@ describe('execProcess.inspect()', () => {
   test('the exec of a removed container is a ContainerNotFoundError with its ID', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
-    const run = randomUUID();
+    const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
       const sleep = await container.spawn({ Cmd: ['sleep', '300'] });
