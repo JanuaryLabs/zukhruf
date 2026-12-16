@@ -28,7 +28,7 @@ export class SqliteDeclaration {
 
 // Warnings were encountered during analysis:
 //
-// src/sqlite/sqlite-declaration.ts:125:44 - (ae-forgotten-export) The symbol "Rows" needs to be exported by the entry point sqlite.d.ts
+// src/sqlite/sqlite-declaration.ts:126:44 - (ae-forgotten-export) The symbol "Rows" needs to be exported by the entry point sqlite.d.ts
 
 // (No @packageDocumentation comment for this package)
 

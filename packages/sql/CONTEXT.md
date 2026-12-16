@@ -87,5 +87,5 @@ A SQL Server error that can succeed when the caller runs the same work again, su
 _Avoid_: Retryable (the package does not retry), temporary, recoverable
 
 **Quote identifier**:
-To make a name safe as one identifier in SQL text. On SQL Server: `[` + the name with each `]` doubled + `]`, and a name over 128 characters is refused; T-SQL's `QUOTENAME`, SqlClient's `SqlCommandBuilder.QuoteIdentifier`. On Postgres: `"` + the name with each `"` doubled + `"`, and a name over 63 bytes in UTF-8 is refused, because Postgres cuts a longer one short; pg's `escapeIdentifier`.
+To make a name safe as one identifier in SQL text. On SQL Server: `[` + the name with each `]` doubled + `]`, and a name over 128 characters is refused; T-SQL's `QUOTENAME`, SqlClient's `SqlCommandBuilder.QuoteIdentifier`. On Postgres: `"` + the name with each `"` doubled + `"`, and a name over 63 bytes in UTF-8 is refused, because Postgres cuts a longer one short; pg's `escapeIdentifier`. On SQLite: the same `"` quoting, and a name that holds a NUL is refused, because SQLite ends the SQL text at a NUL (https://sqlite.org/lang_keywords.html).
 _Avoid_: Escape (an escape changes a value, not a name), sanitize, bracket

@@ -1,8 +1,10 @@
 # The sqlite subpath gives quoteIdentifier, which refuses a NUL, and mssql becomes an optional peer as pg and postgres are
 
-Status: Proposed 2026-12-16. Design for review: no code comes before Ezz rules on each change below.
+Status: Accepted 2026-12-16.
 
-Decision-makers: Ezz, on 2026-12-16. From a cross-repo package survey (`/tmp/pkg-survey-2026-12-16/`) he chose to extract SQL identifier quoting. To the question "Where does the SQLite quoteIdentifier live?" he chose "A: sql/sqlite, mssql peer" over "B: sql/sqlite, mssql stays" (5 SQLite consumers take the SQL Server driver) and "C: sqlite-open exports it" (no new dependency; quoting is not an open concern).
+Change 1 is built. Change 2 is backlog #8658: it waits for elt #8654 and datahub #8655, whose hosts of `./sqlserver` must list mssql before a release without it reaches a fresh install.
+
+Decision-makers: Ezz, on 2026-12-16, accepted change 1 'as written' and change 2 '11 hosts follow'. From a cross-repo package survey (`/tmp/pkg-survey-2026-12-16/`) he chose to extract SQL identifier quoting. To the question "Where does the SQLite quoteIdentifier live?" he chose "A: sql/sqlite, mssql peer" over "B: sql/sqlite, mssql stays" (5 SQLite consumers take the SQL Server driver) and "C: sqlite-open exports it" (no new dependency; quoting is not an open concern).
 
 A SQLite store puts a table or column name in SQL text, and SQLite cannot take a name as a parameter. 7 places in 3 repos quote a SQLite name by hand with `"` and a doubled `"`, and none of them refuses the one name SQLite cannot read:
 

@@ -2,7 +2,7 @@
 
 Each host wrote the mssql code behind the driver-free ports of the zukhruf stores: 11 adapters, 12 pools, 9 timeout settings, 7 error classifiers and 5 cancel paths in 4 repos. A fix reached some copies only, such as the rule that a rollback after `XACT_ABORT` checks `@@TRANCOUNT` first. This package owns the ports and the client, so no host writes one.
 
-`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg, its error classes and `quoteIdentifier`. The name follows Go's `database/sql`.
+`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg, its error classes and `quoteIdentifier`. `./sqlite` gives SQLite's `quoteIdentifier` and imports nothing ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The name follows Go's `database/sql`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -180,7 +180,7 @@ The package never retries and never prints. The data source listens to mssql's `
 
 ## Quote an identifier
 
-SQL Server and Postgres take no name as a parameter. `quoteIdentifier` of each subpath makes a name safe as one identifier of its engine. On SQL Server it quotes as `QUOTENAME` does ([ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md)).
+SQL Server, Postgres and SQLite take no name as a parameter. `quoteIdentifier` of each subpath makes a name safe as one identifier of its engine. On SQL Server it quotes as `QUOTENAME` does ([ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md)).
 
 ```ts
 import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
@@ -195,6 +195,15 @@ On Postgres it quotes as pg's `escapeIdentifier` does, and refuses a name over 6
 import { quoteIdentifier } from '@zukhruf/sql/postgres';
 
 const table = `${quoteIdentifier(schema)}.${quoteIdentifier('checkpoints')}`;
+// quoteIdentifier('a"b') gives '"a""b"'
+```
+
+On SQLite it quotes as SQLite reads a quoted identifier, and refuses a name that holds a NUL, which ends SQLite's SQL text. It keeps every other name, the empty one and a name of any length too ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The subpath imports no driver, so it serves `node:sqlite`, better-sqlite3 and DuckDB's SQLite scanner alike.
+
+```ts
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
+
+database.exec(`CREATE TABLE ${quoteIdentifier('a"b')} (v)`);
 // quoteIdentifier('a"b') gives '"a""b"'
 ```
 
@@ -283,7 +292,7 @@ An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sql
 | `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's or tedious's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again.                                                                                                                                                                               |
 | `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                                                                                                                                                                                                  |
 | `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters on SQL Server, or longer than 63 bytes in UTF-8 on Postgres.                                                                                                                                                                                                                                                                                                                                 |
+| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters on SQL Server, longer than 63 bytes in UTF-8 on Postgres, or holding a NUL on SQLite.                                                                                                                                                                                                                                                                                                        |
 | `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`. A COMMIT that Postgres answers with ROLLBACK, in a transaction over a reserved connection, gives `PostgresError` 25P02. A host's own adapter over pg or postgres.js gets the same classes from `mapDriverError(error)`. |
 | `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`. Or the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when the timeout of `sql.end` ran out. Or the host ended pg's pool: pg-pool's "Cannot use a pool after calling end on the pool", which carries no code, so `NodePostgresQueryable` maps it by its pool's state.                |
 
@@ -346,7 +355,7 @@ The changes that callers see:
 | SQL Server error, kinds | Prisma `MappedError` kinds (`@prisma/adapter-mssql` 7.10.1 `dist/index.mjs:468-585`); Go `mssql.Error{Number}`; .NET `SqlException.Number`; Npgsql `PostgresException.SqlState`; mssql `RequestError.number`.                                                                  |
 | Transient               | .NET `DbException.IsTransient`; EF Core `SqlServerTransientExceptionDetector` (175 numbers: its case list without 203); SqlClient `BaselineTransientErrors` (20, retry off by default); Npgsql `PostgresException.IsTransient`.                                                |
 | Stream                  | Go `Rows` (`DB.QueryContext`, `Tx.QueryContext`); .NET `DbDataReader`; postgres.js `cursor()` (`src/query.js:169-213`); mssql `request.toReadableStream()`.                                                                                                                    |
-| Quote identifier        | T-SQL `QUOTENAME`; SqlClient `SqlCommandBuilder.QuoteIdentifier`; Npgsql `NpgsqlCommandBuilder.QuoteIdentifier`; pg and postgres.js `escapeIdentifier`.                                                                                                                        |
+| Quote identifier        | T-SQL `QUOTENAME`; SqlClient `SqlCommandBuilder.QuoteIdentifier`; Npgsql `NpgsqlCommandBuilder.QuoteIdentifier`; pg and postgres.js `escapeIdentifier`; Kysely `SqliteQueryCompiler` (`src/dialect/sqlite/sqlite-query-compiler.ts`).                                          |
 
 ## Built on mssql
 
@@ -559,6 +568,11 @@ export function mapDriverError(error: unknown): unknown;
 export function quoteIdentifier(name: string): string; // RangeError over 63 bytes in UTF-8
 ```
 
+```ts
+// @zukhruf/sql/sqlite
+export function quoteIdentifier(name: string): string; // RangeError for a name that holds a NUL
+```
+
 ## Documentation
 
 **Recipes**
@@ -582,6 +596,7 @@ export function quoteIdentifier(name: string): string; // RangeError over 63 byt
 - [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the SQL Server client is built on mssql, and the package owns only what mssql lacks.
 - [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared.
 - [ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md): a stream gives the rows of the first result set as the server sends them, and a data source takes a connection string.
+- [ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md): the sqlite subpath gives quoteIdentifier, which refuses a NUL, and mssql becomes an optional peer as pg and postgres are.
 
 ## Layers
 
@@ -590,7 +605,9 @@ hosts (elt, deepagents, datahub, text2sql)
   │
   ├──> stores (checkpoint, schema-drift, retrieval, model-middleware, vectors, mutex)
   │       │
-  │       └──> @zukhruf/sql/sqlserver, @zukhruf/sql/postgres: ports + errors
+  │       ├──> @zukhruf/sql/sqlserver, @zukhruf/sql/postgres: ports + errors
+  │       │
+  │       └──> @zukhruf/sql/sqlite: quoteIdentifier (imports nothing)
   │
   ├──> @zukhruf/sql/sqlserver: SqlServerDataSource
   │       │

@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/sql",
   "version": "0.8.70",
-  "description": "A SQL Server client built on mssql, with a signal on each call, a class per error kind and quoteIdentifier; the ports that the stores of zukhruf call to run SQL; and adapters of the Postgres port over postgres.js and pg.",
+  "description": "A SQL Server client on mssql, with a signal on each call and a class per error kind; the ports that the stores of zukhruf call to run SQL; adapters of the Postgres port over postgres.js and pg; and quoteIdentifier for SQL Server, Postgres and SQLite.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,6 +19,7 @@
     "postgres",
     "pg",
     "postgres.js",
+    "sqlite",
     "data-source",
     "transaction",
     "abort-signal"
@@ -31,6 +32,12 @@
       "types": "./dist/postgres/index.d.ts",
       "import": "./dist/postgres/index.js",
       "default": "./dist/postgres/index.js"
+    },
+    "./sqlite": {
+      "@zukhruf/source": "./src/sqlite/index.ts",
+      "types": "./dist/sqlite/index.d.ts",
+      "import": "./dist/sqlite/index.js",
+      "default": "./dist/sqlite/index.js"
     },
     "./sqlserver": {
       "@zukhruf/source": "./src/sqlserver/index.ts",

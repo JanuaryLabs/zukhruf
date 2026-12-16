@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
+import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
@@ -176,7 +177,7 @@ export class SqliteDeclaration {
               const count = Number(
                 database
                   .prepare(
-                    `SELECT count(*) AS n FROM ${quote(found.object.name)}`,
+                    `SELECT count(*) AS n FROM ${quoteIdentifier(found.object.name)}`,
                   )
                   .get()?.n,
               );
@@ -251,7 +252,9 @@ export class SqliteDeclaration {
           if (goneTables.length > 0)
             for (const view of views)
               try {
-                database.prepare(`SELECT * FROM ${quote(view)} WHERE 0`);
+                database.prepare(
+                  `SELECT * FROM ${quoteIdentifier(view)} WHERE 0`,
+                );
               } catch (error) {
                 throw new Error(
                   `The removal of ${goneTables.map(({ name }) => name).join(', ')} breaks the view ${view}.`,
@@ -444,7 +447,9 @@ export class SqliteDeclaration {
     found: SchemaObject,
   ): void {
     const old = `${found.name}_${randomUUID().replaceAll('-', '')}`;
-    database.exec(`ALTER TABLE ${quote(found.name)} RENAME TO ${quote(old)}`);
+    database.exec(
+      `ALTER TABLE ${quoteIdentifier(found.name)} RENAME TO ${quoteIdentifier(old)}`,
+    );
     // The sqlite_sequence row of the table follows the rename.
     const counter = sequence(database, old);
     database.exec(object.sql);
@@ -453,7 +458,7 @@ export class SqliteDeclaration {
     );
     const shared = names(database, old)
       .filter((name) => columns.has(name.toLowerCase()))
-      .map(quote);
+      .map(quoteIdentifier);
     const into = [...shared];
     const from = [...shared];
     // pragma_table_info does not list the rowid, so a copy of the columns
@@ -467,7 +472,7 @@ export class SqliteDeclaration {
     }
     if (into.length > 0)
       database.exec(
-        `INSERT INTO ${quote(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${quote(old)}`,
+        `INSERT INTO ${quoteIdentifier(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${quoteIdentifier(old)}`,
       );
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
@@ -480,7 +485,7 @@ export class SqliteDeclaration {
         .prepare('INSERT INTO sqlite_sequence ("name", "seq") VALUES (?, ?)')
         .run(object.name, counter);
     }
-    database.exec(`DROP TABLE ${quote(old)}`);
+    database.exec(`DROP TABLE ${quoteIdentifier(old)}`);
   }
 }
 
@@ -636,12 +641,10 @@ function stored(
     : { type: String(row.type), name: String(row.name), sql: String(row.sql) };
 }
 
-function quote(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`;
-}
-
 function drop(database: DatabaseSync, object: SchemaObject): void {
-  database.exec(`DROP ${object.type.toUpperCase()} ${quote(object.name)}`);
+  database.exec(
+    `DROP ${object.type.toUpperCase()} ${quoteIdentifier(object.name)}`,
+  );
 }
 
 function names(database: DatabaseSync, table: string): string[] {
@@ -660,7 +663,7 @@ function compiled(database: DatabaseSync): Set<string> {
       .map(({ name }) => String(name))
       .filter((name) => {
         try {
-          database.prepare(`SELECT * FROM ${quote(name)} WHERE 0`);
+          database.prepare(`SELECT * FROM ${quoteIdentifier(name)} WHERE 0`);
           return true;
         } catch {
           // The view was broken before apply.
@@ -675,8 +678,8 @@ function compiled(database: DatabaseSync): Set<string> {
 // trigger on the table for its event, and runs no row: an UPDATE trigger OF a
 // column compiles only when SET names that column.
 function write(database: DatabaseSync, table: string): void {
-  const columns = names(database, table).map(quote);
-  const name = quote(table);
+  const columns = names(database, table).map(quoteIdentifier);
+  const name = quoteIdentifier(table);
   database.prepare(`DELETE FROM ${name} WHERE 0`);
   database.prepare(
     `INSERT INTO ${name} (${columns.join(', ')}) SELECT ${columns.join(', ')} FROM ${name} WHERE 0`,
@@ -726,7 +729,7 @@ function verify(
   for (const table of tables) write(database, table);
   for (const view of views)
     try {
-      database.prepare(`SELECT * FROM ${quote(view)} WHERE 0`);
+      database.prepare(`SELECT * FROM ${quoteIdentifier(view)} WHERE 0`);
     } catch (error) {
       throw new Error(`The rebuild breaks the view ${view}.`, {
         cause: error,
