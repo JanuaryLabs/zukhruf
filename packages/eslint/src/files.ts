@@ -44,6 +44,12 @@ export const NX_JSON = ['**/nx.json'];
 export const TSCONFIG = ['**/tsconfig*.json'];
 /** The workflows and the actions of a repo, which GitHub reads from `.github`. */
 export const GITHUB_ACTIONS = ['**/.github/**/*.{yml,yaml}'];
+export const MARKDOWN = ['**/*.md'];
+/**
+ * Markdown whose text is not edited for a citation: an api-extractor report,
+ * which the tool writes, and an ADR, a dated record kept as written.
+ */
+export const RECORDED_MARKDOWN = ['**/etc/*.api.md', '**/docs/adr/**'];
 /** Flat config never reads .gitignore, so build output is ignored by name. */
 export const BUILD_OUTPUT = [
   '**/dist',

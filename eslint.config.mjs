@@ -442,6 +442,9 @@ export default defineConfig(
       'packages/ssh/src/proxy-command.ts',
       // A synchronous getter: `pane` runs plutil while it builds an Error.
       'packages/macos/tcc/src/service.ts',
+      // A synchronous ESLint rule: create() runs git rev-parse and git ls-files,
+      // and @zukhruf/process has no synchronous API.
+      'packages/eslint/src/markdown/no-line-citation.ts',
       // Windows only: Command#start has no Windows path yet (#6161).
       'packages/mutex/src/lock-stores/file-system/file-lock-store.test.ts',
       // Watches the spawns on diagnostics_channel 'child_process' with an

@@ -18,6 +18,10 @@ _Avoid_: Category, preset
 A named flat-config array that the plugin ships, such as `zukhruf/base`. A repo uses it with `extends: ['zukhruf/base']`.
 _Avoid_: Preset, profile
 
+**Line citation**:
+A token `<path>.<ext>:<line>` in a Markdown doc whose path names a file that the doc's repo tracks. `zukhruf/no-line-citation` reports it; a doc cites the symbol and its file instead.
+_Avoid_: File reference, line reference
+
 **Modern Node**:
 The namespace `modern-node` and the config `modern-node/recommended`. Its checks report code that a newer Node or JavaScript API can replace. A new check of this kind joins the namespace, and it does not get a name under `zukhruf/`.
 _Avoid_: Modernization preset, node-native rule

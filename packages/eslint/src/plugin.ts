@@ -8,6 +8,7 @@ import { diagnostics } from './diagnostics/config.ts';
 import { env } from './environment/config.ts';
 import { githubActions } from './github-actions/config.ts';
 import { hono } from './hono/config.ts';
+import { markdownDocs } from './markdown/config.ts';
 import { nxProjectJson } from './nx-project/config.ts';
 import { packagedApp } from './packaged-app/config.ts';
 import type { Namespace } from './presets.ts';
@@ -33,6 +34,7 @@ export const concepts: readonly Concept[] = [
   nxProjectJson,
   tsconfig,
   githubActions,
+  markdownDocs,
 ];
 
 const configs: Record<string, Linter.Config[]> = {};
