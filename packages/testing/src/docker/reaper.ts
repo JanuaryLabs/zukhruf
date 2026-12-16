@@ -92,7 +92,7 @@ export interface ReaperSettings {
   sweepWait: number;
   /** The tries to take the sweep lease of one server. */
   sweepTries: number;
-  /** The time a `created` sweep lease gets to start before the reaper removes it. */
+  /** The time a `created` sweep or creator lease gets to start before the reaper removes it. */
   leasePatience: number;
   /**
    * The readiness bound of a hold: the longest that a process waits for it
@@ -231,9 +231,10 @@ function dropLoginCommand(): string {
  * The command of the reaper. Each holder is one `cat` exec that holds the
  * door shared. After the last holder ended, it waits the grace, and a holder
  * that comes back stops the countdown. Then it closes the door, removes the
- * run's containers, drops the logins and then the databases that the run
- * recorded (ADR 0032, ADR 0054), removes the run's other volumes and its host
- * directories, does the re-check passes and removes the expired shared
+ * creator leases of any run that stayed created past their patience (#7238),
+ * removes the run's containers, drops the logins and then the databases that
+ * the run recorded (ADR 0032, ADR 0054), removes the run's other volumes and
+ * its host directories, does the re-check passes and removes the expired shared
  * servers, the database and login records of any run whose server is gone
  * (ADR 0032) and the expired stopped
  * reapers, with the door closed. It removes itself, or keeps its
@@ -541,6 +542,24 @@ revive() {
   done
 }
 
+# Removes each creator lease, of any run, that stayed created for longer than
+# REAPER_LEASE_PATIENCE (ADR 0033, #7238): its process died between the
+# create and the start, before it created its run's reaper, so no reaper of
+# that run ever removes it. A waiter gives a created lease the same time
+# (EngineLease.gone). With no -f: the engine lets only one of this removal and
+# the start of the lease succeed, and a creator whose start lost takes a new
+# lease. The list gives the time of each create in UTC, as in forget().
+abandoned() {
+  stale=$(once docker ps -a --no-trunc --filter "label=${LEASE_LABEL}=creator" --filter status=created --format '{{.ID}} {{.CreatedAt}}') || return 0
+  echo "$stale" | while read -r id day time rest; do
+    [ -n "$id" ] || continue
+    born=$(date -u -D '%Y-%m-%d %H:%M:%S' -d "$day $time" +%s) || continue
+    # Whole seconds: the age is at most 1 s more than it reads.
+    [ $((($(date -u +%s) - born - 1) * 1000)) -gt "$REAPER_LEASE_PATIENCE" ] || continue
+    once docker rm "$id" >/dev/null 2>&1
+  done
+}
+
 # Looks through the socket for this reaper, by the value of its own label
 # (ADR 0020, item 14). A socket that does not answer, or that reaches another
 # engine, is not the socket of this reaper's engine. Then the reaper removes
@@ -591,6 +610,7 @@ while :; do
   # again. The lock stays until the exit, so a holder that comes later is
   # refused and holds the next reaper of the run.
   flock -n -x 9 || continue
+  abandoned
   pass
   directories
   checked=0
@@ -706,7 +726,9 @@ function socketSources(endpoint: string): string[] {
  * `requestTimeout`), its re-check passes, `interval` apart, its expiry pass
  * with one sweep, the removal of one expired stopped reaper, the start of one
  * reaper left `created`, and its removal of itself, which takes longer than
- * the update and the rename of a reaper that keeps its container. A pass
+ * the update and the rename of a reaper that keeps its container. The
+ * removal of the abandoned creator leases lists them with their ages and
+ * removes one. A pass
  * makes four removals (the list and the removal of the containers, then of
  * the volumes), each with its first try and `retries` more, `interval` apart
  * and each within `requestTimeout`, and one list of the shared servers. The expiry pass lists the servers and, for one expired
@@ -716,7 +738,8 @@ function socketSources(endpoint: string): string[] {
  * an expired stopped reaper lists them with their ages and removes one. The
  * start of a reaper left `created` lists them, inspects one twice and starts
  * it. Each database to drop, each other expired server, database record or
- * stopped reaper and each other reaper to start adds to this, so a hold that
+ * stopped reaper, each other reaper to start and each other abandoned creator
+ * lease adds to this, so a hold that
  * waits longer fails.
  */
 export function closingTime(settings: ReaperSettings): number {
@@ -727,9 +750,11 @@ export function closingTime(settings: ReaperSettings): number {
   const forgetting = 2 * requestTimeout;
   const revival = 4 * requestTimeout;
   const directories = 2 * requestTimeout;
+  const abandoned = 2 * requestTimeout;
   return (
     (passes + 1) * pass +
     directories +
+    abandoned +
     passes * interval +
     expiry +
     forgetting +

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { Command } from '@zukhruf/process';
 
 import type { EngineApi } from '../index.ts';
+import { LEASE_IMAGE } from './engine-lease.ts';
 import { IMAGE, TEST_LABEL, connect } from './engine.ts';
 import { holdReaper, processRun, reaperName } from './reaper.ts';
 import { inheritedEnvironment } from './scenario.ts';
@@ -147,6 +149,84 @@ test('a test process killed with SIGKILL leaves no container, network, volume, b
       ownVolume: true,
       ownTag: true,
     },
+  );
+});
+
+test('the reaper of a killed test process removes each creator lease, of any run, that stayed created for longer than the lease patience, and keeps a younger one (#7238)', async (t) => {
+  // Arrange
+  await using docker = await connect(IMAGE, t.signal);
+  if (
+    (await docker.images.inspect(LEASE_IMAGE, { signal: t.signal })) ===
+    undefined
+  )
+    await docker.images.pull(LEASE_IMAGE, { signal: t.signal });
+  await using cleanup = new AsyncDisposableStack();
+  // A creator lease as EngineLease.take creates it, whose process died
+  // before its start: no reaper of its run ever comes.
+  const lease = async () => {
+    const created = await docker.containers.create({
+      Image: LEASE_IMAGE,
+      Cmd: ['cat'],
+      OpenStdin: true,
+      StdinOnce: true,
+      Labels: { 'dev.zukhruf.docker.reaper.creator': randomUUID() },
+      HostConfig: { AutoRemove: true },
+    });
+    cleanup.defer(async () => {
+      await (await docker.containers.find(created.id))?.remove({ force: true });
+    });
+    return created;
+  };
+  const abandoned = await lease();
+  const child = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', TEST_PROCESS],
+    {
+      name: 'the test process',
+      env: inheritedEnvironment(),
+      clock: globalThis,
+    },
+  ).start({ stderr: 'inherit', signal: t.signal });
+  cleanup.use(child);
+  const printed = await child.lines()[Symbol.asyncIterator]().next();
+  assert.equal(printed.done, false, 'the test process printed what it made');
+  const made = madeOn(printed.value);
+  cleanup.defer(async () => {
+    await (
+      await docker.containers.find(made.container)
+    )?.remove({
+      force: true,
+      v: true,
+    });
+    await (await docker.networks.find(made.network))?.remove();
+    await (await docker.volumes.find(made.volume))?.remove({ force: true });
+    await docker.images.remove(made.image, { force: true });
+    await docker.images.remove(made.tag);
+    await (
+      await docker.containers.find(reaperName(made.run))
+    )?.remove({ force: true });
+  });
+  const reaper = await docker.containers.find(reaperName(made.run), {
+    signal: t.signal,
+  });
+  assert.ok(reaper, 'the test process holds a reaper of its run');
+  const removed = reaper.wait({ condition: 'removed', signal: t.signal });
+  // The lease patience of the reaper, 5 s, and a second for the whole
+  // seconds of a create time.
+  await delay(7_000, undefined, { signal: t.signal });
+  const young = await lease();
+
+  // Act
+  child.signal('SIGKILL');
+  await child.ended;
+  await removed;
+
+  // Assert
+  const exists = async (id: string) =>
+    (await docker.containers.find(id)) !== undefined;
+  assert.deepEqual(
+    { abandoned: await exists(abandoned.id), young: await exists(young.id) },
+    { abandoned: false, young: true },
   );
 });
 

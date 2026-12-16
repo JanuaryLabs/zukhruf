@@ -63,6 +63,8 @@ const SETTINGS = {
   firstHolder: 60_000,
   /** The tries of the first hold of the process after its first one, when the reaper ends or closes while the hold starts. */
   retries: 10,
+  /** The time a `created` creator lease gets to start before a reaper removes it (#7238). */
+  leasePatience: 5_000,
 } as const;
 
 /** The name of the reaper of the run `runId` on an engine: one reaper for each run (testing ADR 0020, item 7). */
@@ -134,8 +136,9 @@ const HOLD = [
 /**
  * The command of the reaper. Each holder is one `cat` exec that holds the
  * door shared. After the last holder ended, it waits the grace, and a holder
- * that comes back stops the countdown. Then it closes the door and removes
- * the run's objects in the order of Ryuk: containers, networks, volumes,
+ * that comes back stops the countdown. Then it closes the door, removes the
+ * creator leases of any run that stayed created past their patience (#7238),
+ * and removes the run's objects in the order of Ryuk: containers, networks, volumes,
  * labelled images, then the run's image tags by their name, never by the id
  * of their image, which other names share. It does the re-check passes and
  * removes itself.
@@ -201,6 +204,22 @@ tags() {
   names=$(once docker image ls --filter "reference=${TAG_PREFIX}$REAPER_RUN-*" --format '{{.Repository}}:{{.Tag}}')
   [ -z "$names" ] || once docker image rm $names >/dev/null
 }
+# Removes each creator lease, of any run, that stayed created for longer than
+# REAPER_LEASE_PATIENCE (testing ADR 0033, #7238): its process died between
+# the create and the start, before it created its run's reaper, so no reaper
+# of that run ever removes it. With no -f: the engine lets only one of this
+# removal and the start of the lease succeed, and a creator whose start lost
+# takes a new lease. The list gives the time of each create in UTC.
+abandoned() {
+  stale=$(once docker ps -a --no-trunc --filter "label=${CREATOR_LABEL}" --filter status=created --format '{{.ID}} {{.CreatedAt}}') || return 0
+  echo "$stale" | while read -r id day time rest; do
+    [ -n "$id" ] || continue
+    born=$(date -u -D '%Y-%m-%d %H:%M:%S' -d "$day $time" +%s) || continue
+    # Whole seconds: the age is at most 1 s more than it reads.
+    [ $((($(date -u +%s) - born - 1) * 1000)) -gt "$REAPER_LEASE_PATIENCE" ] || continue
+    once docker rm "$id" >/dev/null 2>&1
+  done
+}
 pass() {
   containers
   networks
@@ -256,6 +275,7 @@ while :; do
   # again. The lock stays until the exit, so a holder that comes later is
   # refused and holds the next reaper of the run.
   flock -n -x 9 || continue
+  abandoned
   pass
   checked=0
   while [ "$checked" -lt "$REAPER_PASSES" ]; do
@@ -302,6 +322,7 @@ function reaperRequest(
       `REAPER_PASSES=${SETTINGS.passes}`,
       `REAPER_REQUEST_TIMEOUT=${SETTINGS.requestTimeout}`,
       `REAPER_FIRST_HOLDER=${SETTINGS.firstHolder}`,
+      `REAPER_LEASE_PATIENCE=${SETTINGS.leasePatience}`,
       `REAPER_SCRIPT=${script()}`,
     ],
     Labels: {

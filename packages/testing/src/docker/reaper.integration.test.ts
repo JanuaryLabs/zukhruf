@@ -2595,6 +2595,59 @@ exec sleep 3600`,
     );
   });
 
+  test('a reaper removes each creator lease, of any run, that stayed created for longer than the lease patience, and keeps a younger one (#7238)', async (t) => {
+    const run = randomUUID();
+    const other = randomUUID();
+    await using cleanup = new AsyncDisposableStack();
+    cleanup.defer(() => removeRun(other));
+    cleanup.defer(() => removeRun(run));
+    await present(LEASE_IMAGE);
+    await present(REAPER_IMAGE);
+    // A patience that the younger lease does not reach before the reaper's
+    // look, also on a loaded engine, where a list of every container can
+    // take longer than the shipped request time limit (#7238).
+    const settings = {
+      ...quick,
+      leasePatience: 30_000,
+      requestTimeout: 60_000,
+    };
+    // A creator lease as EngineLease.take creates it, whose process died
+    // before its start: no reaper of its run ever comes.
+    const lease = () =>
+      docker.containers.create({
+        Image: LEASE_IMAGE,
+        Cmd: ['cat'],
+        OpenStdin: true,
+        StdinOnce: true,
+        Labels: { [RUN_LABEL]: other, [LEASE_KIND_LABEL]: 'creator' },
+        HostConfig: { AutoRemove: true },
+      });
+    const abandoned = await lease();
+    await delay(settings.leasePatience + 2_000);
+    const young = await lease();
+    const reaper = await docker.containers.create(
+      reaperRequest(
+        run,
+        settings,
+        '/var/run/docker.sock',
+        directoryParent(docker.host),
+        GONE_CREATOR,
+      ),
+      { name: reaperName(run) },
+    );
+
+    await reaper.start();
+
+    await reaperRemoved(t, run, async () => {});
+    assert.deepEqual(
+      {
+        abandoned: await exists(abandoned.id),
+        young: await exists(young.id),
+      },
+      { abandoned: false, young: true },
+    );
+  });
+
   // Each kind drops with its own client and SQL. The disposal of a SQL Server
   // database drops it through mssql, over a connection of its own to master
   // (ADR 0052): no exec of the engine carries that drop.
