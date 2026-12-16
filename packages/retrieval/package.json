@@ -55,6 +55,7 @@
   },
   "files": [
     "dist",
+    "lib",
     "!dist/spec/**",
     "!**/*.tsbuildinfo",
     "!**/*.test.*"

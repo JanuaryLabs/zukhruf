@@ -170,3 +170,6 @@ packages/information-filtering/relevance-filtering/eval/results
 
 # The native libraries of @zukhruf/sqlite-open, which its native target builds.
 /packages/sqlite/open/lib
+
+# The native library of @zukhruf/retrieval (retrieval_bm25), which its native target builds.
+/packages/retrieval/lib

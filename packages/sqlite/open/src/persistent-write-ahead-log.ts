@@ -40,8 +40,21 @@ export class PersistentWriteAheadLog implements Journal {
         cause.code !== 'ERR_LOAD_SQLITE_EXTENSION'
       )
         throw cause;
+      let platforms: string[];
+      try {
+        platforms = readdirSync(lib);
+      } catch (error) {
+        if (
+          !Error.isError(error) ||
+          !('code' in error) ||
+          error.code !== 'ENOENT'
+        )
+          throw error;
+        platforms = [];
+      }
+      if (platforms.includes(platform)) throw cause;
       throw new Error(
-        `@zukhruf/sqlite-open has no native library for ${platform}. It has one for ${readdirSync(lib).join(', ')}.`,
+        `@zukhruf/sqlite-open has no native library for ${platform}. ${platforms.length === 0 ? 'It has none.' : `It has one for ${platforms.join(', ')}.`}`,
         { cause },
       );
     }

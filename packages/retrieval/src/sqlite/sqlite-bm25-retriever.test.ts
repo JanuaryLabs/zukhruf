@@ -23,29 +23,78 @@ import {
 import { RecordingMetadata } from '../testing/recording-metadata.ts';
 
 function contract(passages: readonly KeywordPassage[]): DatabaseSync {
-  const database = open(':memory:');
+  const database = open(':memory:', { allowExtension: true });
   writeKeywordContract(database, passages);
   return database;
 }
 
-// The value of FTS5's own ranking function, which the score negates.
-const engineBm25 = (database: DatabaseSync, match: string) =>
-  database
-    .prepare(
-      `SELECT p.id, bm25(docs_passages_fts) AS bm25 FROM docs_passages_fts JOIN docs_passages p ON p.rowid = docs_passages_fts.rowid WHERE docs_passages_fts MATCH ?`,
-    )
-    .all(match)
-    .map(({ id, bm25 }): [string, number] => [String(id), -Number(bm25)]);
+/**
+ * Lucene's BM25Similarity, by hand: each word of `query` adds, to each
+ * passage that holds it, idf * f / (f + k1 * (1 - b + b * D / avgdl)), with
+ * idf = ln(1 + (N - n + 0.5) / (n + 0.5)). N is the passages, n the passages
+ * that hold the word, f its count in the passage, D the words of the
+ * passage and avgdl the words of all passages divided by N. A word is a
+ * white-space word in lower case, as unicode61 splits the texts of these
+ * tests. A repeated word of the query adds once for each repeat.
+ */
+function lucene(
+  passages: readonly KeywordPassage[],
+  query: string,
+  { k1, b }: { readonly k1: number; readonly b: number } = { k1: 1.2, b: 0.75 },
+): Map<string, number> {
+  const words = passages.map(({ id, text }) => ({
+    id,
+    words: text.toLowerCase().split(/\s+/),
+  }));
+  const avgdl =
+    words.reduce((sum, passage) => sum + passage.words.length, 0) /
+    passages.length;
+  const scores = new Map<string, number>();
+  for (const term of query.toLowerCase().split(/\s+/)) {
+    const n = words.filter((passage) => passage.words.includes(term)).length;
+    const idf = Math.log(1 + (passages.length - n + 0.5) / (n + 0.5));
+    for (const passage of words) {
+      const f = passage.words.filter((word) => word === term).length;
+      if (f === 0) continue;
+      const D = passage.words.length;
+      scores.set(
+        passage.id,
+        (scores.get(passage.id) ?? 0) +
+          (idf * f) / (f + k1 * (1 - b + (b * D) / avgdl)),
+      );
+    }
+  }
+  return scores;
+}
 
-test('the passages come best first with -bm25() as the score, so a better match has a higher score, and a tie goes to the smaller id', async () => {
+/** Each score within 1e-12 of the one expected, as a JavaScript sum and the C sum can differ in the last bits. */
+function assertScores(
+  actual: readonly (readonly [string, number | undefined])[],
+  expected: readonly (readonly [string, number])[],
+): void {
+  assert.deepEqual(
+    actual.map(([id]) => id),
+    expected.map(([id]) => id),
+  );
+  for (const [i, [id, score]] of actual.entries()) {
+    const want = expected[i]?.[1] ?? Number.NaN;
+    assert.ok(
+      Math.abs((score ?? Number.NaN) - want) <= 1e-12,
+      `${id}: ${score} against ${want}`,
+    );
+  }
+}
+
+test('the passages come best first with BM25 as Lucene scores it, so a better match has a higher score, and a tie goes to the smaller id', async () => {
   // Arrange
-  using database = contract([
+  const corpus = [
     { id: 'c', text: 'signing certificates expire' },
     { id: 'k2', text: 'rotate the signing key' },
     { id: 'b', text: 'rotate key key key' },
     { id: 'k1', text: 'rotate the signing key' },
     { id: 'd', text: 'nothing here at all' },
-  ]);
+  ];
+  using database = contract(corpus);
   const retriever = new SqliteBM25Retriever({
     matching: new CommonTermsMatch(
       new SqliteKeywordIndex({
@@ -65,9 +114,9 @@ test('the passages come best first with -bm25() as the score, so a better match 
 
   // Assert
   assert.deepEqual(ids(results), ['b', 'k1', 'k2']);
-  assert.deepEqual(
+  assertScores(
     results.map(({ passage, score }) => [passage.id, score]),
-    engineBm25(database, 'rotate key').toSorted(
+    [...lucene(corpus, 'rotate key')].toSorted(
       ([a, x], [b, y]) => y - x || a.localeCompare(b),
     ),
   );
@@ -86,7 +135,7 @@ test('the passages come best first with -bm25() as the score, so a better match 
 
 test('passages that are a view with an integer rowid column are searched through that rowid, and the rowid is not metadata', async () => {
   // Arrange: the rowid of the keywords is in another order than their ids.
-  using database = open(':memory:');
+  using database = open(':memory:', { allowExtension: true });
   database.exec(`
     ${keywordContractSchema}
     INSERT INTO docs_parts VALUES ('doc-a', 0, 0, 13, 'compile C code', 'gcc'), ('doc-b', 0, 0, 21, 'fix a broken git repo', 'git');
@@ -521,7 +570,7 @@ test('an aborted keyword search rejects with the reason of its signal', async ()
 
 test('a passages relation and an index whose names need quoting are searched by those names', async () => {
   // Arrange
-  using database = open(':memory:');
+  using database = open(':memory:', { allowExtension: true });
   database.exec(`
     CREATE TABLE "docs ""keywords""" (rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, source TEXT NOT NULL, seq INTEGER NOT NULL, start INTEGER NOT NULL, "end" INTEGER NOT NULL, text TEXT NOT NULL) STRICT;
     CREATE VIRTUAL TABLE "docs ""fts""" USING fts5(text, content = 'docs "keywords"');
@@ -763,9 +812,13 @@ test('a cutoffFrequency under 1 is a share of the passages that the index holds'
   const results = { half: await search(0.5), most: await search(0.75) };
 
   // Assert: half is 2 passages, so 'thrice' is common; 3 of 4 holds both.
+  // N = 4 and avgdl = 5 / 4. The idf of 'twice' (in 2) is ln 2 = 0.6931 and
+  // of 'thrice' (in 3) ln(1 + 1.5 / 3.5) = 0.3567. At k1 1.2 and b 0.75, t1
+  // (2 words, both) scores 1.0498 / 2.74 = 0.3831, t2 (1 word) 0.6931 / 2.02
+  // = 0.3431, and h1 and h2 0.3567 / 2.02 = 0.1766 each.
   assert.deepEqual(results, {
     half: ['t1', 't2'],
-    most: ['t1', 'h1', 'h2', 't2'],
+    most: ['t1', 't2', 'h1', 'h2'],
   });
 });
 
@@ -818,13 +871,9 @@ void test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY], (value) =>
 
 void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
   test(`a topK of ${topK} in the call is a RangeError before any statement runs, as Elasticsearch refuses a bad size`, async () => {
-    // Arrange: the authorizer sees each statement that SQLite compiles.
+    // Arrange: the authorizer sees each statement that SQLite compiles after
+    // the keyword index has loaded its native library.
     using database = contract([{ id: 'k', text: 'rotate the signing key' }]);
-    const statements: number[] = [];
-    database.setAuthorizer((action) => {
-      statements.push(action);
-      return constants.SQLITE_OK;
-    });
     const retriever = new SqliteBM25Retriever({
       matching: new CommonTermsMatch(
         new SqliteKeywordIndex({
@@ -837,6 +886,11 @@ void test.each([-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY], (topK) =>
         }),
         { cutoffFrequency: 20_000 },
       ),
+    });
+    const statements: number[] = [];
+    database.setAuthorizer((action) => {
+      statements.push(action);
+      return constants.SQLITE_OK;
     });
 
     // Act
@@ -881,7 +935,7 @@ test("a topK of 0 in the call gives no passages, as Elasticsearch's size 0", asy
 function sources(
   passages: readonly (KeywordPassage & { readonly source: string })[],
 ): DatabaseSync {
-  const database = open(':memory:');
+  const database = open(':memory:', { allowExtension: true });
   database.exec(keywordContractSchema);
   const part = database.prepare(
     'INSERT INTO docs_parts VALUES (?, ?, 0, ?, ?, ?)',
@@ -916,8 +970,8 @@ const indexOf = (database: DatabaseSync) =>
     table: 'docs_passages_fts',
   });
 
-// Passages that hold no term of the queries, so each term is rare enough
-// for bm25 to score it above 0.
+// Passages that hold no term of the queries; they add to N and to the
+// words of the index.
 const filler = Array.from({ length: 20 }, (_, i) => ({
   id: `f${String(i).padStart(2, '0')}`,
   source: `F${i}`,
@@ -926,7 +980,7 @@ const filler = Array.from({ length: 20 }, (_, i) => ({
 
 test('under a FieldCollapse on source, topK counts sources, not passages: where the 4 best passages are of one source, a topK of 3 gives the best passage of each of 3 sources, with the score of that passage and the source it stands for (#6863)', async () => {
   // Arrange: a1..a4 of source A outrank b1 and c1.
-  using database = sources([
+  const corpus = [
     { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate' },
     { id: 'a2', source: 'A', text: 'rotate rotate rotate' },
     { id: 'a3', source: 'A', text: 'rotate rotate rotate the' },
@@ -934,7 +988,8 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
     { id: 'b1', source: 'B', text: 'rotate the signing key' },
     { id: 'c1', source: 'C', text: 'rotate the signing key now' },
     ...filler,
-  ]);
+  ];
+  using database = sources(corpus);
   const index = indexOf(database);
   const plain = new SqliteBM25Retriever({ matching: new OrMatch(index) });
   const bySource = new SqliteBM25Retriever({
@@ -948,13 +1003,22 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
 
   // Assert
   assert.deepEqual(ids(passages), ['a1', 'a2', 'a3']);
-  const scores = new Map(engineBm25(database, 'rotate'));
+  const scores = lucene(corpus, 'rotate');
+  const score = (id: string) => scores.get(id) ?? Number.NaN;
   assert.deepEqual(
-    heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
+    heads.map(({ passage, collapse }) => [passage.id, collapse]),
     [
-      ['a1', scores.get('a1'), { field: 'source', values: ['A'] }],
-      ['b1', scores.get('b1'), { field: 'source', values: ['B'] }],
-      ['c1', scores.get('c1'), { field: 'source', values: ['C'] }],
+      ['a1', { field: 'source', values: ['A'] }],
+      ['b1', { field: 'source', values: ['B'] }],
+      ['c1', { field: 'source', values: ['C'] }],
+    ],
+  );
+  assertScores(
+    heads.map(({ passage, score: value }) => [passage.id, value]),
+    [
+      ['a1', score('a1')],
+      ['b1', score('b1')],
+      ['c1', score('c1')],
     ],
   );
   assert.deepEqual(heads[1]?.passage, {
@@ -970,13 +1034,14 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
 
 test('a SumScore ranks a source by the sum of the scores of its passages, so many good passages outrank one better passage, which MaxScore, the default, ranks first', async () => {
   // Arrange: m1 is the best passage; source S has three that are each worse.
-  using database = sources([
+  const corpus = [
     { id: 'm1', source: 'M', text: 'rotate rotate rotate' },
     { id: 's1', source: 'S', text: 'rotate the key' },
     { id: 's2', source: 'S', text: 'rotate the signing key' },
     { id: 's3', source: 'S', text: 'rotate a key' },
     ...filler,
-  ]);
+  ];
+  using database = sources(corpus);
   const index = indexOf(database);
   const byBest = new SqliteBM25Retriever({
     matching: new OrMatch(index),
@@ -995,26 +1060,28 @@ test('a SumScore ranks a source by the sum of the scores of its passages, so man
   const summed = (await bySum.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate'));
+  const scores = lucene(corpus, 'rotate');
   const score = (id: string) => scores.get(id) ?? Number.NaN;
-  assert.deepEqual(ids(best), ['m1', 's1']);
-  assert.deepEqual(
-    best.map(({ score: value }) => value),
-    [score('m1'), score('s1')],
+  assertScores(
+    best.map(({ passage, score: value }) => [passage.id, value]),
+    [
+      ['m1', score('m1')],
+      ['s1', score('s1')],
+    ],
   );
-  assert.deepEqual(ids(summed), ['s1', 'm1']);
-  assert.ok(
-    Math.abs(
-      (summed[0]?.score ?? 0) - (score('s1') + score('s2') + score('s3')),
-    ) < 1e-9,
+  assertScores(
+    summed.map(({ passage, score: value }) => [passage.id, value]),
+    [
+      ['s1', score('s1') + score('s2') + score('s3')],
+      ['m1', score('m1')],
+    ],
   );
-  assert.equal(summed[1]?.score, score('m1'));
 });
 
 test('a FieldCollapse over another collapses the heads of the level below by their scores, and each head carries the value it stands for at each level', async () => {
   // Arrange: sources S1 and S2 are of product p, S3 of product q. Under a
   // sum S1 outranks S2, whose one passage is the best of all.
-  using database = sources([
+  const corpus = [
     { id: 's1a', source: 'S1', product: 'p', text: 'rotate the key' },
     { id: 's1b', source: 'S1', product: 'p', text: 'rotate a key' },
     { id: 's2a', source: 'S2', product: 'p', text: 'rotate rotate rotate' },
@@ -1025,7 +1092,8 @@ test('a FieldCollapse over another collapses the heads of the level below by the
       text: 'rotate the signing key now',
     },
     ...filler,
-  ]);
+  ];
+  using database = sources(corpus);
   const retriever = new SqliteBM25Retriever({
     matching: new OrMatch(indexOf(database)),
     grouping: new FieldCollapse({
@@ -1038,7 +1106,7 @@ test('a FieldCollapse over another collapses the heads of the level below by the
   const heads = (await retriever.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate'));
+  const scores = lucene(corpus, 'rotate');
   const score = (id: string) => scores.get(id) ?? Number.NaN;
   assert.ok(score('s1a') + score('s1b') > score('s2a'));
   assert.deepEqual(
@@ -1063,7 +1131,7 @@ test('a FieldCollapse over another collapses the heads of the level below by the
     ],
   );
   assert.ok(
-    Math.abs((heads[0]?.score ?? 0) - (score('s1a') + score('s1b'))) < 1e-9,
+    Math.abs((heads[0]?.score ?? 0) - (score('s1a') + score('s1b'))) <= 1e-12,
   );
 });
 
@@ -1131,7 +1199,7 @@ test('under a grouping CommonTermsMatch counts groups, not passages: a word in m
 test('a passage that heads several groups of a multi-valued field carries their values best group first, and the score of its best group', async () => {
   // Arrange: h1 is in groups z and a, z2 in z only, so under a sum z
   // outranks a, and h1, the best passage, heads both.
-  using database = sources([
+  const corpus = [
     {
       id: 'h1',
       source: 'H',
@@ -1140,7 +1208,8 @@ test('a passage that heads several groups of a multi-valued field carries their 
     },
     { id: 'z2', source: 'Z', product: '["z"]', text: 'rotate the key' },
     ...filler,
-  ]);
+  ];
+  using database = sources(corpus);
   const retriever = new SqliteBM25Retriever({
     matching: new OrMatch(indexOf(database)),
     grouping: new FieldCollapse({
@@ -1153,7 +1222,7 @@ test('a passage that heads several groups of a multi-valued field carries their 
   const heads = (await retriever.retrieve('rotate')).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate'));
+  const scores = lucene(corpus, 'rotate');
   assert.deepEqual(
     heads.map(({ passage, collapse }) => [passage.id, collapse]),
     [['h1', { field: 'metadata.product', values: ['z', 'a'] }]],
@@ -1161,14 +1230,14 @@ test('a passage that heads several groups of a multi-valued field carries their 
   assert.ok(
     Math.abs(
       (heads[0]?.score ?? 0) -
-        ((scores.get('h1') ?? 0) + (scores.get('z2') ?? 0)),
-    ) < 1e-9,
+        ((scores.get('h1') ?? Number.NaN) + (scores.get('z2') ?? Number.NaN)),
+    ) <= 1e-12,
   );
 });
 
 test('under InnerHits a keyword retriever gives each head it gives the other passages of its group, best first, at most size of them, and the total of them all', async () => {
   // Arrange: a1..a4 of source A outrank b1 and c1.
-  using database = sources([
+  const corpus = [
     { id: 'a1', source: 'A', text: 'rotate rotate rotate rotate' },
     { id: 'a2', source: 'A', text: 'rotate rotate rotate' },
     { id: 'a3', source: 'A', text: 'rotate rotate rotate the' },
@@ -1176,7 +1245,8 @@ test('under InnerHits a keyword retriever gives each head it gives the other pas
     { id: 'b1', source: 'B', text: 'rotate the signing key' },
     { id: 'c1', source: 'C', text: 'rotate the signing key now' },
     ...filler,
-  ]);
+  ];
+  using database = sources(corpus);
   const retriever = new SqliteBM25Retriever({
     matching: new OrMatch(indexOf(database)),
     grouping: new InnerHits({
@@ -1189,26 +1259,428 @@ test('under InnerHits a keyword retriever gives each head it gives the other pas
   const heads = (await retriever.retrieve('rotate', { topK: 2 })).passages;
 
   // Assert
-  const scores = new Map(engineBm25(database, 'rotate'));
+  const scores = lucene(corpus, 'rotate');
+  const score = (id: string) => scores.get(id) ?? Number.NaN;
   assert.deepEqual(
-    heads.map(({ passage, score, innerHits }) => [
+    heads.map(({ passage, innerHits }) => [
       passage.id,
-      score,
-      innerHits.hits.map((member) => [member.passage.id, member.score]),
+      innerHits.hits.map((member) => member.passage.id),
       innerHits.total,
     ]),
     [
-      [
-        'a1',
-        scores.get('a1'),
-        [
-          ['a2', scores.get('a2')],
-          ['a3', scores.get('a3')],
-        ],
-        3,
-      ],
-      ['b1', scores.get('b1'), [], 0],
+      ['a1', ['a2', 'a3'], 3],
+      ['b1', [], 0],
     ],
   );
-  assert.ok((scores.get('a3') ?? 0) > (scores.get('a4') ?? 0));
+  assertScores(
+    heads.flatMap(({ passage, score: value, innerHits }) => [
+      [passage.id, value],
+      ...innerHits.hits.map((member): [string, number | undefined] => [
+        member.passage.id,
+        member.score,
+      ]),
+    ]),
+    [
+      ['a1', score('a1')],
+      ['a2', score('a2')],
+      ['a3', score('a3')],
+      ['b1', score('b1')],
+    ],
+  );
+  assert.ok(score('a3') > score('a4'));
 });
+
+// The 4 passages of the review of #7499. N = 4 and avgdl = 25 / 4 = 6.25;
+// p1 to p4 hold 9, 3, 2 and 11 words. memory is in 3 passages, so its idf is
+// ln(1 + 1.5 / 3.5) = 0.3566749439387324; cache is in 2, so its idf is
+// ln(1 + 2.5 / 2.5) = 0.6931471805599453. Each score is Lucene's
+// BM25Similarity: idf * f / (f + k1 * (1 - b + b * D / avgdl)), added over the
+// words of the query that the passage holds.
+const review = [
+  { id: 'p1', text: 'cache eviction policy notes for the server pool here' },
+  { id: 'p2', text: 'memory cache memory' },
+  { id: 'p3', text: 'memory pressure' },
+  {
+    id: 'p4',
+    text: 'notes about the memory of the long running server process today',
+  },
+];
+
+// The scores of 'memory cache' at k1 1.2 and b 0.75, best first.
+const memoryCache = [
+  ['p2', 0.66130948722808358],
+  ['p1', 0.26700584767332253],
+  ['p3', 0.22460638787073828],
+  ['p4', 0.12367369762091969],
+] as const;
+
+void test.each(
+  [
+    ['the defaults, k1 1.2 and b 0.75', {}, memoryCache],
+    [
+      'k1 0.9 and b 0.4',
+      { k1: 0.9, b: 0.4 },
+      [
+        ['p2', 0.66764363467140364],
+        ['p1', 0.33674076008547671],
+        ['p3', 0.21548752050430908],
+        ['p4', 0.16409410376275874],
+      ],
+    ],
+    [
+      'k1 1.2 and b 0',
+      { k1: 1.2, b: 0 },
+      [
+        ['p2', 0.53798874021622822],
+        ['p1', 0.31506690025452055],
+        ['p3', 0.16212497451760563],
+        ['p4', 0.16212497451760563],
+      ],
+    ],
+    [
+      'k1 1.2 and b 1',
+      { k1: 1.2, b: 1 },
+      [
+        ['p2', 0.7167357411880122],
+        ['p3', 0.25771310978232109],
+        ['p1', 0.25408620988267794],
+        ['p4', 0.11461277118853869],
+      ],
+    ],
+  ] as const,
+  ([name, settings, expected]) =>
+    test(`at ${name}, each passage scores what Lucene's BM25Similarity gives it`, async () => {
+      // Arrange
+      using database = contract(review);
+      const retriever = new SqliteBM25Retriever({
+        matching: new OrMatch(indexOf(database)),
+        ...settings,
+      });
+
+      // Act
+      const results = (await retriever.retrieve('memory cache')).passages;
+
+      // Assert
+      assertScores(
+        results.map(({ passage, score }) => [passage.id, score]),
+        expected,
+      );
+    }),
+);
+
+test('a passage that holds the rarer word ranks above a passage that holds the more common one, where FTS5 bm25() ranked them the other way (#7499)', async () => {
+  // Arrange: p1 holds only cache (in 2 of 4), p3 only memory (in 3 of 4).
+  using database = contract(review);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+
+  // Act
+  const results = (await retriever.retrieve('memory cache')).passages;
+
+  // Assert
+  assert.deepEqual(ids(results), ['p2', 'p1', 'p3', 'p4']);
+});
+
+test('a word in half of the passages or more adds a positive score, where FTS5 bm25() gave it about 0', async () => {
+  // Arrange: memory is in 3 of 4 passages; bm25() gave p2 1.7e-6.
+  using database = contract(review);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+
+  // Act
+  const results = (await retriever.retrieve('memory')).passages;
+
+  // Assert
+  const p2 = results.find(({ passage }) => passage.id === 'p2')?.score ?? 0;
+  assert.ok(p2 > 0.1, `p2: ${p2}`);
+});
+
+test('b sets how much the length of a passage lowers its score: at 0 a passage of 2 words and one of 11 tie, at 1 the shorter scores more than twice the longer', async () => {
+  // Arrange: p3 (2 words) and p4 (11 words) each hold memory once.
+  using database = contract(review);
+  const index = indexOf(database);
+  const at = (b: number) =>
+    new SqliteBM25Retriever({ matching: new OrMatch(index), b });
+  const score = (
+    results: readonly { passage: { id: string }; score: number }[],
+    id: string,
+  ) => results.find(({ passage }) => passage.id === id)?.score ?? Number.NaN;
+
+  // Act
+  const none = (await at(0).retrieve('memory')).passages;
+  const full = (await at(1).retrieve('memory')).passages;
+
+  // Assert
+  assert.equal(score(none, 'p3'), score(none, 'p4'));
+  assert.ok(
+    score(full, 'p3') > 2 * score(full, 'p4'),
+    `p3 ${score(full, 'p3')}, p4 ${score(full, 'p4')}`,
+  );
+});
+
+void test.each(
+  [
+    [
+      { k1: -1 },
+      'The k1 of SqliteBM25Retriever is a finite number of 0 or more, not -1',
+    ],
+    [
+      { k1: Number.NaN },
+      'The k1 of SqliteBM25Retriever is a finite number of 0 or more, not NaN',
+    ],
+    [
+      { k1: Number.POSITIVE_INFINITY },
+      'The k1 of SqliteBM25Retriever is a finite number of 0 or more, not Infinity',
+    ],
+    [
+      { b: -0.1 },
+      'The b of SqliteBM25Retriever is a number from 0 to 1, not -0.1',
+    ],
+    [
+      { b: 1.1 },
+      'The b of SqliteBM25Retriever is a number from 0 to 1, not 1.1',
+    ],
+    [
+      { b: Number.NaN },
+      'The b of SqliteBM25Retriever is a number from 0 to 1, not NaN',
+    ],
+  ] as const,
+  ([settings, message]) =>
+    test(`${Object.entries(settings)
+      .map(([name, value]) => `a ${name} of ${String(value)}`)
+      .join()}, out of its range, is refused with a RangeError when SqliteBM25Retriever is made`, () => {
+      // Arrange
+      using database = contract(review);
+      const index = indexOf(database);
+
+      // Act
+      const make = () =>
+        new SqliteBM25Retriever({ matching: new OrMatch(index), ...settings });
+
+      // Assert
+      assert.throws(make, new RangeError(message));
+    }),
+);
+
+void test.each(
+  [
+    [
+      'AndMatch',
+      (index: SqliteKeywordIndex) => new AndMatch(index),
+      [memoryCache[0]],
+    ],
+    [
+      'CommonTermsMatch of only common words, which runs as their AND',
+      (index: SqliteKeywordIndex) =>
+        new CommonTermsMatch(index, { cutoffFrequency: 1 }),
+      [memoryCache[0]],
+    ],
+    [
+      'CommonTermsMatch of only rare words, which runs as their OR',
+      (index: SqliteKeywordIndex) =>
+        new CommonTermsMatch(index, { cutoffFrequency: 20_000 }),
+      memoryCache,
+    ],
+  ] as const,
+  ([name, match, expected]) =>
+    test(`under ${name}, each word of the query adds to the score, as under OrMatch`, async () => {
+      // Arrange
+      using database = contract(review);
+      const retriever = new SqliteBM25Retriever({
+        matching: match(indexOf(database)),
+      });
+
+      // Act
+      const results = (await retriever.retrieve('memory cache')).passages;
+
+      // Assert
+      assertScores(
+        results.map(({ passage, score }) => [passage.id, score]),
+        expected,
+      );
+    }),
+);
+
+test('under CommonTermsMatch a rare word and a common word each add to the score once, so a passage scores what OrMatch gives it, where FTS5 bm25() added the rare word twice', async () => {
+  // Arrange: with a cutoffFrequency of 2, a (in r1 and r2) is rare and d (in
+  // r2, r3 and r4) is common, so a finds r1 and r2 and d only adds to r2.
+  using database = contract([
+    { id: 'r1', text: 'a b c' },
+    { id: 'r2', text: 'a d' },
+    { id: 'r3', text: 'c d' },
+    { id: 'r4', text: 'd e' },
+    { id: 'r5', text: 'e f' },
+  ]);
+  const index = indexOf(database);
+  const common = new SqliteBM25Retriever({
+    matching: new CommonTermsMatch(index, { cutoffFrequency: 2 }),
+  });
+  const or = new SqliteBM25Retriever({ matching: new OrMatch(index) });
+
+  // Act
+  const results = (await common.retrieve('a d')).passages;
+  const all = (await or.retrieve('a d')).passages;
+
+  // Assert
+  assert.deepEqual(
+    results.map(({ passage, score }) => [passage.id, score]),
+    all
+      .filter(({ passage }) => ['r1', 'r2'].includes(passage.id))
+      .map(({ passage, score }) => [passage.id, score]),
+  );
+  assert.deepEqual(ids(results), ['r2', 'r1']);
+});
+
+test('a word that the query repeats adds to the score once for each repeat', async () => {
+  // Arrange: p2 holds memory twice in 3 words, so memory adds
+  // 0.3566749439387324 * 2 / (2 + 1.2 * (0.25 + 0.75 * 3 / 6.25)) to it.
+  using database = contract(review);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+
+  // Act
+  const results = (await retriever.retrieve('memory memory cache')).passages;
+
+  // Assert
+  const p2 = results.find(({ passage }) => passage.id === 'p2')?.score ?? 0;
+  const expected =
+    memoryCache[0][1] + (0.3566749439387324 * 2) / (2 + 1.2 * 0.61);
+  assert.ok(Math.abs(p2 - expected) <= 1e-12, `${p2} against ${expected}`);
+});
+
+test('two keyword indexes over one store score alike', async () => {
+  // Arrange
+  using database = contract(review);
+  const first = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+  const second = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+
+  // Act
+  const one = (await first.retrieve('memory cache')).passages;
+  const two = (await second.retrieve('memory cache')).passages;
+
+  // Assert
+  assert.deepEqual(two, one);
+  assertScores(
+    two.map(({ passage, score }) => [passage.id, score]),
+    memoryCache,
+  );
+});
+
+test('a k1 of 0 is taken, and each passage scores the idf of each word it holds, whatever its count and length', async () => {
+  // Arrange
+  using database = contract(review);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    k1: 0,
+  });
+
+  // Act
+  const results = (await retriever.retrieve('memory cache')).passages;
+
+  // Assert: f / (f + 0) is 1 for a word the passage holds.
+  assertScores(
+    results.map(({ passage, score }) => [passage.id, score]),
+    [
+      ['p2', 0.6931471805599453 + 0.3566749439387324],
+      ['p1', 0.6931471805599453],
+      ['p3', 0.3566749439387324],
+      ['p4', 0.3566749439387324],
+    ],
+  );
+});
+
+void test.each(
+  [
+    ['no grouping', undefined],
+    ['a FieldCollapse on source', new FieldCollapse({ field: 'source' })],
+    [
+      'InnerHits over a FieldCollapse on source',
+      new InnerHits({ over: new FieldCollapse({ field: 'source' }), size: 1 }),
+    ],
+  ] as const,
+  ([name, grouping]) =>
+    test(`under ${name}, a retriever made before the host closes its connection and opens it again still scores each passage what Lucene's BM25Similarity gives it`, async () => {
+      // Arrange: the open connection is a new SQLite connection on the same
+      // DatabaseSync, without retrieval_bm25, and in memory it starts empty.
+      // Each passage of review has a source of its own, so a head is a passage.
+      using database = contract(review);
+      const retriever = new SqliteBM25Retriever({
+        matching: new OrMatch(indexOf(database)),
+        grouping,
+      });
+      database.close();
+      database.open();
+      writeKeywordContract(database, review);
+
+      // Act
+      const results = (await retriever.retrieve('memory cache')).passages;
+
+      // Assert
+      assertScores(
+        results.map(({ passage, score }) => [passage.id, score]),
+        memoryCache,
+      );
+    }),
+);
+
+test('a retrieve loads the native library only into a connection that lacks retrieval_bm25: after a reopen the first retrieve loads it and the next loads nothing', async () => {
+  // Arrange: the authorizer sees each function that SQLite compiles a call
+  // of, and the load compiles one, SELECT fts5(?1).
+  using database = contract(review);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+  });
+  database.close();
+  database.open();
+  writeKeywordContract(database, review);
+  const functions: (string | null)[] = [];
+  database.setAuthorizer((action, _table, name) => {
+    if (action === constants.SQLITE_FUNCTION) functions.push(name);
+    return constants.SQLITE_OK;
+  });
+
+  // Act
+  await retriever.retrieve('memory cache');
+  const first = functions.splice(0);
+  await retriever.retrieve('memory cache');
+  const next = functions.splice(0);
+
+  // Assert
+  assert.ok(first.includes('fts5'), first.join());
+  assert.ok(next.includes('retrieval_bm25'), next.join());
+  assert.ok(!next.includes('fts5'), next.join());
+});
+
+void test.each([Number.NaN, 0, -1, 1.5], (scored) =>
+  test(`a host SqliteMatch whose hits give a scored of ${scored}, not a whole number of 1 or more, rejects with a RangeError that names it before any statement runs`, async () => {
+    // Arrange: the authorizer sees each statement that SQLite compiles.
+    using database = contract(review);
+    const index = indexOf(database);
+    const retriever = new SqliteBM25Retriever({
+      matching: { index, hits: () => ({ match: '"memory"', scored }) },
+    });
+    const statements: number[] = [];
+    database.setAuthorizer((action) => {
+      statements.push(action);
+      return constants.SQLITE_OK;
+    });
+
+    // Act
+    const call = retriever.retrieve('memory');
+
+    // Assert
+    await assert.rejects(call, {
+      name: 'RangeError',
+      message: `The scored of the hits of a SqliteMatch is a whole number of 1 or more, not ${scored}`,
+    });
+    // A length, not deepEqual: deepEqual would narrow statements to never[].
+    assert.equal(statements.length, 0);
+  }),
+);

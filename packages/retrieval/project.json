@@ -5,6 +5,25 @@
   "projectType": "library",
   "tags": ["layer:island", "std:base"],
   "targets": {
+    "native": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/src/sqlite/native/**",
+        "{projectRoot}/scripts/build-native.ts",
+        {
+          "runtime": "zig version"
+        }
+      ],
+      "outputs": ["{projectRoot}/lib"],
+      "options": {
+        "command": "node --conditions=@zukhruf/source scripts/build-native.ts",
+        "cwd": "{projectRoot}"
+      }
+    },
+    "build": {
+      "dependsOn": ["^build", "native"]
+    },
     "test-azure": {
       "executor": "nx:run-commands",
       "dependsOn": ["build", "^build"],

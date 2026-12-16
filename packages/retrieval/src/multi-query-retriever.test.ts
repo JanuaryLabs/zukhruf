@@ -62,7 +62,7 @@ function contract(
     readonly vector: readonly number[];
   }[] = rows,
 ): DatabaseSync {
-  const database = open(':memory:');
+  const database = open(':memory:', { allowExtension: true });
   install(database);
   writeKeywordContract(
     database,

@@ -1,5 +1,7 @@
 # Each keyword retriever matches in the strongest form of its engine
 
+Superseded in part on 2026-12-16 (#7499) for the score of the SQLite matches and the form of `CommonTermsMatch`. The SQLite retriever scores with the native FTS5 function `retrieval_bm25` (Lucene's BM25, with `k1` and `b`), not with `bm25()`; `CommonTermsMatch` writes `(held OR …) AND (rare OR …)`, so each phrase scores once ([ADR 0034](./0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md)). The SQLite rows of 'Measured' below were measured with `bm25()`.
+
 Superseded in part on 2026-12-01 (#5475) for the `matching` option, its unions and its defaults. Each keyword retriever takes `{ matching }`, required: a match class of its own engine over a keyword index of that engine, such as `new CommonTermsMatch(new SqliteKeywordIndex({ store, table }), { cutoffFrequency: 20_000 })`; the forms, their SQL and the measurements below stay true, and the default of each engine is the form a caller states ([ADR 0027](./0027-a-keyword-retriever-holds-a-match-of-its-engine-over-its-keyword-index.md)).
 
 Status: Accepted 2026-11-25 (backlog #5633, #5669).

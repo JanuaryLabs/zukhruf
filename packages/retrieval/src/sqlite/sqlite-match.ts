@@ -1,28 +1,15 @@
-import type { SQLInputValue } from 'node:sqlite';
-
 import type { Metadata } from '../passage.ts';
 import type { KeywordQuery } from '../query-bundle.ts';
-import {
-  type Fts5Index,
-  type SqliteKeywordIndex,
-  indexOf,
-} from './sqlite-keyword-index.ts';
+import type { SqliteKeywordIndex } from './sqlite-keyword-index.ts';
 
 /**
- * The hits of a match (Lucene: the documents that the Scorer of a Query
- * gives), as one SQLite relation with two columns: `"rowid"`, the key of the
- * passage that the keyword index joins on (ADR 0004), and `"score"`, higher
- * is better (ADR 0005). The rows are not ordered and not cut, and the filter
- * is not applied: the retriever does each (ADR 0028). The `?` placeholders
- * of `sql` take `parameters` in order. `'none'` when no row can match, so no
- * statement runs.
+ * The passages that a match finds, as one FTS5 query (sqlite.org/fts5.html
+ * section 3). The first `scored` phrases of `match`, in the order they
+ * appear, add to the score; the phrases after them only restrict which
+ * passages match. `'none'` when no row can match, so no statement runs.
  */
 export type SqliteHits =
-  | {
-      readonly sql: string;
-      readonly parameters: readonly SQLInputValue[];
-    }
-  | 'none';
+  { readonly match: string; readonly scored: number } | 'none';
 
 /**
  * The trials a match may run before it gives its hits, in the unit that the
@@ -37,56 +24,54 @@ export interface SqliteCounts {
 }
 
 /**
- * Strategy (GoF): one way to match a keyword query in FTS5 and score the
- * passages it finds; `SqliteBM25Retriever` holds one, and filters, orders
- * and cuts its hits (ADR 0027, ADR 0028). Each follows Elasticsearch's
- * `match` query: `AndMatch` is its `operator: 'and'`, `OrMatch` its
- * `operator: 'or'`, and `CommonTermsMatch` its `cutoff_frequency` (ADR 0018).
+ * Strategy (GoF): one way to match a keyword query in FTS5. A match finds
+ * passages and the retriever scores them (Lucene: a Query, and the
+ * Similarity of the IndexSearcher); `SqliteBM25Retriever` holds one, and
+ * scores, filters, orders and cuts its hits (ADR 0027, ADR 0028). Each
+ * follows Elasticsearch's `match` query: `AndMatch` is its `operator: 'and'`,
+ * `OrMatch` its `operator: 'or'`, and `CommonTermsMatch` its
+ * `cutoff_frequency` (ADR 0018).
  */
 export interface SqliteMatch<M extends Metadata> {
   /** The keyword index that the match searches; a match of another engine has another index, so a retriever refuses it. */
   readonly index: SqliteKeywordIndex<M>;
-  /** The passages of the index that match the query, with their scores. A trial that the match needs, such as the counts of `CommonTermsMatch`, runs first, through `counts`. */
+  /** The passages of the index that match the query, and the phrases that score them. A trial that the match needs, such as the counts of `CommonTermsMatch`, runs first, through `counts`. */
   hits(query: KeywordQuery, counts: SqliteCounts): SqliteHits;
 }
 
-/** A passage matches when it holds every term: the implicit operator of FTS5. */
+/** A passage matches when it holds every term: the implicit operator of FTS5. Every phrase scores: `"a" AND "b"`, scored 2. */
 export class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
-  readonly #index: Fts5Index<M>;
-
   readonly index: SqliteKeywordIndex<M>;
 
   constructor(index: SqliteKeywordIndex<M>) {
     this.index = index;
-    this.#index = indexOf(index);
   }
 
   hits(query: KeywordQuery): SqliteHits {
-    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' AND '));
+    return joined(ftsPhrases(termsOf(query)), 'AND');
   }
 }
 
-/** A passage matches when it holds any term. */
+/** A passage matches when it holds any term. Every phrase scores: `"a" OR "b"`, scored 2. */
 export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
-  readonly #index: Fts5Index<M>;
-
   readonly index: SqliteKeywordIndex<M>;
 
   constructor(index: SqliteKeywordIndex<M>) {
     this.index = index;
-    this.#index = indexOf(index);
   }
 
   hits(query: KeywordQuery): SqliteHits {
-    return bm25(this.#index, ftsPhrases(termsOf(query)).join(' OR '));
+    return joined(ftsPhrases(termsOf(query)), 'OR');
   }
 }
 
 /**
  * Common terms (Lucene `CommonTermsQuery`, Elasticsearch `cutoff_frequency`):
  * the terms in at most `cutoffFrequency` passages find the passages, and the terms in
- * more only add to the bm25 of those passages, as the FTS5 query
- * `(rare OR) AND (all OR)`; a query of only common terms runs as their AND.
+ * more only add to the score of those passages, as the FTS5 query
+ * `(held OR …) AND (rare OR …)`, scored by the held phrases, so each phrase
+ * scores once, as `CommonTermsQuery` scores each term once; a query of only
+ * common terms runs as their AND.
  * A term that no passage holds is left out, since it can only empty an AND.
  * The count bounds the rows by construction, which SQLite needs: `node:sqlite`
  * runs a statement synchronously and cannot interrupt it (ADR 0018). Under a
@@ -98,7 +83,6 @@ export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
 export class CommonTermsMatch<
   M extends Metadata = Metadata,
 > implements SqliteMatch<M> {
-  readonly #index: Fts5Index<M>;
   readonly #cutoff: number;
   readonly index: SqliteKeywordIndex<M>;
 
@@ -115,7 +99,6 @@ export class CommonTermsMatch<
     },
   ) {
     this.index = index;
-    this.#index = indexOf(index);
     this.#cutoff = cutoffOf(options.cutoffFrequency);
   }
 
@@ -134,16 +117,13 @@ export class CommonTermsMatch<
     const held = ftsPhrases(termsOf(query)).filter(
       (phrase) => countOf(phrase) > 0,
     );
-    if (held.length === 0) return 'none';
     const rare = held.filter((phrase) => countOf(phrase) <= cutoff);
-    if (rare.length === 0) {
-      return bm25(this.#index, held.join(' AND '));
-    }
-    if (rare.length === held.length) {
-      return bm25(this.#index, held.join(' OR '));
-    }
-    const match = `(${rare.join(' OR ')}) AND (${held.join(' OR ')})`;
-    return bm25(this.#index, match);
+    if (rare.length === 0) return joined(held, 'AND');
+    if (rare.length === held.length) return joined(held, 'OR');
+    return {
+      match: `(${held.join(' OR ')}) AND (${rare.join(' OR ')})`,
+      scored: held.length,
+    };
   }
 }
 
@@ -157,13 +137,13 @@ function cutoffOf(cutoffFrequency: number): number {
   );
 }
 
-/** The passages that the FTS5 query `match` finds, with `-bm25()` as their score. */
-function bm25({ index }: Fts5Index<Metadata>, match: string): SqliteHits {
-  if (match === '') return 'none';
-  return {
-    sql: `SELECT ${index}.rowid AS "rowid", -bm25(${index}) AS "score" FROM ${index} WHERE ${index} MATCH ?`,
-    parameters: [match],
-  };
+/** The phrases joined by one FTS5 operator, each of them scored. */
+function joined(
+  phrases: readonly string[],
+  operator: 'AND' | 'OR',
+): SqliteHits {
+  if (phrases.length === 0) return 'none';
+  return { match: phrases.join(` ${operator} `), scored: phrases.length };
 }
 
 /**

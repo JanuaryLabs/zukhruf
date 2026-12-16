@@ -66,7 +66,7 @@ type Row = {
 // with a keywords table as its external content, as ADR 0004 has it, and
 // the passage vectors.
 function contract(rows: readonly Row[]): DatabaseSync {
-  const database = open(':memory:');
+  const database = open(':memory:', { allowExtension: true });
   install(database);
   writeKeywordContract(
     database,

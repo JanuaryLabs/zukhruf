@@ -1,5 +1,7 @@
 # A keyword retriever queries the keyword index that elt writes
 
+Superseded in part on 2026-12-16 (#7499) for the score of `SqliteBM25Retriever`: it is Lucene's BM25, from the native FTS5 function `retrieval_bm25` with the retriever's `k1` and `b`, in place of FTS5 `bm25()` negated ([ADR 0034](./0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md)). The rest of the decision below stays true.
+
 Superseded in part on 2026-11-25 (#5580) for the text a keyword retriever quotes: the words of the `keywords` of a query bundle, or the words of its `query` ([ADR 0013](./0013-a-query-is-a-string-or-a-query-bundle-with-a-text-for-each-kind-of-search.md)). The rest of the decision below stays true.
 
 Superseded in part on 2026-11-25 (#5669) for how the words match: each keyword retriever takes `matching`, a discriminated union of its own engine, in place of `operator`, which is gone with no alias; Postgres has no OR ([ADR 0018](./0018-each-keyword-retriever-matches-in-the-strongest-form-of-its-engine.md)). The defaults stay AND until the later steps of #5669 change them as ADR 0018 decides.

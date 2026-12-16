@@ -1,5 +1,7 @@
 # A keyword retriever holds a match of its engine over its keyword index
 
+Superseded in part on 2026-12-16 (#7499) for the hits of a SQLite match. A SQLite match gives `SqliteHits`, an FTS5 query and the count of its phrases that score (`{ match, scored }`), not SQL with a score; the retriever scores the hits with the native FTS5 function `retrieval_bm25` ([ADR 0034](./0034-the-sqlite-keyword-retriever-scores-with-lucenes-bm25-through-a-native-fts5-function-and-takes-k1-and-b.md)). The rest of the decision below stays true.
+
 Superseded in part on 2026-12-01 (#5789) for the port of a match. A match gives `hits(...)`, an unordered SQL relation of its matches and their scores that is not cut, in place of `retrieve(...)`. The keyword retriever applies its optional grouping, then orders and cuts to `topK`; a SQL Server match passes `top_n_by_rank` only when no grouping is set ([ADR 0028](./0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 
 Status: Accepted 2026-12-01 (backlog #5475).

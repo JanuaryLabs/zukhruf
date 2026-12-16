@@ -6,7 +6,6 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 import type { EmbeddingModel } from 'ai';
-import type { SQLInputValue } from 'node:sqlite';
 
 // Warning: (ae-forgotten-export) The symbol "Metadata" needs to be exported by the entry point sqlite.d.ts
 //
@@ -71,6 +70,8 @@ export class SqliteBM25Retriever<in out M extends Metadata = Metadata, G extends
     constructor(options: {
         readonly matching: SqliteMatch<M>;
         readonly grouping?: G;
+        readonly k1?: number;
+        readonly b?: number;
     });
     // Warning: (ae-forgotten-export) The symbol "RetrieveOptions" needs to be exported by the entry point sqlite.d.ts
     // Warning: (ae-forgotten-export) The symbol "RetrievalResult" needs to be exported by the entry point sqlite.d.ts
@@ -114,8 +115,8 @@ export class SqliteExactSearch<M extends Metadata = Metadata> implements SqliteV
 
 // @public
 export type SqliteHits = {
-    readonly sql: string;
-    readonly parameters: readonly SQLInputValue[];
+    readonly match: string;
+    readonly scored: number;
 } | 'none';
 
 // @public

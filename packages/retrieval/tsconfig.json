@@ -11,6 +11,9 @@
     },
     {
       "path": "./tsconfig.bench.json"
+    },
+    {
+      "path": "./tsconfig.scripts.json"
     }
   ]
 }

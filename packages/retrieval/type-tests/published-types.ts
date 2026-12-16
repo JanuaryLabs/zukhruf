@@ -69,6 +69,7 @@ import {
   SqliteBM25Retriever,
   SqliteEmbeddingRetriever,
   SqliteExactSearch,
+  type SqliteHits,
   SqliteKeywordIndex,
   type SqliteMatch,
   SqlitePassageStore,
@@ -780,6 +781,30 @@ export const sqlServerMatching: Of<StoredPassage> =
     matching: new ContainsAny(documentsIndex),
   }).retrieve('q');
 export const sqliteNoMatch = new SqliteBM25Retriever({}); // TS2741
+// BM25's k1 and b are options of the retriever, the searcher's similarity,
+// not of a match, and each is a number.
+export const sqliteTuned = new SqliteBM25Retriever({
+  matching: new OrMatch(labelsIndex),
+  k1: 0.9,
+  b: 0.4,
+});
+export const sqliteTextK1 = new SqliteBM25Retriever({
+  matching: new OrMatch(labelsIndex),
+  k1: '0.9', // TS2322
+});
+export const orWithK1 = new OrMatch(labelsIndex, { k1: 0.9 }); // TS2554
+// A match gives an FTS5 query and how many of its phrases score, never SQL.
+export const hostHits: SqliteHits = { match: '"a" OR "b"', scored: 2 };
+export const noHits: SqliteHits = 'none';
+export const unscoredHits: SqliteHits = { match: '"a"' }; // TS2322
+export const sqlHits: SqliteHits = { sql: 'SELECT 1', parameters: [] }; // TS2353
+export const hostSqliteMatch: SqliteMatch<Label> = {
+  index: labelsIndex,
+  hits: (query) => ({
+    match: `"${query.kind === 'keywords' ? query.keywords.join('" OR "') : query.text}"`,
+    scored: 1,
+  }),
+};
 export const sqliteIndex = new SqliteBM25Retriever({
   matching: new OrMatch(labelsIndex),
   index: 'labels_fts', // TS2353
