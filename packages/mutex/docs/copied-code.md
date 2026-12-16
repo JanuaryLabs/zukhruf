@@ -183,3 +183,9 @@ The maintainer chose the copies over a shared helper on 2026-11-20, and again on
 
 - `CallerPresence` (`file-system/caller-presence.ts`) keeps `pathOf`, `judge`, `isNamedCallerPresent`, and the rule that a missing presence file is a fault while the record names the caller. The delete of a gone caller's file now holds its lock.
 - `SessionDirectory` (`socket/session-directory.ts`) keeps `sessions/<id>.json` and `sessions/<id>.presence`, its listing, and the rule that a missing presence file is a session that stopped. Its open of a new presence tries again for at most 1 second while a recovery holds the file. `#deleteIfFree` and `unlinkRefused` are gone.
+
+## Found when copy-check began to read shipped code (2026-12-16)
+
+| Copy                                                              | Source                                                        | What changed                                         |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------- |
+| `lockNameArgument` in `src/lock-stores/mysql/get-lock-dialect.ts` | `digestOf` in `src/lock-stores/docker/docker-engine-store.ts` | Only the name; the body is the same token for token. |
