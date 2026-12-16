@@ -141,6 +141,25 @@ export class KrippendorffAlpha<T> {
 }
 
 // @public (undocumented)
+export class LeastSquares {
+    constructor(x: readonly (readonly number[])[], y: readonly number[]);
+    // (undocumented)
+    readonly coefficients: readonly number[];
+    // (undocumented)
+    readonly covariance: readonly (readonly number[])[];
+    // (undocumented)
+    interval(estimate: number, standardError: number, level: number): ConfidenceInterval;
+    // (undocumented)
+    intervals(level: number): ConfidenceInterval[];
+    // (undocumented)
+    readonly residualDf: number;
+    // (undocumented)
+    readonly scale: number;
+    // (undocumented)
+    readonly standardErrors: readonly number[];
+}
+
+// @public (undocumented)
 export class Linear extends QuantileMethod {
     // (undocumented)
     protected valueAt(sorted: readonly number[], q: number): number;
@@ -225,6 +244,17 @@ export abstract class QuantileMethod {
     protected static value(sorted: readonly number[], index: number): number;
     // (undocumented)
     protected abstract valueAt(sorted: readonly number[], q: number): number;
+}
+
+// @public (undocumented)
+export class RankDeficientError extends RangeError {
+    constructor(rank: number, dependentColumns: readonly number[]);
+    // (undocumented)
+    readonly dependentColumns: readonly number[];
+    // (undocumented)
+    readonly name = "RankDeficientError";
+    // (undocumented)
+    readonly rank: number;
 }
 
 // @public (undocumented)

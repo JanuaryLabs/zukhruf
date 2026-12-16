@@ -1,6 +1,6 @@
 # @zukhruf/statistics
 
-The percentile bootstrap, the paired permutation test of SciPy, the quantile methods of NumPy, the Holm correction of statsmodels, the graphical multiple tests of graphicalMCP, the agreement statistics of scikit-learn, krippendorff and SciPy (Cohen's kappa, Krippendorff's alpha and Kendall's tau-b), and `numpy.sum`, `numpy.mean`, `numpy.nanmean` and `numpy.std` in JavaScript, to the last bit. The one exception is the asymptotic p-value of tau-b: it is within 4 ULP of SciPy's, because V8's `Math.exp` and the C library's `exp` differ in the last bits. Use it when a TypeScript eval must give the same interval as a Python program, such as the summary of a benchmark or the comparison of two models, or the same agreement, such as the agreement of an LLM judge with the grades of a person.
+The percentile bootstrap, the paired permutation test of SciPy, the quantile methods of NumPy, the Holm correction and ordinary least squares of statsmodels, the graphical multiple tests of graphicalMCP, the agreement statistics of scikit-learn, krippendorff and SciPy (Cohen's kappa, Krippendorff's alpha and Kendall's tau-b), and `numpy.sum`, `numpy.mean`, `numpy.nanmean` and `numpy.std` in JavaScript, to the last bit. Two results are not to the last bit. The asymptotic p-value of tau-b is within 4 ULP of SciPy's, because V8's `Math.exp` and the C library's `exp` differ in the last bits. Ordinary least squares follows statsmodels' `OLS` within a relative 1e-9, as its QR is not LAPACK's. Use it when a TypeScript eval must give the same interval as a Python program, such as the summary of a benchmark or the comparison of two models, or the same agreement, such as the agreement of an LLM judge with the grades of a person.
 
 The package is public on npm. Until 2026-11-07 it was private and reached through a workspace path (ADR 0001); it became public with `@zukhruf/evals`, which depends on it (backlog #3888).
 
@@ -154,6 +154,43 @@ The sweep takes the hypothesis with the smallest p / w, the first one on a tie, 
 
 `levels` is alpha times the weight of each hypothesis in the graph after the rejected hypotheses leave it, or in the first graph when every hypothesis is rejected: the local levels of the compatible simultaneous confidence intervals of Strassburger and Bretz (2008), Statistics in Medicine 27:4914-4927, doi:10.1002/sim.3338, as `simConfint` of R's gMCP 0.8-17 takes them (ADR 0007). A hypothesis that is not rejected gets its interval at its level, such as `new PercentileInterval({ low: 0.025, high: 0.975, method }).atAlpha(level)` of its bootstrap distribution; a rejected one has left the graph, so its level is 0 unless all are rejected, and its interval is bounded only at the value of its null hypothesis. The recipe [Test many hypotheses with a graph](./docs/recipes/test-many-hypotheses-with-a-graph.md) walks through the example.
 
+## Fit ordinary least squares
+
+A screen runs a design of factors and reads how much each level moves the response. `LeastSquares` fits y on the columns of x as `OLS(y, x).fit(method="qr")` of statsmodels 0.15.0 does, within a relative 1e-9 (ADR 0009). x holds the intercept column itself, as statsmodels' `exog` does. Here a factor of three levels and a factor of two levels are in sum coding: +1 for the level, −1 for the last level, 0 otherwise.
+
+```ts
+import { LeastSquares } from '@zukhruf/statistics';
+
+const x = [
+  [1, 1, 0, 1],
+  [1, 1, 0, -1],
+  [1, 0, 1, 1],
+  [1, 0, 1, -1],
+  [1, -1, -1, 1],
+  [1, -1, -1, -1],
+  [1, 1, 0, 1],
+  [1, 0, 1, -1],
+];
+const fit = new LeastSquares(
+  x,
+  [0.62, 0.58, 0.71, 0.66, 0.49, 0.47, 0.64, 0.69],
+);
+fit.coefficients; // [0.5933333333333332, 0.013939393939393918, 0.0993939393939394, 0.01818181818181817]
+fit.standardErrors; // [0.005427824560657741, 0.007626095389162367, 0.007626095389162367, 0.0055670221426890355]
+fit.residualDf; // 4: 8 rows − 4 columns
+fit.intervals(0.95)[1]; // { low: -0.0072340412756174005, high: 0.03511282915440524 }, as conf_int(alpha=0.05)
+
+// The last level of the first factor: −(β₁ + β₂), with the standard error
+// from the covariance, and its t interval with the residual df of the fit.
+const c = fit.covariance;
+const standardError = Math.sqrt(c[1][1] + c[2][2] + 2 * c[1][2]); // 0.008206099398622175
+fit.interval(-(fit.coefficients[1] + fit.coefficients[2]), standardError, 0.95); // { low: -0.1361171178414044, high: -0.09054954882526221 }
+```
+
+The coefficients solve Rβ = Qᵀy, where QR is the Householder QR of ml-matrix 6.15.1. The scale s² is the sum of the squared residuals over the residual df n − p, and the covariance is s²·R⁻¹R⁻ᵀ. The interval is the estimate ± t · standard error, with the t quantile of `@stdlib/stats-base-dists-t-quantile` at 1 − (1 − level) / 2.
+
+A fit always has standard errors. x whose columns are not linearly independent throws `RankDeficientError`, with the rank and the dependent columns: column j is dependent when |Rⱼⱼ| is at most max |Rᵢᵢ| · max(n, p) · ε, the tolerance of `numpy.linalg.matrix_rank`. As many rows as columns leave no residual df, so `LeastSquares` throws `RangeError`; statsmodels gives the coefficients there, with NaN standard errors.
+
 ## Measure the agreement of two raters
 
 A person and an LLM judge grade the same items from 0 to 3, as TREC and UMBRELA grade relevance. Before the judge replaces the person, you want to know how much the two agree beyond chance. Each statistic gives the value of its Python reference, to the last bit, except the asymptotic p-value of tau-b, which is within 4 ULP of SciPy's (ADR 0008):
@@ -218,41 +255,45 @@ Kappa is exactly 0, as `cohen_kappa_score` gives it: the observed disagreement e
 
 ## Errors
 
-Each error is a `RangeError`. Its message says which input is out of range.
+Each error is a `RangeError`. Its message says which input is out of range. `RankDeficientError` is a `RangeError` that also carries the `rank` and the `dependentColumns` of x.
 
-| Error        | When                                                                                                                                                                                                |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RangeError` | `QuantileMethod.of` gets a `q` that is not from 0 to 1, or NaN: `A quantile is from 0 to 1, not 1.5` (`src/quantile/quantile-method.ts`).                                                           |
-| `RangeError` | `QuantileMethod.of` gets no values: `A quantile needs at least one value`. `PercentileInterval.of` of an empty distribution throws it too.                                                          |
-| `RangeError` | `IidBootstrap.distribution` or `IidBootstrap.interval` gets data with no items: `A bootstrap needs at least one item` (`src/bootstrap/iid-bootstrap.ts`).                                           |
-| `RangeError` | `randomIndex(n)` gives an index out of 0 to n − 1: `A random index is from 0 to 9, not 10`.                                                                                                         |
-| `RangeError` | `new GraphicalBonferroni` gets no weights: `A graph needs at least one hypothesis` (`src/multiple-testing/graphical-bonferroni.ts`).                                                                |
-| `RangeError` | `transitions` has another number of rows than `weights` has values: `A graph of 4 weights needs 4 rows of transitions, not 3`.                                                                      |
-| `RangeError` | A row of `transitions` has another length: `Row 2 of the transitions has 3 values, not 4`.                                                                                                          |
-| `RangeError` | A weight below 0, above 1, or NaN: `A weight is from 0 to 1, not 1.5 (hypothesis 1)`.                                                                                                               |
-| `RangeError` | The weights sum to more than 1: `The weights of a graph sum to at most 1, not 1.25`.                                                                                                                |
-| `RangeError` | A transition below 0, above 1, or NaN: `A transition is from 0 to 1, not -0.5 (from hypothesis 2 to hypothesis 3)`.                                                                                 |
-| `RangeError` | A diagonal entry that is not 0: `A hypothesis passes no weight to itself, not 0.5 (hypothesis 2)`.                                                                                                  |
-| `RangeError` | A row of `transitions` sums to more than 1: `The transitions from hypothesis 3 sum to at most 1, not 1.25`.                                                                                         |
-| `RangeError` | `GraphicalBonferroni.adjust` gets another number of p-values: `A graph of 4 hypotheses adjusts 4 p-values, not 3`.                                                                                  |
-| `RangeError` | `GraphicalBonferroni.adjust` gets a p-value below 0, above 1, or NaN: `A p-value is from 0 to 1, not 1.2 (hypothesis 2)`.                                                                           |
-| `RangeError` | `GraphicalBonferroni.test` gets an alpha below 0, above 1, or NaN: `Alpha is from 0 to 1, not 1.5`. It checks the p-values first, as `adjust` does.                                                 |
-| `RangeError` | `PercentileInterval.atAlpha` gets an alpha below 0, above 1, or NaN: `Alpha is from 0 to 1, not 1.5`.                                                                                               |
-| `RangeError` | `new PairedPermutation` gets an `nResamples` that is not a positive whole number or Infinity: `nResamples is a positive whole number or Infinity, not 0` (`src/permutation/paired-permutation.ts`). |
-| `RangeError` | `PairedPermutation.test` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2`.                                                                        |
-| `RangeError` | `PairedPermutation.test` gets fewer than two pairs, as SciPy needs two or more observations: `A paired permutation test needs at least two pairs, not 1`.                                           |
-| `RangeError` | `randomIndex(2)` gives a value other than 0 or 1: `A random index is from 0 to 1, not 2`.                                                                                                           |
-| `RangeError` | `new CohenKappa` gets fewer than two labels: `Cohen's kappa needs at least two labels, not 1` (`src/agreement/cohen-kappa.ts`).                                                                     |
-| `RangeError` | `new CohenKappa` gets a label twice: `Each label comes once, so 3 labels are not 2 labels`.                                                                                                         |
-| `RangeError` | `CohenKappa.of` gets two raters with different numbers of labels: `The two raters label the same items, so they give as many labels, not 3 and 2`.                                                  |
-| `RangeError` | `CohenKappa.of` gets no pairs: `Cohen's kappa needs at least one pair of labels`.                                                                                                                   |
-| `RangeError` | `CohenKappa.of` gets a label that is not one of the labels: `The second rater gives 7 to item 2, which is not one of the labels`. scikit-learn leaves the pair out.                                 |
-| `RangeError` | `new KrippendorffAlpha` gets fewer than two values in the domain: `Krippendorff's alpha needs at least two values in the domain, not 1` (`src/agreement/krippendorff-alpha.ts`).                    |
-| `RangeError` | `new KrippendorffAlpha` gets a value twice: `Each value of the domain comes once, so 3 values are not 2 values`.                                                                                    |
-| `RangeError` | `KrippendorffAlpha.of` gets rows of different lengths: `Each rater values the same units, so rater 1 has 2 values, not 3`.                                                                          |
-| `RangeError` | `KrippendorffAlpha.of` gets a value that is not in the domain, NaN included: `Rater 1 gives NaN to unit 1, which is not a value of the domain`.                                                     |
-| `RangeError` | `kendallTauB` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2` (`src/correlation/kendall-tau-b.ts`).                                              |
-| `RangeError` | `kendallTauB` gets NaN: `x has NaN at index 1, not a value`. SciPy gives NaN.                                                                                                                       |
+| Error                | When                                                                                                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RangeError`         | `QuantileMethod.of` gets a `q` that is not from 0 to 1, or NaN: `A quantile is from 0 to 1, not 1.5` (`src/quantile/quantile-method.ts`).                                                                                        |
+| `RangeError`         | `QuantileMethod.of` gets no values: `A quantile needs at least one value`. `PercentileInterval.of` of an empty distribution throws it too.                                                                                       |
+| `RangeError`         | `IidBootstrap.distribution` or `IidBootstrap.interval` gets data with no items: `A bootstrap needs at least one item` (`src/bootstrap/iid-bootstrap.ts`).                                                                        |
+| `RangeError`         | `randomIndex(n)` gives an index out of 0 to n − 1: `A random index is from 0 to 9, not 10`.                                                                                                                                      |
+| `RangeError`         | `new GraphicalBonferroni` gets no weights: `A graph needs at least one hypothesis` (`src/multiple-testing/graphical-bonferroni.ts`).                                                                                             |
+| `RangeError`         | `transitions` has another number of rows than `weights` has values: `A graph of 4 weights needs 4 rows of transitions, not 3`.                                                                                                   |
+| `RangeError`         | A row of `transitions` has another length: `Row 2 of the transitions has 3 values, not 4`.                                                                                                                                       |
+| `RangeError`         | A weight below 0, above 1, or NaN: `A weight is from 0 to 1, not 1.5 (hypothesis 1)`.                                                                                                                                            |
+| `RangeError`         | The weights sum to more than 1: `The weights of a graph sum to at most 1, not 1.25`.                                                                                                                                             |
+| `RangeError`         | A transition below 0, above 1, or NaN: `A transition is from 0 to 1, not -0.5 (from hypothesis 2 to hypothesis 3)`.                                                                                                              |
+| `RangeError`         | A diagonal entry that is not 0: `A hypothesis passes no weight to itself, not 0.5 (hypothesis 2)`.                                                                                                                               |
+| `RangeError`         | A row of `transitions` sums to more than 1: `The transitions from hypothesis 3 sum to at most 1, not 1.25`.                                                                                                                      |
+| `RangeError`         | `GraphicalBonferroni.adjust` gets another number of p-values: `A graph of 4 hypotheses adjusts 4 p-values, not 3`.                                                                                                               |
+| `RangeError`         | `GraphicalBonferroni.adjust` gets a p-value below 0, above 1, or NaN: `A p-value is from 0 to 1, not 1.2 (hypothesis 2)`.                                                                                                        |
+| `RangeError`         | `GraphicalBonferroni.test` gets an alpha below 0, above 1, or NaN: `Alpha is from 0 to 1, not 1.5`. It checks the p-values first, as `adjust` does.                                                                              |
+| `RangeError`         | `PercentileInterval.atAlpha` gets an alpha below 0, above 1, or NaN: `Alpha is from 0 to 1, not 1.5`.                                                                                                                            |
+| `RangeError`         | `new PairedPermutation` gets an `nResamples` that is not a positive whole number or Infinity: `nResamples is a positive whole number or Infinity, not 0` (`src/permutation/paired-permutation.ts`).                              |
+| `RangeError`         | `PairedPermutation.test` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2`.                                                                                                     |
+| `RangeError`         | `PairedPermutation.test` gets fewer than two pairs, as SciPy needs two or more observations: `A paired permutation test needs at least two pairs, not 1`.                                                                        |
+| `RangeError`         | `randomIndex(2)` gives a value other than 0 or 1: `A random index is from 0 to 1, not 2`.                                                                                                                                        |
+| `RangeError`         | `new CohenKappa` gets fewer than two labels: `Cohen's kappa needs at least two labels, not 1` (`src/agreement/cohen-kappa.ts`).                                                                                                  |
+| `RangeError`         | `new CohenKappa` gets a label twice: `Each label comes once, so 3 labels are not 2 labels`.                                                                                                                                      |
+| `RangeError`         | `CohenKappa.of` gets two raters with different numbers of labels: `The two raters label the same items, so they give as many labels, not 3 and 2`.                                                                               |
+| `RangeError`         | `CohenKappa.of` gets no pairs: `Cohen's kappa needs at least one pair of labels`.                                                                                                                                                |
+| `RangeError`         | `CohenKappa.of` gets a label that is not one of the labels: `The second rater gives 7 to item 2, which is not one of the labels`. scikit-learn leaves the pair out.                                                              |
+| `RangeError`         | `new KrippendorffAlpha` gets fewer than two values in the domain: `Krippendorff's alpha needs at least two values in the domain, not 1` (`src/agreement/krippendorff-alpha.ts`).                                                 |
+| `RangeError`         | `new KrippendorffAlpha` gets a value twice: `Each value of the domain comes once, so 3 values are not 2 values`.                                                                                                                 |
+| `RangeError`         | `KrippendorffAlpha.of` gets rows of different lengths: `Each rater values the same units, so rater 1 has 2 values, not 3`.                                                                                                       |
+| `RangeError`         | `KrippendorffAlpha.of` gets a value that is not in the domain, NaN included: `Rater 1 gives NaN to unit 1, which is not a value of the domain`.                                                                                  |
+| `RangeError`         | `kendallTauB` gets x and y of different lengths: `x and y are paired, so they have the same length, not 3 and 2` (`src/correlation/kendall-tau-b.ts`).                                                                           |
+| `RangeError`         | `kendallTauB` gets NaN: `x has NaN at index 1, not a value`. SciPy gives NaN.                                                                                                                                                    |
+| `RankDeficientError` | `new LeastSquares` gets x whose columns are not linearly independent, fewer rows than columns included: `x has rank 2, not 3: column 2 is a linear combination of the columns before it` (`src/least-squares/least-squares.ts`). |
+| `RangeError`         | `new LeastSquares` gets as many rows as columns: `Least squares needs more rows than columns to estimate its standard errors, not 2 rows and 2 columns`.                                                                         |
+| `RangeError`         | `new LeastSquares` gets x and y of different lengths, x with no column, rows of different lengths, or a value that is NaN or infinite: `x has NaN at row 1, column 1, not a finite value`.                                       |
+| `RangeError`         | `LeastSquares.interval` gets a level below 0, above 1, or NaN: `Level is from 0 to 1, not 1.5`.                                                                                                                                  |
 
 The bounds of a graph allow the tolerance of R's `all.equal`, 2^-26, as `graph_create` of graphicalMCP does. Hypotheses are numbered from 1 in the messages, as graphicalMCP names them H1, H2 and so on.
 
@@ -448,6 +489,32 @@ class BootstrapInterval extends ConfidenceInterval {
   readonly resamples: number;
   readonly nResamples: number;
 }
+
+// OLS(y, x).fit(method="qr") of statsmodels 0.15.0, within a relative 1e-9.
+// Throws RankDeficientError for x of rank below its columns, and RangeError
+// for as many rows as columns or input out of range.
+class LeastSquares {
+  constructor(x: readonly (readonly number[])[], y: readonly number[]);
+  readonly coefficients: readonly number[];
+  readonly standardErrors: readonly number[];
+  readonly covariance: readonly (readonly number[])[];
+  readonly residualDf: number;
+  readonly scale: number;
+  // conf_int(alpha=1 − level) of statsmodels.
+  intervals(level: number): ConfidenceInterval[];
+  // estimate ± t · standardError, t of the residual df at 1 − (1 − level) / 2.
+  interval(
+    estimate: number,
+    standardError: number,
+    level: number,
+  ): ConfidenceInterval;
+}
+
+class RankDeficientError extends RangeError {
+  readonly rank: number;
+  // Each is a linear combination of the columns before it, numbered from 0.
+  readonly dependentColumns: readonly number[];
+}
 ```
 
 ## Documentation
@@ -473,3 +540,4 @@ class BootstrapInterval extends ConfidenceInterval {
 - [ADR 0006: the paired permutation test of SciPy lives here](docs/adr/0006-the-paired-permutation-test-of-scipy-lives-here.md)
 - [ADR 0007: GraphicalBonferroni also gives the local levels of gMCP's simultaneous confidence intervals](docs/adr/0007-graphical-bonferroni-also-gives-the-local-levels-of-gmcps-simultaneous-confidence-intervals.md)
 - [ADR 0008: agreement between raters and rankings follows scikit-learn, krippendorff and SciPy](docs/adr/0008-agreement-between-raters-and-rankings-follows-scikit-learn-krippendorff-and-scipy.md)
+- [ADR 0009: ordinary least squares of statsmodels lives here, on the QR of ml-matrix with the rank tolerance of NumPy](docs/adr/0009-ordinary-least-squares-of-statsmodels-lives-here-on-the-qr-of-ml-matrix.md)

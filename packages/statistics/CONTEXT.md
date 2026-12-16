@@ -136,3 +136,14 @@ The p-value of tau-b from the count of permutations of n values with each number
 **ULP**:
 A unit in the last place: the distance from one float to the next. Two values 4 ULP apart differ in their last bits only, by a relative error below 1e-15. The asymptotic p-value of tau-b is within 4 ULP of SciPy's.
 _Avoid_: epsilon (the ULP of 1 only)
+
+**Ordinary least squares**:
+The coefficients β that make the sum of the squared residuals y − xβ smallest. `LeastSquares` gives the fit of statsmodels 0.15.0 `OLS(y, x).fit(method="qr")` within a relative 1e-9: the coefficients, their standard errors and covariance, the residual degrees of freedom and the scale s² (ADR 0009).
+_Avoid_: regression (also logistic and other models), OLS (in prose)
+
+**Residual degrees of freedom**:
+n − p: the rows of x less its columns. The scale s² divides the sum of the squared residuals by it, and the t quantile of an interval reads it. With 0, a fit has no standard errors, so `LeastSquares` refuses it.
+
+**Rank-deficient**:
+x whose columns are not linearly independent: a column is a linear combination of the columns before it, within NumPy's tolerance on the diagonal of R. Least squares then has no one solution, so `LeastSquares` throws `RankDeficientError`.
+_Avoid_: singular (a square matrix), collinear (also near, not exact, dependence)

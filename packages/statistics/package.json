@@ -45,7 +45,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@stdlib/blas-ext-base-gsumpw": "^0.3.1"
+    "@stdlib/blas-ext-base-gsumpw": "^0.3.1",
+    "@stdlib/stats-base-dists-t-quantile": "^0.2.3",
+    "ml-matrix": "^6.15.1"
   },
   "devDependencies": {
     "@zukhruf/parameterized-test": "^0.8.70"
