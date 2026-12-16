@@ -1,6 +1,6 @@
 # Recipe: Read a test collection at a Hub commit
 
-**Use case.** SciFact is a BEIR test collection on the Hugging Face Hub, in the repository `mteb/scifact`. capricious's example root `apps/scifact` scores its systems against it, and mteb's `beir-keyword` recipe reads it too. Today each of them downloads and caches the files with code of its own, in two layouts, and names the BEIR files again. When the repository changes on `main`, the qrels grade text that is no longer there, and the scores move with no change to the system.
+**Use case.** SciFact is a BEIR test collection on the Hugging Face Hub, in the repository `mteb/scifact`. capricious's example root `apps/scifact` scores its systems against it, and mteb's `beir-keyword` recipe reads it too. Both read it through the same two pieces, so neither downloads, caches or names the BEIR files with code of its own. When the repository changes on `main`, the qrels grade text that is no longer there, and the scores move with no change to the system.
 
 **What you need.** `HfFileSystem` of `@zukhruf/fs/hugging-face`, `BeirLayout` of `@zukhruf/evals/ranking` ([ranking ADR 0013](../../../evals/docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)), `@huggingface/hub` for the folder of the cache, and the commit that MTEB pins for the task (`dataset.revision` in its task metadata).
 
