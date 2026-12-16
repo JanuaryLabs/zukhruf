@@ -5,6 +5,8 @@ import { runJscpd } from 'jscpd';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
+import { declaredNames } from './declared-names.ts';
+
 export interface CloneSide {
   name: string;
   start: number;
@@ -15,6 +17,8 @@ export interface Clone {
   first: CloneSide;
   second: CloneSide;
   tokens: number;
+  /** The declarations and tests that the block spans in either file. */
+  names: ReadonlySet<string>;
 }
 
 interface ReportSide {
@@ -34,25 +38,33 @@ interface Report {
 /**
  * The size of a helper: about 20 lines. Measured on 2026-11-09: from 50 to 75
  * tokens, 23% of the hits hold a whole helper or test, and the rest are imports
- * and arrange steps. From 100 to 150 tokens, 63% hold one.
+ * and arrange steps. From 100 to 150 tokens, 63% hold one. Measured on
+ * 2026-12-16 over the shipped files: the 65 pairs at 100 tokens are all copies,
+ * and 27% of a sample from 50 to 99 tokens are not.
  */
 const MIN_TOKENS = 100;
 
-/** The test files of root ADR 0001: `*.test.*`, `*.spec.*` and `src/testing`. */
-const TEST_FILES = '**/{*.test.*,*.spec.*,src/testing/**}';
+/**
+ * The test files of root ADR 0001 (`*.test.*`, `*.spec.*` and `src/testing`)
+ * and every source file of a package.
+ */
+const SOURCE_FILES =
+  '{**/{*.test.*,*.spec.*,src/testing/**},packages/**/src/**}';
+
+/** The formats of the source files; jscpd would also read JSON, CSS and Python. */
+const FORMATS = 'typescript,tsx,javascript,jsx';
 
 /**
- * The blocks that two test files have in common, byte for byte. A block that
+ * The blocks that two source files have in common, byte for byte. A block that
  * repeats in one file is the arrange step of each test, which no ledger holds.
  */
-export async function clonesBetweenTestFiles(
-  workspace: string,
-): Promise<Clone[]> {
+export async function blockCopies(workspace: string): Promise<Clone[]> {
   await using output = await new TemporaryFiles().directory('copy-check-');
   const run = runJscpd(
     [
       '.',
-      `--pattern=${TEST_FILES}`,
+      `--pattern=${SOURCE_FILES}`,
+      `--format=${FORMATS}`,
       '--mode=strict',
       '--kind=exact',
       `--min-tokens=${MIN_TOKENS}`,
@@ -73,13 +85,28 @@ export async function clonesBetweenTestFiles(
   const report: Report = JSON.parse(
     await readFile(join(output.path, 'jscpd-report.json'), 'utf8'),
   );
-  return report.duplicates
-    .filter(({ firstFile, secondFile }) => firstFile.name !== secondFile.name)
-    .map(({ firstFile, secondFile, tokens }) => ({
-      first: side(firstFile),
-      second: side(secondFile),
+  const texts = new Map<string, Promise<string>>();
+  const spannedNames = async ({ name, start, end }: CloneSide) => {
+    const text = texts.get(name) ?? readFile(join(workspace, name), 'utf8');
+    texts.set(name, text);
+    return declaredNames(name, await text, start, end);
+  };
+  const clones: Clone[] = [];
+  for (const { firstFile, secondFile, tokens } of report.duplicates) {
+    if (firstFile.name === secondFile.name) continue;
+    const first = side(firstFile);
+    const second = side(secondFile);
+    clones.push({
+      first,
+      second,
       tokens,
-    }));
+      names: new Set([
+        ...(await spannedNames(first)),
+        ...(await spannedNames(second)),
+      ]),
+    });
+  }
+  return clones;
 }
 
 function side({ name, startLoc, endLoc }: ReportSide): CloneSide {

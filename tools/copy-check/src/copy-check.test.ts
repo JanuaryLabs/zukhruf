@@ -169,11 +169,10 @@ import { fileURLToPath } from 'node:url';
   assert.equal(exitCode, 0);
 });
 
-test('a copy between two shipped files is not reported', async () => {
+test('a block copied between two shipped files of two packages with no ledger line fails, and names both files', async () => {
   // Arrange
   await using workspace = await new TemporaryFiles().directory('copy-check-', {
     files: {
-      'packages/a/src/a.test.ts': helper,
       'packages/a/src/a.ts': helper,
       'packages/b/src/b.ts': helper,
     },
@@ -183,14 +182,17 @@ test('a copy between two shipped files is not reported', async () => {
   const { exitCode, stderr } = await check(workspace.path);
 
   // Assert
-  assert.equal(stderr, '');
-  assert.equal(exitCode, 0);
+  assert.equal(exitCode, 1);
+  assert.match(
+    stderr,
+    /packages\/a\/src\/a\.ts:\d+-\d+ and packages\/b\/src\/b\.ts:\d+-\d+ \(\d+ tokens; "totals"\)/,
+  );
 });
 
-test('a workspace with no test file fails, because a wrong glob would otherwise read as no copies', async () => {
+test('a workspace with no source file fails, because a wrong glob would otherwise read as no copies', async () => {
   // Arrange
   await using workspace = await new TemporaryFiles().directory('copy-check-', {
-    files: { 'packages/a/src/a.ts': helper },
+    files: { 'packages/a/README.md': '# a\n' },
   });
 
   // Act
@@ -425,16 +427,70 @@ function open(directory: string) {
   assert.equal(exitCode, 0);
 });
 
-test('a helper of one name in three shipped files is not reported', async () => {
+void test.each(
+  [
+    { copy: 'renamed', two: renamed },
+    { copy: 'relabelled', two: relabelled },
+  ],
+  ({ copy, two }) =>
+    test(`a helper of one name in shipped files of two packages, ${copy}, fails and names the pair`, async () => {
+      // Arrange
+      await using workspace = await new TemporaryFiles().directory(
+        'copy-check-',
+        {
+          files: {
+            ...larger,
+            'packages/a/src/one.ts': summary,
+            'packages/b/src/two.ts': two,
+          },
+        },
+      );
+
+      // Act
+      const { exitCode, stderr } = await check(workspace.path);
+
+      // Assert
+      assert.equal(exitCode, 1);
+      assert.match(
+        stderr,
+        /^ {2}summary in packages\/(a\/src\/one|b\/src\/two)\.ts:\d+-\d+ and packages\/(a\/src\/one|b\/src\/two)\.ts:\d+-\d+ \(/m,
+      );
+    }),
+);
+
+// A type guard of about 20 tokens: under the 40 tokens of a near copy, so only an identical body counts.
+const isRecord = `
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+`;
+
+test('a helper of a line that two shipped files declare alike fails', async () => {
   // Arrange
   await using workspace = await new TemporaryFiles().directory('copy-check-', {
     files: {
       ...larger,
-      'packages/a/package.json': '{}',
-      'packages/a/src/one.ts': summary,
-      'packages/a/src/two.ts': renamed,
-      'packages/a/src/three.ts': relabelled,
-      'packages/a/src/a.test.ts': 'export const a = 1;\n',
+      'packages/a/src/one.ts': isRecord,
+      'packages/b/src/two.ts': isRecord,
+    },
+  });
+
+  // Act
+  const { exitCode, stderr } = await check(workspace.path);
+
+  // Assert
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /^ {2}isRecord in /m);
+});
+
+test('a helper under 10 tokens that two shipped files declare alike, such as an empty callback, is not a copy', async () => {
+  // Arrange
+  const none = 'export const none = () => false;\n';
+  await using workspace = await new TemporaryFiles().directory('copy-check-', {
+    files: {
+      ...larger,
+      'packages/a/src/one.ts': none,
+      'packages/b/src/two.ts': none,
     },
   });
 
@@ -445,6 +501,134 @@ test('a helper of one name in three shipped files is not reported', async () => 
   assert.equal(stderr, '');
   assert.equal(exitCode, 0);
 });
+
+test('a type guard of another name in two shipped files fails when its body is the same, and names both names', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory('copy-check-', {
+    files: {
+      ...larger,
+      'packages/a/src/one.ts': isRecord,
+      'packages/b/src/two.ts': isRecord.replace('isRecord', 'isObject'),
+    },
+  });
+
+  // Act
+  const { exitCode, stderr } = await check(workspace.path);
+
+  // Assert
+  assert.equal(exitCode, 1);
+  assert.match(
+    stderr,
+    /^ {2}(isRecord and isObject|isObject and isRecord) in /m,
+  );
+});
+
+test('shipped helpers of two names whose bodies differ in a name are not a copy', async () => {
+  // Arrange
+  await using workspace = await new TemporaryFiles().directory('copy-check-', {
+    files: {
+      ...larger,
+      'packages/a/src/one.ts': isRecord,
+      'packages/b/src/two.ts': isRecord
+        .replace('isRecord', 'isObject')
+        .replaceAll('value', 'input'),
+    },
+  });
+
+  // Act
+  const { exitCode, stderr } = await check(workspace.path);
+
+  // Assert
+  assert.equal(stderr, '');
+  assert.equal(exitCode, 0);
+});
+
+void test.each(
+  [
+    {
+      line: 'a line that names both files and the helper',
+      ledger:
+        '| `isRecord` in `src/two.ts` | `isRecord` in `packages/a/src/one.ts` | Nothing. |\n',
+      exitCode: 0,
+    },
+    {
+      line: 'a line that names only the two files',
+      ledger: '- Places: `src/two.ts` and `packages/a/src/one.ts`.\n',
+      exitCode: 0,
+    },
+    {
+      line: 'a line that names both files and another helper',
+      ledger:
+        '| `isString` in `src/two.ts` | `isString` in `packages/a/src/one.ts` | Nothing. |\n',
+      exitCode: 1,
+    },
+    {
+      line: 'a line that names both files and a helper whose name starts with the copy',
+      ledger:
+        '| `isRecordOf` in `src/two.ts` | `isRecordOf` in `packages/a/src/one.ts` | Nothing. |\n',
+      exitCode: 1,
+    },
+  ],
+  ({ line, ledger, exitCode: expected }) =>
+    test(`${line} gives the check exit code ${expected} for a copied helper`, async () => {
+      // Arrange
+      await using workspace = await new TemporaryFiles().directory(
+        'copy-check-',
+        {
+          files: {
+            ...larger,
+            'packages/a/src/one.ts': isRecord,
+            'packages/b/src/two.ts': isRecord,
+            'packages/b/docs/copied-code.md': ledger,
+          },
+        },
+      );
+
+      // Act
+      const { exitCode } = await check(workspace.path);
+
+      // Assert
+      assert.equal(exitCode, expected);
+    }),
+);
+
+void test.each(
+  [
+    {
+      line: 'a line that names both files and the test the block sits in',
+      ledger:
+        '- Places: the test "sums each name" in `src/b.test.ts` and in `packages/a/src/a.test.ts`.\n',
+      exitCode: 0,
+    },
+    {
+      line: 'a line that names both files and another test',
+      ledger:
+        '- Places: the test "counts each name" in `src/b.test.ts` and in `packages/a/src/a.test.ts`.\n',
+      exitCode: 1,
+    },
+  ],
+  ({ line, ledger, exitCode: expected }) =>
+    test(`${line} gives the check exit code ${expected} for a copied block`, async () => {
+      // Arrange
+      const inTest = `import { test } from 'node:test';\n\ntest('sums each name', () => {${helper.replace('export function', 'function')}});\n`;
+      await using workspace = await new TemporaryFiles().directory(
+        'copy-check-',
+        {
+          files: {
+            'packages/a/src/a.test.ts': inTest,
+            'packages/b/src/b.test.ts': inTest,
+            'packages/b/docs/copied-code.md': ledger,
+          },
+        },
+      );
+
+      // Act
+      const { exitCode } = await check(workspace.path);
+
+      // Assert
+      assert.equal(exitCode, expected);
+    }),
+);
 
 test('a helper that three test files declare alike, one with the trailing comma of a list over lines, fails', async () => {
   // Arrange
