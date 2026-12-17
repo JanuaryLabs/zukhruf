@@ -231,6 +231,7 @@ context-compiler already does this for `@nx/eslint/plugin`. See [ADR 0003](./doc
 | whatisgoingon    | `nx.json` lists `@zukhruf/nx/format`                | #3321                           |
 | text2sql         | `nx.json` lists `@zukhruf/nx/format`                | #3322                           |
 | deepagents       | `nx.json` lists `@zukhruf/nx/format`                | #3323                           |
+| semantic-layer   | `nx.json` lists `@zukhruf/nx/format`                | #8758 (datahub)                 |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/format`                | offers-evals commit 7fd9864     |
 | meddit           | `preset` writes `@zukhruf/nx/format` into `nx.json` | #4606                           |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/format`                | tokenshare 4b60742              |
@@ -475,6 +476,7 @@ A `scripts.test` in a `package.json` replaces the inferred target. Nx runs it wi
 | elt              | `nx.json` lists `@zukhruf/nx/test`                | #3366                       |
 | context-compiler | `nx.json` lists `@zukhruf/nx/test`                | #3367                       |
 | text2sql         | `nx.json` lists `@zukhruf/nx/test`                | #3368                       |
+| semantic-layer   | `nx.json` lists `@zukhruf/nx/test`                | #8758 (datahub)             |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/test`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/test` into `nx.json` | #4606                       |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/test`                | tokenshare 4b60742          |
@@ -659,6 +661,7 @@ The lockfile measured the edges on 2026-10-30. For factory, whatisgoingon, deepa
 | text2sql         | `nx.json` lists `@zukhruf/nx/lint`                | #3389                       |
 | elt              | `nx.json` lists `@zukhruf/nx/lint`                | #3390                       |
 | context-compiler | `nx.json` lists `@zukhruf/nx/lint`                | #3391                       |
+| semantic-layer   | `nx.json` lists `@zukhruf/nx/lint`                | #8758 (datahub)             |
 | offers-evals     | `nx.json` lists `@zukhruf/nx/lint`                | offers-evals commit 7fd9864 |
 | meddit           | `preset` writes `@zukhruf/nx/lint` into `nx.json` | #4606                       |
 | tokenshare       | `nx.json` lists `@zukhruf/nx/lint`                | tokenshare 4b60742          |
@@ -1405,13 +1408,14 @@ npx nx run nx:e2e:upgrade
 
 ### Who uses the generators
 
-| Consumer   | How                                                   | Record |
-| ---------- | ----------------------------------------------------- | ------ |
-| meddit     | `preset`, `node-app`, `react-app`, `pair`             | #4606  |
-| meddit     | `prisma`                                              | #4607  |
-| meddit     | `dokploy`                                             | #4608  |
-| tokenshare | `dokploy`, `npm-release`                              | #8333  |
-| factory    | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611  |
+| Consumer       | How                                                   | Record          |
+| -------------- | ----------------------------------------------------- | --------------- |
+| meddit         | `preset`, `node-app`, `react-app`, `pair`             | #4606           |
+| meddit         | `prisma`                                              | #4607           |
+| meddit         | `dokploy`                                             | #4608           |
+| tokenshare     | `dokploy`, `npm-release`                              | #8333           |
+| factory        | `init`, `node-app`, `react-app`, `pair`, `ui-package` | #4611           |
+| semantic-layer | `preset`, `node-app`                                  | #8758 (datahub) |
 
 The decisions are in [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md). The backlog item of the generators is #3337.
 
