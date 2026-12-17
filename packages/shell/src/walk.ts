@@ -14,6 +14,7 @@ import {
   type DeclClause,
   type File,
   type ForClause,
+  type FuncDecl,
   type IfClause,
   type LetClause,
   type Lit,
@@ -849,7 +850,10 @@ function* command(
       );
       return next(scope);
     case 'FuncDecl': {
-      // The body runs at each call (see `functionCall`), and not here.
+      // The body runs at each call (see `functionCall`), and not here, but zsh calls a
+      // function with no name (`() { …; } a b`, `function { …; }`) at once, in this
+      // shell, with the words after it as its arguments (zshmisc(1) "Anonymous
+      // Functions"; probed: `() { cd /tmp; }; pwd` prints /tmp).
       if (cmd.body === null) return next(scope);
       const declaration: Declaration = {
         body: cmd.body,
@@ -864,6 +868,20 @@ function* command(
           ),
         ),
       };
+      if (isAnonymous(cmd)) {
+        // Its arguments, the positional parameters of the body, which the walk does not
+        // know in any call, expand before it runs.
+        yield* substitutions(walker, stmt, cmd.args, scope);
+        return yield* functionBody(
+          walker,
+          stmt,
+          declaration,
+          [],
+          scope,
+          filtered,
+          walker.calls,
+        );
+      }
       // Under `set -a` bash exports each function it declares, to bash and sh.
       const exports = isBashOptions(scope.options);
       for (const name of [cmd.name, ...cmd.names]) {
@@ -938,6 +956,12 @@ function* command(
   }
 }
 
+// A function with no name, which zsh runs where it is declared; mvdan/sh reads zsh's `()
+// { …; } a b` and `function { …; } a b` as a declaration with no name, and the words
+// after it as its arguments.
+const isAnonymous = (cmd: FuncDecl): boolean =>
+  cmd.name === null && cmd.names.length === 0;
+
 // The paths out of a statement by its status: those where it passes, those where it fails,
 // and those that jump out of it.
 interface Tested {
@@ -1011,8 +1035,8 @@ function* tested(
       ? { passed: failed, failed: passed, jumped }
       : { passed, failed, jumped };
   if (fallen === undefined) return status(knownPassed, knownFailed);
-  // A declaration of a function passes.
-  if (stmt?.cmd?.type === 'FuncDecl')
+  // A declaration of a function passes; a zsh function with no name is its call.
+  if (stmt?.cmd?.type === 'FuncDecl' && !isAnonymous(stmt.cmd))
     return status(join(fallen, knownPassed), knownFailed);
   // A command that fails may have failed before it changed the folder: a `cd` that
   // fails stays where it was, and PWD and OLDPWD hold what they held, or what it wrote.
@@ -2337,6 +2361,28 @@ function* functionCall(
     yield { kind: 'unwalked', reason: 'depth', by };
     return unreadEnds(walker, scope, OUTSIDE);
   }
+  return yield* functionBody(
+    walker,
+    stmt,
+    declaration,
+    assigns,
+    scope,
+    filtered,
+    walker.calls + 1,
+  );
+}
+
+// The body of a function as one call runs it; `calls` counts the calls it runs in, which
+// a zsh function with no name does not add to: it cannot call itself.
+function* functionBody(
+  walker: Walker,
+  stmt: Stmt,
+  declaration: Declaration,
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+  calls: number,
+): Steps<Ends> {
   const stdin = stdinScript(walker, stmt, scope);
   const body: Walker = {
     parser: walker.parser,
@@ -2363,7 +2409,7 @@ function* functionCall(
     path: [...declaration.path],
     substitution: walker.substitution,
     reach: { loops: 0, function: true },
-    calls: walker.calls + 1,
+    calls,
     silent: walker.silent,
     expands: declaration.aliases,
     memo: walker.memo,
@@ -2595,16 +2641,21 @@ function* builtinRuns(
     if (emulated.kind === 'sets') scope.options = emulated.options;
     else {
       // The command runs in this shell like eval's text, in the emulation; then emulate
-      // gives back the options it had before.
-      const before = scope.options;
-      scope.options = emulated.options;
-      let ends: Ends;
-      if (emulated.text === null) {
-        yield { kind: 'unwalked', reason: 'unknown-text', by: command };
-        ends = unreadEnds(walker, scope, walker.reach);
-      } else
-        ends = yield* reread(walker, emulated.text, scope, filtered, command);
-      for (const end of ends.values()) end.options = before;
+      // gives back the options it had before. Where the walk does not know every word,
+      // any one of the texts may run, or none, and the options after are unknown.
+      const runs = emulated.kind === 'runs';
+      const texts = runs ? [emulated.text] : emulated.texts;
+      const after = runs ? scope.options : emulated.options;
+      const ends: Ends = runs ? new Map() : next(clone(scope));
+      for (const text of texts) {
+        const at = clone(scope);
+        at.options = emulated.options;
+        if (text === null) {
+          yield { kind: 'unwalked', reason: 'unknown-text', by: command };
+          merge(ends, unreadEnds(walker, at, walker.reach));
+        } else merge(ends, yield* reread(walker, text, at, filtered, command));
+      }
+      for (const end of ends.values()) end.options = after;
       return ends;
     }
   } else if (name === 'enable') enable(walker, builtin, scope);

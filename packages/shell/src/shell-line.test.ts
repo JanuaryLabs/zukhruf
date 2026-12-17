@@ -4064,6 +4064,106 @@ suite('folder', () => {
         START,
         '0:zsh /start inherited ls',
       ],
+      // #8914. zsh runs rm where x is empty or -R; with -l, "emulate: too many arguments
+      // for -l"
+      [
+        'emulate $x sh -c',
+        'zsh',
+        "emulate $x sh -c 'rm -rf /x'",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh runs rm where x is sh; where it is empty, "emulate: unknown argument rm -rf /x"
+      [
+        'emulate -- $x -c',
+        'zsh',
+        "emulate -- $x -c 'rm -rf /x'",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh runs rm where x is empty or -w
+      [
+        'emulate sh $x -c',
+        'zsh',
+        "emulate sh $x -c 'rm -rf /x'",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh runs rm where x is empty; with -w, "emulate: unknown argument -w"
+      [
+        'emulate sh -c and a word after it',
+        'zsh',
+        "emulate sh -c 'rm -rf /x' $x",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh: nothing where x is empty or -R; with -l, "emulate: too many arguments for
+      // -l", then ls
+      [
+        'emulate $x sh -c and its exit',
+        'zsh',
+        "emulate $x sh -c 'exit'; ls",
+        START,
+        '0:zsh /start inherited ls',
+      ],
+      // zsh: /tmp where x is empty or -R; with -l, /start
+      [
+        'emulate $x sh -c and its cd',
+        'zsh',
+        "emulate $x sh -c 'cd /tmp || exit'; ls",
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: "emulate: string expected after -c", then ls; with -l, "emulate: too many
+      // arguments for -l"
+      [
+        'emulate $x sh -c with no command',
+        'zsh',
+        'emulate $x sh -c; ls',
+        START,
+        '0:zsh /start inherited ls',
+      ],
+      // zsh: / where x is empty or -R, and the options are what they were; the walk does
+      // not know them after the emulate
+      [
+        'cd .. after emulate $x sh -c',
+        'zsh',
+        'emulate $x sh -c true; cd /l2 && cd .. && ls',
+        LINKED,
+        '0:zsh null inherited ls',
+      ],
+      // zsh runs rm: emulate takes any mode, bash as sh
+      [
+        'emulate bash -c',
+        'zsh',
+        "emulate bash -c 'rm -rf /x'",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh: /tmp
+      [
+        'emulate bash -c and its cd',
+        'zsh',
+        "emulate bash -c 'cd /tmp || exit'; ls",
+        START,
+        '0:zsh /tmp inherited ls',
+      ],
+      // zsh: /; the walk does not read the mode bash
+      [
+        'cd .. after emulate bash',
+        'zsh',
+        'emulate bash; cd /l2 && cd .. && ls',
+        LINKED,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /
+      [
+        'emulate bash -c and its cd ..',
+        'zsh',
+        "emulate bash -c 'cd /l2 && cd .. && ls'",
+        LINKED,
+        '0:zsh null inherited ls',
+      ],
       // review 4 finding 5. zsh runs rm: zsh's -O is correct_all and takes no word
       [
         'zsh -O -c',
@@ -8307,6 +8407,100 @@ suite('control flow', () => {
         const seen = (await commands(text)).filter((line) =>
           line.endsWith(' push'),
         );
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  // #8909. zsh calls a function with no name where it is declared; each comment gives
+  // what zsh 5.9.1 -f printed in /start, with rm and git as programs that print their
+  // words.
+  void test.each(
+    [
+      // zsh: rm -rf /x
+      ['() { …; }', '() { rm -rf /x; }', ['0:zsh /start inherited rm -rf /x']],
+      // zsh: rm -rf /x
+      [
+        '() { …; } with arguments',
+        '() { rm -rf /x; } a b',
+        ['0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: rm -rf /x
+      [
+        'function { …; }',
+        'function { rm -rf /x; }',
+        ['0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: rm -rf /x
+      [
+        'function { …; } with an argument',
+        'function { rm -rf /x; } a',
+        ['0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: /tmp
+      [
+        'a cd in it, after it',
+        '() { cd /tmp || exit; }; pwd',
+        [
+          '0:zsh /start inherited cd /tmp',
+          '0:zsh null inherited exit',
+          '0:zsh /tmp inherited pwd',
+        ],
+      ],
+      // zsh: git push
+      [
+        'a variable it writes, after it',
+        '() { y=git; }; $y push',
+        ['0:zsh /start inherited git push'],
+      ],
+      // zsh: rm-ran on stderr, then "args: w", for `() { echo "args: $@"; } $(echo rm-ran >&2; echo w)`
+      [
+        'a substitution in its arguments',
+        '() { echo $1; } $(rm -rf /x)',
+        ['0:zsh /start redirected rm -rf /x', '0:zsh /start inherited echo $1'],
+      ],
+      // zsh: rm -rf /x
+      [
+        'a return 1 in it, before ||',
+        '() { return 1; } || rm -rf /x',
+        ['0:zsh /start inherited return 1', '0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: nothing, with status 3
+      [
+        'an exit in it',
+        '() { exit 3; }; rm -rf /x',
+        ['0:zsh /start inherited exit 3'],
+      ],
+      // zsh: rm -rf /x
+      [
+        'one in a function',
+        'f() { () { rm -rf /x; }; }; f',
+        ['0:zsh /start inherited f', '0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: rm -rf /x
+      [
+        'one in another',
+        '() { () { rm -rf /x; }; }',
+        ['0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: rm -rf /x; eight of them hold no call of a function one in another
+      [
+        'eight, one in another, around a call',
+        'f() { rm -rf /x; }; () { () { () { () { () { () { () { () { f; }; }; }; }; }; }; }; }',
+        ['0:zsh /start inherited f', '0:zsh /start inherited rm -rf /x'],
+      ],
+      // zsh: . (ls -d .); a function with a name runs only at its call
+      [
+        'a function with a name',
+        'f() { rm -rf /x; }; ls',
+        ['0:zsh /start inherited ls'],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the commands of ${shape} are the ones zsh runs`, async () => {
+        // Act
+        const seen = await commands(text, START, 'zsh');
 
         // Assert
         assert.deepEqual(seen, expected);

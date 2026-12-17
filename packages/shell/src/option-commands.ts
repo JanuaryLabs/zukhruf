@@ -333,14 +333,44 @@ const EMULATE_KSH_LETTERS = 'CTXabefilmnprstuvx';
 
 // What an emulate does: it sets the options, or with -c runs a command with `options`
 // and then gives back the ones before it; `text` is null where the walk does not know
-// the command, or whether emulate runs it.
+// the command, or whether emulate runs it. Where a word the walk does not know stands
+// before the -c or among the options (`emulate $x sh -c 'rm -rf /x'`), the -c a later
+// word gives may run: `may-run` holds each such text (null: one the walk does not know),
+// any one of which, or none, runs with options the walk does not know, after which they
+// are unknown too.
 export type Emulated =
   | { readonly kind: 'sets'; readonly options: ShellOptions }
   | {
       readonly kind: 'runs';
       readonly options: ShellOptions;
       readonly text: string | null;
+    }
+  | {
+      readonly kind: 'may-run';
+      readonly options: ShellOptions;
+      readonly texts: readonly [string | null, ...(string | null)[]];
     };
+
+// The -c texts of an emulate whose words the walk does not all know: a word it does not
+// know may stand for any words or none, so zsh may read its options from any word on
+// (probed: `emulate $x sh -c 'rm -rf /x'` runs rm where x is empty or -R, `x=(-c 'rm -rf
+// /x'); emulate sh $x` runs rm), and each -c read from one takes the word after it.
+function laterCommands(options: ZshOptions, words: Words): Emulated {
+  const forgotten = forgetOptions(options);
+  const tokens = words.map((value) => ({ written: value ?? '', value }));
+  const texts = new Map<number, string | null>();
+  for (let from = 1; from < words.length; from += 1) {
+    const read = readOptions(EMULATE_OPTIONS, tokens, from);
+    if (read.kind !== 'options') continue;
+    for (const option of read.options)
+      if (option.name === '-c' && option.next <= words.length)
+        texts.set(option.at, option.value);
+  }
+  const [first, ...more] = texts.values();
+  return first === undefined
+    ? { kind: 'sets', options: forgotten }
+    : { kind: 'may-run', options: forgotten, texts: [first, ...more] };
+}
 
 export function emulateCommand(options: ZshOptions, words: Words): Emulated {
   const sets = (after: ShellOptions): Emulated => ({
@@ -348,17 +378,16 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
     options: after,
   });
   const flags = read(EMULATE_FLAGS, words);
-  if (flags === 'unknown') return sets(forgetOptions(options));
+  if (flags === 'unknown') return laterCommands(options, words);
   if (flags.kind === 'unknown-option') return sets(options);
   const mode = words[flags.at];
   const has = (flag: string) => flags.options.some(({ name }) => name === flag);
   if (mode === undefined || has('-l')) return sets(options);
-  if (mode === null || !['sh', 'ksh', 'csh', 'zsh'].includes(mode))
-    return sets(forgetOptions(options));
+  if (mode === null) return laterCommands(options, words);
   const after = words.slice(flags.at);
   const rest = read(EMULATE_OPTIONS, after);
-  if (rest === 'unknown' || rest.kind === 'unknown-option')
-    return sets(forgetOptions(options));
+  if (rest === 'unknown') return laterCommands(options, words);
+  if (rest.kind === 'unknown-option') return sets(forgetOptions(options));
   if (rest.at < after.length) return sets(forgetOptions(options));
   const live = options.shOptionLetters;
   let emulated: ZshOptions = {
@@ -371,6 +400,10 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
     // resets the rest too, which the walk has not probed for rcs.
     rcs: has('-R') ? null : options.rcs,
   };
+  // zsh takes any mode, by its first letter after an `r` (probed: `emulate bash` is sh,
+  // `emulate foo` zsh); the walk reads the four names, and with any other the options
+  // are unknown, while -c runs its command.
+  const named = ['sh', 'ksh', 'csh', 'zsh'].includes(mode);
   let unknown = false;
   for (const option of rest.options) {
     if (option.name === '-c') continue;
@@ -398,10 +431,10 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
   if (command !== undefined)
     return {
       kind: 'runs',
-      options: unknown ? forgetOptions(emulated) : emulated,
+      options: unknown || !named ? forgetOptions(emulated) : emulated,
       text: unknown ? null : command.value,
     };
-  return sets(unknown ? forgetOptions(options) : emulated);
+  return sets(unknown || !named ? forgetOptions(options) : emulated);
 }
 
 // What a shell's own words before its script say: whether -c runs a string, whether -s
