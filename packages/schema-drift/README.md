@@ -4,7 +4,7 @@
 
 A package keeps tables, indexes, views and other objects in a database. A later version of the package can declare them otherwise, for example with one more column. The database still stores the objects as the earlier version made them, and the new code fails on them, for example with `column "reloading" does not exist` (elt #2625). This package compares the objects of a database with their **declaration**, and makes the database store them as declared. No person keeps a version number. The industry calls this declarative schema management, and the difference that it finds schema drift (Atlas, Liquibase).
 
-The package that keeps the tables exports their declaration. The host applies it when it chooses: at deploy, at start, or from its own tool. The package itself only checks, when it opens, and throws `SchemaDriftError` when an object is missing or stale ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+A store gives its declaration to `@zukhruf/database`, which applies it (or, with `migrate: false`, only checks it) once, at the store's first operation, and throws `SchemaDriftError` when an object is missing or stale ([root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md); it supersedes [ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md) for the stores). A host applies a declaration itself only for data that it owns, such as elt's warehouse, as below.
 
 The package has four entry points. `@zukhruf/schema-drift` has the error and the shared types. `@zukhruf/schema-drift/sqlite`, `@zukhruf/schema-drift/postgres` and `@zukhruf/schema-drift/sqlserver` each have the declaration of one engine ([ADR 0006](./docs/adr/0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)). `@zukhruf/sqlite-drift` moves into `./sqlite` with no change of behaviour, and goes away with no alias.
 
@@ -37,7 +37,7 @@ export const warehouse = new PostgresDeclaration(
 );
 ```
 
-The host applies it, once, when it chooses:
+A host that owns the data, such as elt's warehouse, applies it once, when it chooses:
 
 ```ts
 import { warehouse } from 'elt-postgresql';
@@ -45,7 +45,7 @@ import { warehouse } from 'elt-postgresql';
 await warehouse.apply(queryable, { rows: 'keep' }); // the host chooses keep or replace
 ```
 
-The package checks it when it opens, and runs no DDL:
+Code that may not change the database checks it, and runs no DDL:
 
 ```ts
 await warehouse.check(queryable); // throws SchemaDriftError when an object is missing or stale

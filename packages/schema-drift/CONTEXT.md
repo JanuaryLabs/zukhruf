@@ -13,7 +13,7 @@ The difference between the objects that a database stores and their declaration.
 _Avoid_: Schema (alone: in Postgres and SQL Server, a schema is a namespace of objects; in SQLite, it is one attached database), mismatch, diff
 
 **Declaration**:
-The CREATE statements of the objects that one package owns in a database, in the order to make them. The package exports it, and the host applies it. Declarative schema management is the industry term for this way of work (Atlas).
+The CREATE statements of the objects that one package owns in a database, in the order to make them. A store gives it to `@zukhruf/database`, which applies or checks it (root ADR 0016); a host applies it itself only for data that it owns. Declarative schema management is the industry term for this way of work (Atlas).
 _Avoid_: Schema (see above), migration, layout, version
 
 **Name** (of a declaration):
@@ -115,7 +115,7 @@ _Avoid_: Orphan, removed object (a removed object can also be one that the datab
 ### Apply
 
 **Apply**:
-To make the database store each object of a declaration as declared, and to write the ledger rows. The host applies; the package does not.
+To make the database store each object of a declaration as declared, and to write the ledger rows. `@zukhruf/database` applies a store's declaration at the store's first operation (root ADR 0016); a host applies one itself only for data that it owns.
 _Avoid_: Migrate (apply converts no values), sync, install, push
 
 **Rows**:
