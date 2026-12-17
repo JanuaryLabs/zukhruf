@@ -25,6 +25,7 @@ import {
   TEST_SUPPORT,
   TYPESCRIPT,
 } from '../files.ts';
+import noHonoValidator from '../imports/no-hono-validator.ts';
 import noMssql from '../imports/no-mssql.ts';
 import noNock from '../imports/no-nock.ts';
 import noOtherTestRunner from '../imports/no-other-test-runner.ts';
@@ -54,6 +55,7 @@ const importBans = {
   'no-raw-temp-directory': noRawTempDirectory,
   'no-zod-to-json-schema': noZodToJsonSchema,
   'no-nock': noNock,
+  'no-hono-validator': noHonoValidator,
 };
 
 const rules = {
