@@ -65,16 +65,28 @@ A directory that one acquisition owns, at its real path: empty, or with the file
 _Avoid_: Scratch directory, temp dir
 
 **Missing file**:
-No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. Also a name that a Hub repository does not have at the revision. A file system rejects an open of a missing file with `FileNotFoundError`.
+No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. Also a name that a Hub repository does not have at the revision. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
 _Avoid_: Absent, deleted (a missing file can also never have existed)
 
 **File system**:
-A tree of files that only reads. It opens a file by its name and names the bytes that it holds with a snapshot. Go's `io/fs.FS`.
+A tree of files that only reads. It opens a file by its name, lists the entries of a folder, and names the bytes that it holds with a snapshot. Go's `io/fs.FS` and `fs.ReadDirFS`.
 _Avoid_: Source (it names no kind of thing), provider, VFS (a VFS mounts files into the process)
 
 **Name**:
 The path of a file inside a file system: relative, with `/` between its folders, valid as `fs.ValidPath` of Go says.
 _Avoid_: Key, path (a path is a place on the disk)
+
+**Directory entry**:
+A file or a folder in a folder, as a listing gives it: its base name, and whether it is a folder. Go's `fs.DirEntry`.
+_Avoid_: File info (Go's `FileInfo` also has the size and the times), stat, node
+
+**Listing**:
+The directory entries of one folder that `readDir` gives, sorted by the UTF-8 bytes of their names, as Go's `fs.ReadDir` sorts them. The root is `.`. An `HfFileSystem` keeps the listing of each folder, since a commit never changes.
+_Avoid_: Tree (the Hub's word for a recursive listing), ls, scan
+
+**Glob**:
+A pattern of names with the syntax of Go's `path.Match` (`*`, `?`, `[...]`, `\`), matched one folder at a time, so `*` never crosses a `/`. `glob(fileSystem, pattern)` gives the names that match, as Go's `fs.Glob` does (ADR 0017).
+_Avoid_: Wildcard, minimatch pattern (it has `**`, braces and extglobs), regex
 
 **Revision**:
 The 40-character commit of a Hub repository that an `HfFileSystem` reads, as the Hub and MTEB's task metadata name it.

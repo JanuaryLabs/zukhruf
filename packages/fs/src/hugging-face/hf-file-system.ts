@@ -1,9 +1,19 @@
 import { type FileHandle, open } from 'node:fs/promises';
 
-import { REGEX_COMMIT_HASH, downloadFileToCacheDir } from '@huggingface/hub';
+import {
+  HubApiError,
+  REGEX_COMMIT_HASH,
+  downloadFileToCacheDir,
+  listFiles,
+} from '@huggingface/hub';
 
 import { FileNotFoundError } from '../file-not-found-error.ts';
-import type { FileSystem } from '../file-system.ts';
+import {
+  type DirEntry,
+  type FileSystem,
+  assertValidFolderName,
+  byName,
+} from '../file-system.ts';
 import { assertValidName } from '../valid-name.ts';
 
 export interface HfFileSystemOptions {
@@ -53,12 +63,16 @@ function isRepoName({ type, name }: HfFileSystemOptions['repo']): boolean {
 /**
  * A Hugging Face Hub repository at a commit as a file system. A file comes
  * through the cache folder of `@huggingface/hub`, which a cached commit reads
- * with no request.
+ * with no request. A listing of a folder asks the Hub API, also when the
+ * cache folder holds every file.
  */
 export class HfFileSystem implements FileSystem {
   /** `hf://datasets/<name>@<revision>` for a dataset, as HfFileSystem of huggingface_hub writes it. */
   readonly root: string;
   readonly #options: HfFileSystemOptions;
+  // The folders of a commit never change, as dircache of huggingface_hub's
+  // HfFileSystem keeps them.
+  readonly #listings = new Map<string, readonly DirEntry[]>();
 
   constructor(options: HfFileSystemOptions) {
     const { repo, revision } = options;
@@ -92,6 +106,55 @@ export class HfFileSystem implements FileSystem {
       throw error;
     }
     return open(path, 'r');
+  }
+
+  /** Asks the Hub once for each folder: a second call gives the same listing with no request. */
+  async readDir(name: string): Promise<readonly DirEntry[]> {
+    assertValidFolderName(name);
+    const kept = this.#listings.get(name);
+    if (kept !== undefined) return kept;
+    const listing = await this.#list(name);
+    this.#listings.set(name, listing);
+    return listing;
+  }
+
+  async #list(name: string): Promise<readonly DirEntry[]> {
+    const { repo, revision, accessToken, hubUrl } = this.#options;
+    // HubApiError keeps the status, and the Hub answers 404 for a missing
+    // commit too: only the header tells a missing folder apart, as
+    // hf_raise_for_status of huggingface_hub reads it.
+    const last: { errorCode?: string | null } = {};
+    let entries: DirEntry[];
+    try {
+      entries = await Array.fromAsync(
+        listFiles({
+          repo,
+          revision,
+          ...(name === '.' ? {} : { path: name }),
+          recursive: false,
+          ...(accessToken === undefined ? {} : { accessToken }),
+          ...(hubUrl === undefined ? {} : { hubUrl }),
+          fetch: async (input, init) => {
+            const response = await fetch(input, init);
+            last.errorCode = response.headers.get('X-Error-Code');
+            return response;
+          },
+        }),
+        (entry) => ({
+          name: entry.path.slice(entry.path.lastIndexOf('/') + 1),
+          isDirectory: entry.type === 'directory',
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof HubApiError &&
+        error.statusCode === 404 &&
+        last.errorCode === 'EntryNotFound'
+      )
+        throw new FileNotFoundError(name, this.root, { cause: error });
+      throw error;
+    }
+    return entries.sort(byName);
   }
 
   /** The root: git already names the bytes of a commit. */

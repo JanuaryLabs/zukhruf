@@ -11,3 +11,11 @@ The tests of `createExclusive`, of `atomicWrite` and `durableWrite`, and of `ass
 - Stays in each file: the fakes themselves (`recordLinks`, `recordDiskWrites`, `refuseSync`, `mountAs`, `failStatfs` and the others), since each test file fakes what its code under test calls.
 
 `interpose(...names)` returns `real`, the real functions, and `fakes`, the `AsyncLocalStorage`. A test runs its code with `fakes.run({ name: fake }, scope)`; the one-line `onDisk` and `onStatfs` wrappers are gone. The same replacement is still copied in the tests of election, fencing, mutex, pool, single-flight and sqlite-snapshot: root ADR 0001 (rule 2) keeps the test helpers of different packages as copies, and Ezz ruled on 2026-12-02 that no API that replaces a function of a builtin module goes into `@zukhruf/testing` (#6308). [The ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records those places.
+
+## Copied: the UTF-8 byte order of names (#8979)
+
+`byName` in `src/file-system.ts` sorts the entries of a listing by the UTF-8 bytes of their names, as Go's `ReadDir` sorts them (ADR 0017). `src/directory-hash.ts` sorts the names of a snapshot by the same bytes, as Go's `dirhash` does (ADR 0015).
+
+- Source: the sort of the names in `hashDirectory` of `src/directory-hash.ts` (`Buffer.compare(Buffer.from(a), Buffer.from(b))`).
+- Copy: `src/file-system.ts` `byName` (the same compare on `DirEntry.name`), from #8975.
+- Rule until a third place: a change of the order changes both, and the commit names both files. A third place moves the compare into one internal function in `src/file-system.ts` that all three use.

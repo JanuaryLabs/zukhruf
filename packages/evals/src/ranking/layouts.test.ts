@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { type FileHandle, readdir } from 'node:fs/promises';
 
 import {
+  type DirEntry,
   DirFileSystem,
   FileNotFoundError,
   type FileSystem,
@@ -32,6 +33,10 @@ class WatchedFileSystem implements FileSystem {
       this.failures.push(error);
       throw error;
     }
+  }
+
+  readDir(name: string): Promise<readonly DirEntry[]> {
+    return this.#folder.readDir(name);
   }
 
   snapshot(): Promise<string> {

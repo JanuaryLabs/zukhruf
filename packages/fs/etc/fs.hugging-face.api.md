@@ -13,6 +13,8 @@ export class HfFileSystem implements FileSystem {
     constructor(options: HfFileSystemOptions);
     // (undocumented)
     open(name: string): Promise<FileHandle>;
+    // Warning: (ae-forgotten-export) The symbol "DirEntry" needs to be exported by the entry point index.d.ts
+    readDir(name: string): Promise<readonly DirEntry[]>;
     readonly root: string;
     snapshot(): Promise<string>;
 }

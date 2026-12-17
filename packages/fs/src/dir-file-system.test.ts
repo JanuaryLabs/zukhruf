@@ -257,3 +257,120 @@ test(
     await assert.rejects(snapshot, refused('two\nlines.txt'));
   },
 );
+
+test('readDir lists the entries of a folder by their base names, in the byte order of the names, with the folders marked', async () => {
+  // Arrange: the names sort apart by UTF-8 bytes and by UTF-16 code units,
+  // by case, and by "-" against ".".
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: {
+      'corpus/B.txt': 'upper\n',
+      'corpus/a.txt': 'lower\n',
+      'corpus/a-c.txt': 'dash\n',
+      'corpus/a/b.txt': 'nested\n',
+      'corpus/！.txt': 'fullwidth\n',
+      'corpus/\u{1F600}.txt': 'emoji\n',
+    },
+  });
+  await mkdir(join(folder.path, 'corpus/hollow'));
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const entries = await fileSystem.readDir('corpus');
+
+  // Assert
+  assert.deepEqual(entries, [
+    { name: 'B.txt', isDirectory: false },
+    { name: 'a', isDirectory: true },
+    { name: 'a-c.txt', isDirectory: false },
+    { name: 'a.txt', isDirectory: false },
+    { name: 'hollow', isDirectory: true },
+    { name: '！.txt', isDirectory: false },
+    { name: '\u{1F600}.txt', isDirectory: false },
+  ]);
+});
+
+test(
+  'readDir marks a symbolic link to a folder or to a file as no directory, as Go reports it',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'corpus/shard.txt': 'x\n', 'corpus/inner/deep.txt': 'y\n' },
+    });
+    await symlink('inner', join(folder.path, 'corpus/to-folder'));
+    await symlink('shard.txt', join(folder.path, 'corpus/to-file'));
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const entries = await fileSystem.readDir('corpus');
+
+    // Assert
+    assert.deepEqual(entries, [
+      { name: 'inner', isDirectory: true },
+      { name: 'shard.txt', isDirectory: false },
+      { name: 'to-file', isDirectory: false },
+      { name: 'to-folder', isDirectory: false },
+    ]);
+  },
+);
+
+test('readDir of "." lists the root', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'queries.jsonl': '{}\n', 'qrels/test.tsv': 'q1\td1\t1\n' },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const entries = await fileSystem.readDir('.');
+
+  // Assert
+  assert.deepEqual(entries, [
+    { name: 'qrels', isDirectory: true },
+    { name: 'queries.jsonl', isDirectory: false },
+  ]);
+});
+
+void test.each(
+  [
+    ['qrels/dev', 'ENOENT'],
+    ['corpus.jsonl', 'ENOTDIR'],
+  ] as const,
+  ([name, code]) =>
+    test(`readDir of ${JSON.stringify(name)}, which is no folder, rejects with FileNotFoundError, whose cause is ${code}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('fs-dir-', {
+        files: { 'corpus.jsonl': '{}\n', 'qrels/test.tsv': 'q1\td1\t1\n' },
+      });
+      const fileSystem = new DirFileSystem(folder.path);
+
+      // Act
+      const listed = fileSystem.readDir(name);
+
+      // Assert
+      await assert.rejects(listed, missing(name, folder.path, code));
+    }),
+);
+
+void test.each(
+  [['../root'], ['./inside'], ['inside//'], ['inside/'], ['']] as const,
+  ([name]) =>
+    test(`readDir of the name ${JSON.stringify(name)} rejects with ERR_INVALID_ARG_VALUE, though a folder is at its path`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('fs-dir-', {
+        files: { 'root/inside/inner.txt': 'inner\n' },
+      });
+      const fileSystem = new DirFileSystem(join(folder.path, 'root'));
+
+      // Act
+      const listed = fileSystem.readDir(name);
+
+      // Assert
+      await assert.rejects(listed, refused(name));
+    }),
+);

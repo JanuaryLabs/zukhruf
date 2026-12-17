@@ -1,5 +1,7 @@
 import type { FileHandle } from 'node:fs/promises';
 
+import { assertValidName } from './valid-name.ts';
+
 /** A tree of files that only reads, as Go's `io/fs.FS`. */
 export interface FileSystem {
   /**
@@ -8,6 +10,33 @@ export interface FileSystem {
    * `FileNotFoundError` when the file system has no file at the name.
    */
   open(name: string): Promise<FileHandle>;
+  /**
+   * Lists the entries of the folder, sorted by the UTF-8 bytes of their
+   * names, as Go's `fs.ReadDir`. The name is `.` for the root, or valid as
+   * Go's `fs.ValidPath` says. Rejects with `FileNotFoundError` when the file
+   * system has no folder at the name.
+   */
+  readDir(name: string): Promise<readonly DirEntry[]>;
   /** Names the bytes of the whole file system: the same bytes give the same snapshot. */
   snapshot(): Promise<string>;
+}
+
+/** A file or a folder in a folder, as Go's `fs.DirEntry`. */
+export interface DirEntry {
+  /** The base name, as `DirEntry.Name()` of Go gives it. */
+  readonly name: string;
+  readonly isDirectory: boolean;
+}
+
+/**
+ * The name of a folder to list: `.` for the root, as Go's `fs.ValidPath`
+ * takes it, or a valid name.
+ */
+export function assertValidFolderName(name: string): void {
+  if (name !== '.') assertValidName(name);
+}
+
+/** The order of Go's `fs.ReadDir`: the UTF-8 bytes of the names. */
+export function byName(a: DirEntry, b: DirEntry): number {
+  return Buffer.compare(Buffer.from(a.name), Buffer.from(b.name));
 }

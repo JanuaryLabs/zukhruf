@@ -33,10 +33,18 @@ export class CreateExclusiveWarning extends Error {
 }
 
 // @public
+export interface DirEntry {
+    // (undocumented)
+    readonly isDirectory: boolean;
+    readonly name: string;
+}
+
+// @public
 export class DirFileSystem implements FileSystem {
     constructor(root: string);
     // (undocumented)
     open(name: string): Promise<FileHandle>;
+    readDir(name: string): Promise<readonly DirEntry[]>;
     // (undocumented)
     readonly root: string;
     snapshot(): Promise<string>;
@@ -102,8 +110,12 @@ export class FileStamps {
 // @public
 export interface FileSystem {
     open(name: string): Promise<FileHandle>;
+    readDir(name: string): Promise<readonly DirEntry[]>;
     snapshot(): Promise<string>;
 }
+
+// @public
+export function glob(fileSystem: FileSystem, pattern: string): Promise<string[]>;
 
 // @public (undocumented)
 export function isErrno(error: unknown, code: string): boolean;
