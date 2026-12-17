@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { setImmediate } from 'node:timers/promises';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
@@ -15,26 +15,17 @@ import { SqliteDatabase } from './sqlite.ts';
 import { SqlServerDatabase } from './sqlserver.ts';
 
 // One connection that the host built, and the databases a host builds on it.
-type Connection = AsyncDisposable & {
-  database(options: { readonly migrate: boolean }): Database;
+type Connection<Built extends Database = Database> = AsyncDisposable & {
+  database(options: { readonly migrate: boolean }): Built;
 };
 
-const engines = [
-  {
-    engine: 'sqlite',
-    connect: async (): Promise<Connection> => {
-      const connection = open(':memory:');
-      return {
-        database: (options) => new SqliteDatabase(connection, options),
-        [Symbol.asyncDispose]: async () => {
-          connection.close();
-        },
-      };
-    },
-  },
+// A server engine's transaction is async; SQLite's is synchronous.
+type ServerDatabase = PostgresDatabase | SqlServerDatabase;
+
+const servers = [
   {
     engine: 'postgres',
-    connect: async (): Promise<Connection> => {
+    connect: async (): Promise<Connection<ServerDatabase>> => {
       const server = await new Postgres({
         environment: process.env,
       }).database();
@@ -48,7 +39,7 @@ const engines = [
   },
   {
     engine: 'sqlserver',
-    connect: async (): Promise<Connection> => {
+    connect: async (): Promise<Connection<ServerDatabase>> => {
       const server = await new SqlServer({
         environment: process.env,
       }).database();
@@ -65,7 +56,21 @@ const engines = [
   },
 ] as const;
 
-const servers = engines.filter(({ engine }) => engine !== 'sqlite');
+const engines = [
+  {
+    engine: 'sqlite',
+    connect: async (): Promise<Connection> => {
+      const connection = open(':memory:');
+      return {
+        database: (options) => new SqliteDatabase(connection, options),
+        [Symbol.asyncDispose]: async () => {
+          connection.close();
+        },
+      };
+    },
+  },
+  ...servers,
+] as const;
 
 // The declaration of one table, as a store of the engine writes it.
 function declaration(
@@ -275,7 +280,7 @@ void test.each(engines, ({ engine, connect }) =>
   }),
 );
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: work that resolves commits through the bound database, and work that rejects rolls back`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
@@ -298,7 +303,7 @@ void test.each(engines, ({ engine, connect }) =>
   }),
 );
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a transaction resolves with the value of its work once it has committed`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
@@ -318,7 +323,7 @@ void test.each(engines, ({ engine, connect }) =>
   }),
 );
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a transaction of a bound database resolves with the value of its own work`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
@@ -341,7 +346,7 @@ void test.each(engines, ({ engine, connect }) =>
   }),
 );
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a transaction of a bound database joins its transaction, and rolls back with it`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
@@ -471,55 +476,197 @@ test('sqlite: an aborted signal throws AbortError and runs nothing, so the next 
   assert.equal(await exists(database, 'notes'), true);
 });
 
-test('sqlite: a provision in a transaction that rolls back is undone and not kept, so the next provision makes the table', async () => {
-  using connection = open(':memory:');
+// A SQLite database with the table notes, and the ids in it.
+function notes(connection: DatabaseSync): SqliteDatabase {
   const database = new SqliteDatabase(connection);
-  const notes = declaration(database, 'test/notes', 'notes');
-
-  await assert.rejects(
-    database.transaction(async (transaction) => {
-      transaction.provision(notes, { rows: 'keep' });
-      throw new Error('stop');
-    }),
-    { message: 'stop' },
-  );
-  const undone = !(await exists(database, 'notes'));
-  database.provision(notes, { rows: 'keep' });
-
-  assert.equal(undone, true);
-  assert.equal(await exists(database, 'notes'), true);
-});
-
-test('sqlite: the transactions of one connection run one at a time', async () => {
-  await using connection = await engines[0].connect();
-  const database = connection.database({ migrate: true });
-  await database.provision(declaration(database, 'test/notes', 'notes'), {
+  database.provision(declaration(database, 'test/notes', 'notes'), {
     rows: 'keep',
   });
-  const write = (id: number) =>
-    database.transaction(async (transaction) => {
-      await insert(transaction, 'notes', id);
-      await setImmediate();
-    });
+  return database;
+}
 
-  await Promise.all([write(1), write(2)]);
+function noteIds(connection: DatabaseSync): number[] {
+  return connection
+    .prepare('SELECT id FROM notes ORDER BY id')
+    .all()
+    .map((row) => Number(row['id']));
+}
 
-  assert.deepEqual(await ids(database, 'notes'), [1, 2]);
-});
+function insertNote(database: SqliteDatabase, id: number): void {
+  database.connection.prepare('INSERT INTO notes (id) VALUES (?)').run(id);
+}
 
-test('sqlite: a bound database whose transaction ended refuses a transaction', async () => {
-  await using connection = await engines[0].connect();
-  const database = connection.database({ migrate: true });
-  const bound = Promise.withResolvers<Database>();
-  await database.transaction(async (transaction) => {
-    bound.resolve(transaction);
+test('sqlite: a transaction commits when its work returns, and gives back the value of the work at the call', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  const value = database.transaction((transaction) => {
+    insertNote(transaction, 1);
+    return { inserted: 1 };
   });
 
-  await assert.rejects(
-    (await bound.promise).transaction(async () => {}),
-    { message: /has ended/ },
+  assert.deepEqual(
+    { value, ids: noteIds(connection), open: connection.isTransaction },
+    { value: { inserted: 1 }, ids: [1], open: false },
   );
 });
+
+test('sqlite: a transaction whose work throws rolls back and rethrows the error of the work', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  assert.throws(
+    () =>
+      database.transaction((transaction) => {
+        insertNote(transaction, 1);
+        throw new Error('stop');
+      }),
+    { message: 'stop' },
+  );
+
+  assert.deepEqual(
+    { ids: noteIds(connection), open: connection.isTransaction },
+    { ids: [], open: false },
+  );
+});
+
+test('sqlite: a transaction of a bound database joins it and gives back the value of its own work', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  const value = database.transaction((transaction) => {
+    const inner = transaction.transaction((joined) => {
+      insertNote(joined, 1);
+      return 'inner';
+    });
+    return { inner, open: connection.isTransaction };
+  });
+
+  assert.deepEqual(
+    { value, ids: noteIds(connection) },
+    { value: { inner: 'inner', open: true }, ids: [1] },
+  );
+});
+
+test('sqlite: a transaction of a bound database rolls back with the transaction it joined', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  assert.throws(
+    () =>
+      database.transaction((transaction) => {
+        transaction.transaction((joined) => {
+          insertNote(joined, 1);
+        });
+        throw new Error('stop');
+      }),
+    { message: 'stop' },
+  );
+
+  assert.deepEqual(noteIds(connection), []);
+});
+
+test('sqlite: a work that returns a promise is refused with a TypeError and nothing it wrote is committed', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  assert.throws(
+    () =>
+      // @ts-expect-error an async work is refused at compile time too; this checks the refusal at run time
+      database.transaction(async (transaction) => {
+        insertNote(transaction, 1);
+      }),
+    { name: 'TypeError', message: /synchronously/ },
+  );
+
+  assert.deepEqual(
+    { ids: noteIds(connection), open: connection.isTransaction },
+    { ids: [], open: false },
+  );
+});
+
+test('sqlite: a joined work that returns a promise is refused with a TypeError and its transaction rolls back', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  assert.throws(
+    () =>
+      database.transaction((transaction) => {
+        insertNote(transaction, 1);
+        // @ts-expect-error an async work is refused at compile time too; this checks the refusal at run time
+        void transaction.transaction(async () => {});
+      }),
+    { name: 'TypeError', message: /synchronously/ },
+  );
+
+  assert.deepEqual(noteIds(connection), []);
+});
+
+test('sqlite: a provision in a transaction that rolls back is undone and not kept, so the next provision makes the table', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+  const declared = declaration(database, 'test/notes', 'notes');
+
+  assert.throws(
+    () =>
+      database.transaction((transaction) => {
+        transaction.provision(declared, { rows: 'keep' });
+        throw new Error('stop');
+      }),
+    { message: 'stop' },
+  );
+  const undone = !tableExists(connection, 'notes');
+  database.provision(declared, { rows: 'keep' });
+
+  assert.deepEqual(
+    { undone, made: tableExists(connection, 'notes') },
+    { undone: true, made: true },
+  );
+});
+
+test('sqlite: a database bound to a transaction shares the provisions of its root, so its provision of a kept declaration runs nothing', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+  const declared = declaration(database, 'test/notes', 'notes');
+  database.provision(declared, { rows: 'keep' });
+  connection.exec('DROP TABLE notes');
+
+  database.transaction((bound) => {
+    bound.provision(declared, { rows: 'keep' });
+  });
+
+  assert.equal(tableExists(connection, 'notes'), false);
+});
+
+test('sqlite: a transaction of the root database while one is open throws and leaves the open one to its work', () => {
+  using connection = open(':memory:');
+  const database = notes(connection);
+
+  database.transaction((transaction) => {
+    insertNote(transaction, 1);
+    assert.throws(() => database.transaction(() => {}), {
+      message: /within a transaction/,
+    });
+    insertNote(transaction, 2);
+  });
+
+  assert.deepEqual(noteIds(connection), [1, 2]);
+});
+
+test('sqlite: a bound database whose transaction ended refuses a transaction', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+  const bound = database.transaction((transaction) => transaction);
+
+  assert.throws(() => bound.transaction(() => {}), { message: /has ended/ });
+});
+
+function tableExists(connection: DatabaseSync, name: string): boolean {
+  return (
+    connection.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').all(name)
+      .length > 0
+  );
+}
 
 void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a caller whose signal aborts stops waiting at once, while the shared provision runs to its end for the other caller`, async () => {
@@ -541,7 +688,7 @@ void test.each(servers, ({ engine, connect }) =>
   }),
 );
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a database bound to a transaction shares the provisions of its root, so its provision of a kept declaration runs nothing`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });

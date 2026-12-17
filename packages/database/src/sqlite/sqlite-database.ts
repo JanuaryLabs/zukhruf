@@ -1,6 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { Lock } from '@zukhruf/async';
 import type { Rows } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
@@ -29,18 +28,20 @@ export class SqliteDatabase {
   }
 
   /**
-   * Runs work in a transaction: commits when work resolves and gives back its
-   * value, rolls back when it rejects (sql ADR 0017). Work gets a database bound to the transaction, which shares the
+   * Runs work in a transaction, synchronously, as node:sqlite is: commits when
+   * work returns and gives back its value, rolls back when it throws and
+   * rethrows. Work gets a database bound to the transaction, which shares the
    * provisions of this one. A transaction of a bound database joins it, as on
-   * Postgres and SQL Server (sql ADR 0013). The transactions of one connection
-   * run one at a time.
+   * Postgres and SQL Server (sql ADR 0013). A work that returns a promise is
+   * refused with a TypeError and rolled back: its awaits would let other
+   * statements of the connection run inside the transaction.
    */
-  async transaction<T>(
-    work: (transaction: SqliteDatabase) => Promise<T>,
-  ): Promise<T> {
-    return await this.#session.transaction((session) =>
-      work(this.#bound(session)),
-    );
+  transaction<T>(
+    work: (
+      transaction: SqliteDatabase,
+    ) => T extends PromiseLike<unknown> ? never : T,
+  ): T {
+    return this.#session.transaction((session) => work(this.#bound(session)));
   }
 
   /**
@@ -71,7 +72,6 @@ export class SqliteDatabase {
 
 /** The state of one connection, which its root and bound databases share. */
 class Shared {
-  readonly lock = new Lock();
   readonly #connection: DatabaseSync;
   readonly #migrate: boolean;
   readonly #names = new DeclarationNames();
@@ -103,12 +103,12 @@ class Shared {
       this.#inTransaction.add(declaration.name);
   }
 
-  async begin<T>(enter: (session: Session) => Promise<T>): Promise<T> {
+  begin<T>(enter: (session: Session) => T): T {
     using transaction = new TransactionSession(this);
-    this.#inTransaction.clear();
     this.#connection.exec('BEGIN IMMEDIATE');
+    this.#inTransaction.clear();
     try {
-      const value = await enter(transaction);
+      const value = synchronous(enter(transaction));
       this.#connection.exec('COMMIT');
       return value;
     } catch (error) {
@@ -125,7 +125,7 @@ class Shared {
 
 type Session = {
   readonly shared: Shared;
-  transaction<T>(enter: (session: Session) => Promise<T>): Promise<T>;
+  transaction<T>(enter: (session: Session) => T): T;
 };
 
 class RootSession implements Session {
@@ -135,10 +135,8 @@ class RootSession implements Session {
     this.shared = shared;
   }
 
-  async transaction<T>(enter: (session: Session) => Promise<T>): Promise<T> {
-    return await this.shared.lock.run(() => this.shared.begin(enter), {
-      signal: undefined,
-    });
+  transaction<T>(enter: (session: Session) => T): T {
+    return this.shared.begin(enter);
   }
 }
 
@@ -152,15 +150,28 @@ class TransactionSession implements Session, Disposable {
   }
 
   /** Joins the transaction, as on Postgres and SQL Server (sql ADR 0013). */
-  async transaction<T>(enter: (session: Session) => Promise<T>): Promise<T> {
+  transaction<T>(enter: (session: Session) => T): T {
     if (this.#lifetime.signal.aborted)
       throw new Error(
         'The transaction of this database has ended: run the work in a transaction of the root database.',
       );
-    return await enter(this);
+    return synchronous(enter(this));
   }
 
   [Symbol.dispose](): void {
     this.#lifetime.abort();
   }
+}
+
+function synchronous<T>(value: T): T {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  )
+    throw new TypeError(
+      'The work of a SQLite transaction runs synchronously, as node:sqlite does: it cannot return a promise.',
+    );
+  return value;
 }
