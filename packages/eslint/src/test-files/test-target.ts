@@ -7,7 +7,7 @@ import { isTestFile } from '../authoring/path-scope.ts';
 import { subpathTargets } from '../manifest/package-exports.ts';
 import { isRecord } from '../unknown-values.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
-import { readJsonc } from '../workspace/root-files.ts';
+import { readJsonc, readText } from '../workspace/root-files.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
 // @zukhruf/eslint cannot import @zukhruf/nx, which depends on it, so the rule
@@ -145,13 +145,83 @@ function pluginTarget(root: string): TestTarget | undefined {
 }
 
 /**
+ * The JSON file at `path`; `undefined` when it is missing or is not JSON, as
+ * packages/nx/src/mod/mods.ts reads the files of a mod.
+ */
+function readModJson(path: string): unknown {
+  const text = readText(path);
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The hooks files that the plugin root `plugin` loads: its `hooks/hooks.json`
+ * and each path that the `hooks` field of its `.claude-plugin/plugin.json`
+ * names. None when the folder has no JSON manifest.
+ */
+function loadedHooks(plugin: string): string[] {
+  const manifest = readModJson(join(plugin, '.claude-plugin', 'plugin.json'));
+  if (manifest === undefined) return [];
+  const named = isRecord(manifest) ? manifest['hooks'] : undefined;
+  return [
+    'hooks/hooks.json',
+    ...(typeof named === 'string' ? [named] : []),
+    ...(Array.isArray(named)
+      ? named.filter((path) => typeof path === 'string')
+      : []),
+  ].map((path) => join(plugin, path));
+}
+
+/**
+ * Whether the project at `projectRoot` owns a Claude Code mod, as
+ * packages/nx/src/mod/mods.ts decides (docs/copied-code.md): a plugin root at
+ * or above the project, up to the workspace root, loads a hooks file with a
+ * `modules` array (its `hooks/hooks.json`, or a path that the `hooks` field of
+ * its `.claude-plugin/plugin.json` names), no plugin root nearer to that hooks
+ * file loads it too, and the project is the nearest project above it.
+ */
+function ownsMod(projectRoot: string, root: string): boolean {
+  for (let plugin = projectRoot; ; plugin = dirname(plugin)) {
+    const owned = loadedHooks(plugin).some((hooks) => {
+      const content = readModJson(hooks);
+      return (
+        isRecord(content) &&
+        Array.isArray(content['modules']) &&
+        projectOf(hooks)?.root === projectRoot &&
+        nearestLoader(hooks, plugin) === plugin
+      );
+    });
+    if (owned) return true;
+    if (plugin === root || dirname(plugin) === plugin) return false;
+  }
+}
+
+/**
+ * The plugin root nearest above `hooks` that loads it, searched up to
+ * `plugin`, which loads it: a hooks file belongs to the nearest plugin root
+ * above it, as in packages/nx/src/mod/mods.ts.
+ */
+function nearestLoader(hooks: string, plugin: string): string {
+  for (let folder = dirname(hooks); ; folder = dirname(folder)) {
+    if (folder === plugin || dirname(folder) === folder) return plugin;
+    if (loadedHooks(folder).includes(hooks)) return folder;
+  }
+}
+
+/**
  * Whether the plugin gives the project at `projectRoot` a test target, as
  * packages/nx/src/test/plugin.ts decides (docs/copied-code.md): never the
- * workspace root, and never a Vitest project. The plugin calls a project with
- * a `vitest.config.*` a Vitest project, and one whose `vite.config.*` resolves
- * to a config with `test`; Vite resolves that config asynchronously and a rule
- * runs synchronously, so each project with a `vite.config.*` counts as a
- * Vitest project here.
+ * workspace root, never a project that owns a Claude Code mod, and never a
+ * Vitest project. The plugin calls a project with a `vitest.config.*` a
+ * Vitest project, and one whose `vite.config.*` resolves to a config with
+ * `test`; Vite resolves that config asynchronously and a rule runs
+ * synchronously, so each project with a `vite.config.*` counts as a Vitest
+ * project here.
  */
 function hasTestTarget(
   projectRoot: string,
@@ -159,6 +229,7 @@ function hasTestTarget(
   target: TestTarget,
 ): boolean {
   if (projectRoot === root) return false;
+  if (ownsMod(projectRoot, root)) return false;
   return !readdirSync(projectRoot).some((name) =>
     target.vitestConfigs.some((config) => config.test(name)),
   );

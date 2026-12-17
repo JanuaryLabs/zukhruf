@@ -333,3 +333,88 @@ test('a file that the @zukhruf/nx/test target does not run gets no report: a Vit
     ],
   });
 });
+
+test('a project whose plugin names the hooks file of a plugin nested inside it does not own that mod: the hooks file belongs to the nearest plugin root', async () => {
+  // Arrange: the outer plugin names the inner plugin's hooks file, which the
+  // inner plugin loads too; the outer project is the nearest project above it.
+  await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
+    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
+    'packages/outer/package.json': JSON.stringify({ name: '@acme/outer' }),
+    'packages/outer/.claude-plugin/plugin.json': JSON.stringify({
+      name: 'outer',
+      hooks: './inner/hooks/hooks.json',
+    }),
+    'packages/outer/inner/.claude-plugin/plugin.json': JSON.stringify({
+      name: 'inner',
+    }),
+    'packages/outer/inner/hooks/hooks.json': JSON.stringify({
+      modules: ['./src/mod.ts'],
+    }),
+  });
+  const code = `test('x', { timeout: 10_000 }, async () => {});`;
+
+  // Act + Assert
+  typescriptRuleTester().run('no-short-test-timeout', rule, {
+    valid: [],
+    invalid: [
+      {
+        code,
+        filename: workspace.path('packages/outer/src/a.test.ts'),
+        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+      },
+    ],
+  });
+});
+
+test('a file of a project that owns a Claude Code mod gets no report, as @zukhruf/nx/test gives that project no target', async () => {
+  // Arrange: a mod is a plugin's hooks file with a `modules` array, at
+  // hooks/hooks.json or where the manifest's `hooks` field points, owned by
+  // the nearest project above it. A plugin whose hooks file has no `modules`
+  // is no mod, and a manifest that is not JSON makes none.
+  await using workspace = await fixtureWorkspace({
+    ...INSTALLED_NX,
+    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
+    'packages/mod/package.json': JSON.stringify({ name: '@acme/mod' }),
+    'packages/mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'mod' }),
+    'packages/mod/hooks/hooks.json': JSON.stringify({
+      modules: ['./src/mod.ts'],
+    }),
+    'apps/coding/.claude-plugin/plugin.json': JSON.stringify({
+      name: 'coding',
+      hooks: ['./hooks/hooks.json', './mods/hooks.json'],
+    }),
+    'apps/coding/mods/package.json': JSON.stringify({ name: '@acme/mods' }),
+    'apps/coding/mods/hooks.json': JSON.stringify({
+      modules: ['./src/mod.ts'],
+    }),
+    'packages/hooks/package.json': JSON.stringify({ name: '@acme/hooks' }),
+    'packages/hooks/.claude-plugin/plugin.json': JSON.stringify({
+      name: 'hooks',
+    }),
+    'packages/hooks/hooks/hooks.json': JSON.stringify({ hooks: {} }),
+    'packages/broken/package.json': JSON.stringify({ name: '@acme/broken' }),
+    'packages/broken/.claude-plugin/plugin.json': '{',
+  });
+  const code = `test('x', { timeout: 10_000 }, async () => {});`;
+
+  // Act + Assert
+  typescriptRuleTester().run('no-short-test-timeout', rule, {
+    valid: [
+      { code, filename: workspace.path('packages/mod/src/a.test.ts') },
+      { code, filename: workspace.path('apps/coding/mods/src/a.test.ts') },
+    ],
+    invalid: [
+      {
+        code,
+        filename: workspace.path('packages/hooks/src/a.test.ts'),
+        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+      },
+      {
+        code,
+        filename: workspace.path('packages/broken/src/a.test.ts'),
+        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+      },
+    ],
+  });
+});
