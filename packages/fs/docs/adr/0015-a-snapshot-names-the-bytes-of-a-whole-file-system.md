@@ -1,5 +1,7 @@
 # A snapshot names the bytes of a whole file system
 
+Superseded in part on 2026-12-17 (#9032) for `HfFileSystem`, which is removed. The folder of a commit in the cache of huggingface_hub, which `hf download --format quiet` prints, is read by a `DirFileSystem`, whose snapshot is the `h1:` hash of the files of that folder, and the folder holds no metadata of the download ([ADR 0018](./0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md)).
+
 Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what a snapshot names and how a host sees a change of layout, he chose "Whole tree + layout key" over "Files the load read" (the form of retrieval-eval 9e20480).

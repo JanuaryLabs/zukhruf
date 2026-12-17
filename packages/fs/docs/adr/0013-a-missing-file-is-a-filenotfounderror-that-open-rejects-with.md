@@ -1,5 +1,7 @@
 # A missing file is a FileNotFoundError that open rejects with
 
+Superseded in part on 2026-12-17 (#9032) for `HfFileSystem`, which is removed, and with it the match of the message of `@huggingface/hub` and the consequence that follows it. A host reads the Hub through a folder that `hf download` wrote, so a missing file is the `ENOENT` of a `DirFileSystem` ([ADR 0018](./0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md)).
+
 Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what `open` gives and what a missing file does, he chose "FileHandle + error" over "Text or undefined".

@@ -1,5 +1,7 @@
 # Read-only file systems are part of @zukhruf/fs, and the Hugging Face one is a subpath with an optional peer
 
+Superseded in part on 2026-12-17 (#9032) for `HfFileSystem` and the export `./hugging-face`. Both are removed, with the optional peer `@huggingface/hub`: a host downloads a Hugging Face repository at a commit with the `hf` CLI into a folder and reads it with a `DirFileSystem` ([ADR 0018](./0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md)). `FileSystem`, `DirFileSystem` and `FileNotFoundError` stay in `.`.
+
 Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: Ezz, on 2026-12-11, on the home: asked where the read-only file systems live, he chose "@zukhruf/fs + subpath" over "New package" (he had asked "cannot these file systems go in the same package, why you need them in fs?"). The zukhruf session e4889382 decided the rest from the evidence below. Ezz chose the scope on 2026-12-11: "Source half", a package that reads files at a place and names their bytes, and no type for a dataset of samples.

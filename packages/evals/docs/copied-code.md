@@ -34,9 +34,9 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 **An AsyncBuffer of hyparquet over a FileHandle of @zukhruf/fs (source code).**
 
-- Places: `asyncBuffer` of `src/ranking/parquet-file.ts` (copy, #8930, #8931, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `recordsOf` of offers-evals' `apps/sob/src/tests.ts` (source), after the recipe [read parquet rows at a Hub commit](../../fs/docs/recipes/read-parquet-rows-at-a-hub-commit.md) of `@zukhruf/fs`.
+- Places: `asyncBuffer` of `src/ranking/parquet-file.ts` (copy, #8930, #8931, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `recordsOf` of offers-evals' `apps/sob/src/tests.ts` (source), after the recipe "Read parquet rows at a Hub commit" of `@zukhruf/fs`, which fs ADR 0018 removed with the Hugging Face file system (#9032).
 - Same: `byteLength` from `handle.stat()`, and `slice(start, end = size)` as one positional `handle.read` into a new `Uint8Array` of `end - start` bytes, whose `buffer` it gives; a short read is an `Error` that names the file and the bytes read of the bytes asked at `start`.
-- Changed: the copy is a function of its own that gives the `AsyncBuffer`, and its error names the file by its name in the file system; the source builds it inline in `recordsOf` and names `root/path` of `HfFileSystem`.
+- Changed: the copy is a function of its own that gives the `AsyncBuffer`, and its error names the file by its name in the file system; the source builds it inline in `recordsOf` and names `root/path` of its file system.
 - A fix to one copy is made in both, and the commit names both files. Backlog #8994 waits for a third consumer that reads parquet through a `FileHandle`, which moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port.
 
 **A write through a draft beside the file and a rename (source code).**

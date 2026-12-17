@@ -5,7 +5,7 @@ export class FileNotFoundError extends Error {
   /** The root of the file system. */
   readonly root: string;
 
-  /** `cause` is the error underneath: Node's `ENOENT` or `ENOTDIR`, or the `Error` of `@huggingface/hub`. */
+  /** `cause` is the error underneath, such as Node's `ENOENT` or `ENOTDIR`. */
   constructor(path: string, root: string, options: { cause: unknown }) {
     super(`${root} has no file ${JSON.stringify(path)}`, options);
     this.name = 'FileNotFoundError';

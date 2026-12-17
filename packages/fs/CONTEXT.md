@@ -1,6 +1,6 @@
 # Fs
 
-Helpers that write files, a stamp that tells that a file changed, and file systems that read a folder or a Hub repository at a commit. A reader of the file never sees a part of a write. A process that stops during a write leaves the old content or the new content in the file. A file lock lets one process at a time hold a file, and the kernel frees it when that process stops.
+Helpers that write files, a stamp that tells that a file changed, and a file system that reads a folder. A reader of the file never sees a part of a write. A process that stops during a write leaves the old content or the new content in the file. A file lock lets one process at a time hold a file, and the kernel frees it when that process stops.
 
 ## Language
 
@@ -65,7 +65,7 @@ A directory that one acquisition owns, at its real path: empty, or with the file
 _Avoid_: Scratch directory, temp dir
 
 **Missing file**:
-No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. Also a name that a Hub repository does not have at the revision. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
+No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
 _Avoid_: Absent, deleted (a missing file can also never have existed)
 
 **File system**:
@@ -81,7 +81,7 @@ A file or a folder in a folder, as a listing gives it: its base name, and whethe
 _Avoid_: File info (Go's `FileInfo` also has the size and the times), stat, node
 
 **Listing**:
-The directory entries of one folder that `readDir` gives, sorted by the UTF-8 bytes of their names, as Go's `fs.ReadDir` sorts them. The root is `.`. An `HfFileSystem` keeps the listing of each folder, since a commit never changes.
+The directory entries of one folder that `readDir` gives, sorted by the UTF-8 bytes of their names, as Go's `fs.ReadDir` sorts them. The root is `.`.
 _Avoid_: Tree (the Hub's word for a recursive listing), ls, scan
 
 **Glob**:
@@ -89,9 +89,9 @@ A pattern of paths that Node's `path.posix.matchesGlob` reads: `*` and `?` stay 
 _Avoid_: Wildcard, regex, Go pattern (Go's `path.Match` has no `**`)
 
 **Revision**:
-The 40-character commit of a Hub repository that an `HfFileSystem` reads, as the Hub and MTEB's task metadata name it.
+The 40-character commit of a Hub repository that `hf download --revision` downloads into the folder of that commit in the cache of huggingface_hub, as the Hub and MTEB's task metadata name it (ADR 0018).
 _Avoid_: Branch and tag (they move), version
 
 **Snapshot**:
-The name of the bytes of a whole file system: Go's `h1:` directory hash of every file of a folder, or the `hf://` root of a Hub repository at its revision. The same bytes give the same snapshot.
+The name of the bytes of a whole file system: Go's `h1:` directory hash of every file of a folder. The same bytes give the same snapshot.
 _Avoid_: Checksum, fingerprint, version, stamp (a file stamp is the stat data of one file)

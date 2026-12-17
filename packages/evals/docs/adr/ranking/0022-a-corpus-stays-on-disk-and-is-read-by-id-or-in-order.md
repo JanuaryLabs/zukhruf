@@ -1,6 +1,10 @@
 # A corpus stays on disk and is read by id or in order
 
+Superseded in part on 2026-12-17 (#9032) for "A glob needs the Hub API". The Hugging Face file system of `@zukhruf/fs` is removed: a host reads a Hub dataset from the folder of a commit that `hf download` prints, so `readDir` reads the disk and a glob reads offline ([fs ADR 0018](../../../../fs/docs/adr/0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md)).
+
 Status: Accepted 2026-12-17 (backlog #8930, #8931).
+
+Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md) for decision 9: `HfDatasetLayout.write` writes parquet with hyparquet-writer, to one `.parquet` file of each config, and merges into it by reading the old file and writing a new one beside it. `BeirLayout` and `JsonQrelsLayout` still write JSON Lines. A config of the card that names a glob, several files or a `.jsonl` file is a `RangeError` on `write`. The text of decision 9 below is kept.
 
 Decision-makers: Ezz, on 2026-12-17, gave the go on the full design of #8930 and #8931 ("go, full design": a `Corpus` with `size`, `has`, an async `get` and async iteration, in memory, JSON Lines and parquet forms; layouts that stream; a split as an ordered list of files with a reader for each extension; hyparquet; `readDir` and `glob` of `@zukhruf/fs`; a corpus that opens its file for each `get` and has no disposer; capricious, meddit and agent-backlog migrate). The zukhruf session of #8930 decided the details that the design left open, each with its reason below, from the report `~/.claude/scratch/research/evals-large-and-parquet.md` and its probes.
 

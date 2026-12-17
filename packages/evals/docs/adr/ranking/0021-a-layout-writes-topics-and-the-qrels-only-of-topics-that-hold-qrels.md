@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #8326).
 
+Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md): `HfDatasetLayout` writes parquet whose schema types each column, and the card holds no `dataset_info`, so a write adds no features to the card, and `withFeatures` is deleted. A write of bare `Topics` still leaves an existing qrels config and its file as they are. The text of the decision below is kept.
+
 Decision-makers: Ezz, on 2026-12-17, gave the go to the change a caller sees ("Sure, but no static methods allowed."). The zukhruf session of #8326 chose the shape from the code of `./ranking` below.
 
 `Layout.write(collection: TestCollection<Q>, directory)` ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)) took only a `TestCollection`, but `readTopics` reads a folder that has no qrels yet as `Topics` ([ranking ADR 0018](./0018-topics-are-the-corpus-and-the-queries-with-no-grades-yet-and-a-depth-pool-pools-from-them-as-trectools-does.md)). A host that builds topics before any judgment had no way to write them. Meddit's evidence-search builder (Meddit #8193) wrote a stand-in passage `seed:no-passage` with a grade-0 qrel just to build a `TestCollection`. Writing the Hugging Face layout by hand in the host would copy facts the package owns: the file names, the configs and the features of the card.
