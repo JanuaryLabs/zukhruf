@@ -812,12 +812,14 @@ void test.each(
     },
   ],
   ({ name, manifest }) =>
-    test(`Ollama skips a manifest that ${name}, and a ps answer that is not a 2xx lists nothing`, async (t) => {
+    test(`Ollama skips a manifest that ${name}, and a ps answer that is not a 2xx lists nothing and writes nothing to the console`, async (t) => {
       // Arrange
       await using models = await new TemporaryFiles().directory('ollama-', {
         files: { 'manifests/registry.ollama.ai/library/odd/latest': manifest },
       });
       await using server = await jsonServer({});
+      // A host prints its inventory as JSON on stdout; a line from a client library would break it.
+      const log = t.mock.method(console, 'log');
 
       // Act
       const findings = await discover(
@@ -831,6 +833,7 @@ void test.each(
 
       // Assert
       assert.deepEqual(findings, []);
+      assert.equal(log.mock.callCount(), 0);
     }),
 );
 

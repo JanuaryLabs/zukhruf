@@ -43,16 +43,18 @@ export function quantizations(
   const weights = gguf.filter((path) => companionRole(path) === 'model');
   // A repo of companions alone keeps them as its models.
   const grouped = weights.length > 0 ? weights : joining;
-  const byQuantization = new Map<string, string[]>();
-  for (const path of grouped) {
+  const byQuantization = Map.groupBy(grouped, (path) => {
     const stem = basename(path)
       .replace(/\.gguf$/i, '')
       .replace(shard, '');
-    const key = (quantization.exec(stem)?.[1] ?? stem).toUpperCase();
-    byQuantization.set(key, [...(byQuantization.get(key) ?? []), path]);
-  }
+    return (quantization.exec(stem)?.[1] ?? stem).toUpperCase();
+  });
   const models = [...byQuantization]
-    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .toSorted(([a], [b]) => {
+      if (a < b) return -1;
+      if (a > b) return 1;
+      return 0;
+    })
     .map(([key, paths], index) =>
       stored(source, `${id}:${key}`, [
         ...paths.map((path): Part => ({ path, role: 'model' })),

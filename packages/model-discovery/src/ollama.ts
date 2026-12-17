@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
-import { Ollama as OllamaClient } from 'ollama';
 import { z } from 'zod';
 
 import type { Clock } from '@zukhruf/async';
@@ -18,7 +17,7 @@ import type {
 } from './finding.ts';
 import { folderProblem } from './folder-problem.ts';
 import { readGlob } from './folder-tree.ts';
-import { servedFindings } from './server-lists.ts';
+import { getJson, servedFindings } from './server-lists.ts';
 
 const programs: ReadonlySet<string> = new Set(['ollama']);
 
@@ -38,14 +37,11 @@ const roles: ReadonlyArray<readonly [string, Role]> = [
 /** GET `/api/ps`: the models that the server has loaded. */
 const running = z.object({ models: z.array(z.object({ name: z.string() })) });
 
-/** An answer that is not a 2xx: it lists nothing, and npm `ollama` never sees it. */
-class NotListed extends Error {}
-
 /**
  * The models of one Ollama: stored from the manifests of `modelsDir`, as
  * Ollama globs them (each file four folders below `manifests/`, read with
- * `readGlob` so a folder that refuses its read is a problem), and served from `ps()` of npm
- * `ollama` at each server that the endpoint names (`servedFindings`).
+ * `readGlob` so a folder that refuses its read is a problem), and served from GET
+ * `/api/ps` at each server that the endpoint names (`servedFindings`).
  */
 export class Ollama implements Discoverer {
   readonly name = 'ollama';
@@ -73,7 +69,7 @@ export class Ollama implements Discoverer {
         programs,
         clock: this.#input.clock,
         schema: running,
-        request: ps,
+        request: getJson('/api/ps'),
         served: (list, origin) =>
           list.models.map(({ name }): Served => ({
             kind: 'served',
@@ -138,27 +134,6 @@ export class Ollama implements Discoverer {
       };
       yield stored;
     }
-  }
-}
-
-/** `ps()` of npm `ollama` at `origin`, its fetch bound to `signal`. */
-async function ps(origin: string, signal: AbortSignal): Promise<unknown> {
-  const client = new OllamaClient({
-    host: origin,
-    fetch: async (input, init) => {
-      const response = await fetch(input, { ...init, signal });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new NotListed();
-      }
-      return response;
-    },
-  });
-  try {
-    return await client.ps();
-  } catch (error) {
-    if (error instanceof NotListed) return undefined;
-    throw error;
   }
 }
 
