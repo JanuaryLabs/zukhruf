@@ -175,6 +175,7 @@ test('island/no-generic-port reports generic port methods in islands only', asyn
         `interface Call { <T>(url: string): Promise<T>; }`,
         `interface Reader { read<T>(): T; }`,
         `interface List { list<T>(): Promise<T[]>; }`,
+        // Syntax cannot tell whether Schema<T> gives a T or only takes one.
         `interface Schema<T> { parse(input: unknown): T } interface Parser { read<T>(schema: Schema<T>): Promise<T>; }`,
         // The outer T reaches the response through the returned function.
         `interface Later { make<T>(): <U>(u: U) => T; }`,
@@ -185,6 +186,50 @@ test('island/no-generic-port reports generic port methods in islands only', asyn
         filename: island,
         errors: [{ messageId: 'matched' }],
       })),
+    },
+  );
+});
+
+test('island/no-generic-port allows a response that a required callback parameter gives', async () => {
+  await using workspace = await fixtureWorkspace(workspaceFiles);
+  const island = workspace.path('packages/island/src/index.ts');
+
+  typescriptRuleTester().run(
+    'no-generic-port',
+    plugin.rules['no-generic-port'],
+    {
+      valid: [
+        `interface Database { transaction<T>(work: (transaction: Database) => Promise<T>, options?: { readonly signal?: AbortSignal }): Promise<T>; }`,
+        `interface Runner { run<T>(work: () => T): T; }`,
+        `type Transaction = <T>(work: (transaction: unknown) => Promise<T>) => Promise<T>;`,
+        `interface Call { <T>(work: () => Promise<T>): Promise<T>; }`,
+        `interface Mapper { query<T>(sql: string, map: (row: unknown) => T): Promise<T[]>; }`,
+        `type Session = { transaction<T>(work: (session: Session) => Promise<T>): Promise<T> };`,
+      ].map((code) => ({ code, filename: island })),
+      invalid: [
+        // An optional callback leaves the stub no T when the caller omits it.
+        `interface Cache { get<T>(key: string, load?: () => Promise<T>): Promise<T>; }`,
+        // The callback takes T: it gives the stub none.
+        `interface Visitor { visit<T>(visit: (value: T) => void): Promise<T>; }`,
+        // The T is the input of a function that the callback returns.
+        `interface Curried { run<T>(work: () => (value: T) => void): T; }`,
+        // A second type parameter that no callback gives.
+        `interface Pair { both<T, U>(work: () => Promise<T>): Promise<[T, U]>; }`,
+        // A callback of a rest parameter may be absent.
+        `interface All { all<T>(...works: (() => Promise<T>)[]): Promise<T[]>; }`,
+      ]
+        .map((code) => ({
+          code,
+          filename: island,
+          errors: [{ messageId: 'matched' }],
+        }))
+        .concat({
+          // The callback's own T is not the signature's, and the callback is
+          // itself generic in its response.
+          code: `interface Shadow { run<T>(work: <T>() => T): T; }`,
+          filename: island,
+          errors: [{ messageId: 'matched' }, { messageId: 'matched' }],
+        }),
     },
   );
 });
