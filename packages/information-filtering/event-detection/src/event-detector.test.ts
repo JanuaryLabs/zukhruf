@@ -42,11 +42,9 @@ function detector(
   database: DatabaseSync,
   fake: MockEmbeddingModelV4,
 ): EventDetector {
-  EventDetector.declaration.apply(database, { rows: 'replace' });
-  const vectors = new Collection(new SqliteDatabase(database), {
-    model: fake,
-  }) satisfies Vectors;
-  return new EventDetector({ database, vectors, design: design3152b });
+  const sqlite = new SqliteDatabase(database);
+  const vectors = new Collection(sqlite, { model: fake }) satisfies Vectors;
+  return new EventDetector(sqlite, { vectors, design: design3152b });
 }
 
 // A unit vector at an angle, in degrees. Without numbers and publishers, two
@@ -88,8 +86,7 @@ function partition(events: readonly Event[]): string[][] {
     .toSorted((a, b) => (a.join() < b.join() ? -1 : 1));
 }
 
-// The constructor checks the database only. A call to these vectors fails the
-// test.
+// A call to these vectors fails the test.
 const neverCalled: Vectors = {
   upsert: () => assert.fail('upsert'),
   nearest: () => assert.fail('nearest'),
@@ -102,16 +99,42 @@ function everything(detector: EventDetector): Event[] {
 }
 
 describe('EventDetector', () => {
-  test('a detector over a database with no tables throws SchemaDriftError that names each missing object, and makes none', () => {
+  test('the first call over a fresh database makes the tables, with no host step, and finds no events', () => {
     using database = open(':memory:');
+    const events = new EventDetector(new SqliteDatabase(database), {
+      vectors: neverCalled,
+      design: design3152b,
+    });
 
-    assert.throws(
-      () =>
-        new EventDetector({
-          database,
-          vectors: neverCalled,
-          design: design3152b,
-        }),
+    const found = everything(events);
+
+    assert.deepEqual(found, []);
+    assert.deepEqual(
+      database
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE name LIKE 'event_%' ORDER BY name",
+        )
+        .all()
+        .map(({ name }) => name),
+      [
+        'event_clock',
+        'event_report',
+        'event_report_day',
+        'event_report_event',
+        'event_segment',
+      ],
+    );
+  });
+
+  test('with migrate false, the first add over a database with no tables rejects with SchemaDriftError that names each missing object, and makes none', async () => {
+    using database = open(':memory:');
+    const events = new EventDetector(
+      new SqliteDatabase(database, { migrate: false }),
+      { vectors: neverCalled, design: design3152b },
+    );
+
+    await assert.rejects(
+      events.add([report('storm', 'Storm closes port', day(1))]),
       (error) => {
         assert.ok(error instanceof SchemaDriftError);
         assert.deepEqual(error.objects, [
@@ -130,30 +153,25 @@ describe('EventDetector', () => {
     );
   });
 
-  test('a detector over a table of an older shape throws SchemaDriftError that names it as stale', () => {
+  test('a table of an older shape is made again with no rows at the first call', () => {
     using database = open(':memory:');
-    EventDetector.declaration.apply(database, { rows: 'replace' });
     // Before round #3152 (75edd13b), the package made event_report with no
     // publisher column.
-    database.exec(`DROP TABLE event_report;
-      CREATE TABLE event_report (id TEXT PRIMARY KEY, event INTEGER NOT NULL, published_at INTEGER NOT NULL, day INTEGER NOT NULL, has_lead INTEGER NOT NULL, numbers TEXT NOT NULL) STRICT;
-      CREATE INDEX event_report_event ON event_report (event);
-      CREATE INDEX event_report_day ON event_report (day);`);
+    database.exec(`CREATE TABLE event_report (id TEXT PRIMARY KEY, event INTEGER NOT NULL, published_at INTEGER NOT NULL, day INTEGER NOT NULL, has_lead INTEGER NOT NULL, numbers TEXT NOT NULL) STRICT;
+      INSERT INTO event_report VALUES ('old', 1, 0, 0, 1, '');`);
+    const events = new EventDetector(new SqliteDatabase(database), {
+      vectors: neverCalled,
+      design: design3152b,
+    });
 
-    assert.throws(
-      () =>
-        new EventDetector({
-          database,
-          vectors: neverCalled,
-          design: design3152b,
-        }),
-      (error) => {
-        assert.ok(error instanceof SchemaDriftError);
-        assert.deepEqual(error.objects, [
-          { name: 'event_report', kind: 'table', drift: 'stale' },
-        ]);
-        return true;
-      },
+    const found = everything(events);
+
+    assert.deepEqual(found, []);
+    assert.ok(
+      database
+        .prepare('SELECT name FROM pragma_table_info(?)')
+        .all('event_report')
+        .some(({ name }) => name === 'publisher'),
     );
   });
 
@@ -658,11 +676,9 @@ describe('EventDetector', () => {
       ...design3152b,
       lead: { ...design3152b.lead, clean: { templateReports: 2 } },
     };
-    EventDetector.declaration.apply(database, { rows: 'replace' });
-    const vectors = new Collection(new SqliteDatabase(database), {
-      model: fake,
-    });
-    const events = new EventDetector({ database, vectors, design });
+    const sqlite = new SqliteDatabase(database);
+    const vectors = new Collection(sqlite, { model: fake });
+    const events = new EventDetector(sqlite, { vectors, design });
     const banner =
       '[https://lab.example/_next/image?url=https%3A%2F%2Fcdn.lab.example%2Fbanner-v4.png&w=384&q=80]\nIntroducing Model v4, our most emotive model yet.';
 
@@ -721,11 +737,11 @@ describe('EventDetector', () => {
     };
     const group = async (chosen: typeof design3152b, second: string) => {
       using database = open(':memory:');
-      EventDetector.declaration.apply(database, { rows: 'replace' });
-      const vectors = new Collection(new SqliteDatabase(database), {
+      const sqlite = new SqliteDatabase(database);
+      const vectors = new Collection(sqlite, {
         model: model({ North: at(0), South: at(angle) }),
       });
-      const events = new EventDetector({ database, vectors, design: chosen });
+      const events = new EventDetector(sqlite, { vectors, design: chosen });
       await events.add([
         report('first', 'North', day(1), BODY, 'port.example'),
         report('second', 'South', day(1), BODY, second),
@@ -747,12 +763,10 @@ describe('EventDetector', () => {
   test('with a clean lead rule, the URLs go away before the sentence split, so a question mark in a URL splits no sentence and the sentence keeps its words', async () => {
     const text = async (design: typeof design3152b) => {
       using database = open(':memory:');
-      EventDetector.declaration.apply(database, { rows: 'replace' });
       const fake = model({ 'Storm closes port': at(0) });
-      const vectors = new Collection(new SqliteDatabase(database), {
-        model: fake,
-      });
-      await new EventDetector({ database, vectors, design }).add([
+      const sqlite = new SqliteDatabase(database);
+      const vectors = new Collection(sqlite, { model: fake });
+      await new EventDetector(sqlite, { vectors, design }).add([
         report(
           'storm',
           'Storm closes port',

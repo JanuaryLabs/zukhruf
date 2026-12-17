@@ -4,8 +4,7 @@
 
 ```ts
 
-import type { DatabaseSync } from 'node:sqlite';
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 
 // @public (undocumented)
 export type Design = {
@@ -50,11 +49,9 @@ export { Event_2 as Event }
 
 // @public (undocumented)
 export class EventDetector {
-    constructor(options: EventDetectorOptions);
+    constructor(database: SqliteDatabase, options: EventDetectorOptions);
     // (undocumented)
     add(reports: readonly Report[]): Promise<void>;
-    // (undocumented)
-    static readonly declaration: SqliteDeclaration;
     // (undocumented)
     events(options: {
         readonly since: Date;
@@ -63,7 +60,6 @@ export class EventDetector {
 
 // @public (undocumented)
 export type EventDetectorOptions = {
-    readonly database: DatabaseSync;
     readonly vectors: Vectors;
     readonly design: Design;
 };

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { analyse } from './analyse.ts';
@@ -34,8 +34,6 @@ export type Event = {
 };
 
 export type EventDetectorOptions = {
-  // The caller opens and closes the database.
-  readonly database: DatabaseSync;
   // The vectors of this detector only. The detector upserts each report with
   // a lead into it.
   readonly vectors: Vectors;
@@ -44,19 +42,15 @@ export type EventDetectorOptions = {
   readonly design: Design;
 };
 
-// Puts the reports of one real event into one event. Between two publish
-// days, a report joins an event by online group average. When a report of a
-// new publish day arrives, the detector first clusters the reports of the
-// last 7 days again, with group average (docs/adr/0002).
-export class EventDetector {
-  // The event of each report, the clock of the detector, and the segments of
-  // the reports of each publisher (src/templates.ts). The host applies it
-  // before the first detector opens (docs/adr/0006). The rows derive from
-  // the reports, so the host applies it with rows 'replace': a stale table
-  // is made again with no rows, and the host adds the reports again.
-  static readonly declaration = new SqliteDeclaration(
-    [
-      `CREATE TABLE event_report (
+// The event of each report, the clock of the detector, and the segments of
+// the reports of each publisher (src/templates.ts). The rows derive from the
+// reports, so the database provisions it with rows 'replace': a stale table
+// is made again with no rows, and the host adds the reports again
+// (docs/adr/0006).
+export const TABLES = {
+  name: '@zukhruf/event-detection/detector',
+  statements: [
+    `CREATE TABLE event_report (
   id TEXT PRIMARY KEY,
   event INTEGER NOT NULL,
   -- Milliseconds since the Unix epoch.
@@ -71,37 +65,42 @@ export class EventDetector {
   -- Null when the caller gave no publisher.
   publisher TEXT
 ) STRICT`,
-      `CREATE INDEX event_report_event ON event_report (event)`,
-      `CREATE INDEX event_report_day ON event_report (day)`,
-      `CREATE TABLE event_clock (
+    `CREATE INDEX event_report_event ON event_report (event)`,
+    `CREATE INDEX event_report_day ON event_report (day)`,
+    `CREATE TABLE event_clock (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   -- The latest publish day that the detector got.
   current_day INTEGER NOT NULL,
   -- The id of the next new event. An event id is never used again.
   next_event INTEGER NOT NULL
 ) STRICT`,
-      `CREATE TABLE event_segment (
+    `CREATE TABLE event_segment (
   publisher TEXT NOT NULL,
   -- A hash of the segment in lower case, with one space between words.
   segment TEXT NOT NULL,
   report TEXT NOT NULL,
   PRIMARY KEY (publisher, segment, report)
 ) STRICT, WITHOUT ROWID`,
-    ],
-    { name: '@zukhruf/event-detection/detector' },
-  );
+  ],
+};
 
+// Puts the reports of one real event into one event. Between two publish
+// days, a report joins an event by online group average. When a report of a
+// new publish day arrives, the detector first clusters the reports of the
+// last 7 days again, with group average (docs/adr/0002).
+export class EventDetector {
+  readonly #root: SqliteDatabase;
   readonly #database: DatabaseSync;
   readonly #vectors: Vectors;
   readonly #design: Design;
   readonly #table: EventTable;
   readonly #templates: Templates;
 
-  // Throws SchemaDriftError of @zukhruf/schema-drift when a table or an index
-  // is missing or stale. The detector runs no DDL.
-  constructor(options: EventDetectorOptions) {
-    EventDetector.declaration.check(options.database);
-    this.#database = options.database;
+  // Runs no query. Each call provisions the tables first, so the first add
+  // to a fresh database finds no reports (docs/adr/0006).
+  constructor(database: SqliteDatabase, options: EventDetectorOptions) {
+    this.#root = database;
+    this.#database = database.connection;
     this.#vectors = options.vectors;
     this.#design = options.design;
     this.#table = new EventTable(this.#database);
@@ -112,6 +111,7 @@ export class EventDetector {
   // publish dates keep the order of the array. A report whose id the detector
   // has already is skipped.
   async add(reports: readonly Report[]): Promise<void> {
+    this.#provision();
     const unseen = reports.filter((report) => !this.#table.has(report.id));
     this.#templates.observe(unseen);
     const templates = new Map(
@@ -161,6 +161,7 @@ export class EventDetector {
   // The events with a report published at or after since, in the order of
   // their first report.
   events(options: { readonly since: Date }): Event[] {
+    this.#provision();
     const rows = this.#table.rows(options.since.getTime());
     return [...Map.groupBy(rows, (row) => row.event).entries()].map(
       ([id, members]) => ({
@@ -170,5 +171,9 @@ export class EventDetector {
         lastSeen: new Date(members.at(-1)?.publishedAt ?? 0),
       }),
     );
+  }
+
+  #provision(): void {
+    this.#root.provision(TABLES, { rows: 'replace' });
   }
 }

@@ -27,11 +27,10 @@ const local = createOpenAICompatible({
   name: 'llama.cpp',
   baseURL: 'http://127.0.0.1:8080/v1',
 });
-using database = new DatabaseSync('events.sqlite');
-EventDetector.declaration.apply(database, { rows: 'replace' });
-const detector = new EventDetector({
-  database,
-  vectors: new Collection(new SqliteDatabase(database), {
+using connection = new DatabaseSync('events.sqlite');
+const database = new SqliteDatabase(connection);
+const detector = new EventDetector(database, {
+  vectors: new Collection(database, {
     model: local.embeddingModel(design3152b.embeddingModel),
   }),
   design: design3152b,
@@ -51,14 +50,15 @@ detector.events({ since: new Date('2026-10-14') });
 // [{ id: 0, members: ['a'], firstSeen: …, lastSeen: … }]
 ```
 
-## Apply the tables before a detector opens
+## The tables of a detector
 
-The detector keeps three tables, `event_report`, `event_clock` and `event_segment`, and two indexes of `event_report`. `EventDetector.declaration` is their declaration, a `SqliteDeclaration` of [`@zukhruf/schema-drift`](../../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The constructor only checks it, and runs no DDL ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)).
+The detector keeps three tables, `event_report`, `event_clock` and `event_segment`, and two indexes of `event_report`. It takes the `SqliteDatabase` of [`@zukhruf/database`](../../database/README.md) that the host built. Each call, `add` or `events`, first provisions the tables: the database makes them once (root [ADR 0016](../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md), [ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)). The host writes no DDL.
 
-- Give `rows: 'replace'`. Each row derives from the reports that the host added. When a newer version of the package changes a table, `apply` makes the table again with no rows, and the host adds its reports again.
-- A `Collection` of `@zukhruf/embeddings` in the same database makes its own tables: it takes a `SqliteDatabase` of `@zukhruf/database`, which provisions them at the collection's first call. The host applies nothing for it.
-- `new EventDetector(...)` throws `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one. The next step is the host's: apply the declaration.
-- The statements are the ones that the constructor of 0.8.70 and earlier applied, so a database that one of those versions made passes the check with no apply.
+- The tables are provisioned with rows `'replace'`. Each row derives from the reports that the host added. When a newer version of the package changes a table, the database makes it again with no rows, and the host adds its reports again.
+- A `Collection` of `@zukhruf/embeddings` can share the same `SqliteDatabase`; it provisions its own tables the same way.
+- Over a database built with `migrate: false`, the first call throws (`add` rejects) with `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one.
+- The statements are the ones that version 0.8.70 and earlier made, so a database that one of those versions made fits with no change.
+- `events` is synchronous, and so is its provision: on a new database it makes the tables and finds no event.
 
 ## How it decides
 
@@ -101,22 +101,20 @@ Read [the limitations](./docs/limitations.md) before you use the events for a de
 
 ## Errors
 
-| Error              | When                                                                                                                                                                                                                                                                                                                         |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SchemaDriftError` | Of `@zukhruf/schema-drift`. The constructor found a table or an index of the detector missing or stale. `objects` names each one. The host applies `EventDetector.declaration` ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)). |
+| Error              | When                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SchemaDriftError` | Of `@zukhruf/schema-drift`. Over a `SqliteDatabase` built with `migrate: false`, the first `add` or `events` found a table or an index of the detector missing or stale. `objects` names each one. |
 
 ## What the package does not do
 
-- **It does not make its tables.** It exports their declaration, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)).
+- **It does not open or migrate the database itself.** It gives its tables to the `SqliteDatabase` that the host built, and that database applies or checks them (root [ADR 0016](../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md)).
 
 ## API
 
 `design3152b` is the design of research round #3152b ([ADR 0005](./docs/adr/0005-research-round-3152-adds-a-same-publisher-term-and-fits-the-weights-again.md)). `Design` is its type. The `Collection` of `@zukhruf/embeddings` has the shape of `Vectors`, with no adapter.
 
 ```ts
-import type { DatabaseSync } from 'node:sqlite';
-
-import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 
 type Report = {
   readonly id: string;
@@ -135,17 +133,14 @@ type Event = {
 };
 
 type EventDetectorOptions = {
-  readonly database: DatabaseSync; // the caller opens and closes it
   readonly vectors: Vectors; // the vectors of this detector only
   readonly design: Design; // the vectors must come from the model that design.embeddingModel names
 };
 
 class EventDetector {
-  // The tables event_report, event_clock and event_segment, and the indexes of
-  // event_report. The host applies it with rows 'replace'.
-  static readonly declaration: SqliteDeclaration;
-  // Throws SchemaDriftError when a table or an index is missing or stale, and runs no DDL.
-  constructor(options: EventDetectorOptions);
+  // Runs no query. Each add and events first provisions the tables on database
+  // (rows 'replace'); the host opens and closes its connection.
+  constructor(database: SqliteDatabase, options: EventDetectorOptions);
   // Gives each new report an event, in the order of the publish dates. It
   // gives the lead of each report that has one to vectors.upsert, as
   // { id, text, publishedAt }. A report whose id the detector has already is skipped.

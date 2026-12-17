@@ -1,5 +1,7 @@
 # The detector checks its tables when it opens, and the host applies the declaration that the detector exports
 
+Superseded on 2026-12-17 (#9104) by root [ADR 0016](../../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): `new EventDetector(database, { vectors, design })` takes a `SqliteDatabase` of `@zukhruf/database`, and each `add` and `events` first provisions the tables (rows `replace`). The host applies no declaration, and `EventDetector.declaration` is gone.
+
 Status: Accepted 2026-12-02 (backlog #6874).
 
 Decision-makers: Ezz, with the zukhruf session that built step R1c of #6874. Ezz ruled on 2026-12-01 (#2625): a package declares its tables and exports the declaration, the host applies it, and the open of the package only checks and throws a named error ([schema-drift ADR 0007](../../../../schema-drift/docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)). On 2026-12-02 he ruled the shape for this package: `EventDetector.declaration`, and a constructor that checks. The build chose the tests below.

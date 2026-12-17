@@ -91,5 +91,5 @@ The number of reports that a new cluster and an old event have in common. An old
 _Avoid_: Intersection, match
 
 **Declaration**:
-The CREATE statements of the tables and indexes of the detector, as a `SqliteDeclaration` of `@zukhruf/schema-drift`: `EventDetector.declaration`. The host applies it with rows `replace`. The detector checks it when it opens, and runs no DDL.
+The CREATE statements of the tables and indexes of the detector. The detector gives them to the `provision` of the `SqliteDatabase` of `@zukhruf/database` that it takes, with rows `replace`, before each `add` and `events`. The host applies nothing.
 _Avoid_: Migration, schema setup, install

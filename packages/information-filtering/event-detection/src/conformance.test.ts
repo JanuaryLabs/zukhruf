@@ -218,10 +218,9 @@ async function detectorGroups(
   publisherOf: (row: Row) => string | undefined,
 ): Promise<string[][]> {
   using database = open(':memory:');
-  EventDetector.declaration.apply(database, { rows: 'replace' });
-  const detector = new EventDetector({
-    database,
-    vectors: new Collection(new SqliteDatabase(database), { model }),
+  const sqlite = new SqliteDatabase(database);
+  const detector = new EventDetector(sqlite, {
+    vectors: new Collection(sqlite, { model }),
     design: design3152b,
   });
   await detector.add(
