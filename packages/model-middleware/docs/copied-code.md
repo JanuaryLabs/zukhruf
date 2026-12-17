@@ -82,3 +82,11 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 | --------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `define` in `src/merge-objects.ts`      | The same in `packages/rpc/src/error/error-codec.ts` | `define` defines a writable property on any object, where the source defines one on an `Error` with `enumerable` as an argument.                                                                   |
 | `groups` in `src/embedding-batching.ts` | The same in `src/request-split.ts`                  | `groups` splits strings by `maxEmbeddingsPerCall` and `maxInputBytesPerCall`, where the source splits documents by their bytes, the query bytes, `maxInputBytesPerCall` and `maxDocumentsPerCall`. |
+
+## Server databases of the store tests
+
+**The Postgres and SQL Server databases that `src/store.test.ts` builds for a store.** Strike 2 (#9097). Backlog #9159 extracts them at a third place.
+
+- Places: the `engines` table and the `servers` table of `src/store.test.ts`.
+- Same: each starts the engine of `@zukhruf/testing` (`Postgres` or `SqlServer`), builds a `NodePostgresQueryable` over its pool or a `SqlServerDataSource` over its config, and gives a `PostgresDatabase` or `SqlServerDatabase` with the schema `app`.
+- Different: `servers` keeps the queryable to lock the store's table from a second session and to count the statements that wait for a lock; `engines` gives the old table's shape and its rows.

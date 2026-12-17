@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { untilAborted } from '@zukhruf/async';
 import type { Database } from '@zukhruf/database';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
@@ -12,6 +13,7 @@ import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
 import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 import { open } from '@zukhruf/sqlite-open';
+import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -316,6 +318,157 @@ void test.each(engines, ({ engine, connect }) =>
     await assert.rejects(get, (error) => error === reason);
     await assert.rejects(set, (error) => error === reason);
     assert.deepEqual(await store.get(['k']), new Map());
+  }),
+);
+
+// A server engine with a second session that can block the store's table.
+type Server = AsyncDisposable & {
+  readonly database: Database;
+  // Locks the store's table against every read and write, in a transaction of
+  // its own session that stays open until the lock is disposed.
+  lock(): Promise<AsyncDisposable>;
+  // How many statements of the database wait on the server for a lock.
+  waiting(): Promise<number>;
+};
+
+// Runs `transaction`, whose work locks the table and then calls `hold`, and
+// keeps it open until the returned lock is disposed.
+async function locked(
+  transaction: (hold: () => Promise<void>) => Promise<void>,
+): Promise<AsyncDisposable> {
+  const taken = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const held = transaction(() => {
+    taken.resolve();
+    return release.promise;
+  });
+  await Promise.race([taken.promise, held]);
+  return {
+    [Symbol.asyncDispose]: async () => {
+      release.resolve();
+      await held;
+    },
+  };
+}
+
+const servers = [
+  {
+    engine: 'postgres',
+    connect: async (): Promise<Server> => {
+      const server = await new Postgres({
+        environment: process.env,
+      }).database();
+      const queryable = new NodePostgresQueryable(server.pool());
+      return {
+        database: new PostgresDatabase(queryable, { schema: 'app' }),
+        // A row lock does not block a read in Postgres; ACCESS EXCLUSIVE does.
+        lock: () =>
+          locked((hold) =>
+            queryable.transaction(async (transaction) => {
+              await transaction.query(
+                'LOCK TABLE app.model_cache IN ACCESS EXCLUSIVE MODE',
+                [],
+              );
+              await hold();
+            }),
+          ),
+        waiting: async () => {
+          const [row] = await queryable.query(
+            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            [],
+          );
+          return Number(row?.['waiting']);
+        },
+        [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+      };
+    },
+  },
+  {
+    engine: 'sqlserver',
+    connect: async (): Promise<Server> => {
+      const server = await new SqlServer({
+        environment: process.env,
+      }).database();
+      const source = new SqlServerDataSource(server.config);
+      return {
+        database: new SqlServerDatabase(source, { schema: 'app' }),
+        // A database of the test reads with READ_COMMITTED_SNAPSHOT, which
+        // reads past a table lock; the schema lock of an ALTER TABLE blocks
+        // it. LOCK_ESCALATION = TABLE is the default, so the table stays as
+        // it was.
+        lock: () =>
+          locked((hold) =>
+            source.transaction(async (transaction) => {
+              await transaction.query(
+                'ALTER TABLE [app].[model_cache] SET (LOCK_ESCALATION = TABLE)',
+                {},
+              );
+              await hold();
+            }),
+          ),
+        waiting: async () => {
+          const [row] = await source.query(
+            "SELECT COUNT(*) AS waiting FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND wait_type LIKE 'LCK[_]%'",
+            {},
+          );
+          return Number(row?.['waiting']);
+        },
+        [Symbol.asyncDispose]: async () => {
+          await source[Symbol.asyncDispose]();
+          await server[Symbol.asyncDispose]();
+        },
+      };
+    },
+  },
+] as const;
+
+void test.each(servers, ({ engine, connect }) =>
+  test(`${engine}: an abort of a get and a set that wait on the server for a lock rejects each with its reason, the server drops both statements, and the set writes nothing`, async (t) => {
+    // Arrange
+    await using server = await connect();
+    const store = new ModelCacheStore(server.database, {
+      table: 'model_cache',
+    });
+    const other = 'e'.repeat(64);
+    await store.set(new Map([[k, new Uint8Array([1])]]));
+    const controller = new AbortController();
+    const reason = new Error('the host stops');
+    {
+      await using _lock = await server.lock();
+
+      // Act
+      const get = store.get([k], { signal: controller.signal });
+      const set = store.set(new Map([[other, new Uint8Array([2])]]), {
+        signal: controller.signal,
+      });
+      get.catch(() => {});
+      set.catch(() => {});
+      // The abort must land while both statements wait on the server.
+      await waitFor(async () => assert.equal(await server.waiting(), 2), {
+        signal: t.signal,
+      });
+      controller.abort(reason);
+
+      // Assert, with the table still locked: neither call waits for the lock,
+      // and the server holds neither statement.
+      await assert.rejects(
+        untilAborted(get, t.signal),
+        (error) => error === reason,
+      );
+      await assert.rejects(
+        untilAborted(set, t.signal),
+        (error) => error === reason,
+      );
+      await waitFor(async () => assert.equal(await server.waiting(), 0), {
+        signal: t.signal,
+      });
+    }
+
+    // Assert: a set that ran on after the lock went would have written its key.
+    assert.deepEqual(
+      await store.get([k, other]),
+      new Map([[k, new Uint8Array([1])]]),
+    );
   }),
 );
 
