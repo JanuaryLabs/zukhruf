@@ -1,6 +1,6 @@
 # @zukhruf/model-discovery
 
-> **Design for review.** This is the API on paper. No code exists yet. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
+> **Design for review.** This is the API on paper. Unit 1 is built: the types, the classifier and `ModelInventory`; the discoverers follow. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
 
 Find the local AI models of one machine. A **discoverer** reads one kind of source: the Hugging Face cache, Ollama, LM Studio, a llama.cpp router, the folders where apps keep models, a walk of the disk, or Spotlight. Each yields **findings**: a stored model with its files, a served model with what it runs, or a problem. `ModelInventory` merges the findings of the discoverers that the host gives into one **inventory**: each model once, known by the device and inode of its files, with every name that a source gives it, the servers that run it, and its format read from its bytes.
 
@@ -204,6 +204,8 @@ Each place where this paper differs from #8876 (DESIGN AGREED, HOUSE-RULES AUDIT
 13. **Discoverer names are fixed per class** (`hugging-face-cache`, `ollama`, `lm-studio`, `llama-cpp-router`, `app-folders`, `disk-walk`, `spotlight`).
 
 14. **Decided in review, 2026-12-17 (main session):** (a) an `Omlx({ endpoint, clock })` discoverer keeps today's oMLX served entries (`servers.ts:7`); dropping them would lose what a source finds today. (b) `AppFolders` takes `applications` and reads the models inside each `<App>.app/` as owner claims of that app (`owners.ts:22`). (c) A `runs: { kind: 'stored' }` resolves only against the `Stored` findings of the same discoverer instance, so two `Ollama` instances never join across.
+
+15. **Decided in review of unit 1, 2026-12-17 (main session):** (a) every error that `@huggingface/gguf` throws with no errno `code` is `gguf-unparsed { message }`, and an error with one goes the errno route; (b) only a regular file is opened, so a FIFO, a socket or a device is no model; (c) an abort settles `list` at once with the signal's reason, and a stat or a read in flight is left behind; (d) the names of a model are in a canonical order (by source, then by id, by UTF-16 code units; no key for the claim, because the owner filter leaves no model with both an owner and a loose name), and `ModelFile.path` comes from the same order, so the order of the discoverers changes nothing ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)); (e) `ELOOP` is a part that went away and `EDEADLK` is `file-unreadable`, for a part and for a served `runs: { kind: 'file' }` path; (f) the `._` AppleDouble guard holds for every rule that reads only the name, Core ML as well as ONNX external data.
 
 ## Open for review
 
@@ -433,7 +435,7 @@ export type Format =
   | 'coreml';
 
 interface FileBase {
-  /** As the owner, or else the first source, names it. */
+  /** As the first name names it: owners first, then by source and id. */
   readonly path: string;
   /** For display; the identity is (dev, ino). */
   readonly realPath: string;
@@ -471,12 +473,15 @@ export type InventoryProblem =
   | {
       readonly kind: 'file-unreadable';
       readonly path: string;
-      readonly code: 'EACCES' | 'EPERM';
+      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
     }
   | {
       readonly kind: 'gguf-unparsed';
       readonly path: string;
-      /** The message of @huggingface/gguf, which gives no code. */
+      /**
+       * The message of @huggingface/gguf, which gives no code, or the
+       * package's own 'general.architecture is missing from the header'.
+       */
       readonly message: string;
     }
   | {

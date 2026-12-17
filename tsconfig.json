@@ -196,6 +196,9 @@
     },
     {
       "path": "./packages/shell"
+    },
+    {
+      "path": "./packages/model-discovery"
     }
   ]
 }

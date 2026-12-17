@@ -1,5 +1,7 @@
 # Classification reads the bytes, and stores never declare a format
 
+Superseded in part on 2026-12-17 (#8876) for the GGUF errors, the kinds of file read and the AppleDouble guard. Every error that `@huggingface/gguf` throws with no errno `code` (its plain `Error`s, and the `RangeError` of a header above 50 MB) is `gguf-unparsed` with the library's message, or with the package's own `general.architecture is missing from the header`; no message prefix is matched. Only a regular file is opened: a FIFO, a socket or a device is no model. The `._` guard holds for every rule that reads only the name, Core ML as well as ONNX external data. `EDEADLK` joins `EACCES` and `EPERM` as `file-unreadable` ([README, Departure 15](../../README.md#departures-from-8876)).
+
 Status: Proposed 2026-12-17 (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075. The house-rules audit of 2026-12-17 (#8876, R1, R3, R12) removed the classifier parameter and set the result type.
