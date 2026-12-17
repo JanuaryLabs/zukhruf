@@ -42,12 +42,12 @@ export type EventDetectorOptions = {
   readonly design: Design;
 };
 
-// The event of each report, the clock of the detector, and the segments of
-// the reports of each publisher (src/templates.ts). The rows derive from the
-// reports, so the database provisions it with rows 'replace': a stale table
-// is made again with no rows, and the host adds the reports again
-// (docs/adr/0006).
-export const TABLES = {
+// The event of each report and the clock of the detector. The rows derive
+// from the reports, so the database provisions them with rows 'replace': a
+// stale table is made again with no rows, and the host adds the reports again
+// (docs/adr/0006). The segments of the reports of each publisher are the
+// table of Templates (src/templates.ts).
+const TABLES = {
   name: '@zukhruf/event-detection/detector',
   statements: [
     `CREATE TABLE event_report (
@@ -74,13 +74,6 @@ export const TABLES = {
   -- The id of the next new event. An event id is never used again.
   next_event INTEGER NOT NULL
 ) STRICT`,
-    `CREATE TABLE event_segment (
-  publisher TEXT NOT NULL,
-  -- A hash of the segment in lower case, with one space between words.
-  segment TEXT NOT NULL,
-  report TEXT NOT NULL,
-  PRIMARY KEY (publisher, segment, report)
-) STRICT, WITHOUT ROWID`,
   ],
 };
 
@@ -104,7 +97,7 @@ export class EventDetector {
     this.#vectors = options.vectors;
     this.#design = options.design;
     this.#table = new EventTable(this.#database);
-    this.#templates = new Templates(this.#database, this.#design.lead);
+    this.#templates = new Templates(database, this.#design.lead);
   }
 
   // Gives each new report an event, in the order of the publish dates. Equal
@@ -173,7 +166,11 @@ export class EventDetector {
     );
   }
 
+  // The tables of the detector go first: a database of an earlier version
+  // has event_segment in them, and their provision drops it before Templates
+  // makes it again.
   #provision(): void {
     this.#root.provision(TABLES, { rows: 'replace' });
+    this.#templates.provision();
   }
 }

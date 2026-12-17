@@ -13,7 +13,7 @@ import { type Evaluation, evaluate } from './fit/candidate.ts';
 import { LoadedSets } from './fit/folds.ts';
 import type { SelectionRule } from './fit/rule.ts';
 import { crossValidatedChange } from './fit/selection.ts';
-import { Stream } from './fit/stream.ts';
+import { type FilledStream, Stream } from './fit/stream.ts';
 import { mainScore } from './metrics/metrics.ts';
 import { type Role, decide } from './roles.ts';
 import { partitions, score } from './score.ts';
@@ -70,11 +70,11 @@ async function regressionEvents(
 ): Promise<Map<string, ReadonlyMap<string, string>>> {
   const events = new Map<string, ReadonlyMap<string, string>>();
   for (const set of regression.values()) {
-    using stream = new Stream(
+    using stream = await new Stream(
       { ...set, family: 'regression', sets: [set.name] },
       design,
       await models.model(design),
-    );
+    ).fill();
     events.set(set.name, await stream.run(design));
   }
   return events;
@@ -86,11 +86,13 @@ const records: Record<string, Record<string, unknown>> = {};
 const eligible = new Map<string, boolean>();
 for (const candidate of rule.candidates) {
   const model = await models.model(candidate.recipe);
-  const streams = folds.map(
-    (fold) => new Stream(fold, candidate.recipe, model),
-  );
+  using filled = new DisposableStack();
+  const streams: FilledStream[] = [];
+  for (const fold of folds)
+    streams.push(
+      filled.use(await new Stream(fold, candidate.recipe, model).fill()),
+    );
   const evaluation = await evaluate(candidate, streams);
-  for (const stream of streams) stream[Symbol.dispose]();
   evaluations.push(evaluation);
   console.log(
     `${candidate.name}: nested objective ${evaluation.objective.toFixed(4)}, threshold ${evaluation.design.threshold} (${Math.round((performance.now() - started) / 1000)} s)`,
@@ -223,7 +225,11 @@ function byName(name: string): Evaluation {
 async function referenceScore(name: string): Promise<number> {
   const scores: number[] = [];
   for (const fold of folds.filter((fold) => fold.family === name)) {
-    using stream = new Stream(fold, reference, await models.model(reference));
+    using stream = await new Stream(
+      fold,
+      reference,
+      await models.model(reference),
+    ).fill();
     const { gold, predicted } = partitions(
       fold.rows,
       await stream.run(reference),

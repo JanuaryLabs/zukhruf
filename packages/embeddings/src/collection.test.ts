@@ -201,6 +201,90 @@ describe('Collection', () => {
     );
   });
 
+  test('a document with a vector is stored as its unit vector and found by fetch and nearest, and no model is called', async () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: new MockEmbeddingModelV4({
+        doEmbed: async () => {
+          throw new Error('A document with a vector calls no model.');
+        },
+      }),
+    });
+
+    await collection.upsert([
+      { id: 'a', vector: Float32Array.of(3, 4), publishedAt: day(1) },
+      { id: 'b', vector: Float32Array.of(0, 2), publishedAt: day(2) },
+    ]);
+
+    assert.deepEqual(
+      [...collection.fetch(['a', 'b'])].map(([id, vector]) => [
+        id,
+        [...vector],
+      ]),
+      [
+        ['a', [Math.fround(0.6), Math.fround(0.8)]],
+        ['b', [0, 1]],
+      ],
+    );
+    assert.deepEqual(
+      collection
+        .nearest('a', { k: 1, withinDays: 1 })
+        .map(({ id, similarity }) => [id, Math.round(similarity * 1e6) / 1e6]),
+      [['b', 0.8]],
+    );
+  });
+
+  test('a mixed upsert embeds only the texts and stores the vector of each document under its id', async () => {
+    using database = open(':memory:');
+    const fake = model({ b: [0, 1], d: [1, 0] });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
+
+    await collection.upsert([
+      { id: 'a', vector: Float32Array.of(1, 1), publishedAt: day(1) },
+      { id: 'b', text: 'b', publishedAt: day(1) },
+      { id: 'c', vector: Float32Array.of(-1, 0), publishedAt: day(1) },
+      { id: 'd', text: 'd', publishedAt: day(1) },
+    ]);
+
+    assert.deepEqual(embedded(fake), ['b', 'd']);
+    assert.deepEqual(
+      [...collection.fetch(['a', 'b', 'c', 'd'])].map(([id, vector]) => [
+        id,
+        [...vector],
+      ]),
+      [
+        ['a', [Math.fround(Math.SQRT1_2), Math.fround(Math.SQRT1_2)]],
+        ['b', [0, 1]],
+        ['c', [-1, 0]],
+        ['d', [1, 0]],
+      ],
+    );
+  });
+
+  test('a document whose vector has another dimension than the stored vectors fails the upsert, which stores none of its documents', async () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1, 0], b: [0, 1] }),
+    });
+    await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
+
+    await assert.rejects(
+      collection.upsert([
+        { id: 'b', text: 'b', publishedAt: day(1) },
+        { id: 'c', vector: Float32Array.of(1, 0, 0), publishedAt: day(1) },
+      ]),
+      (error) =>
+        error instanceof DimensionMismatchError &&
+        error.expected === 2 &&
+        error.actual === 3,
+    );
+
+    assert.equal(collection.count(), 1);
+    assert.throws(() => collection.fetch(['b']), UnknownDocumentError);
+  });
+
   test('an upsert that replaces every document may change the dimension', async () => {
     using database = open(':memory:');
     await new Collection(new SqliteDatabase(database), {
@@ -756,4 +840,25 @@ describe('Collection', () => {
     assert.deepEqual(embedded(fake), []);
     assert.equal(collection.count(), 1);
   });
+});
+
+// `nx run embeddings:typecheck` proves each line under `@ts-expect-error`: it
+// fails when such a line compiles. The function never runs.
+function refusedByTheTypes(collection: Collection): void {
+  void collection.upsert([
+    // @ts-expect-error A document gives a text or a vector, not both.
+    {
+      id: 'a',
+      text: 'a',
+      vector: Float32Array.of(1),
+      publishedAt: day(1),
+    },
+  ]);
+  // @ts-expect-error A document gives a text or a vector.
+  void collection.upsert([{ id: 'a', publishedAt: day(1) }]);
+}
+
+test('the types refuse a document with both a text and a vector, and one with neither', () => {
+  // Assert: the claims are the @ts-expect-error lines above, which the typecheck target proves.
+  assert.equal(typeof refusedByTheTypes, 'function');
 });

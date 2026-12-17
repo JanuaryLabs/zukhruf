@@ -1,7 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
+import {
+  Collection,
+  type CollectionOptions,
+  UnknownDocumentError,
+} from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
 import { DAY_MS } from '../../src/day.ts';
@@ -20,12 +24,73 @@ export type TrainingPair = {
   readonly label: number;
 };
 
-// The reports of one fold and their vectors, in a database of their own, so
-// a shortlist holds only reports of the fold. The vectors are copies of the
-// rows of the vector caches of the design for the sets of the fold
-// (embedding-model.ts vectorCache), which the fit fills first. The model embeds
-// nothing then: each lead of the fold is in the copy.
+// The reports of one fold, before their vectors are copied from the vector
+// caches of the design for the sets of the fold (embedding-model.ts
+// vectorCache), which the fit fills first.
 export class Stream {
+  readonly #fold: Fold;
+  readonly #corpus: Corpus;
+  readonly #model: CollectionOptions['model'];
+  readonly #caches: readonly string[];
+
+  constructor(
+    fold: Fold,
+    design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
+    model: CollectionOptions['model'],
+  ) {
+    this.#fold = fold;
+    this.#corpus = new Corpus(fold.rows, fold.texts);
+    this.#model = model;
+    this.#caches = fold.sets.map((set) => vectorCache(design, set));
+  }
+
+  // Copies the vector of each report of the fold that a vector cache holds,
+  // with its publish day, into a database of the fold. A cache holds no
+  // vector of a report of another set, or of a report with no lead.
+  async fill(): Promise<FilledStream> {
+    using stack = new DisposableStack();
+    const database = stack.use(open(':memory:'));
+    const vectors = new Collection(new SqliteDatabase(database), {
+      model: this.#model,
+    });
+    for (const path of this.#caches) {
+      using cacheDatabase = open(path);
+      const cache = new Collection(new SqliteDatabase(cacheDatabase), {
+        model: this.#model,
+      });
+      await vectors.upsert(
+        this.#corpus.reports.flatMap(({ id, publishedAt }) => {
+          try {
+            return [
+              {
+                id,
+                vector: cache.fetch([id]).get(id)!,
+                publishedAt: new Date(
+                  Math.floor(publishedAt.getTime() / DAY_MS) * DAY_MS,
+                ),
+              },
+            ];
+          } catch (error) {
+            if (error instanceof UnknownDocumentError) return [];
+            throw error;
+          }
+        }),
+      );
+    }
+    const filled = new FilledStream(
+      this.#fold,
+      this.#corpus,
+      database,
+      vectors,
+    );
+    stack.move();
+    return filled;
+  }
+}
+
+// The reports of one fold and their vectors, in a database of their own, so
+// a shortlist holds only reports of the fold. Stream.fill gives it.
+export class FilledStream {
   readonly fold: Fold;
   readonly #corpus: Corpus;
   readonly #database: DatabaseSync;
@@ -33,32 +98,14 @@ export class Stream {
 
   constructor(
     fold: Fold,
-    design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
-    model: CollectionOptions['model'],
+    corpus: Corpus,
+    database: DatabaseSync,
+    vectors: Collection,
   ) {
     this.fold = fold;
-    this.#corpus = new Corpus(fold.rows, fold.texts);
-    this.#database = open(':memory:');
-    this.#vectors = new Collection(new SqliteDatabase(this.#database), {
-      model,
-    });
-    // Every call of a collection provisions its documents first, so the copy
-    // below has a table to fill.
-    this.#vectors.count();
-    const ids = JSON.stringify(fold.rows.map((row) => row.id));
-    for (const set of fold.sets) {
-      this.#database
-        .prepare('ATTACH DATABASE ? AS "cache"')
-        .run(vectorCache(design, set));
-      this.#database
-        .prepare(
-          `INSERT INTO "embedding_document" ("id", "published_at", "vector")
-          SELECT "id", "published_at", "vector" FROM "cache"."embedding_document"
-          WHERE "id" IN (SELECT "value" FROM json_each(?))`,
-        )
-        .run(ids);
-      this.#database.exec('DETACH DATABASE "cache"');
-    }
+    this.#corpus = corpus;
+    this.#database = database;
+    this.#vectors = vectors;
   }
 
   // The batch shortlist pairs: for each report with a lead, its nearest

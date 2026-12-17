@@ -49,6 +49,12 @@ export type CollectionOptions = {
 type Document_2 = {
     readonly id: string;
     readonly text: string;
+    readonly vector?: never;
+    readonly publishedAt: Date;
+} | {
+    readonly id: string;
+    readonly vector: Float32Array;
+    readonly text?: never;
     readonly publishedAt: Date;
 };
 export { Document_2 as Document }

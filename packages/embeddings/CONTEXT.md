@@ -17,7 +17,7 @@ The search for the neighbours of a document, or for the similarities of a query,
 _Avoid_: Index, retriever
 
 **Document**:
-An id, a text and a publish date that the caller gives. The collection stores the vector of the text, not the text. In a vector table, a document is a row.
+An id, a text or a vector, and a publish date that the caller gives. The collection stores the vector of the text, not the text. For a vector that the caller gives, it calls no model and stores the vector as a unit vector. In a vector table, a document is a row.
 _Avoid_: Article, chunk, record
 
 **Publish date**:

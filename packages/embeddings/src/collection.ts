@@ -15,12 +15,25 @@ import { UnknownDocumentError } from './unknown-document-error.ts';
 import { type Neighbour, VectorSearch } from './vector-search.ts';
 import { blob } from './vector.ts';
 
-export type Document = {
-  readonly id: string;
-  // The text that the model embeds. The caller chooses it.
-  readonly text: string;
-  readonly publishedAt: Date;
-};
+// A document gives the text that the model embeds, or a vector that the
+// caller embedded. A document cannot give both.
+export type Document =
+  | {
+      readonly id: string;
+      // The text that the model embeds. The caller chooses it.
+      readonly text: string;
+      readonly vector?: never;
+      readonly publishedAt: Date;
+    }
+  | {
+      readonly id: string;
+      // The vector of the document, of the model of the other vectors of the
+      // collection. The collection stores it as a unit vector and calls no
+      // model for it.
+      readonly vector: Float32Array;
+      readonly text?: never;
+      readonly publishedAt: Date;
+    };
 
 export type CollectionOptions = {
   // A model object. A model id string goes through the global default
@@ -78,16 +91,22 @@ export class Collection {
     });
   }
 
-  // Embeds the text of each document through the cache, and stores its
-  // vector and publish date.
+  // Embeds the text of each document through the cache, in one call, and
+  // stores its vector and publish date. A document with a vector calls no
+  // model.
   async upsert(documents: readonly Document[]): Promise<void> {
     this.#provision();
-    const { embeddings } = await embedMany({
-      model: this.#model,
-      values: documents.map(({ text }) => text),
-    });
-    const vectors = embeddings.map((embedding) =>
-      UnitVector.normalize(Vector.from(embedding)),
+    const texts = documents.flatMap(({ text }) =>
+      text === undefined ? [] : [text],
+    );
+    // embedMany gives one embedding for each text, in their order.
+    const embeddings =
+      texts.length === 0
+        ? []
+        : (await embedMany({ model: this.#model, values: texts })).embeddings;
+    let nextEmbedding = 0;
+    const vectors = documents.map(({ vector }) =>
+      UnitVector.normalize(Vector.from(vector ?? embeddings[nextEmbedding++]!)),
     );
 
     transaction(
@@ -97,7 +116,6 @@ export class Collection {
           `INSERT INTO "embedding_document" ("id", "published_at", "vector") VALUES (?, ?, ?)
           ON CONFLICT ("id") DO UPDATE SET "published_at" = excluded."published_at", "vector" = excluded."vector"`,
         );
-        // embedMany gives one embedding for each text, in their order.
         for (const [index, document] of documents.entries())
           write.run(
             document.id,

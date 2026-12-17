@@ -2,7 +2,6 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { analyse } from '../../src/analyse.ts';
-import { TABLES } from '../../src/event-detector.ts';
 import type { AnalysedReport } from '../../src/event-table.ts';
 import type { Design, Report } from '../../src/index.ts';
 import { Templates } from '../../src/templates.ts';
@@ -16,9 +15,7 @@ export function analysedAsFed(
   design: Pick<Design, 'lead' | 'vectorText'>,
 ): Map<string, AnalysedReport> {
   using database = open(':memory:');
-  // Templates keeps its segments in the event_segment table of the detector.
-  new SqliteDatabase(database).provision(TABLES, { rows: 'replace' });
-  const templates = new Templates(database, design.lead);
+  const templates = new Templates(new SqliteDatabase(database), design.lead);
   const analysed = new Map<string, AnalysedReport>();
   const sorted = reports.toSorted(
     (a, b) => a.publishedAt.getTime() - b.publishedAt.getTime(),

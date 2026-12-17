@@ -56,8 +56,9 @@ The detector keeps three tables, `event_report`, `event_clock` and `event_segmen
 
 - The tables are provisioned with rows `'replace'`. Each row derives from the reports that the host added. When a newer version of the package changes a table, the database makes it again with no rows, and the host adds its reports again.
 - A `Collection` of `@zukhruf/embeddings` can share the same `SqliteDatabase`; it provisions its own tables the same way.
-- Over a database built with `migrate: false`, the first call throws (`add` rejects) with `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one.
-- The statements are the ones that version 0.8.70 and earlier made, so a database that one of those versions made fits with no change.
+- `event_segment` holds the segments of the reports of each publisher (`src/templates.ts`). It has a declaration of its own, which the detector provisions after its other tables.
+- Over a database built with `migrate: false`, the first call throws (`add` rejects) with `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one of the first declaration that does not fit: `event_report`, its indexes and `event_clock`, then `event_segment`.
+- The statements are the ones that version 0.8.70 and earlier made, so a database that one of those versions made fits with no change, except that `event_segment` moved to its own declaration: the first call with `migrate` on drops it and makes it again with no rows, so the template segments count only the reports added after it (#9103).
 - `events` is synchronous, and so is its provision: on a new database it makes the tables and finds no event.
 
 ## How it decides

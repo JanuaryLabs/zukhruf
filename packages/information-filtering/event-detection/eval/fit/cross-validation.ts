@@ -7,7 +7,7 @@ import type { Fold } from './folds.ts';
 import { type Fitted, fit } from './irls.ts';
 import { type Candidate, FOUR_FEATURES } from './rule.ts';
 import { best, objective } from './selection.ts';
-import type { Stream, TrainingPair } from './stream.ts';
+import type { FilledStream, TrainingPair } from './stream.ts';
 
 export type Outer = {
   readonly fold: Fold;
@@ -23,7 +23,7 @@ export type Outer = {
 // and flatCurve of the selection rule). Each fit of a set of folds is made
 // once.
 export class CrossValidation {
-  readonly #streams: readonly Stream[];
+  readonly #streams: readonly FilledStream[];
   readonly #pairs: ReadonlyMap<string, readonly TrainingPair[]>;
   readonly #candidate: Candidate;
   // The terms of the pair score that the fit gives weights.
@@ -31,7 +31,7 @@ export class CrossValidation {
   readonly #families: ReadonlyMap<string, string>;
   readonly #models = new Map<string, Fitted>();
 
-  constructor(streams: readonly Stream[], candidate: Candidate) {
+  constructor(streams: readonly FilledStream[], candidate: Candidate) {
     this.#streams = streams;
     this.#candidate = candidate;
     this.#features = candidate.features ?? FOUR_FEATURES;
@@ -152,7 +152,10 @@ export class CrossValidation {
 
   // The fold score of the stream at each threshold, with the model of the
   // folds that are not excluded.
-  async #grid(stream: Stream, excluded: readonly string[]): Promise<number[]> {
+  async #grid(
+    stream: FilledStream,
+    excluded: readonly string[],
+  ): Promise<number[]> {
     const model = this.model(excluded);
     const scores: number[] = [];
     for (const threshold of this.#candidate.thresholds) {

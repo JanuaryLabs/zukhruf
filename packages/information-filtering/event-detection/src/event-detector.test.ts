@@ -126,7 +126,7 @@ describe('EventDetector', () => {
     );
   });
 
-  test('with migrate false, the first add over a database with no tables rejects with SchemaDriftError that names each missing object, and makes none', async () => {
+  test('with migrate false, the first add over a database with no tables rejects with SchemaDriftError that names each missing object of the detector, and makes none', async () => {
     using database = open(':memory:');
     const events = new EventDetector(
       new SqliteDatabase(database, { migrate: false }),
@@ -142,7 +142,6 @@ describe('EventDetector', () => {
           { name: 'event_report_event', kind: 'index', drift: 'missing' },
           { name: 'event_report_day', kind: 'index', drift: 'missing' },
           { name: 'event_clock', kind: 'table', drift: 'missing' },
-          { name: 'event_segment', kind: 'table', drift: 'missing' },
         ]);
         return true;
       },
@@ -150,6 +149,32 @@ describe('EventDetector', () => {
     assert.deepEqual(
       database.prepare('SELECT name FROM sqlite_schema').all(),
       [],
+    );
+  });
+
+  test('with migrate false, an add over a database with the tables of the detector and no table of the template segments rejects with SchemaDriftError that names it', async () => {
+    using database = open(':memory:');
+    everything(
+      new EventDetector(new SqliteDatabase(database), {
+        vectors: neverCalled,
+        design: design3152b,
+      }),
+    );
+    database.exec('DROP TABLE event_segment');
+    const events = new EventDetector(
+      new SqliteDatabase(database, { migrate: false }),
+      { vectors: neverCalled, design: design3152b },
+    );
+
+    await assert.rejects(
+      events.add([report('storm', 'Storm closes port', day(1))]),
+      (error) => {
+        assert.ok(error instanceof SchemaDriftError);
+        assert.deepEqual(error.objects, [
+          { name: 'event_segment', kind: 'table', drift: 'missing' },
+        ]);
+        return true;
+      },
     );
   });
 

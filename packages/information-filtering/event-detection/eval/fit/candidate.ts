@@ -6,7 +6,7 @@ import { CrossValidation } from './cross-validation.ts';
 import { TRAINING } from './irls.ts';
 import type { Candidate } from './rule.ts';
 import { best } from './selection.ts';
-import type { Stream } from './stream.ts';
+import type { FilledStream } from './stream.ts';
 
 const METRICS = ['muc', 'bCubed', 'ceafE', 'blanc', 'pair'] as const;
 
@@ -38,7 +38,7 @@ export type Evaluation = {
 // its streams, its family table and its final design.
 export async function evaluate(
   candidate: Candidate,
-  streams: readonly Stream[],
+  streams: readonly FilledStream[],
 ): Promise<Evaluation> {
   const cv = new CrossValidation(streams, candidate);
   const flat = await cv.flat();
