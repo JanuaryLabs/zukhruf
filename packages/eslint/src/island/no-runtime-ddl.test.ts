@@ -207,7 +207,7 @@ test('an object whose whole name comes from data passes; a name with a literal p
   });
 });
 
-test('a temporary object passes: TEMP, TEMPORARY, a #table and the temp and pg_temp schemas', async () => {
+test('a temporary object passes: TEMP, TEMPORARY, a #table, the temp and pg_temp schemas, and an index that SQLite names in its temp schema', async () => {
   await using fixture = await workspace();
   const filename = fixture.path('packages/island/src/case.ts');
 
@@ -219,12 +219,18 @@ test('a temporary object passes: TEMP, TEMPORARY, a #table and the temp and pg_t
       `CREATE TABLE [#batch] (id INT)`,
       `CREATE TABLE temp.batch (id INTEGER)`,
       `DROP TABLE IF EXISTS pg_temp.batch`,
+      `CREATE INDEX temp.by_state ON batch (state)`,
     ].map((sql) => ({ code: `export const s = '${sql}';`, filename })),
     invalid: [
       {
         code: `export const s = 'CREATE TABLE main.batch (id INTEGER)';`,
         filename,
         errors: ddl('CREATE', 'TABLE'),
+      },
+      {
+        code: `export const s = 'CREATE INDEX main.by_state ON jobs (state)';`,
+        filename,
+        errors: ddl('CREATE', 'INDEX'),
       },
     ],
   });

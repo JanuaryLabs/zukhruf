@@ -54,6 +54,9 @@ function keptDdl(text: string): Statement[] {
     const kind = groups['kind'].toUpperCase();
     let name = (groups['name'] ?? '').replace(/[("]+$/, '');
     if (kind === 'INDEX') {
+      // SQLite names the schema of an index on the index, and refuses it on
+      // the table: CREATE INDEX temp.by_state ON batch (state).
+      if (/^temp\./i.test(name)) continue;
       const rest = statement.slice(match[0].length);
       const table =
         /\bon\s+(\S+?)\s*\(/i.exec(rest) ?? /\bon\s+(\S+)/i.exec(rest);
