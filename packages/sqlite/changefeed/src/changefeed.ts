@@ -1,5 +1,5 @@
 import { ChangeWatcher, type WallClock } from '@zukhruf/async';
-import type { ConsumerGroup } from '@zukhruf/checkpoint';
+import type { ConsumerGroup, Engine } from '@zukhruf/checkpoint';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { Snapshot } from '@zukhruf/sqlite-snapshot';
 
@@ -18,12 +18,12 @@ export type WatchOptions = {
   readonly clock: WallClock;
 };
 
-export type ChangefeedOptions<W> = {
+export type ChangefeedOptions<E extends Engine> = {
   /**
    * The consumer group that keeps the feed's checkpoint. The host owns its
    * store; the feed never closes it.
    */
-  readonly checkpoints: ConsumerGroup<W>;
+  readonly checkpoints: ConsumerGroup<E>;
   /** The name of the owner's database in the group: one stream, partition '0'. */
   readonly stream: string;
   /** What the first pass gives while the partition has no checkpoint. */
@@ -34,21 +34,21 @@ export type ChangefeedOptions<W> = {
  * A change event for each changed row of each table of a SQLite database
  * that another process owns.
  */
-export class Changefeed<W> implements Disposable {
+export class Changefeed<E extends Engine> implements Disposable {
   readonly #path: string;
   readonly #version: DataVersion;
-  readonly #checkpoints: ConsumerGroup<W>;
+  readonly #checkpoints: ConsumerGroup<E>;
   readonly #stream: string;
   readonly #start: Start;
   // The claim of the last watch, which commits its batches.
-  #claim: Commits<W> = {
+  #claim: Commits<E> = {
     commit: () =>
       Promise.reject(new TypeError('The feed gave no batch to commit')),
   };
 
   constructor(
     databasePath: string,
-    { checkpoints, stream, start }: ChangefeedOptions<W>,
+    { checkpoints, stream, start }: ChangefeedOptions<E>,
   ) {
     this.#path = databasePath;
     this.#checkpoints = checkpoints;
@@ -106,7 +106,7 @@ export class Changefeed<W> implements Disposable {
    * throws CheckpointFencedError and runs no write. Rejects with a TypeError
    * before the watch gave a batch.
    */
-  commit(options?: CommitOptions<W>): Promise<void> {
+  commit(options?: CommitOptions<E>): Promise<void> {
     return this.#claim.commit(options);
   }
 

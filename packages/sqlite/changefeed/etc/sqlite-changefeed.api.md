@@ -6,11 +6,13 @@
 
 import type { ConsumerGroup } from '@zukhruf/checkpoint';
 import { DeniedError } from '@zukhruf/sqlite-open';
+import type { Engine } from '@zukhruf/checkpoint';
 import type { KeyValue } from '@zukhruf/snapshot-differential';
 import { MissingError } from '@zukhruf/sqlite-open';
 import type { SQLOutputValue } from 'node:sqlite';
 import { UnavailableError } from '@zukhruf/sqlite-open';
 import { WallClock } from '@zukhruf/async';
+import type { Write } from '@zukhruf/checkpoint';
 
 // @public
 export class Baseline implements Start {
@@ -40,24 +42,24 @@ export type ChangeEvent = {
 };
 
 // @public
-export class Changefeed<W> implements Disposable {
+export class Changefeed<E extends Engine> implements Disposable {
     // (undocumented)
     [Symbol.dispose](): void;
-    constructor(databasePath: string, input: ChangefeedOptions<W>);
-    commit(options?: CommitOptions<W>): Promise<void>;
+    constructor(databasePath: string, input: ChangefeedOptions<E>);
+    commit(options?: CommitOptions<E>): Promise<void>;
     watch(input: WatchOptions): AsyncGenerator<readonly ChangeEvent[], void, undefined>;
 }
 
 // @public (undocumented)
-export type ChangefeedOptions<W> = {
-    readonly checkpoints: ConsumerGroup<W>;
+export type ChangefeedOptions<E extends Engine> = {
+    readonly checkpoints: ConsumerGroup<E>;
     readonly stream: string;
     readonly start: Start;
 };
 
 // @public (undocumented)
-export type CommitOptions<W> = {
-    readonly write?: W;
+export type CommitOptions<E extends Engine> = {
+    readonly write?: Write<E>;
     readonly signal?: AbortSignal;
 };
 

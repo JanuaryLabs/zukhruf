@@ -29,7 +29,7 @@ A table that `PRAGMA table_list` gives with type `shadow`: it holds the data of 
 _Avoid_: Backing table, index table
 
 **Durable feed**:
-A feed whose consumer group has a store that lasts past the process, such as a `SqliteCheckpointStore`. A later run goes on from the last commit. Delivery is at least once, and exactly once when the host commits its output in the `write` of the commit.
+A feed whose consumer group has a store that lasts past the process, such as a `CheckpointStore` over a SQLite file. A later run goes on from the last commit. Delivery is at least once, and exactly once when the host commits its output in the `write` of the commit.
 _Avoid_: Persistent feed, earliest
 
 **Start**:

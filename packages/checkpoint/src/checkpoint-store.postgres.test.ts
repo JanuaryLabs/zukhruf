@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
@@ -8,34 +9,46 @@ import {
 } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 
-import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
-import { PostgresCheckpointStore } from '../postgres.ts';
-import { checkpointStoreWriteContract } from '../testing/contract/checkpoint-store-write.ts';
-import { checkpointStoreContract } from '../testing/contract/checkpoint-store.ts';
-import { position, text } from '../testing/formats.ts';
-import { inSmallHeap } from '../testing/small-heap.ts';
+import {
+  CheckpointStore,
+  ConsumerGroup,
+  CorruptCheckpointError,
+} from './index.ts';
+import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
+import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
+import { position, text } from './testing/formats.ts';
+import { inSmallHeap } from './testing/small-heap.ts';
 
 checkpointStoreContract({
-  name: 'PostgresCheckpointStore',
+  name: 'CheckpointStore over Postgres',
   open: async () => {
     const database = await new Postgres({
       environment: process.env,
     }).database();
-    await PostgresCheckpointStore.declaration().apply(
-      new NodePostgresQueryable(database.pool({ pipeline: true })),
-      { rows: 'keep' },
-    );
+    const pool = database.pool({ pipeline: true });
+    const store = () =>
+      new CheckpointStore(
+        new PostgresDatabase(new NodePostgresQueryable(pool), {
+          schema: 'public',
+        }),
+      );
     return {
-      store: await PostgresCheckpointStore.open({
-        queryable: new NodePostgresQueryable(database.pool({ pipeline: true })),
-      }),
+      store: store(),
+      stale: async () => {
+        // The ledger row of a table that an older statement made has the
+        // checksum of that statement.
+        await pool.query(`ALTER TABLE public.zukhruf_checkpoints ADD COLUMN note text;
+          ALTER TABLE public.zukhruf_checkpoint_states ADD COLUMN note text;
+          UPDATE public.zukhruf_schema_drift SET checksum = 'older' WHERE kind = 'table'`);
+        return store();
+      },
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },
 });
 
 checkpointStoreWriteContract({
-  name: 'PostgresCheckpointStore',
+  name: 'CheckpointStore over Postgres',
   open: async () => {
     const database = await new Postgres({
       environment: process.env,
@@ -44,21 +57,20 @@ checkpointStoreWriteContract({
     await pool.query(
       'CREATE TABLE output (id serial PRIMARY KEY, row text NOT NULL)',
     );
-    await PostgresCheckpointStore.declaration().apply(
-      new NodePostgresQueryable(pool),
-      {
-        rows: 'keep',
-      },
-    );
     const ran: string[] = [];
-    const insert = async (transaction: PostgresQueryable, row: string) => {
+    const insert = async (transaction: PostgresDatabase, row: string) => {
       ran.push(row);
-      await transaction.query('INSERT INTO output (row) VALUES ($1)', [row]);
+      await transaction.queryable.query(
+        'INSERT INTO output (row) VALUES ($1)',
+        [row],
+      );
     };
     return {
-      store: await PostgresCheckpointStore.open({
-        queryable: new NodePostgresQueryable(pool),
-      }),
+      store: new CheckpointStore(
+        new PostgresDatabase(new NodePostgresQueryable(pool), {
+          schema: 'public',
+        }),
+      ),
       write: (row) => (transaction) => insert(transaction, row),
       failingWrite: (row, error) => async (transaction) => {
         await insert(transaction, row);
@@ -68,6 +80,14 @@ checkpointStoreWriteContract({
         (await pool.query('SELECT row FROM output ORDER BY id')).rows.map(
           ({ row }: { row: unknown }) => String(row),
         ),
+      states: async () =>
+        Number(
+          (
+            await pool.query(
+              'SELECT count(*) AS rows FROM public.zukhruf_checkpoint_states',
+            )
+          ).rows[0]?.rows,
+        ),
       ran: () => ran,
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
@@ -76,29 +96,33 @@ checkpointStoreWriteContract({
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
-test('open on a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
+test('with migrate false, the first claim over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   await using database = await new Postgres({
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-
-  await assert.rejects(
-    PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
-    (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'public.zukhruf_checkpoints', kind: 'table', drift: 'missing' },
-        {
-          name: 'public.zukhruf_checkpoint_states',
-          kind: 'table',
-          drift: 'missing',
-        },
-      ]);
-      return true;
-    },
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+        migrate: false,
+      }),
+    ),
   );
+
+  await assert.rejects(group.claim(inbox, position), (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'public.zukhruf_checkpoints', kind: 'table', drift: 'missing' },
+      {
+        name: 'public.zukhruf_checkpoint_states',
+        kind: 'table',
+        drift: 'missing',
+      },
+    ]);
+    return true;
+  });
   assert.deepEqual(
     (
       await pool.query(
@@ -109,7 +133,7 @@ test('open on a database with no tables throws SchemaDriftError that names both 
   );
 });
 
-test('open on the tables that the earlier version made throws SchemaDriftError that names both as stale, and gives a store after the host applies with rows keep', async () => {
+test('the first claim over the tables that an earlier version made with no ledger row makes them fit, and the store keeps checkpoints in them', async () => {
   await using database = await new Postgres({
     environment: process.env,
   }).database();
@@ -119,62 +143,35 @@ test('open on the tables that the earlier version made throws SchemaDriftError t
     `CREATE TABLE IF NOT EXISTS public.zukhruf_checkpoints (id bytea PRIMARY KEY, consumer_group text NOT NULL, stream text NOT NULL, partition text NOT NULL, group_id bytea NOT NULL, stream_id bytea NOT NULL, epoch bigint NOT NULL, checkpoint_id bigint, version integer, position text);
      CREATE TABLE IF NOT EXISTS public.zukhruf_checkpoint_states (id bytea NOT NULL, state_id bytea NOT NULL, key_id bytea NOT NULL, key text NOT NULL, version integer NOT NULL, value text NOT NULL, PRIMARY KEY (id, state_id, key_id))`,
   );
-
-  await assert.rejects(
-    PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
-    (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'public.zukhruf_checkpoints', kind: 'table', drift: 'stale' },
-        {
-          name: 'public.zukhruf_checkpoint_states',
-          kind: 'table',
-          drift: 'stale',
-        },
-      ]);
-      return true;
-    },
-  );
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   );
+
   await (await group.claim(inbox, position)).commit(1);
+
   assert.deepEqual((await group.claim(inbox, position)).checkpoint, {
     position: 1,
     checkpointId: 1,
   });
 });
 
-test('the declaration of a schema makes the tables in that schema, and open with that schema keeps checkpoints there', async () => {
+test('a store over a database of another schema makes its tables and the ledger in that schema, and keeps checkpoints there', async () => {
   await using database = await new Postgres({
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
   await pool.query('CREATE SCHEMA copy');
-  await PostgresCheckpointStore.declaration('copy').apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
 
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-      schema: 'copy',
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'copy' }),
+    ),
   );
   const context = await group.claim(inbox, position);
   context.state('seen', text).set('row', 'inbox');
@@ -197,24 +194,25 @@ test('the declaration of a schema makes the tables in that schema, and open with
   );
 });
 
-test('open gives its signal to the queries of its check, so a driver that honors the signal stops it', async () => {
+test('a claim whose signal aborts while the provision of the tables waits rejects with its reason', async () => {
   const reason = new Error('the host stops');
-  // A driver that honors the signal of a query, over a database it never reaches.
-  const driver: PostgresQueryable = {
-    query: async (_sql, _parameters, options) => {
-      options?.signal?.throwIfAborted();
-      throw new Error('no signal reached the query');
-    },
-    transaction: async () => {
-      throw new Error('open runs no transaction');
-    },
+  const controller = new AbortController();
+  // A driver over a database that never answers: the abort ends the wait.
+  const never = <T>(): Promise<T> => {
+    controller.abort(reason);
+    return new Promise<T>(() => {});
   };
+  const driver: PostgresQueryable = {
+    query: () => never(),
+    transaction: () => never(),
+  };
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(new PostgresDatabase(driver, { schema: 'public' })),
+  );
 
   await assert.rejects(
-    PostgresCheckpointStore.open({
-      queryable: driver,
-      signal: AbortSignal.abort(reason),
-    }),
+    group.claim(inbox, position, { signal: controller.signal }),
     (error) => error === reason,
   );
 });
@@ -224,17 +222,13 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   );
   await (await group.claim(inbox, position)).commit(1);
   // No operation of the package writes a broken row: a fault of the disk or a
@@ -260,12 +254,12 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
 const largeCommit = `
   const { default: pg } = await import(process.env.PG);
   const { NodePostgresQueryable } = await import(process.env.SQL);
-  const { ConsumerGroup } = await import(process.env.ENTRY);
-  const { PostgresCheckpointStore } = await import(process.env.STORE);
+  const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
+  const { PostgresDatabase } = await import(process.env.DATABASE);
   const pool = new pg.Pool({ connectionString: process.env.CONNECTION, pipeline: true });
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
-    const group = new ConsumerGroup('copy', await PostgresCheckpointStore.open({ queryable: new NodePostgresQueryable(pool) }));
+    const group = new ConsumerGroup('copy', new CheckpointStore(new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'public' })));
     const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
     const body = 'x'.repeat(Number(process.env.SIZE));
     const seen = context.state('seen', format);
@@ -281,18 +275,13 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const keys = 24;
   const size = 1024 * 1024;
 
-  await inSmallHeap(largeCommit, 24, 'postgres', {
+  await inSmallHeap(largeCommit, 24, {
+    DATABASE: '@zukhruf/database/postgres',
     PG: import.meta.resolve('pg'),
-    SQL: import.meta.resolve('@zukhruf/sql/postgres'),
+    SQL: '@zukhruf/sql/postgres',
     CONNECTION: database.connectionString,
     KEYS: String(keys),
     SIZE: String(size),
@@ -300,9 +289,11 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
 
   const reader = await new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   ).claim(inbox, position);
   assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
   const body = 'x'.repeat(size);
@@ -322,12 +313,12 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
 const largeScan = `
   const { default: pg } = await import(process.env.PG);
   const { NodePostgresQueryable } = await import(process.env.SQL);
-  const { ConsumerGroup } = await import(process.env.ENTRY);
-  const { PostgresCheckpointStore } = await import(process.env.STORE);
+  const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
+  const { PostgresDatabase } = await import(process.env.DATABASE);
   const pool = new pg.Pool({ connectionString: process.env.CONNECTION, pipeline: true });
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
-    const group = new ConsumerGroup('copy', await PostgresCheckpointStore.open({ queryable: new NodePostgresQueryable(pool) }));
+    const group = new ConsumerGroup('copy', new CheckpointStore(new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'public' })));
     const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
     let read = 0;
     for await (const [, value] of context.state('seen', format).entries())
@@ -343,10 +334,6 @@ test('a scan of a map state larger than the heap reads every value in a heap of 
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    { rows: 'keep' },
-  );
   // A page with no bound of bytes holds all 64 MiB at once. Node keeps a
   // string that it decodes from a buffer of about 1 MB or more outside the
   // heap, so the values are smaller than that.
@@ -354,18 +341,21 @@ test('a scan of a map state larger than the heap reads every value in a heap of 
   const size = 64 * 1024;
   const writer = await new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   ).claim(inbox, position);
   const body = 'x'.repeat(size);
   for (let key = 0; key < keys; key++)
     writer.state('seen', text).set(String(key), body);
   await writer.commit(1);
 
-  await inSmallHeap(largeScan, 48, 'postgres', {
+  await inSmallHeap(largeScan, 48, {
+    DATABASE: '@zukhruf/database/postgres',
     PG: import.meta.resolve('pg'),
-    SQL: import.meta.resolve('@zukhruf/sql/postgres'),
+    SQL: '@zukhruf/sql/postgres',
     CONNECTION: database.connectionString,
     KEYS: String(keys),
     SIZE: String(size),
@@ -386,10 +376,6 @@ void test.each(
       await using database = await new Postgres({
         environment: process.env,
       }).database();
-      await PostgresCheckpointStore.declaration().apply(
-        new NodePostgresQueryable(database.pool({ pipeline: true })),
-        { rows: 'keep' },
-      );
       const read: number[] = [];
       let recording = false;
       const inner = new NodePostgresQueryable(
@@ -405,7 +391,9 @@ void test.each(
       };
       const group = new ConsumerGroup(
         'copy',
-        await PostgresCheckpointStore.open({ queryable: recorded }),
+        new CheckpointStore(
+          new PostgresDatabase(recorded, { schema: 'public' }),
+        ),
       );
       const writer = await group.claim(inbox, position);
       const body = 'x'.repeat(size);
@@ -429,17 +417,13 @@ test('a commit whose last batch the table refuses writes none of its batches, an
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   );
   const first = await group.claim(inbox, position);
   first.state('seen', text).set('kept', 'committed');
@@ -513,16 +497,12 @@ test('a commit that sets, deletes and clears in three map states waits for two r
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const store = observed(new NodePostgresQueryable(pool));
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({ queryable: store.queryable }),
+    new CheckpointStore(
+      new PostgresDatabase(store.queryable, { schema: 'public' }),
+    ),
   );
   const first = await group.claim(inbox, position);
   first.state('sent', text).set('kept', 'sent');
@@ -565,16 +545,12 @@ test('a commit of 2500 values in two map states waits once for each batch of 100
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const store = observed(new NodePostgresQueryable(pool));
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({ queryable: store.queryable }),
+    new CheckpointStore(
+      new PostgresDatabase(store.queryable, { schema: 'public' }),
+    ),
   );
   const context = await group.claim(inbox, position);
   for (let key = 0; key < 1500; key++)
@@ -604,17 +580,13 @@ test('a commit whose position the table refuses rejects with that error, not wit
     environment: process.env,
   }).database();
   const pool = database.pool({ pipeline: true });
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(pool),
-    {
-      rows: 'keep',
-    },
-  );
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({
-      queryable: new NodePostgresQueryable(pool),
-    }),
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
   );
   // The version of the position is out of the range of the integer column,
   // so the table refuses the position, and the state written after it aborts.
@@ -642,10 +614,6 @@ test('a scan of many pages sends the query of each page after the first from the
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  await PostgresCheckpointStore.declaration().apply(
-    new NodePostgresQueryable(database.pool({ pipeline: true })),
-    { rows: 'keep' },
-  );
   const depths: number[] = [];
   let recording = false;
   const inner = new NodePostgresQueryable(database.pool({ pipeline: true }));
@@ -658,7 +626,7 @@ test('a scan of many pages sends the query of each page after the first from the
   };
   const group = new ConsumerGroup(
     'copy',
-    await PostgresCheckpointStore.open({ queryable: recorded }),
+    new CheckpointStore(new PostgresDatabase(recorded, { schema: 'public' })),
   );
   const writer = await group.claim(
     { stream: 'messages', partition: 'inbox' },

@@ -6,23 +6,27 @@ import {
   CheckpointFencedError,
   type CheckpointStore,
   ConsumerGroup,
+  type Engine,
+  type Write,
 } from '../../index.ts';
 import { position, text } from '../formats.ts';
 
 /**
- * A store whose commit can run an output write in its transaction (ADR 0007).
+ * A store whose commit runs an output write in its transaction (ADR 0007).
  * `write` adds a row to an output table of the store's database, and
  * `failingWrite` adds the row and then throws. `ran` gives the rows whose
- * write was called, kept outside the database, so a rollback cannot hide a call.
+ * write was called, kept outside the database, so a rollback cannot hide a
+ * call. `states` counts the rows of the map states in the database.
  */
-export type WriteSubject<W> = {
+export type WriteSubject<E extends Engine> = {
   readonly name: string;
   open(): Promise<
     AsyncDisposable & {
-      readonly store: CheckpointStore<W>;
-      write(row: string): W;
-      failingWrite(row: string, error: Error): W;
+      readonly store: CheckpointStore<E>;
+      write(row: string): Write<E>;
+      failingWrite(row: string, error: Error): Write<E>;
       outputs(): Promise<readonly string[]>;
+      states(): Promise<number>;
       ran(): readonly string[];
     }
   >;
@@ -30,9 +34,9 @@ export type WriteSubject<W> = {
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
-/** The rules of ADRs 0007 and 0008 for the write of a commit. */
-export function checkpointStoreWriteContract<W>(
-  subject: WriteSubject<W>,
+/** The rules of ADRs 0007, 0008 and 0020 for the write of a commit. */
+export function checkpointStoreWriteContract<E extends Engine>(
+  subject: WriteSubject<E>,
 ): void {
   suite(`${subject.name} write`, () => {
     test('a write commits its output with the checkpoint and the map states', async () => {
@@ -66,14 +70,7 @@ export function checkpointStoreWriteContract<W>(
 
       assert.deepEqual(await opened.outputs(), []);
       assert.deepEqual(await Array.fromAsync(group.list()), []);
-      assert.equal(
-        (
-          await opened.store.get({ consumerGroup: 'copy', ...inbox }, 'seen', [
-            'a',
-          ])
-        ).size,
-        0,
-      );
+      assert.equal(await opened.states(), 0);
       await context.commit(1, { write: opened.write('row 1') });
       assert.deepEqual(await opened.outputs(), ['row 1']);
       const reader = await group.claim(inbox, position);

@@ -7,15 +7,13 @@ import { NodeCommand } from '@zukhruf/process';
  * Runs `source`, an ES module, in a Node.js process whose heap holds at most
  * `heapMb` MB, from the folder of the package, where the dependencies of the
  * tests resolve. Its environment is that of the tests with `environment` over
- * it, and `ENTRY` and `STORE`: the URLs of the main entry point of the package
- * and of `store`, one of its store entry points. Throws when the process ends
+ * it, and `ENTRY`: the URL of the main entry point of the package. Throws when the process ends
  * with another exit than 0, with the first lines of its stderr, where V8 names
  * a heap limit that it reached.
  */
 export async function inSmallHeap(
   source: string,
   heapMb: number,
-  store: 'postgres' | 'sqlite' | 'sqlserver',
   environment: Readonly<Record<string, string>>,
 ): Promise<void> {
   const folder = join(import.meta.dirname, '..');
@@ -29,7 +27,6 @@ export async function inSmallHeap(
       ...process.env,
       ...environment,
       ENTRY: pathToFileURL(join(folder, 'index.ts')).href,
-      STORE: pathToFileURL(join(folder, `${store}.ts`)).href,
     },
     clock: globalThis,
   }).run();

@@ -7,18 +7,13 @@ import { setImmediate } from 'node:timers/promises';
 import { untilAborted } from '@zukhruf/async';
 import {
   CheckpointFencedError,
-  type CheckpointStore,
+  CheckpointStore,
   ConsumerGroup,
   type Format,
   IncompatibleCheckpointError,
   type Json,
-  MemoryCheckpointStore,
-  type StateChanges,
 } from '@zukhruf/checkpoint';
-import {
-  SqliteCheckpointStore,
-  type SqliteWrite,
-} from '@zukhruf/checkpoint/sqlite';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import * as sqliteOpen from '@zukhruf/sqlite-open';
@@ -37,46 +32,52 @@ type Batches = AsyncGenerator<readonly ChangeEvent[], void, undefined>;
 // The stream of the owner's database in the host's consumer group.
 const stream = 'owner';
 
-// The host's own SQLite database, which keeps the feed's checkpoint. The host
-// applies the declaration of the checkpoint store when it opens it.
-function hostOf(dir: string): DatabaseSync {
-  const host = sqliteOpen.open(join(dir, 'host.sqlite'));
-  SqliteCheckpointStore.declaration.apply(host, { rows: 'keep' });
-  return host;
+// The host's own SQLite database, which keeps the feed's checkpoint: one
+// connection, and one checkpoint store over its one database. The store makes
+// its tables at its first operation.
+type Host = Disposable & {
+  readonly connection: DatabaseSync;
+  readonly store: CheckpointStore<'sqlite'>;
+};
+
+function hostOf(dir: string): Host {
+  const connection = sqliteOpen.open(join(dir, 'host.sqlite'));
+  return {
+    connection,
+    store: new CheckpointStore(new SqliteDatabase(connection)),
+    [Symbol.dispose]: () => connection.close(),
+  };
+}
+
+// A store whose checkpoints are in a SQLite database in memory, which goes
+// with the store.
+function inMemory(): CheckpointStore<'sqlite'> {
+  return new CheckpointStore(new SqliteDatabase(sqliteOpen.open(':memory:')));
 }
 
 // A feed whose checkpoint is in the host's database, and that reads each row
 // at its first run.
-function durable(path: string, host: DatabaseSync): Changefeed<SqliteWrite> {
+function durable(path: string, host: Host): Changefeed<'sqlite'> {
   return new Changefeed(path, {
-    checkpoints: new ConsumerGroup(
-      'host',
-      new SqliteCheckpointStore({ database: host }),
-    ),
+    checkpoints: new ConsumerGroup('host', host.store),
     stream,
     start: new ReadEveryRow(),
   });
 }
 
 // A durable feed that starts from a baseline.
-function durableBaseline(
-  path: string,
-  host: DatabaseSync,
-): Changefeed<SqliteWrite> {
+function durableBaseline(path: string, host: Host): Changefeed<'sqlite'> {
   return new Changefeed(path, {
-    checkpoints: new ConsumerGroup(
-      'host',
-      new SqliteCheckpointStore({ database: host }),
-    ),
+    checkpoints: new ConsumerGroup('host', host.store),
     stream,
     start: new Baseline(),
   });
 }
 
 // A feed whose checkpoint is in memory, and that starts from a baseline.
-function observing(path: string): Changefeed<never> {
+function observing(path: string): Changefeed<'sqlite'> {
   return new Changefeed(path, {
-    checkpoints: new ConsumerGroup('host', new MemoryCheckpointStore()),
+    checkpoints: new ConsumerGroup('host', inMemory()),
     stream,
     start: new Baseline(),
   });
@@ -138,8 +139,8 @@ function byTable(batch: ChangeEvent[]) {
 }
 
 // One watch of a feed: its first batch, and a stop that ends it.
-async function watched<W>(
-  feed: Changefeed<W>,
+async function watched(
+  feed: Changefeed<'sqlite'>,
   expected: string,
   signal: AbortSignal,
 ) {
@@ -160,7 +161,9 @@ async function watched<W>(
 }
 
 // The stream and checkpoint id of each checkpoint of a consumer group.
-async function checkpointsOf<W>(group: ConsumerGroup<W>): Promise<string[]> {
+async function checkpointsOf(
+  group: ConsumerGroup<'sqlite'>,
+): Promise<string[]> {
   return (await Array.fromAsync(group.list())).map(
     (checkpoint) => `${checkpoint.stream} ${checkpoint.checkpointId}`,
   );
@@ -865,7 +868,7 @@ test('a feed that keeps its checkpoint in memory and reads each row gives every 
   );
   const read = async () => {
     using feed = new Changefeed(path, {
-      checkpoints: new ConsumerGroup('host', new MemoryCheckpointStore()),
+      checkpoints: new ConsumerGroup('host', inMemory()),
       stream,
       start: new ReadEveryRow(),
     });
@@ -1138,10 +1141,7 @@ test('a feed that is built but never watched claims nothing, so it does not fenc
      INSERT INTO notes VALUES (1, 'a');`,
   );
   using host = hostOf(dir.path);
-  const group = new ConsumerGroup(
-    'host',
-    new SqliteCheckpointStore({ database: host }),
-  );
+  const group = new ConsumerGroup('host', host.store);
   using feed = durable(path, host);
   await using _run = await watched(feed, 'the read of note 1', t.signal);
   using _idle = durable(path, host);
@@ -1160,11 +1160,8 @@ test('a commit whose write throws commits nothing: the store keeps the earlier c
      INSERT INTO notes VALUES (1, 'a');`,
   );
   using host = hostOf(dir.path);
-  host.exec('CREATE TABLE journal (note INTEGER)');
-  const group = new ConsumerGroup(
-    'host',
-    new SqliteCheckpointStore({ database: host }),
-  );
+  host.connection.exec('CREATE TABLE journal (note INTEGER)');
+  const group = new ConsumerGroup('host', host.store);
   {
     using feed = durable(path, host);
     await using run = await watched(feed, 'the read of note 1', t.signal);
@@ -1174,7 +1171,7 @@ test('a commit whose write throws commits nothing: the store keeps the earlier c
     await assert.rejects(
       feed.commit({
         write: (database) => {
-          database.exec('INSERT INTO journal VALUES (2)');
+          database.connection.exec('INSERT INTO journal VALUES (2)');
           throw new Error('the write failed');
         },
       }),
@@ -1182,7 +1179,7 @@ test('a commit whose write throws commits nothing: the store keeps the earlier c
     );
   }
   const kept = await checkpointsOf(group);
-  const journal = host.prepare('SELECT note FROM journal').all();
+  const journal = host.connection.prepare('SELECT note FROM journal').all();
 
   using feed = durable(path, host);
   await using again = await watched(
@@ -1233,10 +1230,10 @@ void test.each(
         encode: (json) => json,
         decode: (_version, json) => json,
       };
-      const context = await new ConsumerGroup(
-        'host',
-        new SqliteCheckpointStore({ database: host }),
-      ).claim({ stream, partition: '0' }, other);
+      const context = await new ConsumerGroup('host', host.store).claim(
+        { stream, partition: '0' },
+        other,
+      );
       await context.commit(stored.json);
       using feed = durable(path, host);
 
@@ -1257,34 +1254,6 @@ void test.each(
     }),
 );
 
-// A store over the memory store that keeps the state changes of each commit.
-class RecordingStore implements CheckpointStore<never> {
-  readonly commits: StateChanges[] = [];
-  readonly #store = new MemoryCheckpointStore();
-  readonly claim: CheckpointStore<never>['claim'] = (key, options) =>
-    this.#store.claim(key, options);
-  readonly read: CheckpointStore<never>['read'] = (key, options) =>
-    this.#store.read(key, options);
-  readonly get: CheckpointStore<never>['get'] = (key, state, keys, options) =>
-    this.#store.get(key, state, keys, options);
-  readonly scan: CheckpointStore<never>['scan'] = (key, state, options) =>
-    this.#store.scan(key, state, options);
-  readonly list: CheckpointStore<never>['list'] = (group, options) =>
-    this.#store.list(group, options);
-  readonly reset: CheckpointStore<never>['reset'] = (group, target, options) =>
-    this.#store.reset(group, target, options);
-  readonly commit: CheckpointStore<never>['commit'] = async (
-    key,
-    epoch,
-    checkpoint,
-    changes,
-    options,
-  ) => {
-    await this.#store.commit(key, epoch, checkpoint, changes, options);
-    this.commits.push(changes);
-  };
-}
-
 test('a commit keeps the WAL progress of its last pass as the position of the checkpoint', async (t) => {
   await using dir = await new TemporaryFiles().directory('changefeed-');
   const path = join(dir.path, 'owner.sqlite');
@@ -1293,7 +1262,7 @@ test('a commit keeps the WAL progress of its last pass as the position of the ch
     `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
      INSERT INTO notes VALUES (1, 'a');`,
   );
-  const group = new ConsumerGroup('host', new MemoryCheckpointStore());
+  const group = new ConsumerGroup('host', inMemory());
   {
     using feed = new Changefeed(path, {
       checkpoints: group,
@@ -1327,37 +1296,13 @@ test('a commit keeps the WAL progress of its last pass as the position of the ch
   );
 });
 
-// The number of keys of each map state in one kind of change of a commit.
-function sizes(
-  changes: ReadonlyMap<
-    string,
-    ReadonlyMap<string, unknown> | ReadonlySet<string>
-  >,
-) {
-  return Object.fromEntries(
-    [...changes].map(([state, keys]) => [state, keys.size]),
-  );
-}
-
 void test.each(
   [
-    {
-      change: "INSERT INTO notes VALUES (4, 'd')",
-      set: { 'table:notes': 1 },
-      deleted: {},
-    },
-    {
-      change: "UPDATE notes SET title = 'B' WHERE id = 2",
-      set: { 'table:notes': 1 },
-      deleted: {},
-    },
-    {
-      change: 'DELETE FROM notes WHERE id = 3',
-      set: {},
-      deleted: { 'table:notes': 1 },
-    },
+    { change: "INSERT INTO notes VALUES (4, 'd')", fingerprints: 4 },
+    { change: "UPDATE notes SET title = 'B' WHERE id = 2", fingerprints: 3 },
+    { change: 'DELETE FROM notes WHERE id = 3', fingerprints: 2 },
   ],
-  ({ change, set, deleted }) =>
+  ({ change, fingerprints }) =>
     test(`a commit after "${change}" writes only the fingerprint of that row`, async (t) => {
       await using dir = await new TemporaryFiles().directory('changefeed-');
       const path = join(dir.path, 'owner.sqlite');
@@ -1366,18 +1311,30 @@ void test.each(
         `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
          INSERT INTO notes VALUES (1, 'a'), (2, 'b'), (3, 'c');`,
       );
-      const store = new RecordingStore();
+      using host = sqliteOpen.open(':memory:');
       using feed = new Changefeed(path, {
-        checkpoints: new ConsumerGroup('host', store),
+        checkpoints: new ConsumerGroup(
+          'host',
+          new CheckpointStore(new SqliteDatabase(host)),
+        ),
         stream,
         start: new ReadEveryRow(),
       });
+      // The rows that each commit inserts, updates or deletes in the store's
+      // tables, the row of its checkpoint included.
+      const changes = host.prepare('SELECT total_changes() AS rows');
+      const written: number[] = [];
+      const commit = async () => {
+        const before = Number(changes.get()?.['rows']);
+        await feed.commit();
+        written.push(Number(changes.get()?.['rows']) - before);
+      };
       await using run = await watched(feed, 'the reads of notes', t.signal);
-      await feed.commit();
+      await commit();
       owner.exec(change);
       await nextBatch(run.batches, change, t.signal);
 
-      await feed.commit();
+      await commit();
       // A new watch diffs the owner against what the commits kept: a wrong
       // key or a wrong fingerprint would give an event. A row that comes and
       // goes puts notes in the WAL frames, so the pass reads it again; an
@@ -1387,20 +1344,18 @@ void test.each(
       );
       await using again = await watched(feed, 'the next run', t.signal);
 
-      assert.deepEqual(
-        store.commits.map((commit) => ({
-          cleared: [...commit.cleared],
-          set: sizes(commit.set),
-          deleted: sizes(commit.deleted),
-        })),
-        [
-          {
-            cleared: [],
-            set: { tables: 1, 'table:notes': 3 },
-            deleted: {},
-          },
-          { cleared: [], set, deleted },
-        ],
+      // The first commit writes the shape of notes and the fingerprint of each
+      // of its three rows; the second the fingerprint of the changed row.
+      assert.deepEqual(written, [5, 2]);
+      assert.equal(
+        Number(
+          host
+            .prepare(
+              "SELECT count(*) AS rows FROM zukhruf_checkpoint_states WHERE state = 'table:notes'",
+            )
+            .get()?.['rows'],
+        ),
+        fingerprints,
       );
       assert.deepEqual(again.first, []);
     }),
@@ -1446,23 +1401,22 @@ test('a commit with a write commits the rows of the write and the checkpoint tog
     `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
      INSERT INTO notes VALUES (1, 'a');`,
   );
-  const hostPath = join(dir.path, 'host.sqlite');
   {
     using host = hostOf(dir.path);
-    host.exec('CREATE TABLE journal (events INTEGER)');
+    host.connection.exec('CREATE TABLE journal (events INTEGER)');
     using feed = durable(path, host);
     await using run = await watched(feed, 'the read of note 1', t.signal);
     await feed.commit({
       write: (database) =>
-        void database
+        void database.connection
           .prepare('INSERT INTO journal VALUES (?)')
           .run(run.first.length),
     });
   }
   owner.exec("INSERT INTO notes VALUES (2, 'b')");
 
-  using host = sqliteOpen.open(hostPath);
-  const journal = host
+  using host = hostOf(dir.path);
+  const journal = host.connection
     .prepare('SELECT events FROM journal')
     .all()
     .map(({ events }) => events);
@@ -1478,21 +1432,6 @@ test('a commit with a write commits the rows of the write and the checkpoint tog
       after: { id: 2n, title: 'b' },
     },
   ]);
-});
-
-test('a feed whose checkpoint is in memory takes no write', async () => {
-  await using dir = await new TemporaryFiles().directory('changefeed-');
-  const path = join(dir.path, 'owner.sqlite');
-  using _owner = owned(path, 'CREATE TABLE notes (id INTEGER PRIMARY KEY)');
-  using feed = observing(path);
-
-  await assert.rejects(
-    feed.commit({
-      // @ts-expect-error The memory store has no transaction for a write.
-      write: () => undefined,
-    }),
-    TypeError,
-  );
 });
 
 test('a dropped table loses its fingerprints and its columns: a table that the owner creates again with that name gives reads at the next run, and later only its own changes', async (t) => {
@@ -1584,10 +1523,7 @@ test('the feed does not close the store of the host: after the feed is disposed,
      INSERT INTO notes VALUES (1, 'a');`,
   );
   using host = hostOf(dir.path);
-  const group = new ConsumerGroup(
-    'host',
-    new SqliteCheckpointStore({ database: host }),
-  );
+  const group = new ConsumerGroup('host', host.store);
   {
     using feed = new Changefeed(path, {
       checkpoints: group,
@@ -1610,7 +1546,7 @@ test('a feed of another stream, and a feed of another consumer group, on the sam
      INSERT INTO notes VALUES (1, 'a');`,
   );
   using host = hostOf(dir.path);
-  const store = new SqliteCheckpointStore({ database: host });
+  const { store } = host;
   const feedOf = (group: string, name: string) =>
     new Changefeed(path, {
       checkpoints: new ConsumerGroup(group, store),

@@ -1,5 +1,7 @@
 # The package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own
 
+Superseded on 2026-12-17 (#9064) by [ADR 0018](./0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md) and [ADR 0019](./0019-each-engine-is-a-private-driver-of-the-store-and-the-fence-the-epoch-and-the-commit-order-are-written-once.md): one class, `CheckpointStore`, over a database of `@zukhruf/database` replaces the four stores; the memory store, the port and the subpaths `./sqlite`, `./postgres` and `./sqlserver` are gone, and a host cannot write a store of its own. The facts of each engine live on in its private driver.
+
 Superseded in part on 2026-12-17 by [sql ADR 0017](../../../sql/docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) for "the session's `transaction(work)` gives nothing back": the `transaction` of `PostgresQueryable` and `SqlServerQueryable` now gives the value of the work once it commits. The `write` of a commit still gives `Promise<void>`.
 
 Superseded in part on 2026-12-17 (#9085) for the page of the Postgres and SQL Server `scan`. It reads at most 20,000 rows, and ends a page after the row that brings its key and value text to 4 MiB, a bound that the server counts ([ADR 0017](./0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)). The SQLite store keeps its keyset of 1000 rows.

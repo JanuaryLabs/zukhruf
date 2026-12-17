@@ -1,5 +1,7 @@
 # The feed keeps its position in a consumer group of @zukhruf/checkpoint, and the host commits
 
+Amended on 2026-12-17 (#9064, checkpoint ADRs 0018 to 0020): the memory store and the store port of `@zukhruf/checkpoint` are gone. `Changefeed<E extends Engine>` is typed by the engine of its store, and `commit({ write })` takes a `Write<E>`; on SQLite the write gets the bound `SqliteDatabase` and returns `undefined`. A store over SQLite in memory takes a write like any SQLite store, so the test "a feed whose checkpoint is in memory takes no write" is gone, and "a commit after … writes only the fingerprint of that row" counts the rows of each commit with `total_changes()` and reads the fingerprints from `zukhruf_checkpoint_states` of a SQLite database in memory.
+
 Status: Accepted 2026-11-28 (backlog #6280).
 
 Decision-makers: the zukhruf session mutex-8c, from the leaders below; Ezz, on the split between an explicit commit and the auto-commit of ADR 0004: "be strict and ruthless. no backward compaility and follow the leaders".

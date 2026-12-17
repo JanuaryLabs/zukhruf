@@ -73,7 +73,7 @@ The act that saves the position, the changes of each map state and the next chec
 _Avoid_: Flush, update, checkpoint (as a verb)
 
 **Write**:
-The output of the reader that a commit runs in its own transaction, after it checks the epoch. Thus the output and the checkpoint commit together.
+The output of the reader that a commit runs in its own transaction, after it checks the epoch, with the database bound to that transaction. Thus the output and the checkpoint commit together. A SQLite write is synchronous and returns `undefined`; a Postgres or SQL Server write is async.
 _Avoid_: Callback, hook, sink
 
 **Reset**:
@@ -83,16 +83,20 @@ _Avoid_: Clear (a map state clears its keys), delete, erase
 ### The parts
 
 **Checkpoint store**:
-Where checkpoints are kept: memory, a SQLite database, a Postgres or a SQL Server database. `ConsumerGroup` is its only caller.
+`CheckpointStore`: where checkpoints are kept, the two tables of the package in a SQLite, Postgres or SQL Server database that the host built. It has no method of its own: `ConsumerGroup`, `PartitionContext` and `MapState` are the only callers of its verbs.
 _Avoid_: Backend, repository, storage
 
-**Declaration**:
-The CREATE statements of the two tables of a SQL store, as a declaration of `@zukhruf/schema-drift`: `SqliteCheckpointStore.declaration`, `PostgresCheckpointStore.declaration(schema)`, `SqlServerCheckpointStore.declaration(schema)`. The host applies it. The store checks it when it opens, and runs no DDL.
-_Avoid_: Migration, schema setup, install
+**Database**:
+The database of `@zukhruf/database` that the host builds once over its connection: `SqliteDatabase`, `PostgresDatabase` or `SqlServerDatabase`. The store provisions its two tables on it at its first operation, with rows `'keep'`, and runs each commit in its transaction.
+_Avoid_: Connection (the host's driver object), backend
 
-**Queryable**:
-The port through which the Postgres or the SQL Server store sends its SQL: `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql`, with `query`, and `transaction`, which runs work on one connection in one transaction, in the order the work sends its queries. The host gives an adapter of `@zukhruf/sql` over its own driver, or a `SqlServerDataSource`.
-_Avoid_: Session, client, connection, driver
+**Engine**:
+The name in the `engine` of a database: `'sqlite'`, `'postgres'` or `'sqlserver'`. A store, a consumer group, a partition context and a write are typed by it.
+_Avoid_: Dialect, driver
+
+**Driver**:
+The SQL of one engine for each verb of the store, inside the package. The package exports no driver.
+_Avoid_: Adapter, delegate
 
 **Tracker**:
 A record of the batches that a reader handles out of order. It gives the highest position below which each batch is done. A capped tracker waits while more than its capacity is open. After Go's `Jeffail/checkpoint`.

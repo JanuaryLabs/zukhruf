@@ -9,16 +9,10 @@
   "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
-      "path": "../sqlite/transaction/tsconfig.lib.json"
-    },
-    {
       "path": "../schema-drift/tsconfig.lib.json"
     },
     {
       "path": "../fencing/tsconfig.lib.json"
-    },
-    {
-      "path": "../sqlite/open/tsconfig.lib.json"
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"
@@ -34,6 +28,12 @@
     },
     {
       "path": "../sql/tsconfig.lib.json"
+    },
+    {
+      "path": "../database/tsconfig.lib.json"
+    },
+    {
+      "path": "../sqlite/open/tsconfig.lib.json"
     }
   ]
 }

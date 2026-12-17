@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (#9063).
 
+Amended 2026-12-17 (#9064, Ezz's ruling on checkpoint ADR 0020): no store has `in`. A store that writes in a transaction takes it through its own API: a checkpoint commit's `write` gets the database bound to the commit's transaction. The rest of this record stands.
+
 Amended 2026-12-17: a transaction gives back the value of its work, as @zukhruf/sql [ADR 0017](../../../sql/docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) rules: `transaction<T>(work: (transaction) => Promise<T>)` commits, then resolves with the value of `work`, not `Promise<void>` as point 1 says; a throw still rolls back and rejects, and a transaction of a bound database resolves with the value of its own work (#9102).
 
 Amended 2026-12-17: on SQLite a transaction is synchronous, as node:sqlite is (Ezz 2026-12-17: "follow the nature of the engine; the design pattern must let us use every bit of the engine's native functionality"). `SqliteDatabase.transaction<T>(work: (transaction: SqliteDatabase) => T): T` runs `BEGIN IMMEDIATE`, then `work`, then `COMMIT`, and returns the value of `work`; a throw rolls back (only while SQLite still holds the transaction, sqlite-transaction ADR 0001) and is rethrown. A `work` that returns a promise is refused with a `TypeError` and rolled back: its awaits would let other statements of the connection run inside the transaction. The lock that made the transactions of one connection run one at a time is gone: a synchronous transaction cannot interleave with another on its connection. A transaction of a bound database still joins the open one, and a provision made in a transaction that rolls back is still forgotten. Postgres and SQL Server keep the async form of sql ADR 0017.

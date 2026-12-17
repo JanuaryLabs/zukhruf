@@ -4,23 +4,25 @@ Keep how far a reader of a stream got, so that it can resume after a stop or a c
 
 The package replaces the checkpoint stores of elt and the position of `@zukhruf/sqlite-changefeed`, which move here ([ADR 0001](./docs/adr/0001-the-package-keeps-the-progress-of-a-reader-of-a-stream-and-the-checkpoint-stores-of-elt-and-the-position-of-sqlite-changefeed-move-into-it.md)).
 
-The package has four entry points. `@zukhruf/checkpoint` has `ConsumerGroup`, the store port, the memory store, the trackers and the errors. `@zukhruf/checkpoint/sqlite`, `@zukhruf/checkpoint/postgres` and `@zukhruf/checkpoint/sqlserver` each have the store of one engine.
+The package has one entry point, `@zukhruf/checkpoint`: `CheckpointStore`, `ConsumerGroup`, the trackers and the errors. One `CheckpointStore` keeps checkpoints in a SQLite, Postgres or SQL Server database that the host built once with [`@zukhruf/database`](../database/README.md).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
 ## Use it
 
 ```sh
-npm install @zukhruf/checkpoint
+npm install @zukhruf/checkpoint @zukhruf/database
 ```
-
-`@zukhruf/checkpoint/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
 
-import { ConsumerGroup, type Format } from '@zukhruf/checkpoint';
-import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
+import {
+  CheckpointStore,
+  ConsumerGroup,
+  type Format,
+} from '@zukhruf/checkpoint';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 
 type Position = { readonly above: string };
 
@@ -33,54 +35,39 @@ const positionFormat: Format<Position> = {
   },
 };
 
-const database = new DatabaseSync('copy.sqlite');
-SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
-const group = new ConsumerGroup(
-  'mail-copy',
-  new SqliteCheckpointStore({ database }),
-);
+const database = new SqliteDatabase(new DatabaseSync('copy.sqlite'));
+const group = new ConsumerGroup('mail-copy', new CheckpointStore(database));
 
 const context = await group.claim(
   { stream: 'messages', partition: 'inbox' },
   positionFormat,
-);
+); // the first claim makes the two tables, then claims
 let from = context.checkpoint?.position ?? { above: '0' };
 for await (const page of readMessages(from)) {
   await context.commit(page.next, {
-    write: (database) => insertRows(database, page.rows),
+    write: (transaction) => {
+      insertRows(transaction.connection, page.rows);
+      return undefined;
+    },
   });
   from = page.next;
 }
 ```
 
-`readMessages` and `insertRows` are the reader's own code. The rows and the position commit in one SQLite transaction, or neither does. The host applies the tables of the store before the store opens (see the next section).
+`readMessages` and `insertRows` are the reader's own code. The host builds the database of [`@zukhruf/database`](../database/README.md) once, over its own connection, and gives it to the store: a `SqliteDatabase`, a `PostgresDatabase` or a `SqlServerDatabase`. The rows and the position commit in one transaction of that database, or neither does. On SQLite the write is synchronous, as node:sqlite is: it returns `undefined`, and the whole commit runs before `commit` returns.
 
-The SQLite store reads `entries` and `list` in pages of 1000 rows and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates. The Postgres and SQL Server stores read `entries` in pages of at most 20,000 rows, one round trip each, and a page also ends after the row that brings its key and value text to 4 MiB ([ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)).
+`CheckpointStore<E>` is typed by the name of its engine, `'sqlite'`, `'postgres'` or `'sqlserver'` ([ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)). `new CheckpointStore(database)` infers it, and `ConsumerGroup<E>`, `PartitionContext<P, E>` and the `Write<E>` of a commit follow from it. A store has no method: a consumer group is the only way to claim, commit, list and reset.
 
-## Apply the tables before a store opens
+The store reads `entries` and `list` in pages and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates. A page holds 1000 rows on SQLite; on Postgres and SQL Server it holds at most 20,000 rows, one round trip each, and also ends after the row that brings its text to 4 MiB ([ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)).
 
-Each SQL store keeps two tables, `zukhruf_checkpoints` and `zukhruf_checkpoint_states`, and exports their declaration, a declaration of [`@zukhruf/schema-drift`](../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The store only checks it when it opens, and runs no DDL ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+## The tables
 
-```ts
-import { PostgresCheckpointStore } from '@zukhruf/checkpoint/postgres';
-import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
+The store keeps two tables, `zukhruf_checkpoints` and `zukhruf_checkpoint_states`, in the schema of the database on Postgres and SQL Server. Its first operation, such as the first claim, gives their declaration to `database.provision` with rows `'keep'`, and later operations run no query for it ([ADR 0021](./docs/adr/0021-the-store-provisions-its-two-tables-at-its-first-operation-and-keeps-their-rows.md)).
 
-const queryable = new PostgresJsQueryable(sql);
-await PostgresCheckpointStore.declaration('copy').apply(queryable, {
-  rows: 'keep',
-});
-const store = await PostgresCheckpointStore.open({
-  queryable,
-  schema: 'copy',
-});
-```
-
-`sql` is the host's postgres.js `Sql`. The Postgres store takes `PostgresQueryable` and the SQL Server store `SqlServerQueryable`, the ports of [`@zukhruf/sql`](../sql/README.md): give `new NodePostgresQueryable(pool)` over a pg `Pool`, or a `SqlServerDataSource`.
-
-- `SqliteCheckpointStore.declaration` is a `SqliteDeclaration`. `PostgresCheckpointStore.declaration(schema)` and `SqlServerCheckpointStore.declaration(schema)` give the declaration of the tables in one schema, with the ledger of schema-drift in the same schema. The schema defaults to `public` and `dbo`, as in `open`. The host makes the schema: the declaration does not declare it. Their schema-drift `name` is `@zukhruf/checkpoint/postgres` and `@zukhruf/checkpoint/sqlserver`: a declaration that composes their `statements` (elt's warehouse) owns the tables under its own name instead.
-- `rows` is the host's choice. Give `'keep'`: a checkpoint is progress, and a store with no checkpoints reads each stream again from its start. A newer version of the package that changes a table then keeps the columns that both shapes have.
-- `new SqliteCheckpointStore({ database })` and `open` throw `SchemaDriftError` of `@zukhruf/schema-drift` when a table is missing or stale. Its `objects` names each table. The next step is the host's: apply the declaration.
-- Tables that an earlier version of the package made have no ledger row on Postgres and SQL Server, so `open` names them as stale. Apply once with `rows: 'keep'`.
+- With `migrate` (the default of the database), schema-drift makes or repairs the tables. With `migrate: false`, the first operation throws `SchemaDriftError` of `@zukhruf/schema-drift` for a missing or stale table, and its `objects` name each one.
+- `rows` is `'keep'`, and the host cannot change it: a checkpoint is progress, and a store with no checkpoints reads each stream again from its start.
+- The declaration names stay `@zukhruf/checkpoint/sqlite`, `@zukhruf/checkpoint/postgres` and `@zukhruf/checkpoint/sqlserver`, so a database whose tables a host applied with 0.8.70 has the same ledger rows, and its first provision changes nothing.
+- The package exports no declaration. A host whose own declaration composed the statements (elt's warehouses) removes them and applies its declaration once with `rows: 'replace'`; the store then makes its tables, and each partition starts with no checkpoint (Ezz, 2026-12-17: the tables are rebuilt, and the data that exists never decides).
 
 ## Resume a reader from its checkpoint
 
@@ -103,7 +90,7 @@ if ((await seen.get(row.key)) !== row.fingerprint) changed.push(row);
 seen.set(row.key, row.fingerprint);
 ```
 
-- `get`, `has` and `entries` read the committed values and the changes of this context. They are async: a store reads a key when it is asked, so the state can be larger than memory.
+- `get`, `has` and `entries` read the committed values and the changes of this context. They are async: the store reads a key when it is asked, so the state can be larger than memory.
 - `set`, `delete` and `clear` change the state in memory. The next commit saves only these changes.
 - Each name is one map state. Two map states of one partition never share a key.
 
@@ -113,7 +100,8 @@ seen.set(row.key, row.fingerprint);
 
 - With `write`, the store runs the write in the transaction of the commit, after it checks the epoch. The output and the checkpoint commit together. A fenced reader writes no output.
 - With no `write`, the commit is alone. The reader commits its output first, then the checkpoint. A crash between the two reads the last records again: delivery is at least once.
-- The type of `write` comes from the store. The SQLite store gives the `DatabaseSync` of its database. The Postgres and SQL Server stores give the transaction, a `PostgresQueryable` or a `SqlServerQueryable`. The memory store takes no `write`.
+- The type of `write` comes from the engine of the store, `Write<E>`, and it gets the database bound to the commit's transaction ([ADR 0020](./docs/adr/0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md)). A SQLite write gets a `SqliteDatabase`, runs its statements on `transaction.connection` and returns `undefined`; an async SQLite write does not compile, and one that gives a promise at run time throws a `TypeError` and rolls back. A Postgres or SQL Server write gets a `PostgresDatabase` or `SqlServerDatabase`, runs on `transaction.queryable` and returns a promise. The write runs the host's own statements on that bound database, so they commit or roll back with the checkpoint.
+- Every transaction of a SQLite connection goes through its one `SqliteDatabase`: a root transaction opened while another is open throws the engine's error, and a transaction of a bound database joins the open one.
 
 ## Stop a reader that a newer claim replaced
 
@@ -169,36 +157,39 @@ if (position) await context.commit(position);
 
 ## Keep checkpoints in Postgres or SQL Server
 
-`PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` check the two tables of the store in the schema, which the host applies first (see "Apply the tables before a store opens"; [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names. A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
+```ts
+import { CheckpointStore, ConsumerGroup } from '@zukhruf/checkpoint';
+import { PostgresDatabase } from '@zukhruf/database/postgres';
+import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
 
-- `entries` of these stores gives the keys in the order of their hashes.
-- A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction, so its memory does not grow with the state ([ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md)). The SQLite store writes one row for each statement.
-- A Postgres commit waits for the fence, then sends the position, the cleared map states and a batch of the changes of every map state together, and waits once for each batch ([ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md)). The session of a transaction runs its queries in the order sent: postgres.js does, and node-postgres in pipeline mode (`pipeline: true`). The SQL Server store waits for each statement, as tedious runs one request at a time.
+const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
+  schema: 'copy',
+});
+const group = new ConsumerGroup('mail-copy', new CheckpointStore(database));
+```
+
+`sql` is the host's postgres.js `Sql`. A `PostgresDatabase` takes a `PostgresQueryable` and a `SqlServerDatabase` a `SqlServerQueryable`, the ports of [`@zukhruf/sql`](../sql/README.md): give `new NodePostgresQueryable(pool)` over a pg `Pool`, or a `SqlServerDataSource`. The host makes the schema. An entry of a Postgres index holds about 2700 bytes, and a key of a SQL Server index 900 bytes, so each row is keyed by the SHA-256 of the JSON text of its names ([ADR 0019](./docs/adr/0019-each-engine-is-a-private-driver-of-the-store-and-the-fence-the-epoch-and-the-commit-order-are-written-once.md)). A consumer group, a stream, a partition or a map state key of any length fits. The names are kept as text in columns that no index holds, for `list` and `entries`.
+
+- `entries` and `list` give the keys in the order of their hashes.
+- A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction, so its memory does not grow with the state ([ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md)). On SQLite the commit writes one row for each statement.
+- A Postgres commit waits for the fence, then sends the position, the cleared map states and a batch of the changes of every map state together, and waits once for each batch ([ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md)). The session of a transaction runs its queries in the order sent: postgres.js does, and node-postgres in pipeline mode (`pipeline: true`). A SQL Server commit waits for each statement, as tedious runs one request at a time.
 - `list` and `reset` find a consumer group and a stream by their hashes, so names that differ only in case or a trailing space stay apart.
-- The tables of a Postgres store before 2026-11-29 (#6505) are keyed by the text of the names. `open` names them as stale. Apply the declaration with `rows: 'replace'`: it makes the tables of the new shape, and each partition then starts with no checkpoint.
-
-## Write your own store
-
-A store is an implementation of `CheckpointStore` ([ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). `ConsumerGroup` is the only caller of a store.
-
-- `claim` raises the epoch of a key in one atomic write and gives the new epoch.
-- `commit` checks the epoch, runs the write, and writes the position, the version, the checkpoint id and the state changes, in one transaction. It throws `CheckpointFencedError` when the stored epoch is newer.
-- `get` and `scan` read the values of one map state. `read` reads the stored checkpoint.
-- `list` and `reset` work on the keys of one consumer group.
+- No module of the package loads `pg` or `mssql`: a host of SQLite loads neither.
 
 ## Errors
 
-| Error                         | When                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CheckpointFencedError`       | A commit of a context whose epoch is older than the stored epoch: a newer claim or a reset took the partition. The commit wrote nothing. The reader stops. It does not retry.                                                                                                                                                          |
-| `IncompatibleCheckpointError` | `decode` of a format threw for a stored version. The error of `decode` is its `cause`. Migrate the version in `decode`, or reset the partition.                                                                                                                                                                                        |
-| `CorruptCheckpointError`      | A stored checkpoint or value is not a valid record of the store: its JSON does not parse, or a field is missing. Only a reset repairs it.                                                                                                                                                                                              |
-| `SchemaDriftError`            | Of `@zukhruf/schema-drift`. The constructor of the SQLite store or `open` found a table of the store missing or stale. `objects` names each table. The host applies the declaration of the store ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)). |
-| The error of the driver       | The store cannot reach its database. The package does not wrap it ([ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md)). The reader can retry.                                                                                                                                                  |
+| Error                         | When                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CheckpointFencedError`       | A commit of a context whose epoch is older than the stored epoch: a newer claim or a reset took the partition. The commit wrote nothing. The reader stops. It does not retry.                                                                                                                                                                            |
+| `IncompatibleCheckpointError` | `decode` of a format threw for a stored version. The error of `decode` is its `cause`. Migrate the version in `decode`, or reset the partition.                                                                                                                                                                                                          |
+| `CorruptCheckpointError`      | A stored checkpoint or value is not a valid record of the store: its JSON does not parse, or a field is missing. Only a reset repairs it.                                                                                                                                                                                                                |
+| `SchemaDriftError`            | Of `@zukhruf/schema-drift`. The first operation of a store over a database built with `migrate: false` found a table of the store missing or stale. `objects` names each table. Let a process with `migrate` run, or repair the tables ([ADR 0021](./docs/adr/0021-the-store-provisions-its-two-tables-at-its-first-operation-and-keeps-their-rows.md)). |
+| The error of the driver       | The store cannot reach its database. The package does not wrap it ([ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md)). The reader can retry.                                                                                                                                                                    |
 
 ## What the package does not do
 
-- **It does not make its tables.** Each SQL store exports their declaration, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+- **It does not build or close the database.** The host builds one database of `@zukhruf/database` for each connection, decides with `migrate` whether a first operation may change the tables, and closes the connection ([ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)).
+- **It has no store in memory and no port for a store of the host.** A test or a run that keeps no checkpoint builds `new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`.
 - **It does not decide when to commit.** The reader commits after each page, each batch or each interval. A commit cadence belongs to the reader, as auto commit belongs to the Kafka consumer and the commit policy to the Debezium engine ([ADR 0001](./docs/adr/0001-the-package-keeps-the-progress-of-a-reader-of-a-stream-and-the-checkpoint-stores-of-elt-and-the-position-of-sqlite-changefeed-move-into-it.md)).
 - **It does not assign partitions to workers.** A claim takes a partition, and a newer claim takes it from an older one. Load balancing over workers is the work of a group coordinator, such as `@zukhruf/election` or `@zukhruf/pool`.
 - **It does not know the start of a stream.** "The first record", "the newest record" and "a time" are words of the input. The reader picks its start when `context.checkpoint` is `undefined`.
@@ -240,17 +231,42 @@ No package on npm does this work for any store. Each candidate of the search on 
 | `@langchain/langgraph-checkpoint`  | The state of a graph per thread, not the position of a reader of a stream.            |
 | `keyv`                             | A key-value store. No position, no commit of a position and state together, no owner. |
 
+## Move from 0.8.70
+
+0.8.70 had four stores and a port; the next release has one `CheckpointStore` over a database that the host built ([ADRs 0018 to 0022](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)). A migration of `@zukhruf/nx`, `move-checkpoint-stores-to-database`, rewrites each form below that the syntax proves, and logs the rest with its file and line ([ADR 0022](./docs/adr/0022-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)).
+
+| Form in the host's code                                                                                                      | Rewritten to                                                                                                              | Imports it adds                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `new SqliteCheckpointStore({ database: E })`                                                                                 | `new CheckpointStore(new SqliteDatabase(E))`                                                                              | `CheckpointStore`; `SqliteDatabase` from `@zukhruf/database/sqlite` |
+| `await PostgresCheckpointStore.open({ queryable: Q, schema: S })`                                                            | `new CheckpointStore(new PostgresDatabase(Q, { schema: S }))`; with no `schema`, `{ schema: 'public' }`; the `await` goes | `PostgresDatabase` from `@zukhruf/database/postgres`                |
+| `await SqlServerCheckpointStore.open({ queryable: Q, schema: S })`                                                           | `new CheckpointStore(new SqlServerDatabase(Q, { schema: S }))`; with no `schema`, `{ schema: 'dbo' }`; the `await` goes   | `SqlServerDatabase` from `@zukhruf/database/sqlserver`              |
+| `new MemoryCheckpointStore()`                                                                                                | `new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`                                                   | `DatabaseSync` from `node:sqlite`; `SqliteDatabase`                 |
+| The statement `XCheckpointStore.declaration….apply(…);` (also with `await`)                                                  | Removed                                                                                                                   | —                                                                   |
+| `...XCheckpointStore.declaration(…).statements` or `...SqliteCheckpointStore.declaration.statements` in an array             | Removed, and logged: the host applies its own declaration once with `rows: 'replace'`                                     | —                                                                   |
+| A type argument `SqliteWrite`, `PostgresWrite`, `SqlServerWrite` of `ConsumerGroup`, `PartitionContext` or `CheckpointStore` | `'sqlite'`, `'postgres'`, `'sqlserver'`                                                                                   | —                                                                   |
+| `SqliteWrite`, `PostgresWrite`, `SqlServerWrite` in any other type position                                                  | `Write<'sqlite'>`, `Write<'postgres'>`, `Write<'sqlserver'>`                                                              | `Write`                                                             |
+| The type `SqliteCheckpointStore`, `PostgresCheckpointStore`, `SqlServerCheckpointStore`                                      | `CheckpointStore<'sqlite'>`, `CheckpointStore<'postgres'>`, `CheckpointStore<'sqlserver'>`                                | —                                                                   |
+| `ConsumerGroup<never>`, `PartitionContext<P, never>`, `CheckpointStore<never>` as a type                                     | `ConsumerGroup<'sqlite'>` and so on                                                                                       | —                                                                   |
+| An import from `@zukhruf/checkpoint/sqlite`, `/postgres` or `/sqlserver`                                                     | Its names move to `@zukhruf/checkpoint`; the import goes when it is empty                                                 | —                                                                   |
+
+It logs, and does not change:
+
+- the body of a `write`, and each function typed with a removed write type: its argument is now a database (`.connection` on SQLite, `.queryable` on Postgres and SQL Server), and a SQLite write returns `undefined`;
+- `CheckpointStore<unknown>`, `ConsumerGroup<unknown>` and a type argument that is a type parameter of the host (`CheckpointStore<W>`): a store is invariant in its engine, so a function that takes the store of any engine takes a type parameter `E extends Engine`;
+- a class that `implements CheckpointStore`: the port is gone, and a spy reads the effect in the database (`SELECT total_changes()`, the rows of `zukhruf_checkpoint_states`, a trigger `RAISE(ABORT, …)` for a refusal);
+- an `open` with a `signal`, which it drops: the signal goes to the first operation;
+- a file that wraps the same expression in `new SqliteDatabase(…)` more than once: one connection takes one `SqliteDatabase`.
+
+It adds `@zukhruf/database`, at the range of `@zukhruf/checkpoint`, to the `dependencies` of each project whose files it rewrites, and runs `formatFiles` once.
+
 ## API
 
 ```ts
-// @zukhruf/checkpoint
-// @zukhruf/checkpoint/sqlite
-import type { DatabaseSync } from 'node:sqlite';
-
+// @zukhruf/checkpoint, the only entry point
+import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import type { FencingToken } from '@zukhruf/fencing';
-import type { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
-import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
-import type { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
 
 export type Json =
   | null
@@ -260,7 +276,7 @@ export type Json =
   | readonly Json[]
   | { readonly [key: string]: Json };
 
-/** How a value is written as JSON and read back (Flink's SimpleVersionedSerializer). */
+/** How a value is written as JSON and read back, with a version. */
 export type Format<T> = {
   readonly version: number;
   encode(value: T): Json;
@@ -272,12 +288,82 @@ export type StreamPartition = {
   readonly stream: string;
   readonly partition: string;
 };
-
+export type CheckpointKey = StreamPartition & {
+  readonly consumerGroup: string;
+};
 export type Checkpoint<P> = {
   readonly position: P;
-  /** One more with each commit of the partition. */
+  /** 1 at the first commit of the partition, one more at each commit. */
   readonly checkpointId: number;
 };
+export type StoredValue = { readonly version: number; readonly json: Json };
+export type StoredCheckpoint = StoredValue & { readonly checkpointId: number };
+export type StateChanges = {
+  readonly cleared: ReadonlySet<string>;
+  readonly deleted: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly set: ReadonlyMap<string, ReadonlyMap<string, StoredValue>>;
+};
+export type CheckpointSummary = {
+  readonly stream: string;
+  readonly partition: string;
+  readonly checkpointId: number;
+  readonly epoch: FencingToken;
+};
+
+/** The database of each engine, by the name in its `engine`. */
+export type Engines = {
+  readonly sqlite: SqliteDatabase;
+  readonly postgres: PostgresDatabase;
+  readonly sqlserver: SqlServerDatabase;
+};
+export type Engine = keyof Engines;
+
+/** Runs in the transaction of a commit, after the check of the epoch (ADR 0020). */
+export type Write<E extends Engine> = (
+  transaction: Engines[E],
+) => E extends 'sqlite' ? undefined : Promise<void>;
+
+/** Where checkpoints are kept: the two tables of the package in the host's database. */
+export class CheckpointStore<in out E extends Engine> {
+  /** Runs no query. The first operation of a consumer group provisions the tables. */
+  constructor(database: Engines[E] & { readonly engine: E });
+}
+
+export class ConsumerGroup<E extends Engine> {
+  constructor(name: string, store: CheckpointStore<E>);
+  readonly name: string;
+  /** Takes the partition with a new epoch, which fences each older claim, and reads its checkpoint. */
+  claim<P>(
+    partition: StreamPartition,
+    format: Format<P>,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<PartitionContext<P, E>>;
+  /** The partitions of this group that have a checkpoint. */
+  list(options?: {
+    readonly signal?: AbortSignal;
+    readonly stream?: string;
+  }): AsyncIterable<CheckpointSummary>;
+  /** Removes the checkpoint and the map states of one partition, or of each partition of a stream, and fences their owners. */
+  reset(
+    target: { readonly stream: string; readonly partition?: string },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<void>;
+}
+
+export class PartitionContext<P, E extends Engine> {
+  readonly consumerGroup: string;
+  readonly stream: string;
+  readonly partition: string;
+  readonly epoch: FencingToken;
+  /** The checkpoint that the claim read, or undefined when the partition had none. */
+  readonly checkpoint: Checkpoint<P> | undefined;
+  state<V>(name: string, format: Format<V>): MapState<V>;
+  /** Saves the position, the changes of each map state and the next checkpoint id, all or none. */
+  commit(
+    position: P,
+    options?: { readonly signal?: AbortSignal; readonly write?: Write<E> },
+  ): Promise<Checkpoint<P>>;
+}
 
 export interface MapState<V> {
   get(
@@ -296,106 +382,11 @@ export interface MapState<V> {
   clear(): void;
 }
 
-export class PartitionContext<P, W> {
-  readonly consumerGroup: string;
-  readonly stream: string;
-  readonly partition: string;
-  readonly epoch: FencingToken;
-  /** The checkpoint that the claim read; undefined when there was none. */
-  readonly checkpoint: Checkpoint<P> | undefined;
-  state<V>(name: string, format: Format<V>): MapState<V>;
-  commit(
-    position: P,
-    options?: { readonly write?: W; readonly signal?: AbortSignal },
-  ): Promise<Checkpoint<P>>;
-}
-
-export type CheckpointSummary = {
-  readonly stream: string;
-  readonly partition: string;
-  readonly checkpointId: number;
-  readonly epoch: FencingToken;
-};
-
-export class ConsumerGroup<W> {
-  constructor(name: string, store: CheckpointStore<W>);
-  readonly name: string;
-  claim<P>(
-    partition: StreamPartition,
-    format: Format<P>,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<PartitionContext<P, W>>;
-  list(options?: {
-    readonly stream?: string;
-    readonly signal?: AbortSignal;
-  }): AsyncIterable<CheckpointSummary>;
-  reset(
-    target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<void>;
-}
-
-// The store port. ConsumerGroup is its only caller.
-export type CheckpointKey = StreamPartition & {
-  readonly consumerGroup: string;
-};
-
-export type StoredValue = { readonly version: number; readonly json: Json };
-
-export type StoredCheckpoint = StoredValue & { readonly checkpointId: number };
-
-export type StateChanges = {
-  readonly cleared: ReadonlySet<string>;
-  readonly set: ReadonlyMap<string, ReadonlyMap<string, StoredValue>>;
-  readonly deleted: ReadonlyMap<string, ReadonlySet<string>>;
-};
-
-export interface CheckpointStore<W> {
-  claim(
-    key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<FencingToken>;
-  read(
-    key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<StoredCheckpoint | undefined>;
-  get(
-    key: CheckpointKey,
-    state: string,
-    keys: readonly string[],
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<ReadonlyMap<string, StoredValue>>;
-  scan(
-    key: CheckpointKey,
-    state: string,
-    options?: { readonly signal?: AbortSignal },
-  ): AsyncIterable<[string, StoredValue]>;
-  commit(
-    key: CheckpointKey,
-    epoch: FencingToken,
-    checkpoint: StoredCheckpoint,
-    changes: StateChanges,
-    options?: { readonly write?: W; readonly signal?: AbortSignal },
-  ): Promise<void>;
-  list(
-    consumerGroup: string,
-    options?: { readonly stream?: string; readonly signal?: AbortSignal },
-  ): AsyncIterable<CheckpointSummary>;
-  reset(
-    consumerGroup: string,
-    target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<void>;
-}
-
-export class MemoryCheckpointStore implements CheckpointStore<never> {}
-
 export class UncappedTracker<P> {
   track(position: P, size: number): () => P | undefined;
   highest(): P | undefined;
-  readonly pending: number;
+  get pending(): number;
 }
-
 export class CappedTracker<P> {
   constructor(capacity: number);
   track(
@@ -404,7 +395,7 @@ export class CappedTracker<P> {
     options?: { readonly signal?: AbortSignal },
   ): Promise<() => P | undefined>;
   highest(): P | undefined;
-  readonly pending: number;
+  get pending(): number;
 }
 
 export class CheckpointFencedError extends Error {
@@ -417,43 +408,6 @@ export class IncompatibleCheckpointError extends Error {
 }
 export class CorruptCheckpointError extends Error {
   readonly key: CheckpointKey;
-}
-
-/** Returns undefined: an async write does not compile, and is refused at run time. */
-export type SqliteWrite = (database: DatabaseSync) => undefined;
-export class SqliteCheckpointStore implements CheckpointStore<SqliteWrite> {
-  /** The two tables of the store. The host applies it. */
-  static readonly declaration: SqliteDeclaration;
-  /** Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
-  constructor(options: { readonly database: DatabaseSync });
-}
-
-// @zukhruf/checkpoint/postgres
-/** PostgresQueryable is the port of @zukhruf/sql/postgres. */
-export type PostgresWrite = (transaction: PostgresQueryable) => Promise<void>;
-export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
-  /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
-  static declaration(schema?: string): PostgresDeclaration;
-  /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
-  static open(options: {
-    readonly queryable: PostgresQueryable;
-    readonly schema?: string;
-    readonly signal?: AbortSignal;
-  }): Promise<PostgresCheckpointStore>;
-}
-
-// @zukhruf/checkpoint/sqlserver
-/** SqlServerQueryable is the port of @zukhruf/sql/sqlserver. */
-export type SqlServerWrite = (transaction: SqlServerQueryable) => Promise<void>;
-export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite> {
-  /** The two tables of the store in a schema, with the ledger in that schema. The host applies it. */
-  static declaration(schema?: string): SqlServerDeclaration;
-  /** Checks the tables of the schema and gives the store. Throws SchemaDriftError when a table is missing or stale, and runs no DDL. */
-  static open(options: {
-    readonly queryable: SqlServerQueryable;
-    readonly schema?: string;
-    readonly signal?: AbortSignal;
-  }): Promise<SqlServerCheckpointStore>;
 }
 ```
 
@@ -471,10 +425,15 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 - [ADR 0008](./docs/adr/0008-a-newer-claim-fences-an-older-one-and-a-commit-of-a-fenced-claim-throws-and-writes-nothing.md): a newer claim fences an older one, and a commit of a fenced claim throws and writes nothing.
 - [ADR 0009](./docs/adr/0009-a-consumer-group-lists-and-resets-its-checkpoints-and-a-reset-fences-the-live-owner.md): a consumer group lists and resets its checkpoints, and a reset fences the live owner.
 - [ADR 0010](./docs/adr/0010-a-tracker-gives-the-highest-position-below-which-every-record-is-done.md): a tracker gives the highest position below which every record is done.
-- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own (superseded in part by ADR 0014 and ADR 0017).
+- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own (superseded by ADRs 0018 and 0019).
 - [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step (superseded in part by ADR 0014).
 - [ADR 0013](./docs/adr/0013-the-package-is-in-the-base-layer.md): the package is in the base layer.
-- [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports (superseded for the stores by [root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) on 2026-12-17).
+- [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports (superseded for the stores by [root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) and for this package by ADR 0021, on 2026-12-17).
 - [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction (amended in part by ADR 0016, superseded in part by ADR 0017).
 - [ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md): a Postgres commit sends the statements that need no reply together, and waits once for each batch.
 - [ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md): a scan of the Postgres and SQL Server stores reads pages of at most 20,000 rows and 4 MiB.
+- [ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md): the store is one class, `CheckpointStore`, over a database that the host built, and the memory store and the port go.
+- [ADR 0019](./docs/adr/0019-each-engine-is-a-private-driver-of-the-store-and-the-fence-the-epoch-and-the-commit-order-are-written-once.md): each engine is a private driver of the store, and the fence, the epoch and the commit order are written once.
+- [ADR 0020](./docs/adr/0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md): a commit runs in a transaction of the database, and its write gets that transaction.
+- [ADR 0021](./docs/adr/0021-the-store-provisions-its-two-tables-at-its-first-operation-and-keeps-their-rows.md): the store provisions its two tables at its first operation, and keeps their rows.
+- [ADR 0022](./docs/adr/0022-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md): hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest.

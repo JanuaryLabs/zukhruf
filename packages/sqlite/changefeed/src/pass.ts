@@ -1,3 +1,4 @@
+import type { Engine } from '@zukhruf/checkpoint';
 import { Snapshot } from '@zukhruf/sqlite-snapshot';
 
 import type { ChangeEvent } from './change-event.ts';
@@ -17,9 +18,9 @@ import { walFrames } from './wal-frames.ts';
 // each table. The frames are read before the snapshot, so a commit after them
 // is in the snapshot or in the frames of the next pass. The map states change
 // only after every table is read, so a pass that fails changes none.
-export async function pass<W>(
+export async function pass<E extends Engine>(
   path: string,
-  claim: Claim<W>,
+  claim: Claim<E>,
   start: Start,
 ): Promise<ChangeEvent[]> {
   const seen = claim.seen();

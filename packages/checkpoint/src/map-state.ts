@@ -1,5 +1,6 @@
-import type { CheckpointStore } from './checkpoint-store.ts';
 import type { CheckpointKey, Format, StoredValue } from './checkpoint.ts';
+import type { Checkpoints } from './checkpoints.ts';
+import type { Engine } from './engines.ts';
 import { IncompatibleCheckpointError } from './errors.ts';
 
 /**
@@ -35,21 +36,21 @@ export type PendingChanges = {
 };
 
 /** One typed view of a map state; the context holds its changes. */
-export class MapStateView<V, W> implements MapState<V> {
-  readonly #store: CheckpointStore<W>;
+export class MapStateView<V, E extends Engine> implements MapState<V> {
+  readonly #checkpoints: Checkpoints<E>;
   readonly #key: CheckpointKey;
   readonly #name: string;
   readonly #format: Format<V>;
   readonly #pending: Map<string, PendingChanges>;
 
   constructor(
-    store: CheckpointStore<W>,
+    checkpoints: Checkpoints<E>,
     key: CheckpointKey,
     name: string,
     format: Format<V>,
     pending: Map<string, PendingChanges>,
   ) {
-    this.#store = store;
+    this.#checkpoints = checkpoints;
     this.#key = key;
     this.#name = name;
     this.#format = format;
@@ -66,7 +67,12 @@ export class MapStateView<V, W> implements MapState<V> {
     if (change !== undefined)
       return change === null ? undefined : this.#decode(change);
     if (pending?.kind === 'replace') return undefined;
-    const stored = await this.#store.get(this.#key, this.#name, [key], options);
+    const stored = await this.#checkpoints.get(
+      this.#key,
+      this.#name,
+      [key],
+      options,
+    );
     const value = stored.get(key);
     return value === undefined ? undefined : this.#decode(value);
   }
@@ -80,7 +86,12 @@ export class MapStateView<V, W> implements MapState<V> {
     const change = pending?.values.get(key);
     if (change !== undefined) return change !== null;
     if (pending?.kind === 'replace') return false;
-    const stored = await this.#store.get(this.#key, this.#name, [key], options);
+    const stored = await this.#checkpoints.get(
+      this.#key,
+      this.#name,
+      [key],
+      options,
+    );
     return stored.has(key);
   }
 
@@ -90,7 +101,7 @@ export class MapStateView<V, W> implements MapState<V> {
     options?.signal?.throwIfAborted();
     const pending = this.#pending.get(this.#name);
     if (pending?.kind !== 'replace') {
-      for await (const [key, value] of this.#store.scan(
+      for await (const [key, value] of this.#checkpoints.scan(
         this.#key,
         this.#name,
         options,

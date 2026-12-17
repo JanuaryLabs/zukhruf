@@ -6,17 +6,27 @@ import {
   CheckpointFencedError,
   type CheckpointStore,
   ConsumerGroup,
+  type Engine,
   type Format,
 } from '../../index.ts';
 import { position, text } from '../formats.ts';
 
 /**
  * A store under test: `open` gives a new, empty store, and its disposal frees
- * it. Each store runs this contract from its own tests.
+ * it. `stale` makes each table of the store stale, as an older version of the
+ * package could have left it: a column more, and in a ledger of schema-drift
+ * the checksum of an older statement. It gives a new store over the same
+ * database, which provisions the tables again at its first operation. Each
+ * store runs this contract from its own tests.
  */
-export type StoreSubject<W> = {
+export type StoreSubject<E extends Engine> = {
   readonly name: string;
-  open(): Promise<AsyncDisposable & { readonly store: CheckpointStore<W> }>;
+  open(): Promise<
+    AsyncDisposable & {
+      readonly store: CheckpointStore<E>;
+      stale(): Promise<CheckpointStore<E>>;
+    }
+  >;
 };
 
 const inbox = { stream: 'messages', partition: 'inbox' };
@@ -24,7 +34,9 @@ const archive = { stream: 'messages', partition: 'archive' };
 const contacts = { stream: 'contacts', partition: 'inbox' };
 
 /** The rules of ADRs 0003 to 0009 that each checkpoint store keeps. */
-export function checkpointStoreContract<W>(subject: StoreSubject<W>): void {
+export function checkpointStoreContract<E extends Engine>(
+  subject: StoreSubject<E>,
+): void {
   suite(subject.name, () => {
     test('a commit of a claim that a newer claim replaced throws CheckpointFencedError, and the newer claim keeps what it committed', async () => {
       await using opened = await subject.open();
@@ -179,6 +191,87 @@ export function checkpointStoreContract<W>(subject: StoreSubject<W>): void {
         position: 8,
         checkpointId: 2,
       });
+    });
+
+    test('a new store over tables of an older shape keeps their checkpoints and map states', async () => {
+      await using opened = await subject.open();
+      const writer = await new ConsumerGroup('copy', opened.store).claim(
+        inbox,
+        position,
+      );
+      writer.state('seen', text).set('a', 'kept');
+      await writer.commit(3);
+
+      const store = await opened.stale();
+      const reader = await new ConsumerGroup('copy', store).claim(
+        inbox,
+        position,
+      );
+
+      assert.deepEqual(reader.checkpoint, { position: 3, checkpointId: 1 });
+      assert.deepEqual(
+        await Array.fromAsync(reader.state('seen', text).entries()),
+        [['a', 'kept']],
+      );
+    });
+
+    test('two commits of one claim give checkpoint ids 1 and 2, and a new claim restores the second', async () => {
+      await using opened = await subject.open();
+      const group = new ConsumerGroup('copy', opened.store);
+      const context = await group.claim(inbox, position);
+
+      const first = await context.commit(1);
+      const second = await context.commit(2);
+
+      assert.deepEqual(
+        [first, second],
+        [
+          { position: 1, checkpointId: 1 },
+          { position: 2, checkpointId: 2 },
+        ],
+      );
+      assert.deepEqual((await group.claim(inbox, position)).checkpoint, {
+        position: 2,
+        checkpointId: 2,
+      });
+    });
+
+    test('a key set again in a later commit reads its new value', async () => {
+      await using opened = await subject.open();
+      const group = new ConsumerGroup('copy', opened.store);
+      const first = await group.claim(inbox, position);
+      first.state('seen', text).set('a', 'old');
+      await first.commit(1);
+      const second = await group.claim(inbox, position);
+      second.state('seen', text).set('a', 'new');
+      await second.commit(2);
+
+      const reader = await group.claim(inbox, position);
+
+      assert.deepEqual(
+        await Array.fromAsync(reader.state('seen', text).entries()),
+        [['a', 'new']],
+      );
+    });
+
+    test('a key deleted in a later commit is gone, and the other keys stay', async () => {
+      await using opened = await subject.open();
+      const group = new ConsumerGroup('copy', opened.store);
+      const first = await group.claim(inbox, position);
+      first.state('seen', text).set('a', 'gone');
+      first.state('seen', text).set('b', 'kept');
+      await first.commit(1);
+      const second = await group.claim(inbox, position);
+      second.state('seen', text).delete('a');
+      await second.commit(2);
+
+      const reader = await group.claim(inbox, position);
+
+      assert.equal(await reader.state('seen', text).has('a'), false);
+      assert.deepEqual(
+        await Array.fromAsync(reader.state('seen', text).entries()),
+        [['b', 'kept']],
+      );
     });
 
     test('decode gets the version that the commit wrote, for the position and for each map state value', async () => {

@@ -25,19 +25,16 @@ In this example, the owner keeps notes in its database, in WAL mode. The reader 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
 
-import { ConsumerGroup } from '@zukhruf/checkpoint';
-import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
+import { CheckpointStore, ConsumerGroup } from '@zukhruf/checkpoint';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Changefeed, ReadEveryRow } from '@zukhruf/sqlite-changefeed';
 
 using copy = new DatabaseSync(`${process.env.HOME}/.notes-copy/copy.sqlite`);
-SqliteCheckpointStore.declaration.apply(copy, { rows: 'keep' });
+const database = new SqliteDatabase(copy);
 using feed = new Changefeed(
   `${process.env.HOME}/Library/Application Support/Notes/notes.sqlite`,
   {
-    checkpoints: new ConsumerGroup(
-      'notes-copy',
-      new SqliteCheckpointStore({ database: copy }),
-    ),
+    checkpoints: new ConsumerGroup('notes-copy', new CheckpointStore(database)),
     stream: 'notes',
     start: new ReadEveryRow(),
   },
@@ -60,12 +57,17 @@ for await (const batch of feed.watch({
 }
 ```
 
-The feed gets three things. The consumer group and the stream tell where the feed keeps what it saw: a checkpoint of `@zukhruf/checkpoint`, in a store that the host owns. The host applies the tables of the store before the store opens, as [the README of `@zukhruf/checkpoint`](../../checkpoint/README.md#apply-the-tables-before-a-store-opens) tells. The start tells what the first pass gives. This is a durable feed: its store is a SQLite database, and a new run goes on from the last commit. Its start is `ReadEveryRow`, so the first run gives each row as a read event.
+The feed gets three things. The consumer group and the stream tell where the feed keeps what it saw: a checkpoint of `@zukhruf/checkpoint`, in a store that the host owns. The store makes its tables at the first claim, as [the README of `@zukhruf/checkpoint`](../../checkpoint/README.md#the-tables) tells. The start tells what the first pass gives. This is a durable feed: its store is a SQLite database, and a new run goes on from the last commit. Its start is `ReadEveryRow`, so the first run gives each row as a read event.
 
 When the copy is in the database of the store, commit it with the checkpoint. `write` runs in the transaction of the commit, so the rows and the checkpoint commit together, or neither does:
 
 ```ts
-await feed.commit({ write: (database) => insertRows(database, batch) });
+await feed.commit({
+  write: (transaction) => {
+    insertRows(transaction.connection, batch);
+    return undefined;
+  },
+});
 ```
 
 A host that sends a message for each change does not want the rows that were there before it started. Give it the start `Baseline`. The first pass is then a baseline: it keeps the fingerprints, and gives an empty batch. Once that batch is committed, a new run gives the changes that the owner made while the feed was stopped:
@@ -76,7 +78,7 @@ using feed = new Changefeed(
   {
     checkpoints: new ConsumerGroup(
       'notes-alerts',
-      new SqliteCheckpointStore({ database: alerts }),
+      new CheckpointStore(new SqliteDatabase(alerts)),
     ),
     stream: 'notes',
     start: new Baseline(),
@@ -123,7 +125,7 @@ The table `tags` has no primary key, so its key is the `rowid`. The owner droppe
 - `truncate` tells that the owner dropped a table, or changed the columns of its primary key. Remove all rows of that table from your copy. When the primary key changed, a `read` for each row comes after the `truncate`.
 - A change to the other columns of a table, for example a new column, changes the `after` of its rows. Each row then gives an `update`.
 - `new Changefeed(databasePath, { checkpoints, stream, start })` takes where the feed keeps what it saw, and what the first pass gives. All three are required. [ADR 0012](./docs/adr/0012-the-feed-keeps-its-position-in-a-consumer-group-of-zukhruf-checkpoint-and-the-host-commits.md) tells why.
-  - `checkpoints` is a `ConsumerGroup` of `@zukhruf/checkpoint`. The host owns its store: the feed never closes it. A `SqliteCheckpointStore`, a `PostgresCheckpointStore` or a `SqlServerCheckpointStore` keeps the checkpoint across runs. A `MemoryCheckpointStore` keeps it in memory, so a new run of the process does not see the changes that the owner made while no feed ran.
+  - `checkpoints` is a `ConsumerGroup` of `@zukhruf/checkpoint`. The host owns its store: the feed never closes it. A `CheckpointStore` over a SQLite file, a Postgres or a SQL Server database keeps the checkpoint across runs. A store over SQLite in memory (`:memory:`) keeps it only for the process, so a new run does not see the changes that the owner made while no feed ran.
   - `stream` names the owner's database in the group. The feed keeps its checkpoint in partition `'0'` of the stream, because one pass reads every table under one WAL progress. Give each database its own stream.
   - The checkpoint has the WAL progress as its position (format version 1), the key columns and the columns of each table in the map state `tables`, and one fingerprint for each key of each table in the map state `table:<name>`.
   - `start` is what the first pass gives for each table while the partition has no checkpoint. A new start is a class that implements `Start`.
@@ -133,7 +135,7 @@ The table `tags` has no primary key, so its key is the `rowid`. The owner droppe
 - `watch({ interval, signal, clock })` claims the partition, and gives a batch for each pass: a `readonly ChangeEvent[]`, an empty one too. The claim fences each older claim of the partition. The feed makes a first pass at once. Then it polls the data version each `interval` milliseconds, and makes a pass only when the data version changed. A feed that is made but not watched claims nothing.
 - A pass goes on from the batches that the watch gave, also those that no commit saved yet. A pass that fails changes nothing.
 - `commit({ write, signal })` saves every batch that the watch gave so far, all of it or none of it, as Kafka's `commitSync` saves the offsets of the last poll. It writes only the fingerprints that changed. Before the watch gave a batch, it rejects with a `TypeError`.
-  - With `write`, the store runs it in the transaction of the commit: the host's output and the checkpoint commit together (exactly once). The type of `write` comes from the store. A `MemoryCheckpointStore` takes no `write`.
+  - With `write`, the store runs it in the transaction of the commit: the host's output and the checkpoint commit together (exactly once). The type of `write` comes from the engine of the store, `Write<E>`: on SQLite it gets the bound `SqliteDatabase` and returns `undefined`, and the whole commit runs before `commit` returns.
   - With no `write`, apply each event first, then commit. Delivery is at least once. If the process stops before the commit, the next run gives the same batches again. A loop that stops with `break`, an error or an abort also gives its uncommitted batches again at the next run. Apply each event so that a second apply has no effect: a `put` by key, a `remove` by key, a `clear` by table.
   - A commit of a feed that a newer claim fenced rejects with `CheckpointFencedError`, and runs no write.
 - An abort of `signal` stops the poll, and the loop rejects with `signal.reason`.
@@ -147,7 +149,7 @@ The table `tags` has no primary key, so its key is the `rowid`. The owner droppe
 - A full pass reads each table in full. Its cost grows with the size of the database, also when the commit changed one row.
 - A pass reads the database with the synchronous API of `node:sqlite`, on the thread that runs `watch()`. The event loop of that thread waits until the pass ends. On a Mac with Node 26.13, a `Baseline` pass over a WhatsApp import of 131 MB stopped the event loop of Context Compiler's Ambient for 6.4 s (context-compiler #3942).
 - The checkpoint keeps one 8-byte hash for each column of each row of each table. It grows with the number of rows and columns. A pass reads the fingerprints of each table that it reads into memory.
-- A feed with a `MemoryCheckpointStore` does not see the changes that the owner made while no feed ran.
+- A feed whose store is SQLite in memory does not see the changes that the owner made while no feed ran.
 - A batch holds all the change events of one pass, with the full rows. A first run with `ReadEveryRow`, a new table, or a new primary key of a large table gives a large batch. A `Baseline` keeps no rows, only the fingerprints.
 - Precedent for scale: Fivetran's Teleport Sync, which also compares data sets, gives a warning when more than 50,000 records change between two syncs.
 
@@ -224,23 +226,23 @@ type WatchOptions = {
   readonly clock: WallClock; // globalThis in production
 };
 
-type ChangefeedOptions<W> = {
-  readonly checkpoints: ConsumerGroup<W>; // the host owns its store
+type ChangefeedOptions<E extends Engine> = {
+  readonly checkpoints: ConsumerGroup<E>; // the host owns its store
   readonly stream: string; // the owner's database: partition '0' of this stream
   readonly start: Start; // while the partition has no checkpoint
 };
 
-type CommitOptions<W> = {
-  readonly write?: W; // runs in the transaction of the commit
+type CommitOptions<E extends Engine> = {
+  readonly write?: Write<E>; // runs in the transaction of the commit
   readonly signal?: AbortSignal;
 };
 
-class Changefeed<W> implements Disposable {
-  constructor(databasePath: string, options: ChangefeedOptions<W>); // UnavailableError, JournalModeError
+class Changefeed<E extends Engine> implements Disposable {
+  constructor(databasePath: string, options: ChangefeedOptions<E>); // UnavailableError, JournalModeError
   watch(
     options: WatchOptions,
   ): AsyncGenerator<readonly ChangeEvent[], void, undefined>; // claims the partition; a batch for each pass
-  commit(options?: CommitOptions<W>): Promise<void>; // every batch given so far; CheckpointFencedError
+  commit(options?: CommitOptions<E>): Promise<void>; // every batch given so far; CheckpointFencedError
   [Symbol.dispose](): void; // closes the data version, not the store
 }
 

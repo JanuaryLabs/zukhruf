@@ -1,3 +1,7 @@
+import type { CheckpointKey } from './checkpoint.ts';
+import { CorruptCheckpointError } from './errors.ts';
+import type { Row } from './rows.ts';
+
 // The bound of one page that the scan of the Postgres and SQL Server stores
 // reads. Each page is a round trip, and the scan reads the pages in sequence,
 // so over a link the page count sets the time: on a link of 38 ms and
@@ -13,3 +17,24 @@ export const PAGE_ROWS = 20_000;
 // its text to 4 MiB, as a batch of a commit does (ADR 0015). The heap holds
 // one page.
 export const PAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * A page that PAGE_BYTES did not end and that holds fewer rows than
+ * PAGE_ROWS is the last.
+ */
+export function lastPage(rows: readonly Row[], bytes: number): boolean {
+  return rows.length < PAGE_ROWS && bytes < PAGE_BYTES;
+}
+
+/** The hash in `column` of the last row, after which the next page starts. */
+export function cursor(
+  key: CheckpointKey,
+  rows: readonly Row[],
+  column: string,
+): Buffer {
+  const last = rows.at(-1)?.[column];
+  // A read that stopped here would read the rows after it as gone.
+  if (!Buffer.isBuffer(last))
+    throw new CorruptCheckpointError(key, `${column} is not bytes`);
+  return last;
+}

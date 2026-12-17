@@ -1,4 +1,9 @@
-import type { MapState, PartitionContext } from '@zukhruf/checkpoint';
+import type {
+  Engine,
+  MapState,
+  PartitionContext,
+  Write,
+} from '@zukhruf/checkpoint';
 
 import {
   type TableShape,
@@ -11,8 +16,8 @@ import type { WalProgress } from './wal-frames.ts';
 export type Seen = { readonly wal: WalProgress | null };
 
 /** What a watch commits: a claim, or no batch before the watch claims one. */
-export interface Commits<W> {
-  commit(options?: CommitOptions<W>): Promise<void>;
+export interface Commits<E extends Engine> {
+  commit(options?: CommitOptions<E>): Promise<void>;
 }
 
 // What a claim saw: the claimed checkpoint until a pass gives a batch, then
@@ -23,9 +28,9 @@ interface Progress {
   position(): WalProgress | null;
 }
 
-export type CommitOptions<W> = {
+export type CommitOptions<E extends Engine> = {
   /** Runs in the transaction of the commit: the host's output commits with the position. */
-  readonly write?: W;
+  readonly write?: Write<E>;
   readonly signal?: AbortSignal;
 };
 
@@ -34,12 +39,12 @@ export type CommitOptions<W> = {
  * commit saved yet: the map states hold those changes, and the last batch
  * its WAL progress.
  */
-export class Claim<W> implements Commits<W> {
-  readonly #context: PartitionContext<WalProgress | null, W>;
+export class Claim<E extends Engine> implements Commits<E> {
+  readonly #context: PartitionContext<WalProgress | null, E>;
   readonly tables: MapState<TableShape>;
   #progress: Progress;
 
-  constructor(context: PartitionContext<WalProgress | null, W>) {
+  constructor(context: PartitionContext<WalProgress | null, E>) {
     this.#context = context;
     this.tables = context.state('tables', tableShapeFormat);
     const checkpoint = context.checkpoint;
@@ -68,7 +73,7 @@ export class Claim<W> implements Commits<W> {
     this.#progress = { seen, position: () => seen.wal };
   }
 
-  async commit(options?: CommitOptions<W>): Promise<void> {
+  async commit(options?: CommitOptions<E>): Promise<void> {
     await this.#context.commit(this.#progress.position(), options);
   }
 }

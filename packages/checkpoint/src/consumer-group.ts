@@ -1,4 +1,4 @@
-import type { CheckpointStore } from './checkpoint-store.ts';
+import { type CheckpointStore, verbs } from './checkpoint-store.ts';
 import type {
   CheckpointKey,
   CheckpointSummary,
@@ -6,6 +6,8 @@ import type {
   StoredCheckpoint,
   StreamPartition,
 } from './checkpoint.ts';
+import type { Checkpoints } from './checkpoints.ts';
+import type { Engine } from './engines.ts';
 import { IncompatibleCheckpointError } from './errors.ts';
 import { PartitionContext } from './partition-context.ts';
 
@@ -13,13 +15,15 @@ import { PartitionContext } from './partition-context.ts';
  * One reader of a stream, by name, as Kafka's `group.id` (ADR 0003). It claims
  * partitions, and it lists and resets their checkpoints.
  */
-export class ConsumerGroup<W> {
+export class ConsumerGroup<in out E extends Engine> {
   readonly name: string;
-  readonly #store: CheckpointStore<W>;
+  readonly #store: CheckpointStore<E>;
+  readonly #checkpoints: Checkpoints<E>;
 
-  constructor(name: string, store: CheckpointStore<W>) {
+  constructor(name: string, store: CheckpointStore<E>) {
     this.name = name;
     this.#store = store;
+    this.#checkpoints = verbs(store);
   }
 
   /**
@@ -30,15 +34,15 @@ export class ConsumerGroup<W> {
     partition: StreamPartition,
     format: Format<P>,
     options?: { readonly signal?: AbortSignal },
-  ): Promise<PartitionContext<P, W>> {
+  ): Promise<PartitionContext<P, E>> {
     options?.signal?.throwIfAborted();
     const key: CheckpointKey = {
       consumerGroup: this.name,
       stream: partition.stream,
       partition: partition.partition,
     };
-    const epoch = await this.#store.claim(key, options);
-    const stored = await this.#store.read(key, options);
+    const epoch = await this.#checkpoints.claim(key, options);
+    const stored = await this.#checkpoints.read(key, options);
     return new PartitionContext(
       this.#store,
       key,
@@ -59,7 +63,7 @@ export class ConsumerGroup<W> {
     readonly stream?: string;
   }): AsyncIterable<CheckpointSummary> {
     options?.signal?.throwIfAborted();
-    yield* this.#store.list(this.name, options);
+    yield* this.#checkpoints.list(this.name, options);
   }
 
   /**
@@ -71,7 +75,7 @@ export class ConsumerGroup<W> {
     options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
-    await this.#store.reset(this.name, target, options);
+    await this.#checkpoints.reset(this.name, target, options);
   }
 }
 

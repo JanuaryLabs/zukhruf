@@ -1,62 +1,43 @@
-import type { FencingToken } from '@zukhruf/fencing';
+import { Checkpoints } from './checkpoints.ts';
+import type { Engine, Engines } from './engines.ts';
 
-import type {
-  CheckpointKey,
-  CheckpointSummary,
-  StateChanges,
-  StoredCheckpoint,
-  StoredValue,
-} from './checkpoint.ts';
+// ConsumerGroup, PartitionContext and MapState reach the verbs of a store
+// through the bridge, which the class fills in its static block, so that a
+// host cannot claim or commit past a consumer group (ADR 0018).
+const bridge: {
+  checkpoints: <E extends Engine>(store: CheckpointStore<E>) => Checkpoints<E>;
+} = {
+  checkpoints: () => {
+    throw new Error('checkpoint: the CheckpointStore class has not loaded');
+  },
+};
 
 /**
- * Where checkpoints are kept (ADR 0011). `ConsumerGroup` is the only caller.
- * `W` is the type of the `write` that a commit runs in its transaction.
+ * Where checkpoints are kept: the two tables of the package in a database
+ * that the host built (ADR 0018). `E` is the engine of the database, which
+ * types the `write` of a commit. The store runs no query until a consumer
+ * group's first operation, which provisions the tables with rows 'keep'
+ * (ADR 0021).
+ *
+ * `E` is invariant: no member of the class names it, so TypeScript would
+ * measure the class as fitting every engine, and a store of SQLite would pass
+ * where a store of Postgres, whose write gets a `PostgresDatabase`, is due.
  */
-export interface CheckpointStore<W> {
-  /** Raises the epoch of the key in one atomic write, and gives it. */
-  claim(
-    key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<FencingToken>;
-  read(
-    key: CheckpointKey,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<StoredCheckpoint | undefined>;
-  get(
-    key: CheckpointKey,
-    state: string,
-    keys: readonly string[],
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<ReadonlyMap<string, StoredValue>>;
-  scan(
-    key: CheckpointKey,
-    state: string,
-    options?: { readonly signal?: AbortSignal },
-  ): AsyncIterable<readonly [string, StoredValue]>;
-  /**
-   * In one transaction: checks that the stored epoch is `epoch`, else throws
-   * `CheckpointFencedError` and writes nothing; runs `write`; writes the
-   * checkpoint and the changes.
-   */
-  commit(
-    key: CheckpointKey,
-    epoch: FencingToken,
-    checkpoint: StoredCheckpoint,
-    changes: StateChanges,
-    options?: { readonly signal?: AbortSignal; readonly write?: W },
-  ): Promise<void>;
-  /** The partitions of the group that have a checkpoint. */
-  list(
-    consumerGroup: string,
-    options?: { readonly signal?: AbortSignal; readonly stream?: string },
-  ): AsyncIterable<CheckpointSummary>;
-  /**
-   * Removes the checkpoint and the map states of one partition, or of each
-   * partition of a stream, and raises the epoch of each key it removes.
-   */
-  reset(
-    consumerGroup: string,
-    target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<void>;
+export class CheckpointStore<in out E extends Engine> {
+  readonly #checkpoints: Checkpoints<E>;
+
+  constructor(database: Engines[E] & { readonly engine: E }) {
+    this.#checkpoints = new Checkpoints<E>(database);
+  }
+
+  static {
+    bridge.checkpoints = (store) => store.#checkpoints;
+  }
+}
+
+/** The verbs of the store, for the classes of this package only. */
+export function verbs<E extends Engine>(
+  store: CheckpointStore<E>,
+): Checkpoints<E> {
+  return bridge.checkpoints(store);
 }

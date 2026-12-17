@@ -1,5 +1,7 @@
 # A commit saves the position, the state changes and the next checkpoint id together, and can write the output in the same transaction
 
+Amended on 2026-12-17 (#9064) by [ADR 0020](./0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md): the write of a commit gets the database bound to the commit's transaction, typed `Write<E>` by the engine. A SQLite write still returns `undefined`, and the whole SQLite commit runs before the call returns; `SqliteWrite`, `PostgresWrite` and `SqlServerWrite` are gone, and the SQLite transaction is the one of `@zukhruf/database`, not of `@zukhruf/sqlite-transaction`.
+
 Accepted on 2026-11-28 with one change: `SqliteWrite` returns `undefined`, so an async write does not compile, and the SQLite store also refuses a write that gives a promise at run time, for JavaScript callers. The Postgres and SQL Server writes are async and run on the session of the transaction.
 
 Status: Accepted 2026-11-28 (backlog #6201).

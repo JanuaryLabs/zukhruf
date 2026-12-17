@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-01 (backlog #2625).
 
+Superseded for this package on 2026-12-17 (#9064) by [ADR 0021](./0021-the-store-provisions-its-two-tables-at-its-first-operation-and-keeps-their-rows.md): the store exports no declaration, and its first operation provisions its two tables with rows `'keep'`, through the database that the host built.
+
 Superseded on 2026-12-17 for the stores by [root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): a store is one class for each concept, its constructor takes a database that the host builds once, and the database applies or checks the store's tables on its first operation, with one `migrate` or `check` policy for the whole database. The host no longer applies a store's declaration or gives its `rows`.
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01 (#2625 triage): the package declares its tables and exports the declaration, the host applies it, and the open of a store only checks and throws a named error. This ruling replaces his ruling of 2026-11-27, "Async open() creates them" ([ADR 0011](./0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). The build of step S3 (session ab798a6e) chose the shape of the static members and the tests below.

@@ -1,6 +1,6 @@
 import type { FencingToken } from '@zukhruf/fencing';
 
-import type { CheckpointStore } from './checkpoint-store.ts';
+import { type CheckpointStore, verbs } from './checkpoint-store.ts';
 import type {
   Checkpoint,
   CheckpointKey,
@@ -8,6 +8,8 @@ import type {
   StateChanges,
   StoredValue,
 } from './checkpoint.ts';
+import type { Checkpoints } from './checkpoints.ts';
+import type { Engine, Write } from './engines.ts';
 import {
   type MapState,
   MapStateView,
@@ -18,7 +20,7 @@ import {
  * What a claim gives (ADR 0005): the checkpoint key, the epoch of the claim,
  * the checkpoint that the claim read, the map states and the commit.
  */
-export class PartitionContext<P, W> {
+export class PartitionContext<P, in out E extends Engine> {
   readonly consumerGroup: string;
   readonly stream: string;
   readonly partition: string;
@@ -28,20 +30,20 @@ export class PartitionContext<P, W> {
    * none. A commit gives the new checkpoint.
    */
   readonly checkpoint: Checkpoint<P> | undefined;
-  readonly #store: CheckpointStore<W>;
+  readonly #checkpoints: Checkpoints<E>;
   readonly #key: CheckpointKey;
   readonly #format: Format<P>;
   readonly #pending = new Map<string, PendingChanges>();
   #checkpointId: number;
 
   constructor(
-    store: CheckpointStore<W>,
+    store: CheckpointStore<E>,
     key: CheckpointKey,
     epoch: FencingToken,
     format: Format<P>,
     checkpoint: Checkpoint<P> | undefined,
   ) {
-    this.#store = store;
+    this.#checkpoints = verbs(store);
     this.#key = key;
     this.consumerGroup = key.consumerGroup;
     this.stream = key.stream;
@@ -58,7 +60,7 @@ export class PartitionContext<P, W> {
    */
   state<V>(name: string, format: Format<V>): MapState<V> {
     return new MapStateView(
-      this.#store,
+      this.#checkpoints,
       this.#key,
       name,
       format,
@@ -74,11 +76,11 @@ export class PartitionContext<P, W> {
    */
   async commit(
     position: P,
-    options?: { readonly signal?: AbortSignal; readonly write?: W },
+    options?: { readonly signal?: AbortSignal; readonly write?: Write<E> },
   ): Promise<Checkpoint<P>> {
     options?.signal?.throwIfAborted();
     const checkpointId = this.#checkpointId + 1;
-    await this.#store.commit(
+    await this.#checkpoints.commit(
       this.#key,
       this.epoch,
       {

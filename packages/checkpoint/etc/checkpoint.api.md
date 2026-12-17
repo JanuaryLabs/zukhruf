@@ -4,7 +4,10 @@
 
 ```ts
 
-import { FencingToken } from '@zukhruf/fencing';
+import type { FencingToken } from '@zukhruf/fencing';
+import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 
 // @public
 export class CappedTracker<P> {
@@ -41,36 +44,10 @@ export type CheckpointKey = StreamPartition & {
 };
 
 // @public
-export interface CheckpointStore<W> {
-    claim(key: CheckpointKey, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<FencingToken>;
-    commit(key: CheckpointKey, epoch: FencingToken, checkpoint: StoredCheckpoint, changes: StateChanges, options?: {
-        readonly signal?: AbortSignal;
-        readonly write?: W;
-    }): Promise<void>;
-    // (undocumented)
-    get(key: CheckpointKey, state: string, keys: readonly string[], options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<ReadonlyMap<string, StoredValue>>;
-    list(consumerGroup: string, options?: {
-        readonly signal?: AbortSignal;
-        readonly stream?: string;
-    }): AsyncIterable<CheckpointSummary>;
-    // (undocumented)
-    read(key: CheckpointKey, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<StoredCheckpoint | undefined>;
-    reset(consumerGroup: string, target: {
-        readonly stream: string;
-        readonly partition?: string;
-    }, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<void>;
-    // (undocumented)
-    scan(key: CheckpointKey, state: string, options?: {
-        readonly signal?: AbortSignal;
-    }): AsyncIterable<readonly [string, StoredValue]>;
+export class CheckpointStore<in out E extends Engine> {
+    constructor(database: Engines[E] & {
+        readonly engine: E;
+    });
 }
 
 // @public
@@ -82,11 +59,11 @@ export type CheckpointSummary = {
 };
 
 // @public
-export class ConsumerGroup<W> {
-    constructor(name: string, store: CheckpointStore<W>);
+export class ConsumerGroup<in out E extends Engine> {
+    constructor(name: string, store: CheckpointStore<E>);
     claim<P>(partition: StreamPartition, format: Format<P>, options?: {
         readonly signal?: AbortSignal;
-    }): Promise<PartitionContext<P, W>>;
+    }): Promise<PartitionContext<P, E>>;
     list(options?: {
         readonly signal?: AbortSignal;
         readonly stream?: string;
@@ -109,6 +86,16 @@ export class CorruptCheckpointError extends Error {
     // (undocumented)
     readonly name = "CorruptCheckpointError";
 }
+
+// @public
+export type Engine = keyof Engines;
+
+// @public
+export type Engines = {
+    readonly sqlite: SqliteDatabase;
+    readonly postgres: PostgresDatabase;
+    readonly sqlserver: SqlServerDatabase;
+};
 
 // @public
 export type Format<T> = {
@@ -155,49 +142,12 @@ export interface MapState<V> {
 }
 
 // @public
-export class MemoryCheckpointStore implements CheckpointStore<never> {
-    // (undocumented)
-    claim(key: CheckpointKey, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<FencingToken>;
-    // (undocumented)
-    commit(key: CheckpointKey, epoch: FencingToken, checkpoint: StoredCheckpoint, changes: StateChanges, options?: {
-        readonly signal?: AbortSignal;
-        readonly write?: never;
-    }): Promise<void>;
-    // (undocumented)
-    get(key: CheckpointKey, state: string, keys: readonly string[], options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<ReadonlyMap<string, StoredValue>>;
-    // (undocumented)
-    list(consumerGroup: string, options?: {
-        readonly signal?: AbortSignal;
-        readonly stream?: string;
-    }): AsyncIterable<CheckpointSummary>;
-    // (undocumented)
-    read(key: CheckpointKey, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<StoredCheckpoint | undefined>;
-    // (undocumented)
-    reset(consumerGroup: string, target: {
-        readonly stream: string;
-        readonly partition?: string;
-    }, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<void>;
-    // (undocumented)
-    scan(key: CheckpointKey, state: string, options?: {
-        readonly signal?: AbortSignal;
-    }): AsyncIterable<readonly [string, StoredValue]>;
-}
-
-// @public
-export class PartitionContext<P, W> {
-    constructor(store: CheckpointStore<W>, key: CheckpointKey, epoch: FencingToken, format: Format<P>, checkpoint: Checkpoint<P> | undefined);
+export class PartitionContext<P, in out E extends Engine> {
+    constructor(store: CheckpointStore<E>, key: CheckpointKey, epoch: FencingToken, format: Format<P>, checkpoint: Checkpoint<P> | undefined);
     readonly checkpoint: Checkpoint<P> | undefined;
     commit(position: P, options?: {
         readonly signal?: AbortSignal;
-        readonly write?: W;
+        readonly write?: Write<E>;
     }): Promise<Checkpoint<P>>;
     // (undocumented)
     readonly consumerGroup: string;
@@ -240,6 +190,9 @@ export class UncappedTracker<P> {
     get pending(): number;
     track(position: P, size: number): () => P | undefined;
 }
+
+// @public
+export type Write<E extends Engine> = (transaction: Engines[E]) => E extends 'sqlite' ? undefined : Promise<void>;
 
 // (No @packageDocumentation comment for this package)
 

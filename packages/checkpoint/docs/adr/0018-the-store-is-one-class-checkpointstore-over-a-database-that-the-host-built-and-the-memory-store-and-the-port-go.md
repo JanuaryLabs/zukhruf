@@ -1,10 +1,8 @@
 # The store is one class, `CheckpointStore`, over a database that the host built, and the memory store and the port go
 
-Status: Proposed 2026-12-17 (backlog #9064).
+Status: Accepted 2026-12-17 (backlog #9064). Proposed earlier that day; Ezz ruled its open question (point 3) on 2026-12-17, and the build typed the store by the name of its engine (point 2).
 
-> **Design for review.** No code yet. The paper is [docs/paper/README.md](../paper/README.md).
-
-Decision-makers: the session a9043e99, for Ezz's review. Ezz ruled the frame on 2026-12-17 in [root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): one class for each concept, its constructor takes the database that the host builds once, no static method, and a concept whose rows fit a table has no memory class. This record applies that frame to checkpoint. The splits that the evidence does not decide are listed at the end of the paper.
+Decision-makers: Ezz (the frame and the rulings), the session a9043e99 (the design). Ezz ruled the frame on 2026-12-17 in [root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): one class for each concept, its constructor takes the database that the host builds once, no static method, and a concept whose rows fit a table has no memory class. This record applies that frame to checkpoint.
 
 Today the package exports four stores and one port:
 
@@ -25,8 +23,8 @@ Hosts and tests outside the package implement the port, or use the memory store:
 ## Decision
 
 1. **`CheckpointStore` is one class, and its constructor takes a `Database` of `@zukhruf/database`.** `new CheckpointStore(database)`. The constructor runs no query. It picks the driver of `database.engine` ([ADR 0019](./0019-each-engine-is-a-private-driver-of-the-store-and-the-fence-the-epoch-and-the-commit-order-are-written-once.md)). It has no option: the table names stay `zukhruf_checkpoints` and `zukhruf_checkpoint_states`, and the schema is the schema of the database. A host that needs a second set of tables on Postgres or SQL Server builds a second database over the same queryable with another schema (database ADR 0001, point 4).
-2. **The class is generic over its database, `CheckpointStore<D extends Database = Database>`.** `D` replaces `W`. `ConsumerGroup<D>` and `PartitionContext<P, D>` carry it, so that the `write` of a commit gets a transaction of the host's own engine type ([ADR 0020](./0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md)).
-3. **The class keeps the seven verbs of the port, with the same signatures:** `claim`, `read`, `get`, `scan`, `commit`, `list` and `reset`. Only the type of `write` changes. `ConsumerGroup` stays the API of a reader: `new ConsumerGroup(name, store)`, with `claim`, `list` and `reset`.
+2. **The class is generic over the name of its engine, `CheckpointStore<in out E extends Engine>`, where `Engine` is `'sqlite' | 'postgres' | 'sqlserver'`.** `E` replaces `W`. The package exports `Engines`, the database of each engine by its name, and the constructor takes `Engines[E] & { readonly engine: E }`, so `new CheckpointStore(new SqliteDatabase(connection))` is a `CheckpointStore<'sqlite'>`. `ConsumerGroup<E>` and `PartitionContext<P, E>` carry it, so that the `write` of a commit gets the transaction of the host's own engine and has that engine's nature ([ADR 0020](./0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md)). A map keyed by the name gives the driver of each engine, the correlated-union pattern of TypeScript #47109, so the checker proves the driver of the database's engine with no cast. `E` is invariant: a store of SQLite is no store of Postgres, and no store of any engine. No parameter has a default.
+3. **The seven verbs are hidden: `ConsumerGroup`, `PartitionContext` and `MapState` are their only callers.** `claim`, `read`, `get`, `scan`, `commit`, `list` and `reset` are on a class of the package that no entry point exports, and the store reaches it through a module-private bridge that its static block fills, as `UsageBudget` of `@zukhruf/model-middleware` does. The store has no public method and no static method. `ConsumerGroup` stays the API of a reader: `new ConsumerGroup(name, store)`, with `claim`, `list` and `reset`.
 4. **The port leaves the public API.** The interface `CheckpointStore<W>` goes, and its name goes to the class. The port of the engines is the private driver of ADR 0019. Point 7 of ADR 0011 ("a host can write a store for another engine") is superseded.
 5. **`MemoryCheckpointStore` goes.** A host or a test that keeps checkpoints in memory builds `new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`.
 6. **The package has one entry point, `@zukhruf/checkpoint`.** The subpaths `./sqlite`, `./postgres` and `./sqlserver` go, with `SqliteCheckpointStore`, `PostgresCheckpointStore`, `SqlServerCheckpointStore`, `SqliteWrite`, `PostgresWrite` and `SqlServerWrite`. The engine is named only where the host builds the database.
@@ -40,7 +38,7 @@ Hosts and tests outside the package implement the port, or use the memory store:
 | A spy that logs each commit (changefeed, elt)        | Not as a spy: a class with private fields cannot be implemented by another object. The test reads the effect in the database: `SELECT total_changes()` before and after a commit gives the rows that it wrote, and the rows of `zukhruf_checkpoint_states` give what it kept. This reads the package's tables, which a test of a host can do on its own database. |
 | A spy that refuses a claim or a commit (elt)         | Yes, with a real failure: a SQLite trigger `BEFORE UPDATE ON zukhruf_checkpoints … SELECT RAISE(ABORT, '…')` makes the database refuse the statement, as the contract of ADR 0015 makes the database refuse a batch.                                                                                                                                              |
 
-No use needs the memory store for a reason that SQLite in memory cannot meet. The two spies need a new form, which their owners write (paper, "Open").
+No use needs the memory store for a reason that SQLite in memory cannot meet. The two spies need a new form, which their owners write (the README, "Move from 0.8.70").
 
 ## Considered Options
 
@@ -48,13 +46,14 @@ No use needs the memory store for a reason that SQLite in memory cannot meet. Th
 - **Keep the memory store, as Event Hubs and Kafka Connect ship one.** Root ADR 0016, point 6 rules it out for a concept that fits a table. A memory store is a fourth copy of the concept, and the contract would prove each rule four times.
 - **Fold `ConsumerGroup` into the store: `store.claim(group, partition, format)`.** Each call then repeats the group. Kafka's `group.id` and Event Hubs' `consumerGroup` are a name beside the store, not a method argument (Event Hubs: `new EventHubConsumerClient(consumerGroup, …, checkpointStore)`).
 - **An option `{ name }` or `{ tables }` on the store, as root ADR 0016 writes `new CheckpointStore(database, { name })`.** A consumer group already keeps the checkpoints of two readers apart, and no host keeps two sets of checkpoint tables in one schema. Other table names would also make a second declaration name for the same concept. The example of root ADR 0016 had no field of this package to fill.
-- **Hide the seven verbs, so that only `ConsumerGroup` can call them.** TypeScript has no package-private member, so this needs a module-private symbol or a `WeakMap`. The verbs are the same as today, and Event Hubs keeps its store verbs public. Not kept, but it is a choice for Ezz (paper, question 4).
+- **Keep the seven verbs public, as Event Hubs keeps its store verbs public.** Ezz ruled on 2026-12-17 to hide them (question 4 of the design): a host that claims or commits past a consumer group skips its fence and its changes. TypeScript has no package-private member, so a module-private bridge reaches them; a `WeakMap` would lose the engine of the store and need a cast.
+- **Type the store by its database, `CheckpointStore<D extends Database>`, as the design first wrote it.** TypeScript does not narrow a type parameter `D` by the value of `database.engine` (TypeScript #33014), and `PostgresDatabase.transaction` gives its work a `PostgresDatabase`, not `D`. Picking the driver of `D`'s engine then needs a cast or an overload that the checker does not prove. The engine name is the key of the map that it proves.
 
 ## Consequences
 
 - A host writes `new ConsumerGroup(name, new CheckpointStore(database))` on every engine.
-- elt's `CheckpointStore<unknown>` becomes `CheckpointStore`, and its type parameter `W` of `Destination`, `Load` and `Stage` becomes the database type of the destination.
-- The tests of elt's sources and of the SQLite destination build SQLite in memory. The two spies move to the database.
+- elt's `CheckpointStore<unknown>` becomes a `CheckpointStore<E>` of a type parameter `E extends Engine` of the function that takes it, and its type parameter `W` of `Destination`, `Load` and `Stage` becomes the engine name of the destination.
+- The tests of elt's sources and of the SQLite destination build SQLite in memory. The two spies move to the database: `@zukhruf/sqlite-changefeed`'s moved with this change, and counts the rows of each commit with `total_changes()`.
 - The README sections "Write your own store", "Keep checkpoints in Postgres or SQL Server" and "Apply the tables before a store opens" go or change. The glossary loses "Queryable" and changes "Checkpoint store" and "Declaration".
 - `@zukhruf/checkpoint` depends on `@zukhruf/database`, a package of the base layer, so [ADR 0013](./0013-the-package-is-in-the-base-layer.md) holds. It no longer needs `@zukhruf/sqlite-transaction`, or `mssql` as an optional peer.
 
@@ -62,4 +61,4 @@ No use needs the memory store for a reason that SQLite in memory cannot meet. Th
 
 - The call sites above: `git grep` in elt at 17d305b0 (2026-12-17), in zukhruf at 73f2e6e4, and in agent-plugin `apps/coding/skills/optimize/scripts/sweep.ts:713` and `:721`.
 - Root ADR 0016 and its research: `store-api-concept-over-engine-leaders.md` (River, Quartz.NET, Temporal: one engine-free concept class over a driver) and `store-api-concept-vs-engine-map.md`, section 2.
-- To prove when built: the contract of `src/testing/contract` runs on `new CheckpointStore(database)` for each engine, and no export of the package names an engine (the API report `etc/checkpoint.api.md`).
+- The contract of `src/testing/contract` runs on `new CheckpointStore(database)` over SQLite in memory and in a file, Postgres and SQL Server; `src/engines.test.ts` proves that a store or a group of SQLite does not compile as one of Postgres; the API report `etc/checkpoint.api.md` shows one store class with no method, and no class of an engine.

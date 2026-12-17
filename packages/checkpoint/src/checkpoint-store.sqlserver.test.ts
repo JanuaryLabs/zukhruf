@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
@@ -8,12 +9,15 @@ import {
 } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
-import { ConsumerGroup, CorruptCheckpointError } from '../index.ts';
-import { SqlServerCheckpointStore } from '../sqlserver.ts';
-import { checkpointStoreWriteContract } from '../testing/contract/checkpoint-store-write.ts';
-import { checkpointStoreContract } from '../testing/contract/checkpoint-store.ts';
-import { position, text } from '../testing/formats.ts';
-import { inSmallHeap } from '../testing/small-heap.ts';
+import {
+  CheckpointStore,
+  ConsumerGroup,
+  CorruptCheckpointError,
+} from './index.ts';
+import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
+import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
+import { position, text } from './testing/formats.ts';
+import { inSmallHeap } from './testing/small-heap.ts';
 
 async function connected() {
   const database = await new SqlServer({ environment: process.env }).database();
@@ -29,43 +33,51 @@ async function connected() {
 }
 
 checkpointStoreContract({
-  name: 'SqlServerCheckpointStore',
+  name: 'CheckpointStore over SQL Server',
   open: async () => {
     const database = await connected();
-    await SqlServerCheckpointStore.declaration().apply(database.source, {
-      rows: 'keep',
-    });
+    const store = () =>
+      new CheckpointStore(
+        new SqlServerDatabase(database.source, { schema: 'dbo' }),
+      );
     return {
-      store: await SqlServerCheckpointStore.open({
-        queryable: database.source,
-      }),
+      store: store(),
+      stale: async () => {
+        // The ledger row of a table that an older statement made has the
+        // checksum of that statement.
+        await database.source.query(
+          `ALTER TABLE dbo.zukhruf_checkpoints ADD note nvarchar(max) NULL;
+           ALTER TABLE dbo.zukhruf_checkpoint_states ADD note nvarchar(max) NULL;
+           UPDATE dbo.zukhruf_schema_drift SET checksum = 'older' WHERE kind = 'table';`,
+          {},
+        );
+        return store();
+      },
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },
 });
 
 checkpointStoreWriteContract({
-  name: 'SqlServerCheckpointStore',
+  name: 'CheckpointStore over SQL Server',
   open: async () => {
     const database = await connected();
     await database.source.query(
       'CREATE TABLE dbo.output (id int IDENTITY PRIMARY KEY, row nvarchar(200) NOT NULL)',
       {},
     );
-    await SqlServerCheckpointStore.declaration().apply(database.source, {
-      rows: 'keep',
-    });
     const ran: string[] = [];
-    const insert = async (transaction: SqlServerQueryable, row: string) => {
+    const insert = async (transaction: SqlServerDatabase, row: string) => {
       ran.push(row);
-      await transaction.query('INSERT INTO dbo.output (row) VALUES (@row)', {
-        row,
-      });
+      await transaction.queryable.query(
+        'INSERT INTO dbo.output (row) VALUES (@row)',
+        { row },
+      );
     };
     return {
-      store: await SqlServerCheckpointStore.open({
-        queryable: database.source,
-      }),
+      store: new CheckpointStore(
+        new SqlServerDatabase(database.source, { schema: 'dbo' }),
+      ),
       write: (row) => (transaction) => insert(transaction, row),
       failingWrite: (row, error) => async (transaction) => {
         await insert(transaction, row);
@@ -78,6 +90,15 @@ checkpointStoreWriteContract({
             {},
           )
         ).map(({ row }) => String(row)),
+      states: async () =>
+        Number(
+          (
+            await database.source.query(
+              'SELECT count(*) AS rows FROM dbo.zukhruf_checkpoint_states',
+              {},
+            )
+          )[0]?.['rows'],
+        ),
       ran: () => ran,
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
@@ -86,31 +107,37 @@ checkpointStoreWriteContract({
 
 const inbox = { stream: 'messages', partition: 'inbox' };
 
-test('open on a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
+test('with migrate false, the first claim over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   await using database = await connected();
-
-  await assert.rejects(
-    SqlServerCheckpointStore.open({ queryable: database.source }),
-    (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'dbo.zukhruf_checkpoints', kind: 'table', drift: 'missing' },
-        {
-          name: 'dbo.zukhruf_checkpoint_states',
-          kind: 'table',
-          drift: 'missing',
-        },
-      ]);
-      return true;
-    },
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, {
+        schema: 'dbo',
+        migrate: false,
+      }),
+    ),
   );
+
+  await assert.rejects(group.claim(inbox, position), (error) => {
+    assert.ok(error instanceof SchemaDriftError);
+    assert.deepEqual(error.objects, [
+      { name: 'dbo.zukhruf_checkpoints', kind: 'table', drift: 'missing' },
+      {
+        name: 'dbo.zukhruf_checkpoint_states',
+        kind: 'table',
+        drift: 'missing',
+      },
+    ]);
+    return true;
+  });
   assert.deepEqual(
     await database.source.query('SELECT name FROM sys.tables', {}),
     [],
   );
 });
 
-test('open on the tables that the earlier version made throws SchemaDriftError that names both as stale, and gives a store after the host applies with rows keep', async () => {
+test('the first claim over the tables that an earlier version made with no ledger row makes them fit, and the store keeps checkpoints in them', async () => {
   await using database = await connected();
   // The DDL of the earlier open: the same shape, and no ledger row.
   await database.source.query(
@@ -118,49 +145,30 @@ test('open on the tables that the earlier version made throws SchemaDriftError t
        CREATE TABLE dbo.zukhruf_checkpoint_states (id binary(32) NOT NULL, state_id binary(32) NOT NULL, key_id binary(32) NOT NULL, [key] nvarchar(max) NOT NULL, version int NOT NULL, value nvarchar(max) NOT NULL, PRIMARY KEY (id, state_id, key_id));`,
     {},
   );
-
-  await assert.rejects(
-    SqlServerCheckpointStore.open({ queryable: database.source }),
-    (error) => {
-      assert.ok(error instanceof SchemaDriftError);
-      assert.deepEqual(error.objects, [
-        { name: 'dbo.zukhruf_checkpoints', kind: 'table', drift: 'stale' },
-        {
-          name: 'dbo.zukhruf_checkpoint_states',
-          kind: 'table',
-          drift: 'stale',
-        },
-      ]);
-      return true;
-    },
-  );
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   const group = new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: database.source }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
   );
+
   await (await group.claim(inbox, position)).commit(1);
+
   assert.deepEqual((await group.claim(inbox, position)).checkpoint, {
     position: 1,
     checkpointId: 1,
   });
 });
 
-test('the declaration of a schema makes the tables in that schema, and open with that schema keeps checkpoints there', async () => {
+test('a store over a database of another schema makes its tables and the ledger in that schema, and keeps checkpoints there', async () => {
   await using database = await connected();
   await database.source.query('CREATE SCHEMA copy', {});
-  await SqlServerCheckpointStore.declaration('copy').apply(database.source, {
-    rows: 'keep',
-  });
 
   const group = new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({
-      queryable: database.source,
-      schema: 'copy',
-    }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'copy' }),
+    ),
   );
   const context = await group.claim(inbox, position);
   context.state('seen', text).set('row', 'inbox');
@@ -184,36 +192,36 @@ test('the declaration of a schema makes the tables in that schema, and open with
   );
 });
 
-test('open gives its signal to the queries of its check, so a driver that honors the signal stops it', async () => {
+test('a claim whose signal aborts while the provision of the tables waits rejects with its reason', async () => {
   const reason = new Error('the host stops');
-  // A driver that honors the signal of a query, over a database it never reaches.
-  const driver: SqlServerQueryable = {
-    query: async (_sql, _parameters, options) => {
-      options?.signal?.throwIfAborted();
-      throw new Error('no signal reached the query');
-    },
-    transaction: async () => {
-      throw new Error('open runs no transaction');
-    },
+  const controller = new AbortController();
+  // A driver over a database that never answers: the abort ends the wait.
+  const never = <T>(): Promise<T> => {
+    controller.abort(reason);
+    return new Promise<T>(() => {});
   };
+  const driver: SqlServerQueryable = {
+    query: () => never(),
+    transaction: () => never(),
+  };
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(new SqlServerDatabase(driver, { schema: 'dbo' })),
+  );
 
   await assert.rejects(
-    SqlServerCheckpointStore.open({
-      queryable: driver,
-      signal: AbortSignal.abort(reason),
-    }),
+    group.claim(inbox, position, { signal: controller.signal }),
     (error) => error === reason,
   );
 });
 
 test('a stored position that is not JSON makes the claim reject with CorruptCheckpointError', async () => {
   await using database = await connected();
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   const group = new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: database.source }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
   );
   await (await group.claim(inbox, position)).commit(1);
   // No operation of the package writes a broken row: a fault of the disk or a
@@ -238,12 +246,12 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
 // 1 MiB on.
 const largeCommit = `
   const { SqlServerDataSource } = await import(process.env.SQL);
-  const { ConsumerGroup } = await import(process.env.ENTRY);
-  const { SqlServerCheckpointStore } = await import(process.env.STORE);
+  const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
+  const { SqlServerDatabase } = await import(process.env.DATABASE);
   const queryable = new SqlServerDataSource(JSON.parse(process.env.OPTIONS));
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
-    const group = new ConsumerGroup('copy', await SqlServerCheckpointStore.open({ queryable }));
+    const group = new ConsumerGroup('copy', new CheckpointStore(new SqlServerDatabase(queryable, { schema: 'dbo' })));
     const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
     const body = 'x'.repeat(Number(process.env.SIZE));
     const seen = context.state('seen', format);
@@ -256,14 +264,12 @@ const largeCommit = `
 
 test('a commit of a map state larger than the heap commits in a heap of 48 MB, and every value reads back', async () => {
   await using database = await connected();
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   const keys = 24;
   const size = 1024 * 1024;
 
-  await inSmallHeap(largeCommit, 48, 'sqlserver', {
-    SQL: import.meta.resolve('@zukhruf/sql/sqlserver'),
+  await inSmallHeap(largeCommit, 48, {
+    DATABASE: '@zukhruf/database/sqlserver',
+    SQL: '@zukhruf/sql/sqlserver',
     OPTIONS: JSON.stringify(database.options),
     KEYS: String(keys),
     SIZE: String(size),
@@ -271,7 +277,9 @@ test('a commit of a map state larger than the heap commits in a heap of 48 MB, a
 
   const reader = await new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: database.source }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
   ).claim(inbox, position);
   assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
   const body = 'x'.repeat(size);
@@ -286,12 +294,12 @@ test('a commit of a map state larger than the heap commits in a heap of 48 MB, a
 // of the map state and checks how many it read.
 const largeScan = `
   const { SqlServerDataSource } = await import(process.env.SQL);
-  const { ConsumerGroup } = await import(process.env.ENTRY);
-  const { SqlServerCheckpointStore } = await import(process.env.STORE);
+  const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
+  const { SqlServerDatabase } = await import(process.env.DATABASE);
   const queryable = new SqlServerDataSource(JSON.parse(process.env.OPTIONS));
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
-    const group = new ConsumerGroup('copy', await SqlServerCheckpointStore.open({ queryable }));
+    const group = new ConsumerGroup('copy', new CheckpointStore(new SqlServerDatabase(queryable, { schema: 'dbo' })));
     const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
     let read = 0;
     for await (const [, value] of context.state('seen', format).entries())
@@ -304,9 +312,6 @@ const largeScan = `
 
 test('a scan of a map state larger than the heap reads every value in a heap of 48 MB', async () => {
   await using database = await connected();
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   // A page with no bound of bytes holds all 64 MiB at once. Node keeps a
   // string that it decodes from a buffer of about 1 MB or more outside the
   // heap, so the values are smaller than that.
@@ -314,15 +319,18 @@ test('a scan of a map state larger than the heap reads every value in a heap of 
   const size = 64 * 1024;
   const writer = await new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: database.source }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
   ).claim(inbox, position);
   const body = 'x'.repeat(size);
   for (let key = 0; key < keys; key++)
     writer.state('seen', text).set(String(key), body);
   await writer.commit(1);
 
-  await inSmallHeap(largeScan, 48, 'sqlserver', {
-    SQL: import.meta.resolve('@zukhruf/sql/sqlserver'),
+  await inSmallHeap(largeScan, 48, {
+    DATABASE: '@zukhruf/database/sqlserver',
+    SQL: '@zukhruf/sql/sqlserver',
     OPTIONS: JSON.stringify(database.options),
     KEYS: String(keys),
     SIZE: String(size),
@@ -341,9 +349,6 @@ void test.each(
   ({ values, size, pages }) =>
     test(`a scan of ${values} values of ${size} characters reads them in pages of ${pages.join(', ')} rows`, async () => {
       await using database = await connected();
-      await SqlServerCheckpointStore.declaration().apply(database.source, {
-        rows: 'keep',
-      });
       const read: number[] = [];
       let recording = false;
       const inner = database.source;
@@ -357,7 +362,7 @@ void test.each(
       };
       const group = new ConsumerGroup(
         'copy',
-        await SqlServerCheckpointStore.open({ queryable: recorded }),
+        new CheckpointStore(new SqlServerDatabase(recorded, { schema: 'dbo' })),
       );
       const writer = await group.claim(inbox, position);
       const body = 'x'.repeat(size);
@@ -378,12 +383,11 @@ void test.each(
 
 test('a commit whose last batch the table refuses writes none of its batches, and keeps the checkpoint and the map state as they were', async () => {
   await using database = await connected();
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   const group = new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: database.source }),
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
   );
   const first = await group.claim(inbox, position);
   first.state('seen', text).set('kept', 'committed');
@@ -406,6 +410,46 @@ test('a commit whose last batch the table refuses writes none of its batches, an
   );
 });
 
+test('a commit of 2500 values writes them in batches of at most 1000 rows', async () => {
+  await using database = await connected();
+  const batches: number[] = [];
+  const inner = database.source;
+  const recorded: SqlServerQueryable = {
+    query: (sql, parameters, options) => inner.query(sql, parameters, options),
+    transaction: (work, options) =>
+      inner.transaction((transaction) => {
+        const counted: SqlServerQueryable = {
+          query: (sql, parameters, queryOptions) => {
+            const rows: unknown =
+              typeof parameters['rows'] === 'string'
+                ? JSON.parse(parameters['rows'])
+                : undefined;
+            if (Array.isArray(rows)) batches.push(rows.length);
+            return transaction.query(sql, parameters, queryOptions);
+          },
+          transaction: (nested) => nested(counted),
+        };
+        return work(counted);
+      }, options),
+  };
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(new SqlServerDatabase(recorded, { schema: 'dbo' })),
+  );
+  const context = await group.claim(inbox, position);
+  for (let key = 0; key < 2500; key++)
+    context.state('seen', text).set(String(key), 'seen');
+
+  await context.commit(1);
+
+  assert.deepEqual(batches, [1000, 1000, 500]);
+  const reader = await group.claim(inbox, position);
+  assert.equal(
+    (await Array.fromAsync(reader.state('seen', text).entries())).length,
+    2500,
+  );
+});
+
 // A scan that delegates to a generator of the next page, page by page, adds
 // frames to the stack of each later page, and each value of page p passes
 // through p generators (#7610: a million values took 45.9 s against 0.2 s for
@@ -415,9 +459,6 @@ test('a commit whose last batch the table refuses writes none of its batches, an
 // 20,000 rows.
 test('a scan of many pages sends the query of each page after the first from the same stack depth', async () => {
   await using database = await connected();
-  await SqlServerCheckpointStore.declaration().apply(database.source, {
-    rows: 'keep',
-  });
   const depths: number[] = [];
   let recording = false;
   const inner = database.source;
@@ -430,7 +471,7 @@ test('a scan of many pages sends the query of each page after the first from the
   };
   const group = new ConsumerGroup(
     'copy',
-    await SqlServerCheckpointStore.open({ queryable: recorded }),
+    new CheckpointStore(new SqlServerDatabase(recorded, { schema: 'dbo' })),
   );
   const writer = await group.claim(
     { stream: 'messages', partition: 'inbox' },

@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/checkpoint",
   "version": "0.8.70",
-  "description": "Keep how far a reader of a stream got: a checkpoint for each consumer group, stream and partition, with an opaque versioned position and map states that commit all or nothing, fenced against older claims, in memory, SQLite, Postgres or SQL Server.",
+  "description": "Keep how far a reader of a stream got: a checkpoint for each consumer group, stream and partition, with a versioned position and map states that commit all or nothing, fenced against older claims, in SQLite, Postgres or SQL Server.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -33,24 +33,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./sqlite": {
-      "@zukhruf/source": "./src/sqlite.ts",
-      "types": "./dist/sqlite.d.ts",
-      "import": "./dist/sqlite.js",
-      "default": "./dist/sqlite.js"
-    },
-    "./postgres": {
-      "@zukhruf/source": "./src/postgres.ts",
-      "types": "./dist/postgres.d.ts",
-      "import": "./dist/postgres.js",
-      "default": "./dist/postgres.js"
-    },
-    "./sqlserver": {
-      "@zukhruf/source": "./src/sqlserver.ts",
-      "types": "./dist/sqlserver.d.ts",
-      "import": "./dist/sqlserver.js",
-      "default": "./dist/sqlserver.js"
     }
   },
   "files": [
@@ -63,10 +45,9 @@
     "access": "public"
   },
   "dependencies": {
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/fencing": "^0.8.70",
-    "@zukhruf/schema-drift": "^0.8.70",
-    "@zukhruf/sql": "^0.8.70",
-    "@zukhruf/sqlite-transaction": "^0.8.70"
+    "@zukhruf/sql": "^0.8.70"
   },
   "devDependencies": {
     "@types/mssql": "^12.3.2",
@@ -74,21 +55,10 @@
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "mssql": "^12.8.5",
     "pg": "^8.23.1"
-  },
-  "peerDependencies": {
-    "@types/mssql": "^12.3.2",
-    "mssql": "^12.8.5"
-  },
-  "peerDependenciesMeta": {
-    "@types/mssql": {
-      "optional": true
-    },
-    "mssql": {
-      "optional": true
-    }
   }
 }
