@@ -1,6 +1,6 @@
 # evlog for Node servers
 
-> **Design for review.** The glossary of the paper (backlog #6717). zukhruf's docs guide names this file `CONTEXT.md` (`docs/writing-package-docs.md:13`).
+> **In progress.** The glossary of a private package that is built one unit at a time (backlog #6717 lists the units that have shipped). zukhruf's docs guide names this file `CONTEXT.md` (`docs/writing-package-docs.md:13`).
 
 How a Node server that uses Hono writes its logs with evlog: one wide event for each request or unit of work, its level, its redaction, and the sinks that take it. The words are evlog's where it has one, and OpenTelemetry's for HTTP. The words below have one meaning each in the documents of this package.
 

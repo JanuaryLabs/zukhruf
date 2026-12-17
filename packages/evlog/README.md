@@ -1,6 +1,6 @@
 # @zukhruf/evlog
 
-> **In progress.** The package is private and is built one unit at a time (backlog #6717); `serverPreset()` has shipped, and the rest of this page is the API on paper. Ezz reviewed it in chat on 2026-12-17 and ruled on each open split (backlog #6717). The paper was written from a survey of 22 Hono servers in 20 repos on 2026-12-17 and from the source of evlog 2.40.1, the latest stable release.
+> **In progress.** The package is private and is built one unit at a time; backlog #6717 lists the units that have shipped, and this page describes the whole API. Ezz reviewed it in chat on 2026-12-17 and ruled on each open split (backlog #6717). The paper was written from a survey of 22 Hono servers in 20 repos on 2026-12-17 and from the source of evlog 2.40.1, the latest stable release.
 
 Set up [evlog](https://github.com/hugorcd/evlog) the same way in every Node server that uses Hono. evlog writes one **wide event** for each request: one structured record with every field that the request collected. This package gives the parts that each server wrote again for itself: the log level from the HTTP status, the redaction rules, the sinks that send events to a log store, the route template on each event, and one wide event for work outside a request. An app keeps only its own facts: its service name, its excluded routes, its own redaction paths and the field list that it sends to a remote store.
 
