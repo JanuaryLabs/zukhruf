@@ -115,6 +115,7 @@ import { createSentryDrain } from 'evlog/sentry';
 import { AllowedFields, LogSinks } from '@zukhruf/evlog';
 
 const sinks = new LogSinks({
+  fields: { component: 'api' },
   file: {
     directory: process.env.LOG_DIR,
     maxFiles: 7,
@@ -126,7 +127,7 @@ const sinks = new LogSinks({
         recordShape: 'compact',
         semanticConventions: false,
       }),
-      fields: new AllowedFields([
+      allowedFields: new AllowedFields([
         'route',
         'status',
         'error.name',
@@ -139,10 +140,12 @@ const sinks = new LogSinks({
 });
 ```
 
+`fields` are put on every event: an enricher of `sinks.plugins()` sets them on each request event and each `withWideEvent()` event, and `LogSinks` sets them on each event that it delivers, so a bare `log.info()` event has them in every sink too ([ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md)). evlog's own console output of a bare event does not have them.
+
 For each sink, `LogSinks`:
 
 1. Wraps the adapter in evlog's `createDrainPipeline`, and registers it as `drainPlugin(<name>)`.
-2. Gives a remote sink the event projected to its `AllowedFields`, when it has them. The file sink keeps the whole event: it stays on the machine.
+2. Gives a remote sink the event projected to its `allowedFields`, when it has them. The file sink keeps the whole event: it stays on the machine.
 3. Creates the file sink's folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
 4. Reports each batch that a pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A batch that a remote sink drops is also written as an event into the file sink.
 5. On `flush()` and on `[Symbol.asyncDispose]()`, flushes the remote sinks first, then the file sink, so the file also holds the record of a remote drop.
@@ -259,7 +262,7 @@ export class LogSinks implements AsyncDisposable {
     fields?: Readonly<Record<string, string>>;
     file?: { directory: string; maxFiles: number; maxBytesPerFile: number };
     remote?: Readonly<
-      Record<string, { send: DrainFn; fields?: AllowedFields }>
+      Record<string, { send: DrainFn; allowedFields?: AllowedFields }>
     >;
   });
   plugins(): EvlogPlugin[];
