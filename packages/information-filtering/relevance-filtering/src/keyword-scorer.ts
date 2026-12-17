@@ -1,4 +1,4 @@
-import type { Keyword } from './keyword.ts';
+import { type Keyword, Keywords } from './keyword.ts';
 import type { Scorer, Stream } from './scorer.ts';
 import { Scores } from './scores.ts';
 import { keywordRanking, similarities } from './similar.ts';
@@ -10,7 +10,7 @@ import type { Vectors } from './vectors.ts';
 export class KeywordScorer implements Scorer {
   readonly #vectors: Vectors;
   readonly #descriptionVector: readonly number[];
-  readonly #keywords: readonly [Keyword, ...Keyword[]];
+  readonly #keywords: Keywords;
 
   constructor(options: {
     // The vectors of the stream.
@@ -22,7 +22,7 @@ export class KeywordScorer implements Scorer {
   }) {
     this.#vectors = options.vectors;
     this.#descriptionVector = options.descriptionVector;
-    this.#keywords = options.keywords;
+    this.#keywords = new Keywords(options.keywords);
   }
 
   async score(

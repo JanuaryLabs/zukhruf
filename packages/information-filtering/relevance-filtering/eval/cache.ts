@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -9,6 +9,7 @@ import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
 import { EVAL_FOLDER } from './answer-key.ts';
+import type { EvalProfile } from './profiles.ts';
 
 // The texts, the vectors and the description vectors of the eval. The
 // repository holds no publisher text; `node eval/seed.ts` writes the cache
@@ -42,35 +43,67 @@ export function frozenModel(
   });
 }
 
-// The collection of the vectors of a set. The caller disposes the database.
-export function collectionOf(
-  set: string,
-  vectors?: ReadonlyMap<string, readonly number[]>,
-): { readonly database: DatabaseSync; readonly collection: Collection } {
-  mkdirSync(join(CACHE_FOLDER, 'vectors'), { recursive: true });
-  const database = open(join(CACHE_FOLDER, 'vectors', `${set}.sqlite`));
-  return {
-    database,
-    collection: new Collection(new SqliteDatabase(database), {
-      model: frozenModel(vectors),
-    }),
-  };
-}
+// The cache of one set: the texts of its articles and the database of their
+// vectors.
+export class SetCache {
+  readonly #name: string;
 
-export function textsOf(set: string): ReadonlyMap<string, Text> {
-  const texts: Record<string, Text> = JSON.parse(
-    readFileSync(join(CACHE_FOLDER, 'texts', `${set}.json`), 'utf8'),
-  );
-  return new Map(Object.entries(texts));
+  constructor(name: string) {
+    this.#name = name;
+  }
+
+  texts(): ReadonlyMap<string, Text> {
+    const texts: Record<string, Text> = JSON.parse(
+      readFileSync(join(CACHE_FOLDER, 'texts', `${this.#name}.json`), 'utf8'),
+    );
+    return new Map(Object.entries(texts));
+  }
+
+  writeTexts(texts: Readonly<Record<string, Text>>): void {
+    mkdirSync(join(CACHE_FOLDER, 'texts'), { recursive: true });
+    writeFileSync(
+      join(CACHE_FOLDER, 'texts', `${this.#name}.json`),
+      JSON.stringify(texts),
+    );
+  }
+
+  // The collection of the vectors of the set. The caller disposes the
+  // database.
+  open(vectors?: ReadonlyMap<string, readonly number[]>): {
+    readonly database: DatabaseSync;
+    readonly collection: Collection;
+  } {
+    mkdirSync(join(CACHE_FOLDER, 'vectors'), { recursive: true });
+    const database = open(
+      join(CACHE_FOLDER, 'vectors', `${this.#name}.sqlite`),
+    );
+    return {
+      database,
+      collection: new Collection(new SqliteDatabase(database), {
+        model: frozenModel(vectors),
+      }),
+    };
+  }
 }
 
 // The vector of the description of each profile, embedded with the query
 // prompt of EmbeddingGemma: `task: search result | query: <description>`.
-export function descriptionVectors(): ReadonlyMap<string, readonly number[]> {
-  const vectors: Record<string, number[]> = JSON.parse(
-    readFileSync(join(CACHE_FOLDER, 'descriptions.json'), 'utf8'),
-  );
-  return new Map(Object.entries(vectors));
+export class DescriptionVectors {
+  readonly #vectors: ReadonlyMap<string, readonly number[]>;
+
+  constructor() {
+    const vectors: Record<string, number[]> = JSON.parse(
+      readFileSync(join(CACHE_FOLDER, 'descriptions.json'), 'utf8'),
+    );
+    this.#vectors = new Map(Object.entries(vectors));
+  }
+
+  vectorFor(profile: EvalProfile): readonly number[] {
+    const vector = this.#vectors.get(profile.id);
+    if (vector === undefined)
+      throw new Error(`The cache has no description vector of ${profile.id}.`);
+    return vector;
+  }
 }
 
 // The text that the keywords are matched in: the title and the lead, as in

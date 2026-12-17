@@ -1,5 +1,5 @@
 import { MissingVectorError } from './errors.ts';
-import { type Keyword, matchesAny } from './keyword.ts';
+import type { Keywords } from './keyword.ts';
 import type { Stream } from './scorer.ts';
 import { Scores, compareIds } from './scores.ts';
 import type { Vectors } from './vectors.ts';
@@ -20,7 +20,7 @@ export function similarities(
   vectors: Vectors,
   descriptionVector: readonly number[],
   stream: Stream,
-  keywords: readonly Keyword[],
+  keywords: Keywords,
 ): Similar[] {
   const dates = [...stream.values()].map(({ publishedAt }) =>
     publishedAt.getTime(),
@@ -36,7 +36,7 @@ export function similarities(
   return [...stream].map(([id, { publishedAt, text }]) => {
     const similarity = found.get(id);
     if (similarity === undefined) throw new MissingVectorError(id);
-    return { id, publishedAt, similarity, match: matchesAny(keywords, text) };
+    return { id, publishedAt, similarity, match: keywords.matches(text) };
   });
 }
 

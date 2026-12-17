@@ -67,6 +67,37 @@ export function readArticles(name: string): Article[] {
   }));
 }
 
+// The labels of the articles of a set, as its label files fill them.
+class ArticleLabels {
+  readonly #articles: readonly Article[];
+  readonly #byQ: Map<number, Record<string, Label>>;
+
+  constructor(articles: readonly Article[]) {
+    this.#articles = articles;
+    this.#byQ = new Map(articles.map(({ q }) => [q, {}]));
+  }
+
+  // The labels in the order of the articles.
+  get rows(): Readonly<Record<string, Label>>[] {
+    return this.#articles.map(({ q }) => this.#byQ.get(q) ?? {});
+  }
+
+  // Adds the labels of one article from a label file. An article that
+  // articles.json does not hold fails.
+  add(
+    q: number | undefined,
+    file: string,
+    labels: Readonly<Record<string, Label>>,
+  ): void {
+    const row = q === undefined ? undefined : this.#byQ.get(q);
+    if (row === undefined)
+      throw new Error(
+        `${file} labels an article that articles.json does not hold.`,
+      );
+    Object.assign(row, labels);
+  }
+}
+
 export function readSet(name: string): EvalSet {
   const metadata = readMetadata(name);
   const files = Object.fromEntries(
@@ -81,16 +112,14 @@ export function readSet(name: string): EvalSet {
     }),
   );
   const articles = readArticles(name);
-  const byQ = new Map<number, Record<string, Label>>(
-    articles.map(({ q }) => [q, {}]),
-  );
+  const labels = new ArticleLabels(articles);
   for (const [file, text] of Object.entries(files)) {
     if (file === 'biology-labels.json') {
       const ids = new Map(articles.map(({ q, id }) => [id, q]));
       const rows: { id: string; relevant: boolean | null }[] = JSON.parse(text);
       for (const row of rows)
         if (row.relevant !== false)
-          labelsOf(byQ, ids.get(row.id), file).biology = row.relevant;
+          labels.add(ids.get(row.id), file, { biology: row.relevant });
       continue;
     }
     const rows: { q: number | string; labels: Record<string, Label> }[] =
@@ -100,28 +129,14 @@ export function readSet(name: string): EvalSet {
             .filter((line) => line.trim() !== '')
             .map((line) => JSON.parse(line))
         : JSON.parse(text);
-    for (const row of rows)
-      Object.assign(labelsOf(byQ, Number(row.q), file), row.labels);
+    for (const row of rows) labels.add(Number(row.q), file, row.labels);
   }
   return {
     name,
     metadata,
     articles,
-    labels: articles.map(({ q }) => byQ.get(q) ?? {}),
+    labels: labels.rows,
   };
-}
-
-function labelsOf(
-  byQ: Map<number, Record<string, Label>>,
-  q: number | undefined,
-  file: string,
-): Record<string, Label> {
-  const labels = q === undefined ? undefined : byQ.get(q);
-  if (labels === undefined)
-    throw new Error(
-      `${file} labels an article that articles.json does not hold.`,
-    );
-  return labels;
 }
 
 export function sha256(data: string | Uint8Array): string {

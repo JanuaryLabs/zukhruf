@@ -16,10 +16,9 @@ import {
   articleWeights,
   topicBootstrap,
 } from './bootstrap.ts';
-import { descriptionVectors } from './cache.ts';
+import { DescriptionVectors } from './cache.ts';
 import { implementationCheck } from './check.ts';
 import { daily, randomLabels } from './daily.ts';
-import { joined } from './design.ts';
 import { type EvalProfile, readProfiles } from './profiles.ts';
 import { rankingCheck } from './ranking-check.ts';
 import {
@@ -29,9 +28,7 @@ import {
   type RankingUnit,
   averagePrecision,
   byRank,
-  poolOf,
   runRankingUnit,
-  streamOf,
 } from './ranking.ts';
 import { decide } from './roles.ts';
 import {
@@ -42,9 +39,7 @@ import {
   byName,
   runUnit,
 } from './runs.ts';
-import { LoadedSet } from './slice.ts';
-import type { Candidate } from './teaching.ts';
-import { scoredStream, windowOf } from './units.ts';
+import { LoadedSet, PooledSets } from './slice.ts';
 import { verdict } from './verdict.ts';
 
 // Runs the frozen design through the package on the labelled sets
@@ -87,13 +82,7 @@ if (values.help) {
 const [command = 'slices'] = positionals;
 mkdirSync(RESULTS_FOLDER, { recursive: true });
 const profiles = readProfiles();
-const descriptions = descriptionVectors();
-const descriptionOf = (profile: EvalProfile) => {
-  const vector = descriptions.get(profile.id);
-  if (vector === undefined)
-    throw new Error(`The cache has no description vector of ${profile.id}.`);
-  return vector;
-};
+const descriptions = new DescriptionVectors();
 
 const checks = await implementationCheck();
 for (const check of checks) console.log(JSON.stringify(check));
@@ -148,45 +137,23 @@ async function slices(): Promise<void> {
   const units: Record<string, Record<string, Unit>> = {};
   for (const name of SLICES) {
     using slice = new LoadedSet(name);
-    const window = windowOf(slice);
-    const stream = scoredStream(slice, window);
+    const window = slice.teachingWindow();
     for (const profile of profiles) {
-      const descriptionVector = descriptionOf(profile);
-      const similarities = slice.similarities(descriptionVector);
-      const narrow = slice.matches(profile.narrow);
-      const broad = slice.matches(profile.broad);
-      const labels = slice.labelsFor(profile.id);
-      const pool: Candidate[] = [];
-      const articles = [];
-      for (const [index, article] of slice.articles.entries()) {
-        if (window[index])
-          pool.push({
-            id: article.id,
-            similarity: similarities[index] ?? Number.NaN,
-            match: narrow[index] ?? false,
-            label: labels[index],
-          });
-        else
-          articles.push({
-            ...article,
-            text: slice.textOf(article.id),
-            label: labels[index],
-            narrow: narrow[index] ?? false,
-            broad: broad[index] ?? false,
-          });
-      }
-      const [first, ...rest] = articles;
-      if (first === undefined || stream.length !== articles.length)
-        throw new Error(`${name} has no stream.`);
+      const descriptionVector = descriptions.vectorFor(profile);
+      const pool = slice.candidates(
+        profile,
+        descriptionVector,
+        (index) => window[index] ?? false,
+      );
+      const stream = slice.stream(profile, (index) => !window[index]);
       for (const n of CELLS)
         (units[profile.id] ??= {})[`${name}|${n}`] = await runUnit({
           profile,
           pool,
           n,
-          stream: [first, ...rest],
-          vectors: slice.collection,
+          stream,
+          corpus: slice,
           descriptionVector,
-          textOf: slice.textOf,
         });
     }
   }
@@ -254,31 +221,28 @@ async function slices(): Promise<void> {
 async function rankingRounds(): Promise<void> {
   using stack = new DisposableStack();
   const slice = stack.use(new LoadedSet('fresh-3'));
-  const earlier = ['collection', 'fresh', 'fresh-2'].map((name) =>
-    stack.use(new LoadedSet(name)),
+  const sets = new PooledSets(
+    slice,
+    ['collection', 'fresh', 'fresh-2'].map((name) =>
+      stack.use(new LoadedSet(name)),
+    ),
   );
-  const window = windowOf(slice);
-  const vectors = joined(
-    slice.collection,
-    earlier.map(({ collection }) => collection),
-  );
-  const textOf = (id: string) =>
-    [slice, ...earlier].find(({ texts }) => texts.has(id))?.textOf(id) ?? '';
+  const window = slice.teachingWindow();
   const protocols = {
     window: (profile: EvalProfile, d: readonly number[]) => ({
-      pool: poolOf([slice], profile, d, (_, index) => window[index] ?? false),
-      stream: streamOf(slice, profile, (index) => !window[index]),
+      pool: slice.candidates(profile, d, (index) => window[index] ?? false),
+      stream: slice.stream(profile, (index) => !window[index]),
     }),
     pool: (profile: EvalProfile, d: readonly number[]) => ({
-      pool: poolOf(earlier, profile, d),
-      stream: streamOf(slice, profile),
+      pool: sets.candidates(profile, d),
+      stream: slice.stream(profile),
     }),
   };
   const result = Object.fromEntries(
     await Array.fromAsync(Object.entries(protocols), async ([name, parts]) => {
       const units: Record<string, RankingUnit[]> = {};
       for (const profile of profiles) {
-        const descriptionVector = descriptionOf(profile);
+        const descriptionVector = descriptions.vectorFor(profile);
         const { pool, stream } = parts(profile, descriptionVector);
         units[profile.id] = await Array.fromAsync(CELLS, (n) =>
           runRankingUnit({
@@ -286,9 +250,8 @@ async function rankingRounds(): Promise<void> {
             pool,
             n,
             stream,
-            vectors,
+            corpus: sets,
             descriptionVector,
-            textOf,
           }),
         );
       }
@@ -377,43 +340,32 @@ async function exam(): Promise<void> {
 async function examProtocol(streamName: string, poolNames: readonly string[]) {
   using stack = new DisposableStack();
   const streamSet = stack.use(new LoadedSet(streamName));
-  const pool = poolNames.map((name) => stack.use(new LoadedSet(name)));
-  const vectors = joined(
-    streamSet.collection,
-    pool.map(({ collection }) => collection),
+  const sets = new PooledSets(
+    streamSet,
+    poolNames.map((name) => stack.use(new LoadedSet(name))),
   );
-  const textOf = (id: string) =>
-    [streamSet, ...pool].find(({ texts }) => texts.has(id))?.textOf(id) ?? '';
-  const labelsOf = (profile: string) =>
-    new Map(
-      streamSet.articles.map(({ id }, index) => [
-        id,
-        streamSet.labelsFor(profile)[index],
-      ]),
-    );
   const verdictProfiles = profiles.filter(
     ({ id }) =>
       streamSet.labelsFor(id).filter((label) => label === true).length >= 3,
   );
   const runs: Record<string, RankingUnit[]> = {};
   for (const profile of verdictProfiles) {
-    const descriptionVector = descriptionOf(profile);
-    const candidates = poolOf(pool, profile, descriptionVector);
-    const stream = streamOf(streamSet, profile);
+    const descriptionVector = descriptions.vectorFor(profile);
+    const candidates = sets.candidates(profile, descriptionVector);
+    const stream = streamSet.stream(profile);
     runs[profile.id] = await Array.fromAsync(CELLS, (n) =>
       runRankingUnit({
         profile,
         pool: candidates,
         n,
         stream,
-        vectors,
+        corpus: sets,
         descriptionVector,
-        textOf,
       }),
     );
   }
   const ids = verdictProfiles.map(({ id }) => id);
-  const labels = new Map(ids.map((id) => [id, labelsOf(id)]));
+  const labels = new Map(ids.map((id) => [id, streamSet.labelsById(id)]));
   // The MAP of a list: AP per profile with the weights of a replicate, mean
   // over N, mean over the profiles. A profile whose relevant articles a
   // replicate does not draw has no AP, and is left out of that replicate.
@@ -479,12 +431,15 @@ async function dailyRound(): Promise<void> {
         : undefined,
     ),
   );
-  const pool = poolNames.map((name) => stack.use(new LoadedSet(name)));
+  const sets = new PooledSets(
+    test,
+    poolNames.map((name) => stack.use(new LoadedSet(name))),
+  );
   const result = {
     test: testName,
     smoke: values.smoke,
     pool: poolNames,
-    ...(await daily({ profiles, descriptionOf, test, pool })),
+    ...(await daily({ profiles, descriptions, sets })),
   };
   writeFileSync(
     join(

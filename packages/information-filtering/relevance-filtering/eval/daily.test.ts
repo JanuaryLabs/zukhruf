@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { dayScores } from './daily.ts';
+import { StreamDays } from './daily.ts';
 
-const article = (id: string, label: true | null | undefined) => ({
+const article = (id: string, day: string, label: true | null | undefined) => ({
   id,
-  publishedAt: new Date('2025-04-01T00:00:00Z'),
+  publishedAt: new Date(`${day}T00:00:00Z`),
   text: '',
   label,
   narrow: false,
@@ -13,30 +13,22 @@ const article = (id: string, label: true | null | undefined) => ({
 });
 
 test('daily recall counts the strict relevant articles of each day, and an ambiguous article is neither relevant nor wrong', () => {
-  const articlesOn = new Map([
-    [
-      'd1',
-      [
-        article('a', true),
-        article('b', true),
-        article('amb', null),
-        article('x', undefined),
-      ],
-    ],
-    ['d2', [article('c', true), article('y', undefined)]],
-    ['d3', [article('z', undefined)]],
+  const days = new StreamDays([
+    article('a', '2025-04-01', true),
+    article('b', '2025-04-01', true),
+    article('amb', '2025-04-01', null),
+    article('x', '2025-04-01', undefined),
+    article('c', '2025-04-02', true),
+    article('y', '2025-04-02', undefined),
+    article('z', '2025-04-03', undefined),
   ]);
   const shown = new Map([
-    ['d1', ['a', 'amb']],
-    ['d2', ['y']],
-    ['d3', []],
+    ['2025-04-01', ['a', 'amb']],
+    ['2025-04-02', ['y']],
+    ['2025-04-03', []],
   ]);
 
-  const scores = dayScores(
-    ['d1', 'd2', 'd3'],
-    (day) => shown.get(day) ?? [],
-    articlesOn,
-  );
+  const scores = days.scores((day) => shown.get(day) ?? []);
 
   // Recall: d1 1/2, d2 0/1. Precision: d1 1/1 (amb left out), d2 0/1.
   assert.deepEqual(scores, {

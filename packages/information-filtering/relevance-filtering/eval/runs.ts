@@ -1,12 +1,9 @@
-import {
-  type Article,
-  ExpectedFThreshold,
-  type Vectors,
-} from '../src/index.ts';
+import { type Article, ExpectedFThreshold } from '../src/index.ts';
 import type { Label } from './answer-key.ts';
 import { runDesign } from './design.ts';
 import { type Scores, scores } from './metrics.ts';
 import type { EvalProfile } from './profiles.ts';
+import type { Corpus } from './slice.ts';
 import { type Candidate, teach } from './teaching.ts';
 
 export const DESIGN = 'desc|binormal+kw';
@@ -62,19 +59,17 @@ export async function runUnit(options: {
   readonly pool: readonly Candidate[];
   readonly n: number;
   readonly stream: readonly [StreamArticle, ...StreamArticle[]];
-  readonly vectors: Vectors;
+  readonly corpus: Corpus;
   readonly descriptionVector: readonly number[];
-  readonly textOf: (id: string) => string;
 }): Promise<Unit> {
   const { stream } = options;
   const answers = teach(options.pool, options.n);
   const design = await runDesign({
     keyword: options.profile.narrow,
     answers,
-    vectors: options.vectors,
+    corpus: options.corpus,
     descriptionVector: options.descriptionVector,
     stream,
-    textOf: options.textOf,
   });
   const accepted = new Set(
     design.accepted(new ExpectedFThreshold({ beta: 0.5 })),

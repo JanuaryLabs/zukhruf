@@ -4,12 +4,11 @@ import {
   RankingComparer,
 } from '@zukhruf/evals/ranking';
 
-import type { Vectors } from '../src/index.ts';
 import type { Label } from './answer-key.ts';
 import { runDesign } from './design.ts';
 import type { EvalProfile } from './profiles.ts';
 import type { StreamArticle } from './runs.ts';
-import type { LoadedSet } from './slice.ts';
+import type { Corpus } from './slice.ts';
 import { type Candidate, teach } from './teaching.ts';
 
 export const RANKER = 'desc+kw';
@@ -40,59 +39,6 @@ export type RankingUnit = {
   readonly ap: Readonly<Record<RankName, number>>;
 };
 
-// The articles of the sets as a teaching pool for one profile, in the order
-// of the sets and then of their queue numbers.
-export function poolOf(
-  sets: readonly LoadedSet[],
-  profile: EvalProfile,
-  descriptionVector: readonly number[],
-  include: (set: LoadedSet, index: number) => boolean = () => true,
-): Candidate[] {
-  return sets.flatMap((set) => {
-    const similarities = set.similarities(descriptionVector);
-    const narrow = set.matches(profile.narrow);
-    const labels = set.labelsFor(profile.id);
-    return set.articles.flatMap(({ id }, index) =>
-      include(set, index)
-        ? [
-            {
-              id,
-              similarity: similarities[index] ?? Number.NaN,
-              match: narrow[index] ?? false,
-              label: labels[index],
-            },
-          ]
-        : [],
-    );
-  });
-}
-
-// The articles of a set as a stream for one profile.
-export function streamOf(
-  set: LoadedSet,
-  profile: EvalProfile,
-  include: (index: number) => boolean = () => true,
-): [StreamArticle, ...StreamArticle[]] {
-  const narrow = set.matches(profile.narrow);
-  const broad = set.matches(profile.broad);
-  const labels = set.labelsFor(profile.id);
-  const [first, ...rest] = set.articles.flatMap((article, index) =>
-    include(index)
-      ? [
-          {
-            ...article,
-            text: set.textOf(article.id),
-            label: labels[index],
-            narrow: narrow[index] ?? false,
-            broad: broad[index] ?? false,
-          },
-        ]
-      : [],
-  );
-  if (first === undefined) throw new Error(`${set.set.name} has no stream.`);
-  return [first, ...rest];
-}
-
 // Teaches the profile from the pool, ranks the stream through the package,
 // and scores the ranking and the baselines by average precision (round-10
 // evaluate.py, unit_run).
@@ -101,19 +47,17 @@ export async function runRankingUnit(options: {
   readonly pool: readonly Candidate[];
   readonly n: number;
   readonly stream: readonly [StreamArticle, ...StreamArticle[]];
-  readonly vectors: Vectors;
+  readonly corpus: Corpus;
   readonly descriptionVector: readonly number[];
-  readonly textOf: (id: string) => string;
 }): Promise<RankingUnit> {
   const { stream } = options;
   const answers = teach(options.pool, options.n);
   const scores = await runDesign({
     keyword: options.profile.narrow,
     answers,
-    vectors: options.vectors,
+    corpus: options.corpus,
     descriptionVector: options.descriptionVector,
     stream,
-    textOf: options.textOf,
   });
   const orders = byRank((name) => {
     if (name === RANKER) return scores.ranked();

@@ -2,7 +2,7 @@ import { UnitVector, Vector, dot } from '@zukhruf/vectors';
 
 import { binormal } from './binormal.ts';
 import { withKeywordEvidence } from './evidence.ts';
-import { type Keyword, matchesAny } from './keyword.ts';
+import { type Keyword, Keywords } from './keyword.ts';
 import { platt, plattProbability } from './platt.ts';
 import type { Scorer, Stream } from './scorer.ts';
 import { Scores, compareIds } from './scores.ts';
@@ -19,7 +19,7 @@ export class SimilarityScorer implements Scorer {
   readonly #vectors: Vectors;
   readonly #descriptionVector: readonly number[];
   readonly #answers: TaughtAnswers;
-  readonly #keywords: readonly Keyword[];
+  readonly #keywords: Keywords;
 
   constructor(options: {
     // The vectors of the stream and of the taught articles.
@@ -33,7 +33,7 @@ export class SimilarityScorer implements Scorer {
     this.#vectors = options.vectors;
     this.#descriptionVector = options.descriptionVector;
     this.#answers = options.answers;
-    this.#keywords = options.keywords;
+    this.#keywords = new Keywords(options.keywords);
   }
 
   async score(
@@ -56,13 +56,11 @@ export class SimilarityScorer implements Scorer {
       probabilities = scores.map((score) => plattProbability(fit, score));
     }
     if (probabilities === undefined) return keywordRanking(similar);
-    if (this.#keywords.length > 0)
+    if (this.#keywords.size > 0)
       probabilities = withKeywordEvidence(
         probabilities,
         similar.map(({ match }) => match),
-        this.#answers.relevant.map(({ text }) =>
-          matchesAny(this.#keywords, text),
-        ),
+        this.#answers.relevant.map(({ text }) => this.#keywords.matches(text)),
       );
     const scored = similar.map((article, index) => ({
       ...article,

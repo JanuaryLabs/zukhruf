@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -7,7 +7,7 @@ import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
 import { readArticles } from './answer-key.ts';
-import { CACHE_FOLDER, type Text, collectionOf, frozenModel } from './cache.ts';
+import { CACHE_FOLDER, SetCache, type Text, frozenModel } from './cache.ts';
 
 // Writes the cache of the eval from the research bundle of #3195: the title
 // and the lead of each article, its frozen vector, and the vector of each
@@ -97,18 +97,15 @@ const sources: Record<
   },
 };
 
-mkdirSync(join(CACHE_FOLDER, 'texts'), { recursive: true });
 for (const [set, source] of Object.entries(sources)) {
   const items = read<Item[]>(join(research, source.items));
   const texts: Record<string, Text> = Object.fromEntries(
     items.map(({ id, title, lead }) => [id, { title, lead }]),
   );
-  writeFileSync(
-    join(CACHE_FOLDER, 'texts', `${set}.json`),
-    JSON.stringify(texts),
-  );
+  const cache = new SetCache(set);
+  cache.writeTexts(texts);
   const vectors = source.vectors();
-  const { database, collection } = collectionOf(set, vectors);
+  const { database, collection } = cache.open(vectors);
   using _ = database;
   await collection.upsert(
     readArticles(set).map(({ id, publishedAt }) => ({

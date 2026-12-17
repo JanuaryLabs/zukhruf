@@ -3,12 +3,11 @@ import { join } from 'node:path';
 
 import { ExpectedFThreshold } from '../src/index.ts';
 import { EVAL_FOLDER } from './answer-key.ts';
-import { descriptionVectors } from './cache.ts';
+import { DescriptionVectors } from './cache.ts';
 import { runDesign } from './design.ts';
 import { readProfiles } from './profiles.ts';
 import { LoadedSet } from './slice.ts';
-import { type Candidate, teach } from './teaching.ts';
-import { scoredStream, windowOf } from './units.ts';
+import { teach } from './teaching.ts';
 
 // The record that the package must reproduce (freeze/plan.json,
 // implementationCheck): profile security, slice fresh, product teaching with
@@ -42,37 +41,25 @@ const FOLDER = join(EVAL_FOLDER, 'implementation-check');
 // stores them (README.md, "Implementation check").
 export async function implementationCheck(): Promise<CheckResult[]> {
   const profile = readProfiles().find(({ id }) => id === 'security');
-  const descriptionVector = descriptionVectors().get('security');
-  if (profile === undefined || descriptionVector === undefined)
-    throw new Error(
-      'The profile security or its description vector is missing.',
-    );
+  if (profile === undefined)
+    throw new Error('The profile security is missing.');
+  const descriptionVector = new DescriptionVectors().vectorFor(profile);
   using slice = new LoadedSet('fresh');
-  const similarities = slice.similarities(descriptionVector);
-  const matches = slice.matches(profile.narrow);
-  const labels = slice.labelsFor('security');
-  const window = windowOf(slice);
-  const pool: Candidate[] = slice.articles.flatMap(({ id }, index) =>
-    window[index]
-      ? [
-          {
-            id,
-            similarity: similarities[index] ?? Number.NaN,
-            match: matches[index] ?? false,
-            label: labels[index],
-          },
-        ]
-      : [],
+  const window = slice.teachingWindow();
+  const answers = teach(
+    slice.candidates(
+      profile,
+      descriptionVector,
+      (index) => window[index] ?? false,
+    ),
+    10,
   );
-  const answers = teach(pool, 10);
-  const stream = scoredStream(slice, window);
   const scores = await runDesign({
     keyword: profile.narrow,
     answers,
-    vectors: slice.collection,
+    corpus: slice,
     descriptionVector,
-    stream,
-    textOf: slice.textOf,
+    stream: slice.stream(profile, (index) => !window[index]),
   });
   const threshold = new ExpectedFThreshold({ beta: 0.5 });
   const accepted = new Set(scores.accepted(threshold));
