@@ -6086,14 +6086,11 @@ suite('environment', () => {
         [['unknown-text', 'bash']],
       ],
       [
-        'a docker exec sh whose option word the walk does not know, which may be -l, which reads startup files',
+        'a docker exec sh whose option word the walk does not know, which may be -l, whose startup files in the container are a layer the walk does not see',
         `docker exec box sh "$flags" -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-option', 'docker'],
-          ['unknown-text', 'docker'],
-        ],
+        [['unknown-option', 'docker']],
       ],
       [
         'a nested zsh, which reads /etc/zshenv',
@@ -9188,6 +9185,135 @@ suite('files the host reads', () => {
     );
   });
 
+  // Code in a startup file that the walk cannot read is a layer in front of the script, not
+  // the line's text (ADR 0014): no item, and the script's words come back flagged where it
+  // may have defined a function or an alias. The line's own unread text stays an item.
+  // Probed on bash 5.3.9 and zsh 5.9.1 (/tmp/pkg-survey-2026-12-16/impl-9033/real.out): a
+  // BASH_ENV file's `eval` defined a git function that `bash -c 'git status'` ran, and a
+  // .zshenv's `source` of a file zsh cannot read or name failed and the script ran.
+  void test.each(
+    [
+      [
+        "a login bash whose /etc/profile sources an /etc/bashrc that evals dircolors' output (NixOS)",
+        `bash -lc 'git status'`,
+        {
+          '/etc/profile': '. /etc/bashrc\n',
+          '/etc/bashrc': 'eval "$(dircolors -b)"\n',
+        },
+        [],
+        true,
+      ],
+      [
+        "a login bash with that /etc/profile, whose BASH_ENV the line's own value names",
+        `BASH_ENV="$x" bash -lc 'git status'`,
+        {
+          '/etc/profile': '. /etc/bashrc\n',
+          '/etc/bashrc': 'eval "$(dircolors -b)"\n',
+        },
+        ['unknown-text by bash'],
+        true,
+      ],
+      [
+        'the same eval in the line itself',
+        `eval "$(dircolors -b)"; git status`,
+        {},
+        ['unknown-text by eval'],
+        true,
+      ],
+      [
+        'a nested zsh whose ~/.zshenv sources a file it cannot name',
+        `zsh -c 'git status'`,
+        { '/home/me/.zshenv': 'source "$PLUGIN_DIR/x.zsh"\n' },
+        [],
+        true,
+      ],
+      [
+        'a nested bash whose BASH_ENV file runs a bash -c of text the walk cannot read, in a process of its own',
+        `BASH_ENV=/env.sh bash -c 'git status'`,
+        { '/env.sh': 'bash -c "$x"\n' },
+        [],
+        false,
+      ],
+      [
+        'a login bash whose /etc/profile mvdan/sh cannot parse, which may name another HOME for ~/.profile',
+        `bash -lc 'git status'`,
+        { '/etc/profile': 'echo "unclosed\n' },
+        [],
+        true,
+      ],
+      [
+        'a nested bash whose BASH_ENV file mvdan/sh cannot parse',
+        `BASH_ENV=/env.sh bash -c 'git status'`,
+        { '/env.sh': 'echo "unclosed\n' },
+        [],
+        true,
+      ],
+      [
+        'a login bash whose /etc/profile evals text it cannot read, which may name another HOME for ~/.profile',
+        `bash -lc 'git status'`,
+        {
+          '/etc/profile': 'eval "$x"\n',
+          '/home/me/.profile': 'git fetch\n',
+        },
+        [],
+        true,
+      ],
+      [
+        'a login zsh, whose login files the walk does not follow',
+        `zsh -lc 'git status'`,
+        {},
+        ['unknown-text by zsh'],
+        true,
+      ],
+      [
+        "a nested bash of another machine, whose startup files the host's reader cannot give",
+        `ssh h 'bash -lc "git status"'`,
+        { '/etc/profile': 'eval "$x"\n' },
+        [],
+        true,
+      ],
+      [
+        'a nested bash under sudo on another machine',
+        `ssh h 'sudo -n bash -c "git status"'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'a bash that docker exec starts in a container',
+        `docker exec box bash -c 'git status'`,
+        {},
+        [],
+        true,
+      ],
+    ] as const,
+    ([shape, text, files, unwalked, shadowed]) =>
+      test(`code in a startup file that the walk cannot read is a layer in front of the script: ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk({
+            ...START,
+            read: reader((path) =>
+              new Map<string, string>(Object.entries(files)).get(path),
+            ),
+          }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          [
+            items.flatMap((item) =>
+              item.kind === 'unwalked'
+                ? [`${item.reason} by ${item.by.name}`]
+                : [],
+            ),
+            items.findLast((item) => item.kind === 'program')?.mayBeShadowed,
+          ],
+          [unwalked, shadowed],
+        );
+      }),
+  );
+
   void test.each(
     [
       // bash, dash and zsh: /tmp, G=1, f-ran. A cd before ; may fail, so pwd's folder is
@@ -10499,15 +10625,11 @@ suite('files the host reads', () => {
       ],
       // zsh runs it
       [
-        'a nested zsh whose ~/.zshenv mvdan/sh cannot parse',
+        'a nested zsh whose ~/.zshenv mvdan/sh cannot parse, a layer in front of the script that the walk does not see',
         'bash',
         `zsh -c 'git push'`,
         { '/home/me/.zshenv': 'if [[ -z $X ]] { export X=1 }\n' },
-        [
-          '0 /start zsh -c git push',
-          'unwalked unknown-text',
-          '1 null git push',
-        ],
+        ['0 /start zsh -c git push', '1 null git push'],
       ],
       // bash: bash_profile|script (probe p1.out)
       [

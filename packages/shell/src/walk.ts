@@ -3865,9 +3865,17 @@ function* nested(
 }
 
 // The scope a shell's script starts from after its startup files ran from `scope`, each
-// in turn. A file the walk does not read is an unwalked script, after which the script
-// starts from what the walk does not know; a file it reads ran before the script was read,
-// so what it defines counts from the script's first line (see startupFile).
+// in turn; a file it reads ran before the script was read, so what it defines counts from
+// the script's first line (see startupFile). The startup files are a layer in front of the
+// script, not its text (ADR 0014): the shell of another machine runs files the host's
+// reader cannot give, and a file the walk reads may hold code it cannot read (NixOS's
+// /etc/bashrc runs `eval "$(dircolors -b)"`), after which a later file may be one that
+// code named. None of these yields an item: the script starts from what the walk does not
+// know, so its words come back flagged mayBeShadowed. A file of this machine that the walk
+// cannot tell from the start (no reader, a name from a value it does not know, which may be
+// the line's own, a build it cannot tell, a file it does not follow) is an unwalked script
+// by `by`, behind such code too (`BASH_ENV="$x" bash -l`), after which the script starts
+// from what the walk does not know.
 function* startupFiles(
   walker: Walker,
   startup: Startup,
@@ -3877,12 +3885,21 @@ function* startupFiles(
   by: ProgramCommand,
 ): Steps<Scope> {
   const { files } = startup;
+  if (
+    start.remote !== null &&
+    (files.kind === 'unknown' || files.files.length > 0)
+  )
+    return unreadFrom(new Map(), scope);
   if (files.kind === 'unknown') {
     yield { kind: 'unwalked', reason: 'unknown-text', by };
     return unreadFrom(new Map(), scope);
   }
+  const unnamed = files.files.map((file) =>
+    file(scope).paths.some((path) => path === null),
+  );
   let at = scope;
-  for (const file of files.files) {
+  let hidden = false;
+  for (const [i, file] of files.files.entries()) {
     const ran = yield* startupTries(
       walker,
       file(at),
@@ -3890,21 +3907,31 @@ function* startupFiles(
       startup,
       start,
       filtered,
-      by,
     );
-    if (ran === null) return unreadFrom(new Map(), at);
-    at = ran;
+    if (ran === null) {
+      if (!hidden || unnamed.slice(i).includes(true))
+        yield { kind: 'unwalked', reason: 'unknown-text', by };
+      return unreadFrom(new Map(), at);
+    }
+    at = ran.scope;
+    hidden ||= ran.hidden;
   }
   return at;
 }
 
-// The scope after the shell ran the startup file `tries` names, from `at`, or null where
-// the walk does not know the file, which is an unwalked script by `by`: a path the walk
-// cannot name before the one the shell reads, no reader, more than one file of a build's
-// paths there where one may be read (see StartupTries), or a file mvdan/sh cannot parse.
-// The shell reads no file that is there and that it cannot read, and bash stops at one in
-// its list of login files (probed: an unreadable or folder ~/.bash_profile and no
-// ~/.profile read after it).
+// A startup file the walk read: the scope after it, and whether it holds code the walk
+// cannot read (see unseen).
+interface StartupRan {
+  readonly scope: Scope;
+  readonly hidden: boolean;
+}
+
+// The startup file `tries` names, run from `at`, or null where the walk cannot tell the
+// text the shell runs: a path the walk cannot name before the one the shell reads, no
+// reader, or more than one file of a build's paths there where one may be read (see
+// StartupTries). The shell reads no file that is there and that it cannot read, and bash
+// stops at one in its list of login files (probed: an unreadable or folder ~/.bash_profile
+// and no ~/.profile read after it).
 function* startupTries(
   walker: Walker,
   tries: StartupTries,
@@ -3912,40 +3939,22 @@ function* startupTries(
   startup: Startup,
   start: NestedStart,
   filtered: boolean,
-  by: ProgramCommand,
-): Steps<Scope | null> {
-  if (tries.paths.length === 0) return at;
-  const unwalked = { kind: 'unwalked', reason: 'unknown-text', by } as const;
+): Steps<StartupRan | null> {
+  const none = { scope: at, hidden: false };
+  if (tries.paths.length === 0) return none;
   const { files } = walker;
-  if (files === null) {
-    yield unwalked;
-    return null;
-  }
-  const walked = function* (path: string, text: string) {
-    const ran = yield* startupFile(
-      walker,
-      path,
-      text,
-      at,
-      startup,
-      start,
-      filtered,
-    );
-    if (ran === null) yield unwalked;
-    return ran;
-  };
+  if (files === null) return null;
+  const walked = (path: string, text: string) =>
+    startupFile(walker, path, text, at, startup, start, filtered);
   if (tries.kind === 'first') {
     for (const path of tries.paths) {
-      if (path === null) {
-        yield unwalked;
-        return null;
-      }
+      if (path === null) return null;
       const read = readFile(files, path);
       if (read.kind === 'missing') continue;
-      if (read.kind === 'unreadable') return at;
+      if (read.kind === 'unreadable') return none;
       return yield* walked(path, read.text);
     }
-    return at;
+    return none;
   }
   const there = tries.paths.flatMap((path) => {
     const read = readFile(files, path);
@@ -3955,17 +3964,35 @@ function* startupTries(
     read.kind === 'text' ? [{ path, text: read.text }] : [],
   );
   const [file] = texts;
-  if (file === undefined) return at;
+  if (file === undefined) return none;
   if (tries.kind === 'build' && there.length === 1)
     return yield* walked(file.path, file.text);
-  yield unwalked;
   return null;
 }
 
-// The scope after a startup file of `text` ran in a shell from `scope`, or null where
-// mvdan/sh cannot parse it. It is walked as `source` walks one, in the started shell, where
-// a `return` ends the file. An `exit` in it ends the shell before its script, which the
-// walk still reads, from every path out of the file.
+// The steps of a startup file's walk without the scripts it does not read, which are the
+// layer in front of the line's script (see startupFiles), and whether there was one. Where
+// such a script may change the started shell (`eval`, `source`), the scope after it
+// already flags the script's words; one that runs in a process of its own leaves the
+// shell as it was.
+function* unseen<T>(
+  steps: Steps<T>,
+): Steps<{ readonly value: T; readonly hidden: boolean }> {
+  let hidden = false;
+  let step = steps.next();
+  while (step.done !== true)
+    if (step.value.kind === 'unwalked') {
+      hidden = true;
+      step = steps.next();
+    } else step = steps.next(yield step.value);
+  return { value: step.value, hidden };
+}
+
+// A startup file of `text` run in a shell from `scope`. It is walked as `source` walks one,
+// in the started shell, where a `return` ends the file, with no item for a script in it
+// that the walk does not read (see unseen). A file mvdan/sh cannot parse is such a script
+// too, after which the shell is one the walk does not know. An `exit` in it ends the shell
+// before its script, which the walk still reads, from every path out of the file.
 function* startupFile(
   walker: Walker,
   path: string,
@@ -3974,29 +4001,35 @@ function* startupFile(
   startup: Startup,
   start: NestedStart,
   filtered: boolean,
-): Steps<Scope | null> {
+): Steps<StartupRan> {
   const tree = fileTree(walker, path, text, scope.options.variant);
-  if (tree === null) return null;
-  const ends = yield* within(walker, { loops: 0, function: true }, () =>
-    walkScript(tree, text, scope, {
-      parser: walker.parser,
-      files: walker.files,
-      npm: walker.npm,
-      interactive: startup.interactive,
-      depth: walker.depth + 1,
-      filtered,
-      remote: start.remote,
-      entrypoint: start.entrypoint,
-      repeated: walker.repeated || start.repeated,
-      rereads: 0,
-      outer: walker,
-      oneRead: false,
-      calls: 0,
-      silent: false,
-      memo: null,
-    }),
+  if (tree === null)
+    return { scope: unreadFrom(new Map(), scope), hidden: true };
+  const { value: ends, hidden } = yield* within(
+    walker,
+    { loops: 0, function: true },
+    () =>
+      unseen(
+        walkScript(tree, text, scope, {
+          parser: walker.parser,
+          files: walker.files,
+          npm: walker.npm,
+          interactive: startup.interactive,
+          depth: walker.depth + 1,
+          filtered,
+          remote: start.remote,
+          entrypoint: start.entrypoint,
+          repeated: walker.repeated || start.repeated,
+          rereads: 0,
+          outer: walker,
+          oneRead: false,
+          calls: 0,
+          silent: false,
+          memo: null,
+        }),
+      ),
   );
-  return joined(ends) ?? scope;
+  return { scope: joined(ends) ?? scope, hidden };
 }
 
 // The commands a command starts beside its own: a shell's script; the command of find
