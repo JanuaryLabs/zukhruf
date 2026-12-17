@@ -46,22 +46,26 @@ _Avoid_: Scrubbing, sanitizing
 A plugin hook that adds fields to a wide event after it is emitted and before the sinks get it. evlog's `enrich`.
 _Avoid_: Decorator, middleware
 
+**Event fields**:
+The fields that an app puts on each request event and each `withWideEvent()` event, such as `component`. The enricher plugin `eventFields()`. A bare event does not get them until evlog fixes it (backlog #9041). ADR 0009.
+_Avoid_: Base fields (pino's word), global fields
+
 ### The sinks
 
 **Sink**:
-A destination of wide events: a file, an OTLP collector, Better Stack, Sentry, Cloud Logging. Each sink is an evlog adapter that `LogSinks` wraps. evlog calls the function a drain.
+A destination of wide events: a file, an OTLP collector, Better Stack, Sentry, Cloud Logging. Each sink is one evlog drain plugin: `FileSink` for the file on the machine, `RemoteSink` for an evlog adapter. evlog calls the function a drain.
 _Avoid_: Transport (pino's word), exporter (OpenTelemetry's word for traces)
 
 **Remote sink**:
-A sink that sends events off the machine. It can take `AllowedFields`.
+A sink that sends events off the machine. `RemoteSink`. It can take `AllowedFields`.
 _Avoid_: Cloud sink
 
 **Allowed fields**:
-The dotted keys of a wide event that may leave the machine through one remote sink. `AllowedFields`.
+The dotted keys of a wide event that may leave the machine through one remote sink. `AllowedFields`, the `allowedFields` option of `RemoteSink`.
 _Avoid_: Allow-list, keep keys (the collector's word for the same list)
 
 **Dropped batch**:
-A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. `LogsDroppedWarning` reports it.
+A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. Each sink reports its own with `LogsDroppedWarning`. A `RemoteSink` with `recordDropsIn` also writes it into a `FileSink` (`recordDrop()`).
 _Avoid_: Lost logs, undelivered
 
 ### The places

@@ -1,5 +1,7 @@
 # Three gaps of evlog are worked around here until evlog fixes them
 
+Superseded in part on 2026-12-17 (#6717) for gap 1. `eventFields()` sets the fields on request events and `withWideEvent()` events. No workaround gives them to a bare event: it waits for backlog #9041 ([ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
+
 Superseded in part on 2026-12-17 (#6717) for the home of the fields. The fields on every event are an option of `LogSinks`, not of `serverPreset()` ([ADR 0008](./0008-the-fields-on-every-event-live-on-log-sinks.md)).
 
 Status: Accepted 2026-12-17 (backlog #6717).

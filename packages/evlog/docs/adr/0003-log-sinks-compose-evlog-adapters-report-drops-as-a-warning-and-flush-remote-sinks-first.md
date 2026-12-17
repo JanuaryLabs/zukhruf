@@ -1,5 +1,7 @@
 # Log sinks compose evlog adapters, report drops as a warning, and flush remote sinks first
 
+Superseded on 2026-12-17 (#6717) by [ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): `LogSinks` is replaced by one class for each kind of destination, `FileSink` and `RemoteSink`, each one drain plugin. The composition of evlog adapters, the drop warning, the 0700 folder and the flush of a remote sink before the file sink stay true, now for each sink class.
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz on the OTLP sink in the first release ("Join now", 2026-12-17); the zukhruf session of 2026-12-17 on the rest, from the host survey and evlog's adapters.

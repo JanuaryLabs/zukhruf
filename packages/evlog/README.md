@@ -17,14 +17,12 @@ npm install @zukhruf/evlog evlog hono
 ```ts title="src/logging.ts"
 import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
 
-import { LogSinks, serverPreset } from '@zukhruf/evlog';
+import { FileSink, serverPreset } from '@zukhruf/evlog';
 
-const sinks = new LogSinks({
-  file: {
-    directory: '.evlog/logs/api',
-    maxFiles: 7,
-    maxBytesPerFile: 10 * 2 ** 20,
-  },
+const file = new FileSink({
+  directory: '.evlog/logs/api',
+  maxFiles: 7,
+  maxBytesPerFile: 10 * 2 ** 20,
 });
 
 export const config = defineEvlog({
@@ -34,12 +32,12 @@ export const config = defineEvlog({
     environment: process.env.DEPLOYMENT_ENVIRONMENT,
     commitHash: process.env.BUILD_SHA,
   },
-  plugins: sinks.plugins(),
+  plugins: [file.plugin()],
   exclude: ['/api/healthz', '/assets/**'],
 });
 
 initLogger(toLoggerConfig(config));
-export { sinks };
+export { file };
 export { log } from 'evlog';
 ```
 
@@ -105,52 +103,68 @@ An app adds its own paths in its config. evlog concatenates `redact.paths` and `
 
 ## Send events to a log store
 
-`LogSinks` takes evlog's own adapters. It writes no adapter of its own, except the one that evlog does not have ([ADR 0003](./docs/adr/0003-log-sinks-compose-evlog-adapters-report-drops-as-a-warning-and-flush-remote-sinks-first.md)).
+Each sink is one evlog drain plugin: `FileSink` for the file on the machine, and `RemoteSink` for one of evlog's own adapters. The package writes no adapter of its own, except the one that evlog does not have ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
 
 ```ts
 import { createBetterStackDrain } from 'evlog/better-stack';
 import { createOTLPDrain } from 'evlog/otlp';
 import { createSentryDrain } from 'evlog/sentry';
 
-import { AllowedFields, LogSinks } from '@zukhruf/evlog';
+import {
+  AllowedFields,
+  FileSink,
+  RemoteSink,
+  eventFields,
+} from '@zukhruf/evlog';
 
-const sinks = new LogSinks({
-  fields: { component: 'api' },
-  file: {
-    directory: process.env.LOG_DIR,
-    maxFiles: 7,
-    maxBytesPerFile: 10 * 2 ** 20,
-  },
-  remote: {
-    otlp: {
-      send: createOTLPDrain({
-        recordShape: 'compact',
-        semanticConventions: false,
-      }),
-      allowedFields: new AllowedFields([
-        'route',
-        'status',
-        'error.name',
-        'error.code',
-      ]),
-    },
-    'better-stack': { send: createBetterStackDrain() },
-    sentry: { send: createSentryDrain({ issues: true }) },
-  },
+const file = new FileSink({
+  directory: process.env.LOG_DIR,
+  maxFiles: 7,
+  maxBytesPerFile: 10 * 2 ** 20,
 });
+const otlp = new RemoteSink(
+  'otlp',
+  createOTLPDrain({ recordShape: 'compact', semanticConventions: false }),
+  {
+    allowedFields: new AllowedFields([
+      'route',
+      'status',
+      'error.name',
+      'error.code',
+    ]),
+    recordDropsIn: file,
+  },
+);
+const betterStack = new RemoteSink('better-stack', createBetterStackDrain());
+const sentry = new RemoteSink('sentry', createSentryDrain({ issues: true }));
+
+const plugins = [
+  eventFields({ component: 'api' }),
+  file.plugin(),
+  otlp.plugin(),
+  betterStack.plugin(),
+  sentry.plugin(),
+];
 ```
 
-`fields` are put on every event: an enricher of `sinks.plugins()` sets them on each request event and each `withWideEvent()` event, and `LogSinks` sets them on each event that it delivers, so a bare `log.info()` event has them in every sink too ([ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md)). evlog's own console output of a bare event does not have them.
+`eventFields(fields)` is the enricher plugin `event-fields`. It sets the fields on each request event and each `withWideEvent()` event. A bare `log.info()` event does not get them until evlog fixes that upstream (backlog #9041). No sink adds them, because a sink does not know the content of an event.
 
-For each sink, `LogSinks`:
+Each sink:
 
-1. Wraps the adapter in evlog's `createDrainPipeline`, and registers it as `drainPlugin(<name>)`.
-2. Gives a remote sink the event projected to its `allowedFields`, when it has them. The file sink keeps the whole event: it stays on the machine.
-3. Creates the file sink's folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
-4. Reports each batch that a pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A batch that a remote sink drops is also written as an event into the file sink.
-5. On `flush()` and on `[Symbol.asyncDispose]()`, flushes the remote sinks first, then the file sink, so the file also holds the record of a remote drop.
+1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. `FileSink`'s adapter is evlog's `createFsDrain`, and its name is `file`.
+2. `RemoteSink` gives its adapter the event projected to its `allowedFields`, when it has them. `FileSink` keeps the whole event: it stays on the machine.
+3. `FileSink` creates its folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
+4. Reports each batch that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A `RemoteSink` with `recordDropsIn` also writes the dropped batch as an event into that `FileSink` (`file.recordDrop()`).
+5. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
 
-Call `sinks.flush()` from the shutdown hook of the server (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error.
+Flush each remote sink before the file sink, so the file also holds the record of a remote drop. In a server, the sinks live as long as the process. Call the flushes from the shutdown hook (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error:
+
+```ts
+await Promise.all([otlp.flush(), betterStack.flush(), sentry.flush()]);
+await file.flush();
+```
+
+Do not declare a sink with `await using` at the top level of a module: it is disposed when the module finishes its evaluation.
 
 ## Log work outside a request
 
@@ -190,7 +204,20 @@ better-auth answers every auth call under one catch-all route (`/api/auth/*`). C
 
 ## Log from a CLI or a daemon
 
-The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `LogSinks` and `withWideEvent()` only.
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `eventFields()`, `FileSink`, `RemoteSink` and `withWideEvent()` only.
+
+In a scope that ends, such as a CLI run, a job or a test, declare the sinks with `await using`, the file sink first. Explicit resource management disposes in the reverse order, so the remote sink is flushed before the file sink:
+
+```ts
+await using file = new FileSink({
+  directory: '.evlog/logs/cli',
+  maxFiles: 7,
+  maxBytesPerFile: 10 * 2 ** 20,
+});
+await using otlp = new RemoteSink('otlp', createOTLPDrain(), {
+  recordDropsIn: file,
+});
+```
 
 ## Log from a library
 
@@ -200,11 +227,11 @@ A library that logs declares `evlog` as a peer dependency of the host's major ve
 
 Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
 
-| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                                                                                                                                           |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `new LogSinks({ fields })` adds the fields in an enricher of `sinks.plugins()` (request and `withWideEvent()` events), and adds them to each event that it delivers (bare `log.*` events), so the fields exist in one place ([ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md)). |
-| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                                                                                                                                           |
-| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                                                                                                                                         |
+| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)). |
+| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                                                                                                                                                    |
+| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                                                                                                                                                  |
 
 ## Errors
 
@@ -214,11 +241,11 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 
 ## What the package does not do
 
-- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `LogSinks` takes them.
+- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them.
 - **It has no browser logger.** The browser side is `evlog/browser`.
 - **It does not choose which fields leave the machine.** Each app gives its own `AllowedFields`.
-- **It does not route alerts.** An alert channel, such as ntfy, is a sink that the app gives to `LogSinks`.
+- **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
 - **It does not support a framework other than Hono.** Every server in scope uses Hono (#6717).
 
 ## Who uses it
@@ -226,12 +253,12 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 | Consumer                                                      | How                                                                                                  | Record                            |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
-| Meddit backend                                                | Every part: sinks with OTLP and file, `traceContext()`, `nameAuthOperation()`                        | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `LogSinks({ fields })`, OTLP sink, `clientLogs()`, `betterAuthLogger()`                              | text2sql #6707                    |
-| semantic-layer server                                         | Better Stack and Sentry sinks                                                                        | semantic-layer #9018              |
+| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                | meddit #9017                      |
+| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
+| semantic-layer server                                         | Better Stack and Sentry `RemoteSink`s                                                                | semantic-layer #9018              |
 | virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
 | factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
-| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `LogSinks` file sink                                             | agent-plugin #9019                |
+| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                       | agent-plugin #9019                |
 
 datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
@@ -257,15 +284,29 @@ datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 // @zukhruf/evlog: imports evlog and @zukhruf/async only
 export function serverPreset(): EvlogConfig;
 
-export class LogSinks implements AsyncDisposable {
+export function eventFields(
+  fields: Readonly<Record<string, string>>,
+): EvlogPlugin;
+
+export class FileSink implements AsyncDisposable {
   constructor(options: {
-    fields?: Readonly<Record<string, string>>;
-    file?: { directory: string; maxFiles: number; maxBytesPerFile: number };
-    remote?: Readonly<
-      Record<string, { send: DrainFn; allowedFields?: AllowedFields }>
-    >;
+    directory: string;
+    maxFiles: number;
+    maxBytesPerFile: number;
   });
-  plugins(): EvlogPlugin[];
+  plugin(): EvlogPlugin;
+  recordDrop(drop: LogsDroppedWarning): void;
+  flush(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+export class RemoteSink implements AsyncDisposable {
+  constructor(
+    name: string,
+    send: DrainFn,
+    options?: { allowedFields?: AllowedFields; recordDropsIn?: FileSink },
+  );
+  plugin(): EvlogPlugin;
   flush(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -310,9 +351,10 @@ export function createCloudLoggingDrain(): DrainFn;
 
 - [ADR 0001](./docs/adr/0001-the-package-sets-up-evlog-for-node-servers-with-hono-on-evlogs-own-extension-points.md): the package sets up evlog for Node servers with Hono, on evlog's own extension points.
 - [ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md): the level of a request follows its HTTP status.
-- [ADR 0003](./docs/adr/0003-log-sinks-compose-evlog-adapters-report-drops-as-a-warning-and-flush-remote-sinks-first.md): log sinks compose evlog adapters, report drops as a warning, and flush remote sinks first.
+- [ADR 0003](./docs/adr/0003-log-sinks-compose-evlog-adapters-report-drops-as-a-warning-and-flush-remote-sinks-first.md): log sinks compose evlog adapters, report drops as a warning, and flush remote sinks first (superseded by ADR 0009).
 - [ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md): request logging is one middleware that reads the request through Hono's context storage.
 - [ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md): a unit of work outside a request is one wide event on evlog's toolkit.
 - [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md): three gaps of evlog are worked around here until evlog fixes them.
 - [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app.
-- [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks`.
+- [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks` (superseded by ADR 0009).
+- [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): each sink is its own drain plugin, and the fields of every event are their own plugin.

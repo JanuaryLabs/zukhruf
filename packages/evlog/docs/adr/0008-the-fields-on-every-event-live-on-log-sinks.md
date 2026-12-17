@@ -1,5 +1,7 @@
 # The fields on every event live on LogSinks
 
+Superseded on 2026-12-17 (#6717) by [ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): the fields on every event are the plugin `eventFields()`, not an option of `LogSinks`. No sink adds them to a bare event.
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz ("On LogSinks", 2026-12-17); the zukhruf session of 2026-12-17 found the flaw while it planned unit 2.
