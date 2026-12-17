@@ -20,6 +20,7 @@ It pools the first 2 documents of two runs on topics whose query ids are also do
 import {
   DepthPool,
   JsonQrels,
+  MemoryCorpus,
   Qrels,
   TestCollection,
   Topics,
@@ -30,11 +31,13 @@ import {
 
 // Each query is also a document of the corpus, under the same id.
 const topics = new Topics({
-  corpus: new Map(
-    ['q1', 'q2', 'a', 'b', 'c', 'd', 'e'].map((id) => [
-      id,
-      { title: undefined, text: `the text of ${id}` },
-    ]),
+  corpus: new MemoryCorpus(
+    new Map(
+      ['q1', 'q2', 'a', 'b', 'c', 'd', 'e'].map((id) => [
+        id,
+        { title: undefined, text: `the text of ${id}` },
+      ]),
+    ),
   ),
   queries: new Map([
     ['q1', 'the text of q1'],

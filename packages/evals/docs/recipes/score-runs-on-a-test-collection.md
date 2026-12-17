@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  MemoryCorpus,
   NormalizedDcg,
   RankedPrecision,
   ReciprocalRank,
@@ -32,11 +33,13 @@ import {
 
 // Each query is also a document of the corpus, under the same id.
 const collection = new TestCollection({
-  corpus: new Map(
-    ['q1', 'q2', 'q3', 'a', 'b', 'c', 'd'].map((id) => [
-      id,
-      { title: undefined, text: `the text of ${id}` },
-    ]),
+  corpus: new MemoryCorpus(
+    new Map(
+      ['q1', 'q2', 'q3', 'a', 'b', 'c', 'd'].map((id) => [
+        id,
+        { title: undefined, text: `the text of ${id}` },
+      ]),
+    ),
   ),
   queries: new Map([
     ['q1', 'the text of q1'],
