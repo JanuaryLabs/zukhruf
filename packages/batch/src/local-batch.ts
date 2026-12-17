@@ -89,12 +89,13 @@ export class LocalBatch implements Batch {
     signal,
   }: BatchOptions): Promise<BatchEstimate> {
     // An empty send makes no call (ADR 0008).
-    if (requests.length === 0) return freeEstimate(0);
+    if (requests.length === 0)
+      return freeEstimate({ requests: 0, attempts: 0 });
     const priced = requests.flatMap((request) =>
       this.#priced(this.#defaults.request(request)),
     );
     if (this.#counter === undefined)
-      return { status: 'uncounted', requests: requests.length };
+      return { status: 'uncounted', requests: requests.length, attempts: 1 };
     return countedEstimate({
       counter: this.#counter,
       prices: this.#prices,

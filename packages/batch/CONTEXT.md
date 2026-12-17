@@ -20,12 +20,32 @@ _Avoid_: Sender, grading, driver, queue
 A batch that the provider runs through its batch API, at its batch price, within its batch window.
 _Avoid_: Async batch, offline batch
 
+**Route**:
+One batch API and the model it runs: the model and provider options that a request without its own goes to, and the token counter of that API. A provider batch sends through one route or more, which may be of other providers and other models.
+_Avoid_: Provider (the AI SDK's provider id, which a route's API carries), endpoint, lane
+
+**Sending**:
+How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls.
+_Avoid_: Strategy, policy, mode
+
+**Attempt**:
+One provider batch that a send started on one route, with the ids of the requests it holds: running, stalled or ended. Only an ended attempt has results.
+_Avoid_: Try, job, retry
+
+**Stall**:
+An attempt whose count of completed requests has not risen for the time that the stall rule gives. A rise of failed requests is no progress. A stalled attempt is not cancelled: it races its successor, and the first answer of each request is the one given. It holds no request back from the next route.
+_Avoid_: Timeout, hang, deadline
+
+**Failover**:
+The sending that starts the next route, with every request that has no answer yet, when an attempt stalls or ends without answering some requests.
+_Avoid_: Fallback, retry
+
 **Local batch**:
 A batch that runs each request as its own call from this process, a limited number at once, at the full price.
 _Avoid_: Fallback, emulated batch, live batch
 
 **Reference**:
-The file that holds a running provider batch and the sha256 of its requests (with the batch's model and provider options filled in) and output, so that a new process can attach to the same batch.
+The file that holds every attempt of a send: its route, its batch, the ids it holds and the sha256 of those requests (with its route's model and provider options filled in) and output, so that a new process can attach to the same batches.
 _Avoid_: Checkpoint, state file, handle
 
 **Output**:
@@ -41,21 +61,21 @@ What one succeeded result cost, in US dollars: genai-prices' `input_price`, `out
 _Avoid_: Price (the rate per token, not the amount)
 
 **Estimate**:
-What a send of the same requests would pay, known before the send: counted, resumed or uncounted ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)).
+What a send of the same requests would pay, known before the send: counted, resumed or uncounted, with the most attempts that the send can start ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)).
 _Avoid_: Quote, forecast, budget (the host's limit, not the package's)
 
 **Token counter**:
-The provider's own count of a request's input tokens, through its count endpoint (Anthropic's `POST /v1/messages/count_tokens`), and the most output tokens the request lets the model give. The host gives one to a batch. The package never counts tokens itself.
+The provider's own count of a request's input tokens, through its count endpoint (Anthropic's `POST /v1/messages/count_tokens`), and the most output tokens the request lets the model give. The host gives one to each route, or to a local batch. The package never counts tokens itself.
 _Avoid_: Tokenizer, token estimator
 
 **Counted**:
-An estimate with the summed input tokens, the summed most output tokens, and the cost from no output (low) up to the most output (high) of each request.
+An estimate with the summed input tokens, the summed most output tokens, and the cost from no output on the first route (low) up to the most output of each request on every route (high).
 _Avoid_: Priced, exact
 
 **Resumed**:
-An estimate of a provider batch whose reference holds a batch of the same requests. A send attaches to that batch, so nothing new is paid.
+An estimate of a provider batch whose reference holds attempts of the same requests on the same routes. A send attaches to them, so nothing new is paid for them.
 _Avoid_: Cached, paid
 
 **Uncounted**:
-An estimate of a batch with no token counter: the cost is not known.
+An estimate of a batch with a route, or a local batch, with no token counter: the cost is not known.
 _Avoid_: Unknown, free

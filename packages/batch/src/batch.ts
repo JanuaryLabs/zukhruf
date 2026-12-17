@@ -65,20 +65,28 @@ export type LanguageModelProvider = {
 // for the requests, and their cost from no output (low) up to each
 // request's max output (high); resumed, when a saved batch of the same
 // requests runs already, so nothing new is paid; or uncounted, when the
-// batch has no token counter, so the cost is not known.
+// batch has no token counter, so the cost is not known. attempts is the
+// most batches, or rounds of calls, that the send can start: a failover
+// can run every request once on each of its routes (ADR 0012), and high
+// prices that worst case.
 export type BatchEstimate =
   | {
       readonly status: 'counted';
       readonly requests: number;
       readonly inputTokens: number;
       readonly maxOutputTokens: number;
+      readonly attempts: number;
       readonly cost: {
         readonly low: ModelPriceCalculationResult;
         readonly high: ModelPriceCalculationResult;
       };
     }
   | { readonly status: 'resumed'; readonly requests: number }
-  | { readonly status: 'uncounted'; readonly requests: number };
+  | {
+      readonly status: 'uncounted';
+      readonly requests: number;
+      readonly attempts: number;
+    };
 
 // The tokens of one request as its provider counts them: its input, and the
 // most output that the request lets the model give.

@@ -8,7 +8,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 
-import type { BatchApi } from '../provider-batch.ts';
+import type { BatchApi } from '../route.ts';
 
 // OpenRouter's Batch API (POST /batches, GET /batches/{id},
 // GET /batches/{id}/results) as a batch API of the AI SDK (ADR 0011). No
@@ -138,8 +138,10 @@ export class OpenRouterBatch implements BatchApi {
 
   // Reads the results pages as OpenRouter's docs do: the first page at once,
   // so that its 409 (the batch still settles) reaches the AI SDK's retry,
-  // and the batch itself only when that page is empty, since a failed,
-  // expired or cancelled batch with no output answers an empty page.
+  // and the batch itself only when that page is empty. A failed, expired or
+  // cancelled batch with no output answers an empty page: it gives no item,
+  // and ProviderBatch passes its requests to the next route, or gives each a
+  // failed result with the batch's status and error (ADR 0012).
   async doGetBatchResults(
     options: OperationOptions,
   ): Promise<ReadableStream<ItemResult>> {
@@ -165,9 +167,7 @@ export class OpenRouterBatch implements BatchApi {
           data: batch,
           message: `OpenRouter batch "${batchId}" completed without results.`,
         });
-      throw new Error(
-        `OpenRouter batch "${batchId}" ended as ${batch.status} with no results${batch.error == null ? '' : `: ${batch.error.message}`}`,
-      );
+      return ReadableStream.from<ItemResult>([]);
     }
     return ReadableStream.from(this.#items(first, read, abortSignal));
   }

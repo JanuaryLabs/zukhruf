@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type {
   Experimental_BatchV4,
   Experimental_BatchV4ItemResult,
   Experimental_BatchV4StartOptions,
+  Experimental_BatchV4Status,
 } from '@ai-sdk/provider';
 import { calcPrice } from '@pydantic/genai-prices';
 import { createClock } from '@sinonjs/fake-timers';
@@ -17,10 +19,13 @@ import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
+import { Running } from './attempt.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
 import type { BatchRequest, BatchResult } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
-import { ProviderBatch } from './provider-batch.ts';
+import { type BatchProgress, ProviderBatch } from './provider-batch.ts';
+import { Route } from './route.ts';
+import { Failover, NoNewCompletedFor, WaitForEnd } from './sending.ts';
 import { UnknownPriceError } from './unknown-price-error.ts';
 
 const score = z.object({ score: z.literal([0, 1, 2, 3]) });
@@ -130,8 +135,10 @@ describe('ProviderBatch', () => {
     });
     const clock = createClock();
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock,
@@ -176,8 +183,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -218,8 +227,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const options = {
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -261,8 +272,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const options = {
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -291,7 +304,7 @@ describe('ProviderBatch', () => {
     );
 
     // Assert
-    assert.equal(during.batch.id, 'batch-1');
+    assert.equal(during.attempts[0].batch.id, 'batch-1');
     assert.equal(fake.started.length, 1);
     assert.deepEqual(
       resumed.map(({ id }) => id),
@@ -309,8 +322,10 @@ describe('ProviderBatch', () => {
     });
     const clock = createClock();
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock,
@@ -355,8 +370,10 @@ describe('ProviderBatch', () => {
       }),
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -410,8 +427,10 @@ describe('ProviderBatch', () => {
       },
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -461,8 +480,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -523,8 +544,10 @@ describe('ProviderBatch', () => {
       },
     };
     const batch = new ProviderBatch({
-      provider: refusing,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: refusing, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -555,8 +578,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -586,8 +611,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -621,8 +648,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -655,9 +684,14 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
-      providerOptions: { anthropic: { effort: 'low' } },
+      sending: new WaitForEnd(
+        new Route({
+          api: fake.provider,
+          model: 'claude-haiku-5-5',
+          providerOptions: { anthropic: { effort: 'low' } },
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -691,9 +725,16 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
-      providerOptions: { anthropic: { effort: 'low', sendReasoning: false } },
+      sending: new WaitForEnd(
+        new Route({
+          api: fake.provider,
+          model: 'claude-haiku-5-5',
+          providerOptions: {
+            anthropic: { effort: 'low', sendReasoning: false },
+          },
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -742,8 +783,10 @@ describe('ProviderBatch', () => {
     const controller = new AbortController();
     const first = Array.fromAsync(
       new ProviderBatch({
-        provider: fake.provider,
-        model: 'claude-haiku-5-5',
+        sending: new WaitForEnd(
+          new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+        ),
+        progress: () => {},
         reference,
         interval: 1_000,
         clock: createClock(),
@@ -760,8 +803,10 @@ describe('ProviderBatch', () => {
     // Act
     const second = Array.fromAsync(
       new ProviderBatch({
-        provider: fake.provider,
-        model: 'claude-sonnet-5',
+        sending: new WaitForEnd(
+          new Route({ api: fake.provider, model: 'claude-sonnet-5' }),
+        ),
+        progress: () => {},
         reference,
         interval: 1_000,
         clock: createClock(),
@@ -794,8 +839,10 @@ describe('ProviderBatch', () => {
     const controller = new AbortController();
     const first = Array.fromAsync(
       new ProviderBatch({
-        provider: fake.provider,
-        model: 'claude-haiku-5-5',
+        sending: new WaitForEnd(
+          new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+        ),
+        progress: () => {},
         reference,
         interval: 1_000,
         clock: createClock(),
@@ -812,9 +859,14 @@ describe('ProviderBatch', () => {
     // Act
     const second = Array.fromAsync(
       new ProviderBatch({
-        provider: fake.provider,
-        model: 'claude-haiku-5-5',
-        providerOptions: { anthropic: { effort: 'low' } },
+        sending: new WaitForEnd(
+          new Route({
+            api: fake.provider,
+            model: 'claude-haiku-5-5',
+            providerOptions: { anthropic: { effort: 'low' } },
+          }),
+        ),
+        progress: () => {},
         reference,
         interval: 1_000,
         clock: createClock(),
@@ -913,11 +965,16 @@ describe('ProviderBatch', () => {
     }
     const clock = createClock();
     const batch = new ProviderBatch({
-      provider: createAnthropic({
-        apiKey: 'test',
-        fetch: messageBatches,
-      }).experimental_batch(),
-      model: 'claude-haiku-4-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: createAnthropic({
+            apiKey: 'test',
+            fetch: messageBatches,
+          }).experimental_batch(),
+          model: 'claude-haiku-4-5',
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock,
@@ -1009,8 +1066,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -1048,8 +1107,10 @@ describe('ProviderBatch', () => {
       answer: succeeded,
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -1131,8 +1192,10 @@ describe('ProviderBatch', () => {
       },
     });
     const batch = new ProviderBatch({
-      provider: fake.provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -1164,12 +1227,17 @@ describe('ProviderBatch', () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');
     const providerBatch = new ProviderBatch({
-      provider: scriptedProvider({
-        pendingChecks: 0,
-        ending: 'completed',
-        answer: succeeded,
-      }).provider,
-      model: 'claude-haiku-4-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: scriptedProvider({
+            pendingChecks: 0,
+            ending: 'completed',
+            answer: succeeded,
+          }).provider,
+          model: 'claude-haiku-4-5',
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -1204,5 +1272,1207 @@ describe('ProviderBatch', () => {
     assert.equal(batched.usage.outputTokens, local.usage.outputTokens);
     assert.ok(batched.cost.total_price > 0);
     assert.equal(batched.cost.total_price * 2, local.cost.total_price);
+  });
+});
+
+// A batch API of one route that runs no model. status gives the status of
+// its batch at each status check (1, 2, …), and answer the row of each
+// request, or no row. It keeps the requests of each batch it starts, named
+// `${name}-1`, …, and counts the checks and the result reads. checked(n)
+// resolves once n checks happened, so a test moves the clock only after the
+// wait has begun.
+function routeApi({
+  name,
+  status,
+  answer,
+}: {
+  readonly name: string;
+  readonly status: (check: number) => Experimental_BatchV4Status;
+  readonly answer: (id: string) => Experimental_BatchV4ItemResult | undefined;
+}) {
+  const started: Experimental_BatchV4StartOptions[] = [];
+  const waits: { readonly count: number; readonly resolve: () => void }[] = [];
+  let checks = 0;
+  let reads = 0;
+  const provider: Experimental_BatchV4 = {
+    specificationVersion: 'v4',
+    provider: 'anthropic.batch',
+    supportedUrls: {},
+    async doStartBatch(options) {
+      started.push(options);
+      return {
+        batchId: `${name}-${started.length}`,
+        status: 'pending',
+        warnings: [],
+      };
+    },
+    async doGetBatchStatus() {
+      checks++;
+      for (const wait of waits) if (checks >= wait.count) wait.resolve();
+      return status(checks);
+    },
+    async doGetBatchResults() {
+      reads++;
+      const batch = started.at(-1);
+      if (batch === undefined) throw new TypeError(`${name} started no batch`);
+      return ReadableStream.from(
+        batch.requests.flatMap(({ id }) => {
+          const item = answer(id);
+          return item === undefined ? [] : [item];
+        }),
+      );
+    },
+  };
+  return {
+    provider,
+    started,
+    sentIds(batch: number): readonly string[] {
+      const options = started[batch];
+      if (options === undefined)
+        throw new TypeError(`${name} started no batch ${batch}`);
+      return options.requests.map(({ id }) => id);
+    },
+    reads: () => reads,
+    checked(count: number): Promise<void> {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waits.push({ count, resolve });
+      if (checks >= count) resolve();
+      return promise;
+    },
+  };
+}
+
+// A pending status whose counts are those of the check.
+function pending(completed: number, failed = 0): Experimental_BatchV4Status {
+  return {
+    status: 'pending',
+    requestCounts: {
+      total: 100,
+      pending: 100 - completed - failed,
+      completed,
+      failed,
+    },
+  };
+}
+
+// The progress events of a send, and seen(kind, n), which resolves once n
+// events of that kind came.
+function recorder() {
+  const events: BatchProgress[] = [];
+  const waits: {
+    readonly kind: BatchProgress['kind'];
+    readonly count: number;
+    readonly resolve: () => void;
+  }[] = [];
+  const count = (kind: BatchProgress['kind']) =>
+    events.filter((event) => event.kind === kind).length;
+  return {
+    events,
+    progress(event: BatchProgress) {
+      events.push(event);
+      for (const wait of waits)
+        if (count(wait.kind) >= wait.count) wait.resolve();
+    },
+    seen(kind: BatchProgress['kind'], times: number): Promise<void> {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      waits.push({ kind, count: times, resolve });
+      if (count(kind) >= times) resolve();
+      return promise;
+    },
+  };
+}
+
+const savedFile = z.object({
+  attempts: z.array(
+    z.object({
+      route: z.number(),
+      batch: z.object({ id: z.string() }),
+      ids: z.array(z.string()),
+      stalledAt: z.string().optional(),
+    }),
+  ),
+});
+
+// Moves the clock one interval of 1 s at a time, each time once api had
+// its next status check, from check `from` to check `to`.
+async function polls(
+  clock: ReturnType<typeof createClock>,
+  api: ReturnType<typeof routeApi>,
+  from: number,
+  to: number,
+) {
+  for (let check = from; check <= to; check++) {
+    await api.checked(check);
+    await clock.tickAsync(1_000);
+  }
+}
+
+// Moves the clock one interval of 1 s at a time, each time once the send
+// waits for its next poll, until the send settles; it throws after
+// `intervals` intervals.
+async function settled<T>(
+  clock: ReturnType<typeof createClock>,
+  sent: Promise<T>,
+  intervals: number,
+): Promise<T> {
+  let done = false;
+  sent.then(
+    () => {
+      done = true;
+    },
+    () => {
+      done = true;
+    },
+  );
+  for (let moved = 0; !done;) {
+    if (clock.countTimers() === 0) {
+      await setImmediate();
+      continue;
+    }
+    if (moved === intervals)
+      throw new Error(`The send did not settle within ${intervals} intervals`);
+    moved++;
+    await clock.tickAsync(1_000);
+  }
+  return sent;
+}
+
+describe('ProviderBatch failover', () => {
+  test("a route whose completed count stays flat for the stall time starts the next route with every request, says 'stalled', and the file lists both attempts", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+    const controller = new AbortController();
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await first.checked(4);
+    await seen.seen('stalled', 1);
+    const file = savedFile.parse(JSON.parse(await readFile(reference, 'utf8')));
+    controller.abort(new Error('the test ended'));
+    await assert.rejects(sent);
+
+    // Assert
+    assert.deepEqual(second.sentIds(0), ['q1', 'q2']);
+    assert.deepEqual(
+      seen.events
+        .filter(({ kind }) => kind === 'started' || kind === 'stalled')
+        .map(({ kind, batch }) => [kind, batch]),
+      [
+        ['started', 'first-1'],
+        ['stalled', 'first-1'],
+        ['started', 'second-1'],
+      ],
+    );
+    assert.deepEqual(
+      file.attempts.map(({ route, batch, ids, stalledAt }) => [
+        route,
+        batch.id,
+        ids,
+        typeof stalledAt,
+      ]),
+      [
+        [0, 'first-1', ['q1', 'q2'], 'string'],
+        [1, 'second-1', ['q1', 'q2'], 'undefined'],
+      ],
+    );
+  });
+
+  test('a route whose completed count rises at each check never stalls, though it runs longer than the stall time', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => (check > 6 ? { status: 'completed' } : pending(check)),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 6);
+    const results = await sent;
+
+    // Assert
+    assert.equal(second.started.length, 0);
+    assert.ok(!seen.events.some(({ kind }) => kind === 'stalled'));
+    assert.deepEqual(
+      results.map(({ id }) => id),
+      ['q1', 'q2'],
+    );
+  });
+
+  test('a route whose failed count rises while its completed count stays flat stalls', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => pending(5, check),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+    const controller = new AbortController();
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    controller.abort(new Error('the test ended'));
+    await assert.rejects(sent);
+
+    // Assert
+    assert.equal(second.started.length, 1);
+  });
+
+  test('when the next route ends first, each request comes once, from that route, and the stalled batch is never read', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const late = new Route({ api: second.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [new Route({ api: first.provider, model: 'claude-haiku-5-5' }), late],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    await clock.tickAsync(1_000);
+    await polls(clock, second, 1, 1);
+    const results = await sent;
+
+    // Assert
+    assert.deepEqual(
+      results.map(({ id, route }) => [id, route === late]),
+      [
+        ['q1', true],
+        ['q2', true],
+      ],
+    );
+    assert.equal(first.reads(), 0);
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test("a next route with another model sends each request with that model, and its results name that route and carry that model's price", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const sonnet = new Route({
+      api: second.provider,
+      model: 'claude-sonnet-5',
+    });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [new Route({ api: first.provider, model: 'claude-haiku-5-5' }), sonnet],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+    const price = calcPrice(
+      { input_tokens: 10, output_tokens: 3 },
+      'claude-sonnet-5',
+      { providerId: 'anthropic', priceContext: { processing: 'batch' } },
+    );
+    assert.ok(price);
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          { id: 'q2', type: 'text', prompt: 'grade q2' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    await clock.tickAsync(1_000);
+    await polls(clock, second, 1, 1);
+    const results = await sent;
+
+    // Assert
+    assert.deepEqual(
+      first.started[0]?.requests.map(({ modelId }) => modelId),
+      ['claude-haiku-5-5', 'claude-haiku-5-5'],
+    );
+    assert.deepEqual(
+      second.started[0]?.requests.map(({ modelId }) => modelId),
+      ['claude-sonnet-5', 'claude-sonnet-5'],
+    );
+    assert.deepEqual(
+      results.map((result) => [
+        result.id,
+        result.route === sonnet,
+        result.status === 'succeeded' ? result.cost.total_price : undefined,
+      ]),
+      [
+        ['q1', true, price.total_price],
+        ['q2', true, price.total_price],
+      ],
+    );
+  });
+
+  test('a request with its own model, failed over to a route of another model, names the model it was sent to and the route that answered it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const sonnet = new Route({
+      api: second.provider,
+      model: 'claude-sonnet-5',
+    });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [new Route({ api: first.provider, model: 'claude-haiku-5-5' }), sonnet],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: () => {},
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.deepEqual(
+      second.started[0]?.requests.map(({ modelId }) => modelId),
+      ['claude-haiku-5-5', 'claude-haiku-5-5'],
+    );
+    assert.deepEqual(
+      results.map(({ id, route, model }) => [id, route === sonnet, model]),
+      [
+        ['q1', true, 'claude-haiku-5-5'],
+        ['q2', true, 'claude-haiku-5-5'],
+      ],
+    );
+  });
+
+  test('when the stalled batch ends first, its answered requests come from it, and the next route gives only the rest', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) =>
+        check > 4 ? { status: 'failed', rawStatus: 'expired' } : pending(0),
+      answer: (id) =>
+        id === 'q1' ? succeeded(id) : { type: 'text', id, status: 'expired' },
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const late = new Route({ api: second.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover([early, late], new NoNewCompletedFor(3_000)),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    await clock.tickAsync(1_000);
+    await polls(clock, second, 1, 1);
+    const results = await sent;
+
+    // Assert
+    assert.deepEqual(
+      results.map(({ id, status, route }) => [
+        id,
+        status,
+        route === early ? 'early' : 'late',
+      ]),
+      [
+        ['q1', 'succeeded', 'early'],
+        ['q2', 'succeeded', 'late'],
+      ],
+    );
+  });
+
+  test('a batch that ends with no rows passes its requests to the next route, and on the last route they come back failed with its status, and the send does not reject', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const ended = (check: number): Experimental_BatchV4Status =>
+      check > 1
+        ? {
+            status: 'failed',
+            rawStatus: 'expired',
+            error: { message: 'the window passed' },
+          }
+        : pending(0);
+    const first = routeApi({
+      name: 'first',
+      status: ended,
+      answer: () => undefined,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: ended,
+      answer: () => undefined,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const last = new Route({ api: second.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [new Route({ api: first.provider, model: 'claude-haiku-5-5' }), last],
+        new NoNewCompletedFor(3_600_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 1);
+    await seen.seen('started', 2);
+    await clock.tickAsync(1_000);
+    await polls(clock, second, 1, 1);
+    const results = await sent;
+
+    // Assert
+    assert.deepEqual(second.sentIds(0), ['q1', 'q2']);
+    assert.deepEqual(
+      results.map((result) => [
+        result.id,
+        result.route === last,
+        result.status === 'failed' ? result.error.message : result.status,
+      ]),
+      [
+        [
+          'q1',
+          true,
+          'Batch second-1 ended as failed (expired) with no result for request q1: the window passed',
+        ],
+        [
+          'q2',
+          true,
+          'Batch second-1 ended as failed (expired) with no result for request q2: the window passed',
+        ],
+      ],
+    );
+  });
+
+  test('when the next route ends with no rows while the stalled attempt still runs, the route after it starts at once with those requests, and the first answer of each request wins', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) =>
+        check > 6 ? { status: 'failed', rawStatus: 'expired' } : pending(0),
+      answer: (id) =>
+        id === 'q1' ? succeeded(id) : { type: 'text', id, status: 'expired' },
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => ({ status: 'failed', rawStatus: 'failed' }),
+      answer: () => undefined,
+    });
+    const third = routeApi({
+      name: 'third',
+      status: (check) => (check > 2 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const last = new Route({ api: third.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          early,
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+          last,
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.deepEqual(third.sentIds(0), ['q1', 'q2']);
+    assert.deepEqual(
+      seen.events
+        .filter(({ kind }) => kind === 'started' || kind === 'ended')
+        .map(({ kind, batch }) => [kind, batch]),
+      [
+        ['started', 'first-1'],
+        ['started', 'second-1'],
+        ['ended', 'second-1'],
+        ['started', 'third-1'],
+        ['ended', 'first-1'],
+        ['ended', 'third-1'],
+      ],
+    );
+    assert.deepEqual(
+      results.map(({ id, status, route }) => [
+        id,
+        status,
+        route === early ? 'early' : route === last ? 'last' : 'other',
+      ]),
+      [
+        ['q1', 'succeeded', 'early'],
+        ['q2', 'succeeded', 'last'],
+      ],
+    );
+  });
+
+  test('on the last route, a request that its batch ended without stays unanswered while a stalled attempt that holds it still runs, and takes that attempt’s answer', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => (check > 6 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => ({ status: 'failed', rawStatus: 'failed' }),
+      answer: () => undefined,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [early, new Route({ api: second.provider, model: 'claude-haiku-5-5' })],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.deepEqual(
+      results.map(({ id, status, route }) => [id, status, route === early]),
+      [
+        ['q1', 'succeeded', true],
+        ['q2', 'succeeded', true],
+      ],
+    );
+  });
+
+  test('once the stalled attempt answered every request, the send gives each once, deletes the file and checks the next route no more', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => (check > 5 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => {
+        if (check > 1) throw new Error('second status: network down');
+        return pending(0);
+      },
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [early, new Route({ api: second.provider, model: 'claude-haiku-5-5' })],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: () => {},
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.equal(second.started.length, 1);
+    assert.deepEqual(
+      results.map(({ id, route }) => [id, route === early]),
+      [
+        ['q1', true],
+        ['q2', true],
+      ],
+    );
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test('when both attempts end in the same round and the first answered every request, the batch of the second is never read', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => (check > 5 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [early, new Route({ api: second.provider, model: 'claude-haiku-5-5' })],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: () => {},
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.equal(second.reads(), 0);
+    assert.deepEqual(
+      results.map(({ id, route }) => [id, route === early]),
+      [
+        ['q1', true],
+        ['q2', true],
+      ],
+    );
+  });
+
+  test('estimate throws BatchMismatchError for a file whose last attempt stalled, as send does', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const options = {
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    };
+    const controller = new AbortController();
+    const crashed = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await seen.seen('started', 1);
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(crashed);
+    const file = z
+      .object({ attempts: z.array(z.looseObject({})) })
+      .parse(JSON.parse(await readFile(reference, 'utf8')));
+    await writeFile(
+      reference,
+      JSON.stringify({
+        attempts: file.attempts.map((attempt) => ({
+          ...attempt,
+          stalledAt: new Date(0).toISOString(),
+        })),
+      }),
+    );
+
+    // Act
+    const estimate = new ProviderBatch(options).estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    await assert.rejects(estimate, BatchMismatchError);
+    await assert.rejects(
+      Array.fromAsync(
+        new ProviderBatch(options).send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      BatchMismatchError,
+    );
+  });
+
+  test('a rerun after a crash during the second attempt attaches to both batches, starts none, and gives each request once', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 2 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const options = {
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    };
+    const controller = new AbortController();
+    const crashed = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(crashed);
+
+    // Act
+    const rerun = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, second, 1, 2);
+    const results = await rerun;
+
+    // Assert
+    assert.equal(first.started.length, 1);
+    assert.equal(second.started.length, 1);
+    assert.deepEqual(
+      results.map(({ id }) => id),
+      ['q1', 'q2'],
+    );
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test('a file whose attempt names a route that the sending does not have throws BatchMismatchError and starts no batch', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const early = new Route({ api: first.provider, model: 'claude-haiku-5-5' });
+    const controller = new AbortController();
+    const crashed = Array.fromAsync(
+      new ProviderBatch({
+        sending: new Failover(
+          [
+            early,
+            new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+          ],
+          new NoNewCompletedFor(3_000),
+        ),
+        reference,
+        interval: 1_000,
+        clock,
+        progress: seen.progress,
+      }).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(crashed);
+
+    // Act
+    const rerun = Array.fromAsync(
+      new ProviderBatch({
+        sending: new WaitForEnd(early),
+        reference,
+        interval: 1_000,
+        clock,
+        progress: () => {},
+      }).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(rerun, BatchMismatchError);
+    assert.equal(first.started.length, 1);
+    assert.equal(second.started.length, 1);
+  });
+
+  test('WaitForEnd never starts a second batch, however long the completed count stays flat', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const only = routeApi({
+      name: 'only',
+      status: (check) => (check > 20 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({ api: only.provider, model: 'claude-haiku-5-5' }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, only, 1, 20);
+    const results = await sent;
+
+    // Assert
+    assert.equal(only.started.length, 1);
+    assert.ok(!seen.events.some(({ kind }) => kind === 'stalled'));
+    assert.equal(results.length, 2);
+  });
+
+  test("the attempt on a failover's last route starts nothing more, however long its completed count stays flat", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 10 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, first, 1, 3);
+    await seen.seen('stalled', 1);
+    await clock.tickAsync(1_000);
+    await polls(clock, second, 1, 10);
+    const results = await sent;
+
+    // Assert
+    assert.equal(first.started.length, 1);
+    assert.equal(second.started.length, 1);
+    assert.equal(
+      seen.events.filter(({ kind }) => kind === 'stalled').length,
+      1,
+    );
+    assert.equal(results.length, 2);
+  });
+
+  test('a failover of one route, and the results of a running attempt, do not compile', () => {
+    // Arrange
+    const route = new Route({
+      api: routeApi({
+        name: 'only',
+        status: () => pending(0),
+        answer: succeeded,
+      }).provider,
+      model: 'claude-haiku-5-5',
+    });
+    const running = new Running(
+      {
+        route,
+        index: 0,
+        batch: { version: 2, id: 'only-1', provider: 'anthropic.batch' },
+        ids: new Set(['q1']),
+        sha256: 'sha',
+      },
+      undefined,
+      0,
+    );
+
+    // Act
+    // @ts-expect-error A failover takes two routes or more.
+    const one = () => new Failover([route], new NoNewCompletedFor(1_000));
+    // @ts-expect-error Only an ended attempt has results.
+    const read = () => running.results();
+
+    // Assert
+    assert.equal(typeof one, 'function');
+    assert.equal(typeof read, 'function');
   });
 });

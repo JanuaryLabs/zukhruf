@@ -4,9 +4,10 @@
 
 ```ts
 
-import { Clock } from '@zukhruf/async';
 import type { EmbeddingModelUsage } from 'ai';
-import { Experimental_BatchProvider } from 'ai';
+import type { Experimental_BatchProvider } from 'ai';
+import type { Experimental_BatchReference } from 'ai';
+import { Experimental_BatchStatus } from 'ai';
 import type { Experimental_TextBatchItemResult } from 'ai';
 import type { Experimental_TextBatchRequest } from 'ai';
 import type { LanguageModel } from 'ai';
@@ -15,6 +16,7 @@ import { ModelPriceCalculationResult } from '@pydantic/genai-prices';
 import type { Output } from 'ai';
 import { PriceContext } from '@pydantic/genai-prices';
 import type { ToolSet } from 'ai';
+import { WallClock } from '@zukhruf/async';
 
 // @public (undocumented)
 export interface Batch {
@@ -25,11 +27,17 @@ export interface Batch {
 }
 
 // @public (undocumented)
+export type BatchApi = Extract<Experimental_BatchProvider, {
+    doStartBatch: unknown;
+}>;
+
+// @public (undocumented)
 export type BatchEstimate = {
     readonly status: 'counted';
     readonly requests: number;
     readonly inputTokens: number;
     readonly maxOutputTokens: number;
+    readonly attempts: number;
     readonly cost: {
         readonly low: ModelPriceCalculationResult;
         readonly high: ModelPriceCalculationResult;
@@ -40,6 +48,7 @@ export type BatchEstimate = {
 } | {
     readonly status: 'uncounted';
     readonly requests: number;
+    readonly attempts: number;
 };
 
 // @public (undocumented)
@@ -57,6 +66,31 @@ export type BatchOptions = {
 };
 
 // @public (undocumented)
+export type BatchProgress = {
+    readonly kind: 'started';
+    readonly route: Route;
+    readonly batch: string;
+    readonly requests: number;
+} | {
+    readonly kind: 'status';
+    readonly route: Route;
+    readonly batch: string;
+    readonly counts: RequestCounts | undefined;
+    readonly sinceProgress: number;
+} | {
+    readonly kind: 'stalled';
+    readonly route: Route;
+    readonly batch: string;
+    readonly counts: RequestCounts | undefined;
+    readonly successor: string;
+} | {
+    readonly kind: 'ended';
+    readonly route: Route;
+    readonly batch: string;
+    readonly status: Experimental_BatchStatus;
+};
+
+// @public (undocumented)
 export type BatchRequest = ModelRequest extends infer Request ? Request extends ModelRequest ? Omit<Request, 'model'> & {
     readonly model?: string;
 } : never : never;
@@ -67,6 +101,15 @@ export type BatchResult = Experimental_TextBatchItemResult<ToolSet, Output.Outpu
 } ? Item & {
     readonly cost: ModelPriceCalculationResult;
 } : Item : never;
+
+// @public (undocumented)
+export class Failover implements Sending {
+    constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule);
+    // (undocumented)
+    readonly routes: readonly [Route, Route, ...Route[]];
+    // (undocumented)
+    stalled(attempt: Running, now: number): boolean;
+}
 
 // @public (undocumented)
 export type LanguageModelProvider = {
@@ -103,24 +146,117 @@ export class ModelPrices {
 export type ModelRequest = Experimental_TextBatchRequest extends infer Request ? Request extends unknown ? Omit<Request, 'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'> : never : never;
 
 // @public (undocumented)
+export class NoNewCompletedFor implements StallRule {
+    constructor(ms: number);
+    // (undocumented)
+    readonly ms: number;
+    // (undocumented)
+    stalled(attempt: Running, now: number): boolean;
+}
+
+// @public (undocumented)
 export class ProviderBatch implements Batch {
     constructor(input: {
-        readonly provider: BatchApi;
-        readonly counter?: TokenCounter;
-        readonly model: string;
-        readonly providerOptions?: ProviderOptions;
+        readonly sending: Sending;
         readonly reference: string;
         readonly interval: number;
-        readonly clock: Clock;
+        readonly clock: WallClock;
+        readonly progress: (progress: BatchProgress) => void;
     });
     // (undocumented)
     estimate(input: BatchOptions): Promise<BatchEstimate>;
     // (undocumented)
-    send(input: BatchOptions): AsyncIterable<BatchResult>;
+    send(input: BatchOptions): AsyncIterable<RoutedResult>;
 }
 
 // @public (undocumented)
 export type ProviderOptions = NonNullable<ModelRequest['providerOptions']>;
+
+// @public (undocumented)
+export type RequestCounts = NonNullable<Experimental_BatchStatus['requestCounts']>;
+
+// @public (undocumented)
+export class Route {
+    constructor(input: {
+        readonly api: BatchApi;
+        readonly model: string;
+        readonly providerOptions?: ProviderOptions;
+        readonly counter?: TokenCounter;
+    });
+    // (undocumented)
+    readonly api: BatchApi;
+    // (undocumented)
+    readonly counter: TokenCounter | undefined;
+    // (undocumented)
+    readonly model: string;
+    // (undocumented)
+    request(request: BatchRequest): ModelRequest;
+}
+
+// @public (undocumented)
+export type RoutedResult = BatchResult & {
+    readonly route: Route;
+    readonly model: string;
+};
+
+// @public (undocumented)
+export class Running {
+    constructor(sent: Sent, counts: RequestCounts | undefined, progressedAt: number);
+    // (undocumented)
+    readonly counts: RequestCounts | undefined;
+    // (undocumented)
+    polled(counts: RequestCounts | undefined, now: number): Running;
+    // (undocumented)
+    readonly progressedAt: number;
+    // (undocumented)
+    readonly sent: Sent;
+    // (undocumented)
+    stalled(at: string, successor: Sent): Stalled;
+    // (undocumented)
+    readonly state = "running";
+}
+
+// @public (undocumented)
+export interface Sending {
+    // (undocumented)
+    readonly routes: readonly [Route, ...Route[]];
+    // (undocumented)
+    stalled(attempt: Running, now: number): boolean;
+}
+
+// @public (undocumented)
+export type Sent = {
+    readonly route: Route;
+    readonly index: number;
+    readonly batch: Experimental_BatchReference;
+    readonly ids: ReadonlySet<string>;
+    readonly sha256: string;
+};
+
+// @public (undocumented)
+export class Stalled {
+    constructor(sent: Sent, counts: RequestCounts | undefined, progressedAt: number, at: string, successor: Sent);
+    // (undocumented)
+    readonly at: string;
+    // (undocumented)
+    readonly counts: RequestCounts | undefined;
+    // (undocumented)
+    polled(counts: RequestCounts | undefined, now: number): Stalled;
+    // (undocumented)
+    readonly progressedAt: number;
+    // (undocumented)
+    readonly sent: Sent;
+    // (undocumented)
+    readonly state = "stalled";
+    // (undocumented)
+    readonly successor: Sent;
+}
+
+// @public (undocumented)
+export interface StallRule {
+    // (undocumented)
+    stalled(attempt: Running, now: number): boolean;
+}
 
 // @public (undocumented)
 export type TokenCount = {
@@ -150,9 +286,14 @@ export class UnknownPriceError extends Error {
     readonly provider: string;
 }
 
-// Warnings were encountered during analysis:
-//
-// src/provider-batch.ts:57:5 - (ae-forgotten-export) The symbol "BatchApi" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export class WaitForEnd implements Sending {
+    constructor(route: Route);
+    // (undocumented)
+    readonly routes: readonly [Route];
+    // (undocumented)
+    stalled(): boolean;
+}
 
 // (No @packageDocumentation comment for this package)
 

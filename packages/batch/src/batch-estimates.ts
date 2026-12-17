@@ -23,13 +23,23 @@ const free: ModelPriceCalculationResult = {
   total_price: 0,
 };
 
+// The counted variant of an estimate.
+export type Counted = Extract<BatchEstimate, { readonly status: 'counted' }>;
+
 // The estimate of a send that pays for no request (ADR 0008, ADR 0010).
-export function freeEstimate(requests: number): BatchEstimate {
+export function freeEstimate({
+  requests,
+  attempts,
+}: {
+  readonly requests: number;
+  readonly attempts: number;
+}): Counted {
   return {
     status: 'counted',
     requests,
     inputTokens: 0,
     maxOutputTokens: 0,
+    attempts,
     cost: { low: free, high: free },
   };
 }
@@ -38,7 +48,7 @@ export function freeEstimate(requests: number): BatchEstimate {
 // counter counts each priced request, which is priced at its counted input
 // with no output (low) and with its max output (high), at the batch's own
 // price; the batch's estimate is their sum. requests is the number of
-// requests that the send takes, priced or not.
+// requests that the send takes, priced or not, in one attempt.
 export async function countedEstimate({
   counter,
   prices,
@@ -53,8 +63,8 @@ export async function countedEstimate({
   readonly priced: readonly PricedRequest[];
   readonly output: BatchOptions['output'];
   readonly signal: AbortSignal | undefined;
-}): Promise<BatchEstimate> {
-  if (priced.length === 0) return freeEstimate(requests);
+}): Promise<Counted> {
+  if (priced.length === 0) return freeEstimate({ requests, attempts: 1 });
   const counts = await counter.count({
     requests: priced.map(({ request }) => request),
     output,
@@ -86,6 +96,7 @@ export async function countedEstimate({
     requests,
     inputTokens,
     maxOutputTokens,
+    attempts: 1,
     cost: { low, high },
   };
 }
@@ -106,7 +117,7 @@ function usage(inputTokens: number, outputTokens: number): LanguageModelUsage {
   };
 }
 
-function sum(
+export function sum(
   a: ModelPriceCalculationResult,
   b: ModelPriceCalculationResult,
 ): ModelPriceCalculationResult {

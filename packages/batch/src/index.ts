@@ -13,5 +13,18 @@ export type {
 export { BatchMismatchError } from './batch-mismatch-error.ts';
 export { LocalBatch } from './local-batch.ts';
 export { ModelPrices } from './model-prices.ts';
-export { ProviderBatch } from './provider-batch.ts';
+export { type RequestCounts, Running, type Sent, Stalled } from './attempt.ts';
+export {
+  type BatchProgress,
+  ProviderBatch,
+  type RoutedResult,
+} from './provider-batch.ts';
+export { type BatchApi, Route } from './route.ts';
+export {
+  Failover,
+  NoNewCompletedFor,
+  type Sending,
+  type StallRule,
+  WaitForEnd,
+} from './sending.ts';
 export { UnknownPriceError } from './unknown-price-error.ts';

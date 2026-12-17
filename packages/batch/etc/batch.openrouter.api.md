@@ -4,7 +4,7 @@
 
 ```ts
 
-import { Experimental_BatchProvider } from 'ai';
+import type { Experimental_BatchProvider } from 'ai';
 
 // Warning: (ae-forgotten-export) The symbol "BatchApi" needs to be exported by the entry point index.d.ts
 //

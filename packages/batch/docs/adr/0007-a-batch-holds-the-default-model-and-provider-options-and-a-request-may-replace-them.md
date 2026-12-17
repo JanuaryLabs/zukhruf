@@ -1,5 +1,7 @@
 # A batch holds the default model and provider options, and a request may replace them
 
+Changed on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md): for `ProviderBatch`, the model and the provider options belong to each `Route`, not to the batch, so each attempt fills a request with its own route's. A request's own model and provider options still replace them, on every route. `LocalBatch` is unchanged.
+
 Status: accepted by Ezz on 2026-12-09.
 
 ADR 0002 put the model and the provider options on each request, as the AI SDK's batch request does. A caller such as retrieval-eval's judge sends thousands of requests to one model with one set of provider options, and had to write both into every request. The AI SDK's `startBatch` has no batch-level model either: each request carries its own `model`.

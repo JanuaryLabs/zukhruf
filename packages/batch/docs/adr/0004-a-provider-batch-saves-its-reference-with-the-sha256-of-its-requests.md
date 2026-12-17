@@ -1,5 +1,7 @@
 # A provider batch saves its reference with the sha256 of its requests
 
+Superseded in part on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md): the file records every attempt of a send, `{ attempts: [{ route, batch, ids, sha256, stalledAt? }] }`, each with the sha256 of the requests it holds as its route filled them; a rerun attaches to every attempt, and a route the sending does not have is a `BatchMismatchError`. Attaching, the mismatch error and the delete after the last result stand.
+
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
 A provider batch can run for hours. When the process ends during the wait, a new `startBatch` pays for every request again. The AI SDK gives a reference that can be written to a file (`BatchReference`: `version`, `id`, `provider`), but it does not say which requests the batch holds. A rerun with changed requests would read the old batch's answers as answers to the new requests.

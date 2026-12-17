@@ -19,6 +19,8 @@ import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import type { BatchResult } from '../batch.ts';
 import { ProviderBatch } from '../provider-batch.ts';
+import { Route } from '../route.ts';
+import { WaitForEnd } from '../sending.ts';
 import { OpenRouterBatch } from './index.ts';
 
 const model = 'deepseek/deepseek-v4.1-flash-1017:batch';
@@ -137,7 +139,7 @@ function created(): Answer {
 }
 
 describe('OpenRouterBatch', () => {
-  test("a batch that OpenRouter fails rejects the send with OpenRouter's reason", async () => {
+  test("a batch that OpenRouter fails with no output gives each request a failed result with OpenRouter's reason, and the send does not reject", async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');
     await using server = await openRouter((route) => {
@@ -153,18 +155,23 @@ describe('OpenRouterBatch', () => {
       return undefined;
     });
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
     });
 
     // Act
-    const sent = Array.fromAsync(
+    const results = await Array.fromAsync(
       providerBatch.send({
         requests: [{ id: 'q1', type: 'text', prompt: 'grade q1' }],
         output: Output.object({ schema: score }),
@@ -173,7 +180,19 @@ describe('OpenRouterBatch', () => {
     );
 
     // Assert
-    await assert.rejects(sent, /Failed to submit batch to provider\./u);
+    assert.deepEqual(
+      results.map((result) =>
+        result.status === 'failed'
+          ? [result.id, result.error.message]
+          : [result.id, result.status],
+      ),
+      [
+        [
+          'q1',
+          'Batch batch-1 ended as failed (failed) with no result for request q1: Failed to submit batch to provider.',
+        ],
+      ],
+    );
   });
 
   test('requests of two models reject the send, and no batch is created', async () => {
@@ -184,11 +203,16 @@ describe('OpenRouterBatch', () => {
     );
     const reference = join(directory.path, 'job.batch.json');
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -227,11 +251,16 @@ describe('OpenRouterBatch', () => {
     );
     const reference = join(directory.path, 'job.batch.json');
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference,
       interval: 1_000,
       clock: createClock(),
@@ -306,11 +335,16 @@ describe('OpenRouterBatch', () => {
       return undefined;
     });
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -364,12 +398,17 @@ describe('OpenRouterBatch', () => {
       return undefined;
     });
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-        provider: { only: ['morph'], allow_fallbacks: false },
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+            provider: { only: ['morph'], allow_fallbacks: false },
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -447,12 +486,17 @@ describe('OpenRouterBatch', () => {
       return undefined;
     });
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-        provider: { allow_fallbacks: false },
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+            provider: { allow_fallbacks: false },
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -505,11 +549,16 @@ describe('OpenRouterBatch', () => {
       return undefined;
     });
     const providerBatch = new ProviderBatch({
-      provider: new OpenRouterBatch({
-        apiKey: 'test-key',
-        baseURL: server.baseURL,
-      }),
-      model,
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model: model,
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),

@@ -1,5 +1,7 @@
 # A batch estimates a send from the provider's own token count and its price
 
+Changed on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md): for `ProviderBatch`, the token counter belongs to each `Route`. The estimate counts and prices each route with its own counter, provider and model: `low` and the token counts are the first route's, `high` the sum of every route's high, and `counted` and `uncounted` carry `attempts`. A route with no counter leaves the send uncounted.
+
 Status: Accepted 2026-12-11 (backlog #7910).
 
 Changed 2026-12-11 (#7970): `AnthropicTokenCounter`'s `apiKey` is optional, and so is its options object (`new AnthropicTokenCounter()`). With no `apiKey`, the counter gives its `createAnthropic({ baseURL, fetch })` no key, so `@ai-sdk/anthropic`'s `loadApiKey` reads `ANTHROPIC_API_KEY` when `startBatch` builds the batch request's headers, and the count calls reuse those headers. A missing key rejects the count with the AI SDK's `LoadAPIKeyError`, and nothing is sent. The package never reads `process.env` itself. The reason: a host had to read the key and declare it in a startup schema only to build a counter (retrieval-eval #7962), while its batch provider read it on its own. The consequence that a host gives the key twice holds only for a host that passes one.

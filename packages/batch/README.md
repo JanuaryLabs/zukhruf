@@ -2,7 +2,7 @@
 
 `@zukhruf/batch` sends many AI SDK text requests and gives one result for each request. Each request carries its own prompt and settings, as in the AI SDK. The batch holds how the requests travel, and the model and provider options that a request without its own goes to ([ADR 0007](./docs/adr/0007-a-batch-holds-the-default-model-and-provider-options-and-a-request-may-replace-them.md)):
 
-- **`ProviderBatch`** sends them through the provider's batch API, such as Anthropic's Message Batches, OpenAI's Batch API or OpenRouter's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours.
+- **`ProviderBatch`** sends them through a provider's batch API, such as Anthropic's Message Batches, OpenAI's Batch API or OpenRouter's Batch API. The provider runs them at its batch price, which is usually half the normal price, within 24 hours. A `Route` is one batch API with the model it runs; `WaitForEnd` sends to one route and waits for the provider's end, and `Failover` moves the requests that have no answer to the next route when a batch stalls ([ADR 0012](./docs/adr/0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md)).
 - **`LocalBatch`** sends each request as its own `generateText` call, at most `concurrency` at once, for a provider or a model with no batch API, such as an OpenRouter model with no `:batch` variant. It costs the full price and has no wait.
 
 Both give the AI SDK's own batch item for each request, so one batch replaces the other and the code that reads the results does not change. The item's output is `unknown`: the caller narrows it with its own schema where it reads it ([ADR 0006](./docs/adr/0006-a-result-carries-its-output-as-unknown-and-the-caller-narrows-it.md)). A succeeded item also carries its `cost` in US dollars, from [genai-prices](https://github.com/pydantic/genai-prices) ([ADR 0009](./docs/adr/0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)), and the exported `ModelPrices` prices a call made outside a batch from the same source, at the standard or the batch price.
@@ -14,15 +14,20 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { Output } from 'ai';
 import { z } from 'zod';
 
-import { ProviderBatch } from '@zukhruf/batch';
+import { ProviderBatch, Route, WaitForEnd } from '@zukhruf/batch';
 
 const batch = new ProviderBatch({
-  provider: anthropic.experimental_batch(),
-  model: 'claude-haiku-5-5',
-  providerOptions: { anthropic: { effort: 'low' } },
+  sending: new WaitForEnd(
+    new Route({
+      api: anthropic.experimental_batch(),
+      model: 'claude-haiku-5-5',
+      providerOptions: { anthropic: { effort: 'low' } },
+    }),
+  ),
   reference: 'reviews.batch.json',
   interval: 30_000,
   clock: globalThis,
+  progress: (event) => console.error(event.kind, event.batch),
 });
 
 const sentiment = z.object({
@@ -54,7 +59,7 @@ for await (const result of results) {
 
 ### Send one request to another model
 
-With the `ProviderBatch` above, a request's own `model` or `providerOptions` replaces the batch's. The two are not merged: a request with `providerOptions` sends only those.
+With the `ProviderBatch` above, a request's own `model` or `providerOptions` replaces the route's. The two are not merged: a request with `providerOptions` sends only those.
 
 ```ts
 batch.send({
@@ -78,15 +83,20 @@ batch.send({
 `OpenRouterBatch` comes from the subpath `@zukhruf/batch/openrouter`, which needs `@openrouter/ai-sdk-provider`. It is the batch API of [OpenRouter's Batch API](https://openrouter.ai/docs/guides/features/batch-api), as `anthropic.experimental_batch()` is Anthropic's ([ADR 0011](./docs/adr/0011-openrouters-batch-api-is-a-batch-api-of-this-package.md)). The model is a `:batch` model id, which genai-prices prices under its provider `openrouter`. `provider` is OpenRouter's batch routing: the providers that may run the batch (`only`), and whether it may move to another (`allow_fallbacks`). Like `createOpenRouter`, it reads `OPENROUTER_API_KEY` when it is given no `apiKey`.
 
 ```ts
-import { ProviderBatch } from '@zukhruf/batch';
+import { ProviderBatch, Route, WaitForEnd } from '@zukhruf/batch';
 import { OpenRouterBatch } from '@zukhruf/batch/openrouter';
 
 const batch = new ProviderBatch({
-  provider: new OpenRouterBatch({ provider: { only: ['morph'] } }),
-  model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+  sending: new WaitForEnd(
+    new Route({
+      api: new OpenRouterBatch({ provider: { only: ['morph'] } }),
+      model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+    }),
+  ),
   reference: 'reviews.batch.json',
   interval: 30_000,
   clock: globalThis,
+  progress: (event) => console.error(event.kind, event.batch),
 });
 ```
 
@@ -96,14 +106,64 @@ A batch's `provider` takes only `only` and `allow_fallbacks`; OpenRouter's batch
 
 ```ts
 const batch = new ProviderBatch({
-  // A key whose guardrail enforces ZDR for every model group.
-  provider: new OpenRouterBatch({ apiKey: process.env.OPENROUTER_ZDR_KEY }),
-  model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+  sending: new WaitForEnd(
+    new Route({
+      // A key whose guardrail enforces ZDR for every model group.
+      api: new OpenRouterBatch({ apiKey: process.env.OPENROUTER_ZDR_KEY }),
+      model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+    }),
+  ),
   reference: 'private.batch.json',
   interval: 30_000,
   clock: globalThis,
+  progress: (event) => console.error(event.kind, event.batch),
 });
 ```
+
+### Fail over when a provider stalls
+
+A provider can stop working through a batch and still hold it until its window ends: on 2026-12-16 Morph ran 209 of 267 requests in an hour and none of the rest in the next 21 hours. `Failover` takes two routes or more, in order, and a stall rule. When an attempt's `completed` count has not risen for the rule's time (a rising `failed` count is no progress), the next route starts with every request that has no answer yet. The stalled batch is not cancelled: both run, and the first answer of each request is the one given. A route is a batch API and its model, so the routes may be of other providers and other models:
+
+```ts
+import { anthropic } from '@ai-sdk/anthropic';
+
+import {
+  Failover,
+  NoNewCompletedFor,
+  ProviderBatch,
+  Route,
+} from '@zukhruf/batch';
+import { OpenRouterBatch } from '@zukhruf/batch/openrouter';
+
+const deepseek = (only: string) =>
+  new Route({
+    api: new OpenRouterBatch({ provider: { only: [only] } }),
+    model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+  });
+
+const batch = new ProviderBatch({
+  sending: new Failover(
+    [
+      deepseek('morph'),
+      deepseek('ambient'),
+      new Route({
+        api: anthropic.experimental_batch(),
+        model: 'claude-haiku-5-5',
+      }),
+    ],
+    new NoNewCompletedFor(60 * 60_000),
+  ),
+  reference: 'reviews.batch.json',
+  interval: 30_000,
+  clock: globalThis,
+  progress: (event) => console.error(event.kind, event.batch),
+});
+
+for await (const result of batch.send(options))
+  console.log(result.id, result.model);
+```
+
+OpenRouter shows no row of a batch until it ends, so a failover pays again for what the stalled batch finished: the stall time sets the trade between paying twice and waiting, and `estimate`'s `cost.high` prices every route. A request whose batch ended without running it (expired, cancelled, or no row) goes to the next route; a stalled batch races on but holds no request back from it. On the last route, once no running or stalled batch holds the request, it comes back as that result, or as `failed` with the batch's status and error. Each result names the `route` that answered it and the `model` its request was sent to: the request's own model, or else the route's.
 
 ### Send to a model with no batch API
 
@@ -124,7 +184,7 @@ const batch = new LocalBatch({
 
 ### Resume after a crash
 
-`ProviderBatch` writes the running batch to `reference` before it starts to wait. When the process ends during the wait, run the same `send` again: it finds the file, attaches to the same batch, and starts no new one, so nothing is paid twice. The file is deleted after the last result was read. The file's sha256 is taken of the requests with the batch's model and provider options filled in, so a `send` from a batch with another `model` or `providerOptions` is a `BatchMismatchError`, not an attach to the old batch.
+`ProviderBatch` writes each batch it starts to `reference` before it starts to wait: its route, its batch, the ids of its requests and their sha256. When the process ends during the wait, run the same `send` again: it finds the file, attaches to every batch in it, and starts none of them again, so nothing is paid twice. The file is deleted after the last result was given. Each sha256 is taken of the requests with its route's model and provider options filled in, so a `send` whose route has another `model` or `providerOptions`, or a sending that lacks a route the file names, is a `BatchMismatchError`, not an attach to the old batch.
 
 ### Estimate a send before you pay
 
@@ -134,16 +194,21 @@ const batch = new LocalBatch({
 import { anthropic } from '@ai-sdk/anthropic';
 import { Output } from 'ai';
 
-import { ProviderBatch } from '@zukhruf/batch';
+import { ProviderBatch, Route, WaitForEnd } from '@zukhruf/batch';
 import { AnthropicTokenCounter } from '@zukhruf/batch/anthropic';
 
 const batch = new ProviderBatch({
-  provider: anthropic.experimental_batch(),
-  counter: new AnthropicTokenCounter(),
-  model: 'claude-haiku-5-5',
+  sending: new WaitForEnd(
+    new Route({
+      api: anthropic.experimental_batch(),
+      model: 'claude-haiku-5-5',
+      counter: new AnthropicTokenCounter(),
+    }),
+  ),
   reference: 'reviews.batch.json',
   interval: 30_000,
   clock: globalThis,
+  progress: (event) => console.error(event.kind, event.batch),
 });
 
 const options = {
@@ -165,35 +230,35 @@ if (estimate.status === 'counted' && estimate.cost.high.total_price > budget)
 for await (const result of batch.send(options)) console.log(result.id);
 ```
 
-| `status`    | When                                                                                           | What it carries                                                                                                                                                 |
-| ----------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `counted`   | The batch has a token counter, or the send has no requests.                                    | `requests`, `inputTokens`, `maxOutputTokens`, and `cost.low` (the counted input, no output) and `cost.high` (the counted input and each request's most output). |
-| `resumed`   | A `ProviderBatch` whose `reference` holds a batch of the same requests. A send attaches to it. | `requests`. Nothing new is paid, and nothing is counted.                                                                                                        |
-| `uncounted` | The batch has no token counter.                                                                | `requests`. The cost is not known.                                                                                                                              |
+| `status`    | When                                                                                                                | What it carries                                                                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `counted`   | Every route has a token counter (a `LocalBatch`: the batch has one), or the send has no requests.                   | `requests`, `inputTokens`, `maxOutputTokens` and `cost.low` of the first route (the counted input, no output), `cost.high` (the counted input and each request's most output, summed over every route), and `attempts`, the number of routes. |
+| `resumed`   | A `ProviderBatch` whose `reference` holds batches of the same requests on the same routes. A send attaches to them. | `requests`. Nothing new is paid for them, and nothing is counted.                                                                                                                                                                             |
+| `uncounted` | A route, or the `LocalBatch`, has no token counter.                                                                 | `requests` and `attempts`. The cost is not known.                                                                                                                                                                                             |
 
 A request with no `maxOutputTokens` gets the model's maximum output (for example 64,000 tokens), so set it to get a tight `cost.high`. The budget is the host's: the package gives the range, and the host compares it.
 
 ## What a call does underneath
 
-| Call                                                                                           | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new ProviderBatch({ provider, counter, model, providerOptions, reference, interval, clock })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `ProviderBatch.send(...)`, no requests                                                         | Gives no result and ends. No AI SDK function is called (`startBatch` refuses an empty list), and the file at `reference` is neither read nor written ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `ProviderBatch.send(...)`, no file at `reference`                                              | Each request without its own `model` or `providerOptions` takes the batch's, then genai-prices' `calcPrice` looks up the batch price of each model at zero usage (`UnknownPriceError` for a model it has no price for), then `startBatch` of the AI SDK with the given provider, then the file `{ batch, sha256 }`, then `poll` of `@zukhruf/async` calls `getBatchStatus` every `interval` on `clock` until the status is not `pending`, then each item of `getBatchResults`, a succeeded one with the `cost` of its request's model and its `usage`, then the file is deleted.                                                        |
-| `ProviderBatch.estimate(...)`                                                                  | No requests: `counted` at zero, and nothing is called. Else the same filled requests and price lookup as `send`, then: a file at `reference` with the same `sha256` gives `resumed`, and one with another `sha256` throws `BatchMismatchError`; no `counter` gives `uncounted`; else the counter counts each request, and each is priced at its counted input with no output (`low`) and with its most output (`high`).                                                                                                                                                                                                                 |
-| `LocalBatch.estimate(...)`                                                                     | No requests: `counted` at zero. Else the same filled requests and standard price lookup as each call, then `uncounted` with no `counter`, or the count and price as in `ProviderBatch`. A request whose model the provider does not have is not counted: its send is a failed result, which costs nothing.                                                                                                                                                                                                                                                                                                                              |
-| `AnthropicTokenCounter.count(...)`                                                             | `startBatch` with a batch API of its own (`createAnthropic({ apiKey, baseURL, fetch })`), whose `fetch` keeps the `POST …/messages/batches` body and sends nothing. Then for each request, at most 10 at once, `POST …/messages/count_tokens` with only the fields that the endpoint takes (`model`, `messages`, `system`, `output_config`, `tools` and the other fields of `MessageCountTokensParams`). The most output is the request's `max_tokens`.                                                                                                                                                                                 |
-| `new OpenRouterBatch({ apiKey, baseURL, provider })`                                           | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `OpenRouterBatch`, start                                                                       | For each request, the `doGenerate` of `createOpenRouter({ apiKey, baseURL, fetch }).chat(model)`, whose `fetch` keeps the `POST …/chat/completions` request and sends nothing. A kept body with a `provider` key, or with another model than the first request's, rejects the send before any call. Then `POST …/batches` with `endpoint`, `model`, `provider` and `callback_url` before `requests` (OpenRouter answers 400 when `requests` comes first), each request as `{ custom_id, body }` with the kept body, and the kept headers.                                                                                               |
-| `OpenRouterBatch`, status                                                                      | `GET …/batches/{id}`: `validating`, `in_progress` and `finalizing` are `pending`; `completed` is `completed`; `failed`, `expired` and `cancelled` are `failed`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `OpenRouterBatch`, results                                                                     | `GET …/batches/{id}/results`, then each next page by its `next_cursor`. A row's `response.body` goes through the chat model's `doGenerate`, whose `fetch` answers with that body and its `status_code`; a row with an `error`, or a body the chat model refuses, is a `failed` item. An empty first page reads `GET …/batches/{id}`, and rejects with the batch's `error.message`.                                                                                                                                                                                                                                                      |
-| `ProviderBatch.send(...)`, a file at `reference`                                               | After the same price lookup: when its `sha256` is the sha256 of these requests (with the batch's model and provider options filled in) and the output's JSON schema, the same steps from the wait on. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                   |
-| `new LocalBatch({ provider, counter, model, providerOptions, concurrency })`                   | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `LocalBatch.send(...)`                                                                         | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall`. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply or its error into a result, a succeeded one with the `cost` of its `usage`. Each result is given as soon as its call ends. No requests: no result, and no call. |
+| Call                                                                         | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ProviderBatch({ sending, reference, interval, clock, progress })`       | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `ProviderBatch.send(...)`, no requests                                       | Gives no result and ends. No AI SDK function is called (`startBatch` refuses an empty list), and the file at `reference` is neither read nor written ([ADR 0008](./docs/adr/0008-an-empty-send-gives-no-result.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `ProviderBatch.send(...)`, no file at `reference`                            | For each route, each request without its own `model` or `providerOptions` takes the route's, and genai-prices' `calcPrice` looks up the batch price of each model under the route's provider at zero usage (`UnknownPriceError` for a model it has no price for). Then `startBatch` of the AI SDK on the first route, the file `{ attempts }`, `progress` `started`, and at each `interval` on `clock` (`delay` of `@zukhruf/async`) `getBatchStatus` of each batch that has not ended, with `progress` `status`. A batch that ended gives `progress` `ended` and each item of `getBatchResults` whose id has no answer yet, a succeeded one with the `cost` of its route's model and its `usage`, and the `route`. Under `Failover`, a batch whose `completed` count did not rise for the stall time, while a route follows it, gives `progress` `stalled` and starts the next route with the ids that have no answer; ids that an ended batch did not answer go to the next route, or come back on the last. Once every id has an answer, the file is deleted. |
+| `ProviderBatch.estimate(...)`                                                | No requests: `counted` at zero, and nothing is called. Else the same filled requests and price lookup as `send`, then: a file at `reference` whose attempts match gives `resumed`, and one that does not throws `BatchMismatchError`; a route with no `counter` gives `uncounted`; else each route's counter counts its requests, priced at the counted input with no output and with the most output under the route's provider and model; `low` is the first route's, `high` the sum over the routes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `LocalBatch.estimate(...)`                                                   | No requests: `counted` at zero. Else the same filled requests and standard price lookup as each call, then `uncounted` with no `counter`, or the count and price as in `ProviderBatch`. A request whose model the provider does not have is not counted: its send is a failed result, which costs nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `AnthropicTokenCounter.count(...)`                                           | `startBatch` with a batch API of its own (`createAnthropic({ apiKey, baseURL, fetch })`), whose `fetch` keeps the `POST …/messages/batches` body and sends nothing. Then for each request, at most 10 at once, `POST …/messages/count_tokens` with only the fields that the endpoint takes (`model`, `messages`, `system`, `output_config`, `tools` and the other fields of `MessageCountTokensParams`). The most output is the request's `max_tokens`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `new OpenRouterBatch({ apiKey, baseURL, provider })`                         | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `OpenRouterBatch`, start                                                     | For each request, the `doGenerate` of `createOpenRouter({ apiKey, baseURL, fetch }).chat(model)`, whose `fetch` keeps the `POST …/chat/completions` request and sends nothing. A kept body with a `provider` key, or with another model than the first request's, rejects the send before any call. Then `POST …/batches` with `endpoint`, `model`, `provider` and `callback_url` before `requests` (OpenRouter answers 400 when `requests` comes first), each request as `{ custom_id, body }` with the kept body, and the kept headers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `OpenRouterBatch`, status                                                    | `GET …/batches/{id}`: `validating`, `in_progress` and `finalizing` are `pending`; `completed` is `completed`; `failed`, `expired` and `cancelled` are `failed`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `OpenRouterBatch`, results                                                   | `GET …/batches/{id}/results`, then each next page by its `next_cursor`. A row's `response.body` goes through the chat model's `doGenerate`, whose `fetch` answers with that body and its `status_code`; a row with an `error`, or a body the chat model refuses, is a `failed` item. An empty first page reads `GET …/batches/{id}`: a `completed` batch rejects with `InvalidResponseDataError`, and a `failed`, `expired` or `cancelled` one gives no item.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `ProviderBatch.send(...)`, a file at `reference`                             | After the same price lookup: when each attempt's route is one of the sending's, its ids are these requests' (the first attempt's are all of them), and its `sha256` is that of those requests as its route fills them and the output's JSON schema, the same steps from the wait on, for every attempt. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `new LocalBatch({ provider, counter, model, providerOptions, concurrency })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `LocalBatch.send(...)`                                                       | Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, at most `concurrency` at once, each as a `LocalCall`. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply or its error into a result, a succeeded one with the `cost` of its `usage`. Each result is given as soon as its call ends. No requests: no result, and no call.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Results
 
-Each result is the AI SDK's `TextBatchItemResult`, keyed by the request's `id`, in the order the results arrive:
+Each result is the AI SDK's `TextBatchItemResult`, keyed by the request's `id`, in the order the results arrive. A `ProviderBatch` result also carries the `route` whose batch answered it:
 
 | `status`                       | Meaning                                                                                                                  | From `LocalBatch`                                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
@@ -212,14 +277,13 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 
 | Error                                                          | When                                                                                                                                                                                                                                                                         | What the caller does                                                                                                                                        |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BatchMismatchError`                                           | `reference` holds a batch that was started for other requests, another output, or another batch `model` or `providerOptions`.                                                                                                                                                | Delete the file, or give another path.                                                                                                                      |
+| `BatchMismatchError`                                           | `reference` holds batches that were started for other requests, another output, a route's other `model` or `providerOptions`, or on a route the sending does not have.                                                                                                       | Delete the file, or give another path.                                                                                                                      |
 | `UnknownPriceError`                                            | genai-prices has no price for a request's provider and model. `ProviderBatch` throws it before it starts the batch, `LocalBatch` before the call of that request, and `ModelPrices.cost` when it prices the call.                                                            | Send to a priced model, or move to a newer genai-prices.                                                                                                    |
 | The `signal`'s reason                                          | The signal aborted. A provider batch keeps running at the provider, and its file stays, so the next `send` resumes it. A local batch starts no new call, and the calls in flight get the abort.                                                                              | Nothing, or send again.                                                                                                                                     |
 | Any error that is not an AI SDK error in `LocalBatch`          | A defect, such as a `TypeError`. It stops the batch.                                                                                                                                                                                                                         | Fix the defect.                                                                                                                                             |
 | `APICallError` from `AnthropicTokenCounter`                    | Anthropic's `count_tokens` refused a count, such as a 429 above the rate limit. The estimate rejects, and nothing is paid.                                                                                                                                                   | Estimate again later.                                                                                                                                       |
 | `LoadAPIKeyError` from `AnthropicTokenCounter`                 | The counter has no `apiKey` and the environment has no `ANTHROPIC_API_KEY`. The estimate rejects before any call.                                                                                                                                                            | Pass `apiKey`, or set `ANTHROPIC_API_KEY`.                                                                                                                  |
 | `InvalidArgumentError` from `OpenRouterBatch`                  | The requests of a send go to more than one model: one OpenRouter batch holds one model. Or a request's body carries a `provider` (from `providerOptions.openrouter.provider`, for example), which OpenRouter's Batch API ignores. The send rejects, and no batch is created. | Send each model in its own batch. Set routing with `OpenRouterBatch`'s `provider` option, and ZDR with the account's privacy settings or a key's guardrail. |
-| `Error` from `OpenRouterBatch`, "ended as failed"              | OpenRouter ended the batch as `failed`, `expired` or `cancelled` with no results, such as "Failed to submit batch to provider." The file at `reference` stays.                                                                                                               | Read the reason, delete the file, and send again.                                                                                                           |
 | `LoadAPIKeyError` from `OpenRouterBatch`                       | The batch has no `apiKey` and the environment has no `OPENROUTER_API_KEY`. The send rejects before any call.                                                                                                                                                                 | Pass `apiKey`, or set `OPENROUTER_API_KEY`.                                                                                                                 |
 | Errors of `startBatch`, `getBatchStatus` and `getBatchResults` | The provider cannot start or read the batch.                                                                                                                                                                                                                                 | As the AI SDK documents them.                                                                                                                               |
 
@@ -228,7 +292,8 @@ A `send` with no requests gives no result and ends, from either batch ([ADR 0008
 - **It prices a one-hour cache write at the five-minute rate.** The AI SDK's `usage` has one count of cache writes, so the price of the longer cache is not known.
 - **It does not apply Anthropic's US-only `inference_geo` rate (1.1×).** The AI SDK's `usage` does not say where the request ran.
 - **The `cost` is the price at the time the result is read.** genai-prices gives the price of today, not of the day the provider ran the request.
-- It has no default provider. The AI SDK's batch functions send to the Vercel AI Gateway when no provider is given, so `provider` is required.
+- It has no default provider. The AI SDK's batch functions send to the Vercel AI Gateway when no provider is given, so a `Route`'s `api` is required.
+- **It does not cancel a stalled batch.** On OpenRouter's non-OpenAI providers a cancel returns no rows, so a `Failover` races the stalled batch instead ([ADR 0012](./docs/adr/0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md)).
 - It runs no tools: a provider batch never runs a tool, so `BatchRequest` has no `tools`.
 - It does not split a job that is bigger than the provider's limit (Anthropic: 100,000 requests or 256 MB in one batch; OpenRouter: 200 MB).
 - **`OpenRouterBatch` sends only to `/v1/chat/completions`.** OpenRouter's batch also takes `/v1/responses`, `/v1/messages` and others; the package's requests are text requests of the chat model.
@@ -285,13 +350,18 @@ type BatchEstimate =
       readonly requests: number;
       readonly inputTokens: number;
       readonly maxOutputTokens: number;
+      readonly attempts: number; // the number of routes; 1 for a LocalBatch
       readonly cost: {
-        readonly low: ModelPriceCalculationResult; // the counted input, no output
-        readonly high: ModelPriceCalculationResult; // the counted input, each request's most output
+        readonly low: ModelPriceCalculationResult; // the first route's counted input, no output
+        readonly high: ModelPriceCalculationResult; // the counted input, each request's most output, on every route
       };
     }
   | { readonly status: 'resumed'; readonly requests: number }
-  | { readonly status: 'uncounted'; readonly requests: number };
+  | {
+      readonly status: 'uncounted';
+      readonly requests: number;
+      readonly attempts: number;
+    };
 
 interface Batch {
   send(options: BatchOptions): AsyncIterable<BatchResult>;
@@ -312,20 +382,81 @@ interface TokenCounter {
   }): Promise<ReadonlyMap<string, TokenCount>>; // keyed by the request's id
 }
 
-class ProviderBatch implements Batch {
+// A batch API, such as anthropic.experimental_batch(), and the model that a
+// request without its own goes to.
+class Route {
   constructor(options: {
-    // The batch API, such as anthropic.experimental_batch().
-    readonly provider: Extract<
-      Experimental_BatchProvider,
-      { doStartBatch: unknown }
-    >;
-    readonly counter?: TokenCounter;
+    readonly api: BatchApi; // Extract<Experimental_BatchProvider, { doStartBatch: unknown }>
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
+    readonly counter?: TokenCounter;
+  });
+}
+
+interface Sending {
+  readonly routes: readonly [Route, ...Route[]];
+  stalled(attempt: Running, now: number): boolean;
+}
+class WaitForEnd implements Sending {
+  constructor(route: Route);
+}
+class Failover implements Sending {
+  constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule);
+}
+
+interface StallRule {
+  stalled(attempt: Running, now: number): boolean;
+}
+// A stall: requestCounts.completed did not rise for ms.
+class NoNewCompletedFor implements StallRule {
+  constructor(ms: number);
+}
+
+// The states of one batch that a send started: Running, Stalled (with its
+// successor) and Ended (the only one with results()).
+class Running {
+  readonly sent: Sent; // { route, index, batch, ids, sha256 }
+  readonly counts: RequestCounts | undefined;
+  readonly progressedAt: number; // clock.performance.now() of the last rise of completed
+}
+
+type RoutedResult = BatchResult & {
+  readonly route: Route;
+  readonly model: string; // the request's own model, or else the route's
+};
+
+type BatchProgress =
+  | { kind: 'started'; route: Route; batch: string; requests: number }
+  | {
+      kind: 'status';
+      route: Route;
+      batch: string;
+      counts: RequestCounts | undefined;
+      sinceProgress: number;
+    }
+  | {
+      kind: 'stalled';
+      route: Route;
+      batch: string;
+      counts: RequestCounts | undefined;
+      successor: string;
+    }
+  | {
+      kind: 'ended';
+      route: Route;
+      batch: string;
+      status: Experimental_BatchStatus;
+    };
+
+class ProviderBatch implements Batch {
+  constructor(options: {
+    readonly sending: Sending;
     readonly reference: string;
     readonly interval: number;
-    readonly clock: Clock;
+    readonly clock: WallClock; // the wall time of a stall goes into the file
+    readonly progress: (progress: BatchProgress) => void;
   });
+  send(options: BatchOptions): AsyncIterable<RoutedResult>;
 }
 
 class LocalBatch implements Batch {
@@ -390,7 +521,7 @@ class UnknownPriceError extends Error {
 }
 ```
 
-`model` is the model id that a request without its own `model` goes to; `providerOptions` are the AI SDK's provider options that a request without its own takes whole. `output` is required: `Output.text()` for plain text. `signal` is required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
+A route's or a `LocalBatch`'s `model` is the model id that a request without its own `model` goes to; its `providerOptions` are the AI SDK's provider options that a request without its own takes whole. `output` is required: `Output.text()` for plain text. `signal` is required, with `undefined` for none, as `poll` and `ErrGroup` of `@zukhruf/async` take their signal.
 
 ## Why not an npm package
 

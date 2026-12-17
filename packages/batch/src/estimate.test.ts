@@ -25,6 +25,8 @@ import { BatchMismatchError } from './batch-mismatch-error.ts';
 import type { BatchRequest } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
 import { ProviderBatch } from './provider-batch.ts';
+import { Route } from './route.ts';
+import { Failover, NoNewCompletedFor, WaitForEnd } from './sending.ts';
 import { UnknownPriceError } from './unknown-price-error.ts';
 
 const score = z.object({ score: z.literal([0, 1, 2, 3]) });
@@ -204,15 +206,20 @@ describe('estimate', () => {
     await using api = await anthropicApi(promptTokens);
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: createAnthropic({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }).experimental_batch(),
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: createAnthropic({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }).experimental_batch(),
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -231,6 +238,7 @@ describe('estimate', () => {
       requests: 2,
       inputTokens: 300,
       maxOutputTokens: 100,
+      attempts: 1,
       cost: {
         low: summedCost(
           [
@@ -255,15 +263,20 @@ describe('estimate', () => {
     await using api = await anthropicApi(promptTokens);
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: createAnthropic({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }).experimental_batch(),
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: createAnthropic({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }).experimental_batch(),
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -344,8 +357,13 @@ describe('estimate', () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: pendingBatchApi().provider,
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pendingBatchApi().provider,
+          model: 'claude-haiku-5-5',
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -359,7 +377,11 @@ describe('estimate', () => {
     });
 
     // Assert
-    assert.deepEqual(estimate, { status: 'uncounted', requests: 2 });
+    assert.deepEqual(estimate, {
+      status: 'uncounted',
+      requests: 2,
+      attempts: 1,
+    });
   });
 
   test('a local batch with no counter gives uncounted, and makes no call', async () => {
@@ -388,7 +410,11 @@ describe('estimate', () => {
     });
 
     // Assert
-    assert.deepEqual(estimate, { status: 'uncounted', requests: 2 });
+    assert.deepEqual(estimate, {
+      status: 'uncounted',
+      requests: 2,
+      attempts: 1,
+    });
   });
 
   test('a local batch with an Anthropic counter prices the counted tokens at the standard price', async () => {
@@ -424,6 +450,7 @@ describe('estimate', () => {
       requests: 2,
       inputTokens: 300,
       maxOutputTokens: 100,
+      attempts: 1,
       cost: {
         low: summedCost(
           [
@@ -449,12 +476,17 @@ describe('estimate', () => {
     await using directory = await new TemporaryFiles().directory('batch-');
     const pending = pendingBatchApi();
     const batch = new ProviderBatch({
-      provider: pending.provider,
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pending.provider,
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -489,12 +521,17 @@ describe('estimate', () => {
     await using directory = await new TemporaryFiles().directory('batch-');
     const pending = pendingBatchApi();
     const batch = new ProviderBatch({
-      provider: pending.provider,
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pending.provider,
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -528,12 +565,17 @@ describe('estimate', () => {
     await using api = await anthropicApi(promptTokens);
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: pendingBatchApi().provider,
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pendingBatchApi().provider,
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -563,12 +605,17 @@ describe('estimate', () => {
     });
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: pendingBatchApi().provider,
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pendingBatchApi().provider,
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -594,12 +641,17 @@ describe('estimate', () => {
     await using api = await anthropicApi(promptTokens);
     await using directory = await new TemporaryFiles().directory('batch-');
     const batch = new ProviderBatch({
-      provider: pendingBatchApi().provider,
-      counter: new AnthropicTokenCounter({
-        apiKey: 'test-key',
-        baseURL: api.baseURL,
-      }),
-      model: 'claude-haiku-5-5',
+      sending: new WaitForEnd(
+        new Route({
+          api: pendingBatchApi().provider,
+          model: 'claude-haiku-5-5',
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: api.baseURL,
+          }),
+        }),
+      ),
+      progress: () => {},
       reference: join(directory.path, 'job.batch.json'),
       interval: 1_000,
       clock: createClock(),
@@ -619,8 +671,139 @@ describe('estimate', () => {
       requests: 0,
       inputTokens: 0,
       maxOutputTokens: 0,
+      attempts: 0,
       cost: { low: free, high: free },
     });
     assert.deepEqual(api.received, []);
+  });
+  test('a failover over three routes of one model gives the cost of one route as low, three times its high as high, and three attempts', async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const route = () =>
+      new Route({
+        api: pendingBatchApi().provider,
+        model: 'claude-haiku-5-5',
+        counter: new AnthropicTokenCounter({
+          apiKey: 'test-key',
+          baseURL: api.baseURL,
+        }),
+      });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [route(), route(), route()],
+        new NoNewCompletedFor(3_600_000),
+      ),
+      progress: () => {},
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    const high = summedCost(
+      [
+        [100, 40],
+        [200, 60],
+      ],
+      { processing: 'batch' },
+    );
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.equal(estimate.status, 'counted');
+    assert.equal(estimate.attempts, 3);
+    assert.deepEqual(
+      estimate.cost.low,
+      summedCost(
+        [
+          [100, 0],
+          [200, 0],
+        ],
+        { processing: 'batch' },
+      ),
+    );
+    assert.ok(
+      Math.abs(estimate.cost.high.total_price - 3 * high.total_price) < 1e-12,
+    );
+  });
+
+  test("a failover whose second route runs another model prices each route at its own model's batch price: low is the first route's, high the sum of both routes' highs", async () => {
+    // Arrange
+    await using api = await anthropicApi(promptTokens);
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const counter = new AnthropicTokenCounter({
+      apiKey: 'test-key',
+      baseURL: api.baseURL,
+    });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({
+            api: pendingBatchApi().provider,
+            model: 'claude-haiku-5-5',
+            counter,
+          }),
+          new Route({
+            api: pendingBatchApi().provider,
+            model: 'claude-sonnet-5',
+            counter,
+          }),
+        ],
+        new NoNewCompletedFor(3_600_000),
+      ),
+      progress: () => {},
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+    // genai-prices' batch price of the counted tokens of q1 (100 in, 40 out)
+    // and q2 (200 in, 60 out) under one model.
+    function cost(model: string, output: boolean) {
+      let total = 0;
+      for (const [input_tokens, output_tokens] of [
+        [100, 40],
+        [200, 60],
+      ] as const) {
+        const price = calcPrice(
+          { input_tokens, output_tokens: output ? output_tokens : 0 },
+          model,
+          { providerId: 'anthropic', priceContext: { processing: 'batch' } },
+        );
+        assert.ok(price);
+        total += price.total_price;
+      }
+      return total;
+    }
+
+    // Act
+    const estimate = await batch.estimate({
+      requests,
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.equal(estimate.status, 'counted');
+    assert.equal(estimate.attempts, 2);
+    assert.ok(
+      Math.abs(
+        estimate.cost.low.total_price - cost('claude-haiku-5-5', false),
+      ) < 1e-12,
+    );
+    assert.ok(
+      Math.abs(
+        estimate.cost.high.total_price -
+          (cost('claude-haiku-5-5', true) + cost('claude-sonnet-5', true)),
+      ) < 1e-12,
+    );
+    assert.notEqual(
+      cost('claude-haiku-5-5', true),
+      cost('claude-sonnet-5', true),
+    );
   });
 });
