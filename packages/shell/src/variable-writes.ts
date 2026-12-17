@@ -3,6 +3,7 @@
 import type { Assign } from 'sh-syntax/sync';
 
 import { MAYBE_UNSET } from './environment.ts';
+import { replaced } from './maintained.ts';
 import {
   type OptionState,
   type ShellOptions,
@@ -12,6 +13,7 @@ import type { Scope } from './scope.ts';
 import {
   type OnPaths,
   type Setting,
+  type Unlisted,
   type Variable,
   type Variables,
   weaker,
@@ -66,7 +68,8 @@ function stored(
 }
 
 // Writes the value `stored` gives for the variable a write to `name` changes: it is then
-// set on every path, to that text alone.
+// set on every path, to that text alone, or to a text the walk does not know where the
+// shell replaces what is written (see maintained.ts).
 export function storeVariable(
   scope: Scope,
   name: string,
@@ -77,34 +80,48 @@ export function storeVariable(
     forgetAll(scope);
     return;
   }
-  const text = stored(variable);
+  const written = stored(variable);
+  const text = replaced(scope.options.variant, variable) ? null : written;
   scope.variables.update(variable, (held) => ({
     ...held,
     set: { paths: 'all', text, elements: undefined },
-    exported: writtenExport(held.exported, scope.options.allexport),
+    exported: writtenExport(
+      held.exported,
+      scope.options.allexport,
+      scope.variables.unlisted,
+    ),
   }));
 }
 
 // Where a variable or function written after `set -a` is exported: on every path where
-// `set -a` holds on every path, and on some where the paths disagree (null).
+// `set -a` holds on every path, and on some where the paths disagree (null), unless the
+// rest may hold any name (`unlisted`), which already gives one no export took by name.
 const writtenExport = (
   exported: OnPaths | undefined,
   allexport: boolean | null,
+  unlisted: Unlisted = 'unset',
 ): OnPaths | undefined =>
   allexport === true
     ? 'all'
-    : allexport === null && exported === undefined
+    : allexport === null && exported === undefined && unlisted !== 'exported'
       ? 'some'
       : exported;
 
-// Where a variable or function is exported once a word the walk does not know, given to
-// `export` or `export -n` (`unexport`), may name it: it may now be exported, or may no
-// longer be.
-export const anyExport = (
+// Where a function is exported once a word the walk does not know, given to `export -f` or
+// `export -nf` (`unexport`), may name it: it may now be exported, or may no longer be.
+const anyExport = (
   exported: OnPaths | undefined,
   unexport: boolean,
 ): OnPaths | undefined =>
   (unexport ? exported !== undefined : exported !== 'all') ? 'some' : exported;
+
+// Where a variable is exported by name once a word the walk does not know, given to
+// `export -n` (`unexport`), may name it: one exported on every path may no longer be.
+// `export` of such a word exports no variable by name: the rest, which it makes unknown
+// (`unlisted`), gives each variable no export took by name.
+export const anyUnexport = (
+  exported: OnPaths | undefined,
+): OnPaths | undefined => exported && 'some';
 
 // `set -a` exports the function `name` written after it (see writtenExport).
 export function exportWritten(
@@ -117,7 +134,7 @@ export function exportWritten(
 }
 
 // A word the walk does not know, given to `export -f` or `export -nf` (`unexport`), may
-// name any of the functions `names` (see anyExport).
+// name any of the functions `names`.
 export function exportAny(
   exported: Map<string, OnPaths>,
   names: Iterable<string>,
@@ -193,7 +210,7 @@ function integerValue(scope: Scope, value: string | null): string | null {
 
 // A write to a variable the walk cannot name: any variable may hold anything after it, one
 // the scope holds no fact of too, and under `set -a` (on some paths, where it may hold) any
-// may be exported after it.
+// may be exported after it, through the rest.
 export function forgetAll(scope: Scope): void {
   const { variables } = scope;
   const exports = scope.options.allexport !== false;
@@ -201,10 +218,6 @@ export function forgetAll(scope: Scope): void {
     variables.update(name, (variable) => ({
       ...variable,
       set: variable.set && { ...variable.set, text: null, elements: undefined },
-      exported:
-        exports && variable.set !== undefined
-          ? anyExport(variable.exported, false)
-          : variable.exported,
     }));
   variables.unlisted = exports ? 'exported' : weaker(variables.unlisted, 'set');
 }
@@ -246,7 +259,8 @@ function appendedTo(
 }
 
 // `NAME=v`, `NAME+=v`, `NAME[i]=v` and `NAME=(…)` write NAME, or the variable a nameref
-// NAME names. `$NAME` reads element 0 of an array, which its text holds.
+// NAME names. `$NAME` reads element 0 of an array, which its text holds. The value of one
+// the shell replaces (see maintained.ts) is not known after it.
 export function assignVariable(
   walker: Walker,
   assign: Assign,
@@ -258,12 +272,30 @@ export function assignVariable(
     forgetAll(scope);
     return;
   }
+  writeVariable(walker, assign, scope, name);
+  if (replaced(scope.options.variant, name))
+    scope.variables.update(name, (variable) => ({
+      ...variable,
+      set: variable.set && { ...variable.set, text: null, elements: undefined },
+    }));
+}
+
+function writeVariable(
+  walker: Walker,
+  assign: Assign,
+  scope: Scope,
+  name: string,
+): void {
   const { variables } = scope;
   // Each write sets the variable, on every path.
   variables.update(name, (variable) => ({
     ...variable,
     set: variable.set && { ...variable.set, paths: 'all' },
-    exported: writtenExport(variable.exported, scope.options.allexport),
+    exported: writtenExport(
+      variable.exported,
+      scope.options.allexport,
+      scope.variables.unlisted,
+    ),
   }));
   if (assign.array !== null) {
     // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
@@ -364,7 +396,7 @@ export function unexportVariable(scope: Scope, name: string): void {
   if (
     name === 'IFS' &&
     scope.passedIFS !== undefined &&
-    scope.variables.get(name).exported !== undefined
+    scope.variables.mayExport(name)
   )
     scope.passedIFS = MAYBE_UNSET;
   scope.variables.update(name, (variable) => ({

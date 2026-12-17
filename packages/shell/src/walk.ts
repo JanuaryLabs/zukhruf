@@ -32,10 +32,13 @@ import {
   UNKNOWN,
   exportedEnvironment,
   localPlace,
+  passMaintained,
+  textValue,
 } from './environment.ts';
 import { type FolderCommand, cd, popd, pushd } from './folder.ts';
 import { returned } from './frames.ts';
 import { readOptions } from './getopt.ts';
+import { movedExport } from './maintained.ts';
 import {
   NPM_LOAD,
   type NpmLoad,
@@ -1380,7 +1383,8 @@ function operandSetting(value: string | null, written: string): Setting {
 }
 
 // The environment a program starts with: `base`, then its own assignments (`NAME=value
-// cmd`), then what each wrapper in front of it does: env -i, --ignore-environment or `-`
+// cmd`), then what the shell passes of the variables it maintains (`passed`), then what
+// each wrapper in front of it does: env -i, --ignore-environment or `-`
 // empty it; -u NAME and --unset=NAME drop NAME, and a NAME the walk does not know may be
 // any variable; NAME=value operands set NAME; env --env0-from and the policy of sudo and
 // doas make every variable one the walk does not know; stdbuf sets the variables it
@@ -1388,6 +1392,7 @@ function operandSetting(value: string | null, written: string): Setting {
 function processEnvironment(
   base: Environment,
   assigns: readonly Setting[],
+  passed: (variables: Map<string, EnvironmentValue>) => void,
   changes: readonly Change[],
 ): Environment {
   const environment = new Map(base.variables);
@@ -1396,10 +1401,10 @@ function processEnvironment(
     if (name === null) {
       for (const known of environment.keys()) environment.set(known, UNKNOWN);
       rest = 'unknown';
-    } else
-      environment.set(name, value === null ? UNKNOWN : { kind: 'set', value });
+    } else environment.set(name, textValue(value));
   };
   for (const word of assigns) assign(word);
+  passed(environment);
   for (const change of changes)
     switch (change.kind) {
       case 'set':
@@ -1642,6 +1647,12 @@ function simpleCommand(
           : '',
       };
     }),
+    (variables) =>
+      passMaintained(
+        variables,
+        scope.options.variant,
+        found.wrappers[0]?.name === 'exec',
+      ),
     found.wrappers.flatMap(({ edits }) =>
       edits.map((edit): Change => {
         if (edit.kind !== 'set') return edit;
@@ -4000,7 +4011,8 @@ const FOLDER_BUILTINS = new Map<string, FolderCommand>([
 // The scope after cd, pushd or popd (see folder.ts), which read the variables with the
 // command's own assignments. Each may fail and stay where it is: where an `&&`, an `||`
 // or a condition tests it, `tested` keeps that path apart; after any other separator the
-// next command runs where either path leaves it (ADR 0008). A PWD or OLDPWD the command
+// next command runs where either path leaves it (ADR 0008). Each writes PWD and OLDPWD,
+// and zsh and dash export both, as maintained.ts says. A PWD or OLDPWD the command
 // assigns is unknown after it: bash keeps what cd wrote, zsh puts the old value back.
 function changeFolder(
   walker: Walker,
@@ -4026,9 +4038,19 @@ function changeFolder(
   );
   if (changed.kind === 'stays') return scope;
   const moved = clone(scope);
-  setVariable(moved, 'OLDPWD', changed.oldpwd);
-  exportVariable(moved, 'OLDPWD');
-  setVariable(moved, 'PWD', changed.pwd);
+  for (const [name, text] of [
+    ['OLDPWD', changed.oldpwd],
+    ['PWD', changed.pwd],
+  ] as const) {
+    setVariable(moved, name, text);
+    const exported = movedExport(moved.options.variant, name);
+    if (exported !== undefined)
+      moved.variables.update(name, (variable) => ({
+        ...variable,
+        exported:
+          exported === 'all' || variable.exported === 'all' ? 'all' : 'some',
+      }));
+  }
   for (const { name } of command.assignments)
     if (name === 'PWD' || name === 'OLDPWD') setVariable(moved, name, null);
   moved.cwd = changed.folder;

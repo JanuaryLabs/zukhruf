@@ -5,7 +5,7 @@ import { globally, hidden } from './frames.ts';
 import { isBashOptions } from './options.ts';
 import { type Scope, everyPath } from './scope.ts';
 import {
-  anyExport,
+  anyUnexport,
   assignVariable,
   elementName,
   exportAny,
@@ -282,12 +282,13 @@ function exportVariables(
   }
   if (written === null) {
     const { variables } = scope;
-    for (const name of variables.names())
-      variables.update(name, (variable) => ({
-        ...variable,
-        exported: anyExport(variable.exported, unexport),
-      }));
-    if (!unexport) variables.unlisted = 'exported';
+    if (unexport)
+      for (const name of variables.names())
+        variables.update(name, (variable) => ({
+          ...variable,
+          exported: anyUnexport(variable.exported),
+        }));
+    else variables.unlisted = 'exported';
   }
 }
 
@@ -345,8 +346,11 @@ function exportFunctions(
 // attribute; a shell started in the call still gets the caller's exported value, as the
 // environment passes over a context that is not set (see environment.ts contextValue;
 // probed: `export x=1; f(){ local x; env; }` gives x=1). zsh makes it empty, and the walk
-// keeps it set to a text it does not know there. An option the walk does not know may be
-// -g, so what the call does to NAME is unknown after it.
+// keeps it set to a text it does not know there. zsh makes it unexported unless -x
+// exports it, and passes no NAME of the caller on while it hides it (Src/params.c
+// createparam makes a new local with no PM_EXPORTED; probed: `export A=1; f() { local
+// A=2; env; }; f` passes no A, `local -x A=2` passes A=2). An option the walk does not know
+// may be -g, so what the call does to NAME is unknown after it.
 function localize(
   walker: Walker,
   cmd: DeclClause,
@@ -371,6 +375,7 @@ function localize(
     ),
   ]);
   const bash = scope.options.variant === 'bash';
+  const zsh = scope.options.variant === 'zsh';
   // A word the walk does not know may name any variable.
   if (written === null)
     frame.unnamed ??= new Map(
@@ -384,7 +389,12 @@ function localize(
     if (!frame.hidden.has(name))
       frame.hidden.set(name, hidden(frame, scope, name));
     scope.variables.update(name, (variable) => {
-      const local = { ...variable, integer: undefined, nameref: undefined };
+      const local = {
+        ...variable,
+        exported: zsh ? undefined : variable.exported,
+        integer: undefined,
+        nameref: undefined,
+      };
       if (!naked.has(name)) return local;
       if (bash) return { ...local, set: undefined };
       return {

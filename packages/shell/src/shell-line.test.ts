@@ -65,6 +65,14 @@ const UNKNOWN = { kind: 'unknown' } as const;
 const MAYBE_UNSET = { kind: 'maybe-unset' } as const;
 const setTo = (value: string) => ({ kind: 'set', value }) as const;
 
+// What bash exports as it starts in /start whatever its environment gives: PWD, SHLVL and
+// `_` (`env -i bash -c env` prints PWD=/start, SHLVL=0 and `_`, bash 5.3.9).
+const BASH_EXPORTS = {
+  PWD: setTo('/start'),
+  SHLVL: UNKNOWN,
+  _: UNKNOWN,
+} as const;
+
 // A start in /start whose environment gives HOME and `variables`, and `rest`.
 const startWith = (
   variables: readonly (readonly [string, EnvironmentValue])[],
@@ -1338,6 +1346,13 @@ suite('walk', () => {
         'x=git; $x push',
         'zsh',
         [['git', 'push']],
+      ],
+      // dash: git push; sh as bash: a number
+      [
+        'a write to RANDOM in sh, which dash stores and sh as bash replaces',
+        'RANDOM=git; $RANDOM push',
+        'posix',
+        [['unknown', '$RANDOM']],
       ],
       [
         'an IFS of the environment of a mksh, which was not probed',
@@ -4464,12 +4479,13 @@ suite('environment', () => {
         MAYBE_UNSET,
       ],
       // bash with no SHELLOPTS: nothing; with SHELLOPTS=allexport: 1
+      // The unknown rest gives G, which no export took by name.
       [
         'a start whose rest is unknown',
         'bash',
         'G=1; git push',
         startWith([], 'unknown'),
-        MAYBE_UNSET,
+        undefined,
       ],
       // bash: nothing
       [
@@ -4562,6 +4578,271 @@ suite('environment', () => {
       }),
   );
 
+  // Each variable a shell maintains, at each operation (maintained.ts). The comment of each
+  // row is what `env -i <shell> -c <line>` passes, with git as env, in /start of a root
+  // with an empty /etc (bash 5.3.9, zsh 5.9.1 -f, dash 0.5.13 and sh as bash).
+  void test.each(
+    [
+      // bash: _=/…/env
+      ['bash', 'unset _; git push; :', '_', UNKNOWN],
+      // zsh: _=/…/env
+      ['zsh', 'unset _; exec git push', '_', UNKNOWN],
+      // dash: none; sh as bash: _=/…/env
+      ['posix', 'unset _; git push; :', '_', MAYBE_UNSET],
+      // bash: _=/…/env
+      ['bash', '_=x git push', '_', UNKNOWN],
+      // bash: _=/…/env
+      ['bash', 'export _=x; git push', '_', UNKNOWN],
+      // dash: _=x; sh as bash: _=/…/env
+      ['posix', '_=x git push', '_', UNKNOWN],
+      // bash: none
+      ['bash', 'exec git push', '_', undefined],
+      // bash: none
+      ['bash', 'unset _; exec git push', '_', undefined],
+      // bash: _=x
+      ['bash', '_=x exec git push', '_', setTo('x')],
+      // bash: SHLVL=0
+      ['bash', 'unset SHLVL; git push', 'SHLVL', MAYBE_UNSET],
+      // bash: SHLVL=4
+      ['bash', 'SHLVL=5; git push', 'SHLVL', UNKNOWN],
+      // bash: SHLVL=4
+      ['bash', 'export SHLVL=5; exec git push', 'SHLVL', UNKNOWN],
+      // bash: SHLVL=0
+      ['bash', 'unset SHLVL; exec git push', 'SHLVL', UNKNOWN],
+      // zsh: SHLVL=4
+      ['zsh', 'SHLVL=5; git push', 'SHLVL', UNKNOWN],
+      // zsh: PWD=/a
+      ['zsh', 'unset PWD; cd /a && git push; :', 'PWD', setTo('/a')],
+      // zsh: PWD=/a
+      ['zsh', 'typeset +x PWD; cd /a && git push; :', 'PWD', setTo('/a')],
+      // dash: PWD=/a; sh as bash: none
+      ['posix', 'unset PWD; cd /a && git push; :', 'PWD', MAYBE_UNSET],
+      // dash and sh as bash: PWD=/a
+      ['posix', 'cd /a && git push; :', 'PWD', setTo('/a')],
+      // zsh: OLDPWD=/start
+      ['zsh', 'unset OLDPWD; cd /a && git push; :', 'OLDPWD', setTo('/start')],
+      // bash: OLDPWD=/b
+      ['bash', 'OLDPWD=/b; git push; :', 'OLDPWD', setTo('/b')],
+      // dash: none; sh as bash: OLDPWD=/b
+      ['posix', 'OLDPWD=/b; git push; :', 'OLDPWD', MAYBE_UNSET],
+      // bash: none
+      ['bash', 'unset OLDPWD; cd /a && git push; :', 'OLDPWD', undefined],
+      // bash: none
+      ['bash', 'export -n OLDPWD; cd /a && git push; :', 'OLDPWD', undefined],
+      // bash: OLDPWD=/start
+      ['bash', 'cd /a && git push; :', 'OLDPWD', setTo('/start')],
+      // zsh: none
+      ['zsh', 'f() { local PWD=/x; git push; }; f; :', 'PWD', undefined],
+      // zsh: none
+      ['zsh', 'export A=1; f() { local A=2; git push; }; f; :', 'A', undefined],
+      // zsh: none where n is A, A=1 where n is B
+      [
+        'zsh',
+        'export A=1; f() { local "$n"; git push; }; f; :',
+        'A',
+        MAYBE_UNSET,
+      ],
+      // zsh: A=2
+      [
+        'zsh',
+        'export A=1; f() { local -x A=2; git push; }; f; :',
+        'A',
+        setTo('2'),
+      ],
+      // bash: A=2
+      [
+        'bash',
+        'export A=1; f() { local A=2; git push; }; f; :',
+        'A',
+        setTo('2'),
+      ],
+      // bash: a new random number
+      ['bash', 'export RANDOM=7; git push; :', 'RANDOM', UNKNOWN],
+      // bash: a new random number
+      ['bash', 'export "RANDOM=7"; git push; :', 'RANDOM', UNKNOWN],
+      // bash: LINENO=1
+      ['bash', 'export LINENO=7; git push; :', 'LINENO', UNKNOWN],
+      // bash: the user's id (readonly)
+      ['bash', 'export UID=7; git push; :', 'UID', UNKNOWN],
+      // bash: its pid
+      ['bash', 'export BASHPID=7; git push; :', 'BASHPID', UNKNOWN],
+      // bash: OPTIND=7
+      ['bash', 'export OPTIND=7; git push; :', 'OPTIND', setTo('7')],
+      // zsh: read-only variable: PPID
+      ['zsh', 'export PPID=7; git push; :', 'PPID', UNKNOWN],
+      // zsh: ZSH_VERSION=7
+      ['zsh', 'export ZSH_VERSION=7; git push; :', 'ZSH_VERSION', setTo('7')],
+    ] as const,
+    ([variant, text, name, value]) =>
+      test(`the environment of a ${variant} command after ${text} holds what the shell passes of ${name}`, async () => {
+        // Act
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX)
+              .parse(text, variant)
+              .walk({ cwd: '/start', environment: CLEAN }),
+          )
+        )
+          .filter((item) => item.kind === 'program')
+          .filter((item) => item.name === 'git')
+          .at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(command.place.environment.variables.get(name), value);
+      }),
+  );
+
+  // `env -i <shell> -c env` in /start, in a root with an empty /etc: bash 5.3.9 prints
+  // PWD=/start, SHLVL=0 and `_`, as sh as bash does; dash 0.5.13 PWD=/start alone, and the
+  // SHLVL and `_` its environment gives; zsh 5.9.1 -f HOME=/, LOGNAME=, SHLVL=0,
+  // PWD=/start, OLDPWD=/start and `_`, and the HOME and LOGNAME its environment gives.
+  void test.each(
+    [
+      ['bash', CLEAN, { PWD: setTo('/start'), SHLVL: UNKNOWN, _: UNKNOWN }],
+      [
+        'sh, which may be dash',
+        { variant: 'posix', ...CLEAN },
+        { PWD: setTo('/start'), SHLVL: MAYBE_UNSET, _: MAYBE_UNSET },
+      ],
+      [
+        'sh given SHLVL and _',
+        {
+          variant: 'posix',
+          variables: new Map([
+            ['SHLVL', setTo('4')],
+            ['_', setTo('/x')],
+          ]),
+          rest: 'unset',
+        },
+        { PWD: setTo('/start'), SHLVL: UNKNOWN, _: UNKNOWN },
+      ],
+      [
+        'zsh',
+        { variant: 'zsh', ...CLEAN },
+        {
+          PWD: setTo('/start'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/start'),
+          HOME: UNKNOWN,
+          LOGNAME: UNKNOWN,
+        },
+      ],
+      [
+        'zsh given HOME, LOGNAME and OLDPWD',
+        {
+          variant: 'zsh',
+          variables: new Map([
+            ['HOME', setTo('/home/me')],
+            ['LOGNAME', setTo('me')],
+            ['OLDPWD', setTo('/a/b')],
+          ]),
+          rest: 'unset',
+        },
+        {
+          PWD: setTo('/start'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/start'),
+          HOME: setTo('/home/me'),
+          LOGNAME: setTo('me'),
+        },
+      ],
+    ] as const,
+    ([shape, start, expected]) =>
+      test(`the environment of ${shape} holds what it exports as it starts`, async () => {
+        // Act
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX)
+              .parse('git push', 'variant' in start ? start.variant : 'bash')
+              .walk({
+                cwd: '/start',
+                environment: {
+                  variables: new Map<string, EnvironmentValue>(start.variables),
+                  rest: start.rest,
+                },
+              }),
+          )
+        ).filter((item) => item.kind === 'program')[0];
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(
+          Object.fromEntries(command.place.environment.variables),
+          expected,
+        );
+      }),
+  );
+  // Each shell given NAME=5 for a variable it sets as it starts, against the real shells under
+  // `env -i HOME=/home/me NAME=5` (rows.sh, rows.out; bash 5.3.9, sh as bash, dash 0.5.13,
+  // zsh 5.9.1 -f): the word "$NAME" (null: the walk does not know it) and what a command's
+  // environment holds of NAME (undefined: none). sh is dash or bash, so it holds what either
+  // does.
+  void test.each(
+    [
+      // bash: word=[5] UID=5
+      ['bash', 'keeps UID', 'UID', '5', setTo('5')],
+      // bash: word=[5.3.9(1)-release] BASH_VERSION=5.3.9(1)-release
+      [
+        'bash',
+        'gives BASH_VERSION its own value',
+        'BASH_VERSION',
+        null,
+        UNKNOWN,
+      ],
+      // bash: word=[5], no BASH_ARGV0 (rows5.out); `: $BASH_ARGV0; env` prints it (probe3.out)
+      ['bash', 'may drop BASH_ARGV0', 'BASH_ARGV0', null, MAYBE_UNSET],
+      // bash: word=[22929], no RANDOM; `: $RANDOM; env` prints the value read (probe3.out)
+      ['bash', 'computes RANDOM', 'RANDOM', null, MAYBE_UNSET],
+      // bash: word=[615235], no PPID
+      ['bash', 'drops PPID', 'PPID', null, undefined],
+      // bash: word=[], no PS1; the walk knows no word of an unset variable
+      ['bash', 'unsets PS1', 'PS1', null, undefined],
+      // sh as bash and dash: word=[5] UID=5
+      ['posix', 'keeps UID', 'UID', '5', setTo('5')],
+      // sh as bash: word=[1] LINENO=0; dash: word=[5] LINENO=5
+      ['posix', 'may give LINENO its own value', 'LINENO', null, UNKNOWN],
+      // sh as bash: word=[1] OPTIND=1; dash: word=[1] OPTIND=1
+      ['posix', 'gives OPTIND its own value', 'OPTIND', null, UNKNOWN],
+      // sh as bash: word=[615408], no PPID; dash: word=[615426] PPID=615426
+      ['posix', 'may drop PPID', 'PPID', null, MAYBE_UNSET],
+      // sh as bash: word=[11853], no RANDOM; dash: word=[5] RANDOM=5
+      ['posix', 'may drop RANDOM', 'RANDOM', null, MAYBE_UNSET],
+      // sh as bash: word=[], no PS1; dash: word=[5] PS1=5
+      ['posix', 'may unset PS1', 'PS1', null, MAYBE_UNSET],
+      // zsh: word=[5] PS1=5
+      ['zsh', 'keeps PS1', 'PS1', '5', setTo('5')],
+      // zsh: word=[1001] UID=5: it passes on the text its environment gave
+      ['zsh', 'gives UID its own value', 'UID', null, UNKNOWN],
+      // zsh: word=[5.9.1] ZSH_VERSION=5.9.1
+      ['zsh', 'gives ZSH_VERSION its own value', 'ZSH_VERSION', null, UNKNOWN],
+    ] as const,
+    ([variant, shape, name, word, expected]) =>
+      test(`${variant} given ${name}=5 ${shape}`, async () => {
+        // Act
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX)
+              .parse(`git push "$${name}"`, variant)
+              .walk(startWith([[name, setTo('5')]])),
+          )
+        ).filter((item) => item.kind === 'program')[0];
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(
+          {
+            word:
+              command.args[1]?.kind === 'known' ? command.args[1].value : null,
+            environment: command.place.environment.variables.get(name),
+          },
+          { word, environment: expected },
+        );
+      }),
+  );
+
   void test.each(
     [
       [
@@ -4571,29 +4852,35 @@ suite('environment', () => {
           ['HOME', setTo('/h')],
           ['TOKEN', UNKNOWN],
         ],
-        { HOME: setTo('/h'), TOKEN: UNKNOWN },
+        { ...BASH_EXPORTS, HOME: setTo('/h'), TOKEN: UNKNOWN },
         'unset',
       ],
       [
         'an export before the command',
         'export A=1; git push',
         [],
-        { A: setTo('1') },
+        { ...BASH_EXPORTS, A: setTo('1') },
         'unset',
       ],
-      ['a variable that is not exported', 'A=1; git push', [], {}, 'unset'],
+      [
+        'a variable that is not exported',
+        'A=1; git push',
+        [],
+        BASH_EXPORTS,
+        'unset',
+      ],
       [
         'the prefix assignments of the command',
         'A=1 B="$X" git push',
         [],
-        { A: setTo('1'), B: UNKNOWN },
+        { ...BASH_EXPORTS, A: setTo('1'), B: UNKNOWN },
         'unset',
       ],
       [
         'an env wrapper that sets a variable',
         'env C=3 git push',
         [],
-        { C: setTo('3') },
+        { ...BASH_EXPORTS, C: setTo('3') },
         'unset',
       ],
       [
@@ -4607,28 +4894,28 @@ suite('environment', () => {
         'env -u, which drops a variable',
         'export A=1 B=2; env -u A git push',
         [],
-        { B: setTo('2') },
+        { ...BASH_EXPORTS, B: setTo('2') },
         'unset',
       ],
       [
         'env --unset=, which drops a variable',
         'export A=1 B=2; env --unset=A git push',
         [],
-        { B: setTo('2') },
+        { ...BASH_EXPORTS, B: setTo('2') },
         'unset',
       ],
       [
         'sudo VAR=value, which sets a variable',
         'sudo A=1 git push',
         [],
-        { A: setTo('1') },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, A: setTo('1') },
         'unknown',
       ],
       [
         'sudo, whose policy decides the environment',
         'export FOO=1; sudo git push',
         [],
-        { FOO: UNKNOWN },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, FOO: UNKNOWN },
         'unknown',
       ],
       [
@@ -4636,11 +4923,10 @@ suite('environment', () => {
         `export FOO=1; su root -c 'git push'`,
         [],
         {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          FOO: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
           PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: MAYBE_UNSET,
+          FOO: MAYBE_UNSET,
         },
         'unknown',
       ],
@@ -4648,7 +4934,12 @@ suite('environment', () => {
         'env -u of a name the walk does not know',
         'export FOO=1; env -u "$x" git push',
         [],
-        { FOO: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: MAYBE_UNSET,
+          FOO: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
@@ -4656,6 +4947,7 @@ suite('environment', () => {
         'stdbuf -oL git push',
         [],
         {
+          ...BASH_EXPORTS,
           _STDBUF_O: UNKNOWN,
           LD_PRELOAD: UNKNOWN,
           DYLD_INSERT_LIBRARIES: UNKNOWN,
@@ -4674,406 +4966,399 @@ suite('environment', () => {
         'env --env0-from, which sets variables from a file',
         'export A=1; env --env0-from=f git push',
         [],
-        { A: UNKNOWN },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, A: UNKNOWN },
         'unknown',
       ],
       [
         'unset, which ends an export',
         'export A=1; unset A; git push',
         [],
-        {},
+        BASH_EXPORTS,
         'unset',
       ],
       [
         'an export in a branch that may not run, as maybe unset',
         'true || export A=1; git push',
         [],
-        { A: MAYBE_UNSET },
+        { ...BASH_EXPORTS, A: MAYBE_UNSET },
         'unset',
       ],
       [
         'an export in the first part of &&',
         'export A=1 && git push',
         [],
-        { A: setTo('1') },
+        { ...BASH_EXPORTS, A: setTo('1') },
         'unset',
       ],
       [
         'an unset in a branch that may not run, as maybe unset',
         'export A=1; if a; then unset A; fi; git push',
         [],
-        { A: MAYBE_UNSET },
+        { ...BASH_EXPORTS, A: MAYBE_UNSET },
         'unset',
       ],
       [
         'a variable that one path sets and every path exports, as maybe unset',
         'if a; then A=1; fi; export A; git push',
         [],
-        { A: MAYBE_UNSET },
+        { ...BASH_EXPORTS, A: MAYBE_UNSET },
         'unset',
       ],
       [
         'an if and an else that export two values, as unknown',
         'if a; then export A=1; else export A=2; fi; git push',
         [],
-        { A: UNKNOWN },
+        { ...BASH_EXPORTS, A: UNKNOWN },
         'unset',
       ],
       [
         'set -a on one path, as maybe unset',
         'if a; then set -a; fi; B=2; git push',
         [],
-        { B: MAYBE_UNSET },
+        { ...BASH_EXPORTS, B: MAYBE_UNSET },
         'unset',
       ],
       [
-        'an export of a name the walk does not know, as maybe unset',
+        'a variable no export took by name, after an export of a name the walk does not know, as the unknown rest',
         'B=1; export "$n"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-          B: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'an export before an eval of a text the walk does not know, as maybe unset',
         'export A=1; eval "$x"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-          A: MAYBE_UNSET,
-        },
+        { PWD: MAYBE_UNSET, SHLVL: MAYBE_UNSET, _: UNKNOWN, A: MAYBE_UNSET },
         'unknown',
       ],
       [
         'an export after an eval of a text the walk does not know, which may unset the variable, as maybe unset',
         'export A=1; eval "$x"; export A; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-          A: MAYBE_UNSET,
-        },
+        { PWD: MAYBE_UNSET, SHLVL: MAYBE_UNSET, _: UNKNOWN, A: MAYBE_UNSET },
         'unknown',
       ],
       [
         'an exported function, as an unknown BASH_FUNC_NAME%%',
         'f(){ :; }; export -f f; git push',
         [],
-        { 'BASH_FUNC_f%%': UNKNOWN },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': UNKNOWN },
         'unset',
       ],
       [
         'a function exported in a branch that may not run, as maybe unset',
         'f(){ :; }; if a; then export -f f; fi; git push',
         [],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unset',
       ],
       [
         'a variable a function exports after a local of a name the walk does not know, as unknown',
         'f(){ local "$n"; export X=2; }; export X=1; f; git push',
         [],
-        { X: UNKNOWN },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          X: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'a variable a function sets and exports after a local of a name the walk does not know, as maybe unset',
         'f(){ local "$n"; X=5; export X; }; f; git push',
         [],
-        { X: MAYBE_UNSET },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          X: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'a variable every path exports that a function sets after a local of a name the walk does not know, as maybe unset',
         'export X; f(){ local "$n"; X=5; }; f; git push',
         [],
-        { X: MAYBE_UNSET },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          X: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'an unset of a name the walk does not know, as maybe unset',
         'export A=1; unset "$n"; git push',
         [],
-        { A: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          A: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'an exported function that a branch may unset, as maybe unset',
         'f(){ :; }; export -f f; if a; then unset f; fi; git push',
         [],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unset',
       ],
       [
         'export -f of a name the walk does not know, as maybe unset',
         'f(){ :; }; export -f "$n"; git push',
         [],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unset',
       ],
       [
         'a maybe-unset variable in a nested shell, as maybe unset',
         "if a; then export A=1; fi; bash -c 'git push'",
         [],
-        { A: MAYBE_UNSET },
+        { ...BASH_EXPORTS, A: MAYBE_UNSET },
         'unset',
       ],
       [
         'a maybe-unset variable of the start in a nested shell, as maybe unset',
         "bash -c 'git push'",
         [['A', MAYBE_UNSET]],
-        { A: MAYBE_UNSET },
+        { ...BASH_EXPORTS, A: MAYBE_UNSET },
         'unset',
       ],
       [
         'an export of a name the walk does not know, as an unknown rest',
         'export "$n"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'declare -x of a name the walk does not know, as an unknown rest',
         'declare -x "$n"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'local -x of a name the walk does not know, as an unknown rest',
         'f(){ local -x "$n"; git push; }; f',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'a write to a name the walk does not know under set -a, as an unknown rest',
         'H=1; set -a; read "$n" <<< /x; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-          H: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'the unknown rest of the shell that starts a nested shell',
         `export "$n"; bash -c 'git push'`,
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: MAYBE_UNSET, SHLVL: MAYBE_UNSET, _: UNKNOWN },
         'unknown',
       ],
       [
         'a write to a maybe-unset variable of the start, as maybe unset',
         'G=2; git push',
         [['G', MAYBE_UNSET]],
-        { G: MAYBE_UNSET },
+        { ...BASH_EXPORTS, G: MAYBE_UNSET },
         'unset',
       ],
       [
         'a write in a nested shell to a variable its shell may export, as maybe unset',
         `[ -n "$A" ] && export G=1; bash -c 'G=/x; git push'`,
         [],
-        { G: MAYBE_UNSET },
+        { ...BASH_EXPORTS, G: MAYBE_UNSET },
         'unset',
       ],
       [
         'an export with no value before a write to a name the walk does not know, as maybe unset',
         'export G; read "$n" <<< /x; git push',
         [],
-        { G: MAYBE_UNSET },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          G: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'an export with no value after a write to a name the walk does not know, as maybe unset',
         'read "$n" <<< /x; export G; git push',
         [],
-        { G: MAYBE_UNSET },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          G: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'local -x with a value',
         'f(){ local -x G=2; git push; }; f',
         [],
-        { G: setTo('2') },
+        { ...BASH_EXPORTS, G: setTo('2') },
         'unset',
       ],
       [
         'local -x with no value before a write',
         'f(){ local -x G; G=3; git push; }; f',
         [],
-        { G: setTo('3') },
+        { ...BASH_EXPORTS, G: setTo('3') },
         'unset',
       ],
       [
         "the caller's export past an unset local",
         'export G=1; f(){ local G=2; unset G; git push; }; f',
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         "the caller's export past a local export -n takes back",
         'export G=1; f(){ local G=2; export -n G; git push; }; f',
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         "the caller's export past a local +x",
         'export G=1; f(){ local +x G=2; git push; }; f',
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         "the export of the caller's local past an unset local of a call in a call",
         'export G=1; g(){ local G=3; unset G; git push; }; f(){ local G=2; g; }; f',
         [],
-        { G: setTo('2') },
+        { ...BASH_EXPORTS, G: setTo('2') },
         'unset',
       ],
       [
         'declare -gx under a local of the name, after the call',
         'f(){ local G=2; declare -gx G=3; }; f; git push',
         [],
-        { G: setTo('3') },
+        { ...BASH_EXPORTS, G: setTo('3') },
         'unset',
       ],
       [
         'declare -g under a local of the name, exported after the call',
         'f(){ local G=2; declare -g G=3; }; f; export G; git push',
         [],
-        { G: setTo('3') },
+        { ...BASH_EXPORTS, G: setTo('3') },
         'unset',
       ],
       [
         "declare -gx in a call under the caller's local of the name",
         'g(){ declare -gx G=3; }; f(){ local G=2; g; git push; }; f',
         [],
-        { G: setTo('3') },
+        { ...BASH_EXPORTS, G: setTo('3') },
         'unset',
       ],
       [
         'bash -a, which exports each variable, and the variables bash sets as it starts',
         `bash -a -c 'G=1; git push'`,
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unknown',
       ],
-      ['sh -a', `sh -a -c 'G=1; git push'`, [], { G: setTo('1') }, 'unknown'],
+      [
+        'sh -a',
+        `sh -a -c 'G=1; git push'`,
+        [],
+        { ...BASH_EXPORTS, G: setTo('1') },
+        'unknown',
+      ],
       [
         'bash -o allexport',
         `bash -o allexport -c 'G=1; git push'`,
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unknown',
       ],
       [
         'an export in the last command of a pipe under shopt -s lastpipe',
         'shopt -s lastpipe; echo piped | export G=1; git push',
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         'an export in the last command of a pipe where shopt -s lastpipe may hold, as maybe unset',
         '[ -n "$A" ] && shopt -s lastpipe; echo piped | export G=1; git push',
         [],
-        { G: MAYBE_UNSET },
+        { ...BASH_EXPORTS, G: MAYBE_UNSET },
         'unset',
       ],
       [
         'an export in the last command of a pipe of bash -O lastpipe',
         `bash -O lastpipe -c 'echo x | export G=1; git push'`,
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         'a write under shopt -so allexport',
         'shopt -so allexport; G=1; git push',
         [],
-        { G: setTo('1') },
+        { ...BASH_EXPORTS, G: setTo('1') },
         'unset',
       ],
       [
         'a function two paths declare with two bodies, exported, as unknown',
         'f(){ :; }; [ -n "$A" ] && f(){ echo; }; export -f f; git push',
         [],
-        { 'BASH_FUNC_f%%': UNKNOWN },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': UNKNOWN },
         'unset',
       ],
       [
         'an export of a name the walk does not know on the failing path of ||, as an unknown rest',
         '[ -n "$A" ] || export "$n"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         "the caller's export past export -n after a local of a name the walk does not know, as maybe unset",
         'export G=1; f(){ local "$n"; export -n G; git push; }; f',
         [],
-        { G: MAYBE_UNSET },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          G: MAYBE_UNSET,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
       [
         'declare -gx under the locals of two calls, which writes the global variable',
         'f(){ local G=1; g; }; g(){ local G=2; declare -gx G=3; }; f; git push',
         [],
-        { G: setTo('3') },
+        { ...BASH_EXPORTS, G: setTo('3') },
         'unset',
       ],
       [
         'declare -gx of a name the walk does not know under a local, as maybe unset',
         'export G=1; f(){ local G=2; declare -gx "$n"; }; f; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-          G: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, G: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -5081,10 +5366,9 @@ suite('environment', () => {
         'f(){ :; }; eval "$x"; export -f f; git push',
         [],
         {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
           PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
           'BASH_FUNC_f%%': MAYBE_UNSET,
         },
         'unknown',
@@ -5093,117 +5377,160 @@ suite('environment', () => {
         'a function two paths declare with two bodies and a branch may unset, exported, as maybe unset',
         'f(){ :; }; [ -n "$A" ] && f(){ echo; }; [ -n "$B" ] && unset f; export -f f; git push',
         [],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unset',
       ],
       [
         'export -f of a maybe-unset function of the start, as maybe unset',
         'export -f f; git push',
         [['BASH_FUNC_f%%', MAYBE_UNSET]],
-        { 'BASH_FUNC_f%%': MAYBE_UNSET },
+        { ...BASH_EXPORTS, 'BASH_FUNC_f%%': MAYBE_UNSET },
         'unset',
       ],
       [
         'an IFS of the start, with the default value',
         'git push',
         [['IFS', setTo(':')]],
-        { IFS: setTo(' \t\n') },
+        { ...BASH_EXPORTS, IFS: setTo(' \t\n') },
         'unset',
       ],
       [
         'the IFS zsh passes on as its environment gave it',
         `env IFS=: zsh -c 'IFS=q; unset IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the IFS of a zsh that exported IFS and took the export back, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; typeset +x IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the IFS of a zsh that exports IFS, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the IFS of a zsh where one path took an export of IFS back, as maybe unset',
         `env IFS=: zsh -c 'if [ -n "$A" ]; then :; else export IFS=q; typeset +x IFS; fi; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the IFS a mksh passes on, which was not probed, as maybe unset',
         `env IFS=: ksh -c 'git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { ...BASH_EXPORTS, IFS: MAYBE_UNSET },
         'unset',
       ],
       [
         'the IFS of a zsh whose function exported a local IFS, as maybe unset',
         `env IFS=: zsh -c 'f() { local IFS=q; export IFS; }; f; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the default IFS of an export of IFS from a clean start',
         'export IFS; git push',
         [],
-        { IFS: setTo(' \t\n') },
+        { ...BASH_EXPORTS, IFS: setTo(' \t\n') },
         'unset',
       ],
       [
         'no IFS after an unset IFS is exported',
         'unset IFS; export IFS; git push',
         [],
-        {},
+        BASH_EXPORTS,
         'unset',
       ],
       [
         'the default IFS of an export of IFS in a zsh of a clean start',
         `env -i zsh -c 'export IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+          HOME: MAYBE_UNSET,
+          LOGNAME: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'a write in bash -o of an option name the walk does not know, as maybe unset',
         `bash -o "$o" -c 'G=1; git push'`,
         [],
-        { G: MAYBE_UNSET },
+        { PWD: setTo('/start'), SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
         'an export in the last command of a pipe of bash -O of an option name the walk does not know, as maybe unset',
         `bash -O "$o" -c 'echo x | export G=1; git push'`,
         [],
-        { G: MAYBE_UNSET },
+        { ...BASH_EXPORTS, G: MAYBE_UNSET },
         'unset',
       ],
       [
         'an export of a maybe-unset variable of the start that one branch writes, as maybe unset',
         'if a; then G=1; fi; export G; git push',
         [['G', MAYBE_UNSET]],
-        { G: MAYBE_UNSET },
+        { ...BASH_EXPORTS, G: MAYBE_UNSET },
         'unset',
       ],
       [
         'no unset variable for an export of a name the walk does not know',
         'export A=1; unset A; export "$n"; git push',
         [],
-        {
-          BASHOPTS: MAYBE_UNSET,
-          SHELLOPTS: MAYBE_UNSET,
-          IFS: MAYBE_UNSET,
-          PWD: MAYBE_UNSET,
-        },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
@@ -5212,7 +5539,99 @@ suite('environment', () => {
         [['PWD', setTo('/nowhere')]],
         // bash prints OLDPWD=/start, but /nowhere may name /start through a symlink, which
         // bash would keep as PWD (ADR 0010), so the walk does not know OLDPWD.
-        { PWD: setTo('/tmp'), OLDPWD: UNKNOWN },
+        { PWD: setTo('/tmp'), SHLVL: UNKNOWN, _: UNKNOWN, OLDPWD: UNKNOWN },
+        'unset',
+      ],
+      // bash 5.3.9 with no PWD given: / and PWD=/ OLDPWD=/l2. The nested bash keeps the PWD
+      // its parent exports, which names its folder through the link.
+      [
+        'the PWD a nested bash keeps from its parent, through a link',
+        `cd /l2 && bash -c 'cd .. && git push'`,
+        [],
+        {
+          PWD: setTo('/'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/l2'),
+        },
+        'unset',
+      ],
+      // bash 5.3.9: UID=1001, as bash set it.
+      [
+        'an export of a variable bash sets as it starts',
+        'export UID; git push',
+        [],
+        { ...BASH_EXPORTS, UID: UNKNOWN },
+        'unset',
+      ],
+      // zsh 5.9.1 --emulate sh, which reads no zshenv: IFS=:, LOGNAME=, SHLVL=0, PWD=/start,
+      // OLDPWD=/start and `_`, with `typeset +x IFS` too. It exports no HOME here, which the
+      // walk gives as unknown (ADR 0010, #8846 amendment).
+      [
+        'the IFS a zsh that reads no zshenv passes on as its environment gave it',
+        `env IFS=: zsh --emulate sh -c 'git push'`,
+        [],
+        {
+          PWD: setTo('/start'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/start'),
+          HOME: UNKNOWN,
+          LOGNAME: UNKNOWN,
+          IFS: setTo(':'),
+        },
+        'unset',
+      ],
+      [
+        'the IFS a zsh passes on after typeset +x IFS',
+        `env IFS=: zsh --emulate sh -c 'typeset +x IFS; git push'`,
+        [],
+        {
+          PWD: setTo('/start'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/start'),
+          HOME: UNKNOWN,
+          LOGNAME: UNKNOWN,
+          IFS: setTo(':'),
+        },
+        'unset',
+      ],
+      // zsh 5.9.1 -f given IFS=: (rows3.out): no IFS once a function exported its local IFS
+      // and returned; IFS=: when it did not export it.
+      [
+        'no IFS a zsh passes on after a function exported its local IFS',
+        `env IFS=: zsh --emulate sh -c 'f() { local IFS=x; export IFS; }; f; git push'`,
+        [],
+        {
+          PWD: setTo('/start'),
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          OLDPWD: setTo('/start'),
+          HOME: UNKNOWN,
+          LOGNAME: UNKNOWN,
+          IFS: MAYBE_UNSET,
+        },
+        'unset',
+      ],
+      // bash 5.3.9: PWD, SHLVL and `_` alone.
+      [
+        'no variable bash sets as it starts that one path unsets',
+        'if [ -n "$A" ]; then :; else unset HOSTNAME; fi; git push',
+        [],
+        BASH_EXPORTS,
+        'unset',
+      ],
+      [
+        'no variable bash sets as it starts for export -n of a name the walk does not know',
+        'export -n "$n"; git push',
+        [],
+        {
+          PWD: MAYBE_UNSET,
+          SHLVL: MAYBE_UNSET,
+          _: UNKNOWN,
+          OLDPWD: MAYBE_UNSET,
+        },
         'unset',
       ],
     ] as const,
@@ -5514,6 +5933,7 @@ suite('environment', () => {
     // Assert
     assert.ok(command?.place.kind === 'local');
     assert.deepEqual(Object.fromEntries(command.place.environment.variables), {
+      ...BASH_EXPORTS,
       HOME: setTo('/home/me'),
       A: setTo('1'),
       B: setTo('2'),
@@ -5534,6 +5954,53 @@ suite('environment', () => {
       // hold (bash 5.3: braceexpand:hashall:interactive-comments).
       SHELLOPTS: null,
       BASHOPTS: null,
+      // The variables bash sets as it starts, whose values the walk does not know: under
+      // `env -i`, bash 5.3.9's `compgen -v` less `compgen -e`, and SHLVL and `_`.
+      ...Object.fromEntries(
+        [
+          'BASH',
+          'BASHPID',
+          'BASH_ALIASES',
+          'BASH_ARGC',
+          'BASH_ARGV',
+          'BASH_ARGV0',
+          'BASH_CMDS',
+          'BASH_COMMAND',
+          'BASH_EXECUTION_STRING',
+          'BASH_LINENO',
+          'BASH_LOADABLES_PATH',
+          'BASH_MONOSECONDS',
+          'BASH_SOURCE',
+          'BASH_SUBSHELL',
+          'BASH_VERSINFO',
+          'BASH_VERSION',
+          'COMP_WORDBREAKS',
+          'DIRSTACK',
+          'EPOCHREALTIME',
+          'EPOCHSECONDS',
+          'EUID',
+          'GROUPS',
+          'HISTCMD',
+          'HOSTNAME',
+          'HOSTTYPE',
+          'LINENO',
+          'MACHTYPE',
+          'OPTERR',
+          'OPTIND',
+          'OSTYPE',
+          'PATH',
+          'PPID',
+          'PS4',
+          'RANDOM',
+          'SECONDS',
+          'SHELL',
+          'SHLVL',
+          'SRANDOM',
+          'TERM',
+          'UID',
+          '_',
+        ].map((name) => [name, null]),
+      ),
       A: '1',
       B: '2',
     });

@@ -7,10 +7,10 @@ import { type Ends, type Reach, type Walker, readyNow } from './walker.ts';
 // The scope after a script the walk did not read ran in this shell, or once the passes of
 // a loop or the calls one in another run out: the folder, each variable, alias text,
 // nameref target, integer attribute, function, what `local` hid and each shell option
-// are unknown, each variable may be unset or exported, one the scope holds no fact of
-// too, and each export and exported function may be taken back, an alias counts from the
-// next line and none is removed, any builtin may be shadowed, and each call being walked
-// may have hidden any variable.
+// are unknown, each variable may be unset or exported (through the rest where no export
+// took it by name), one the scope holds no fact of too, and each export and exported
+// function may be taken back, an alias counts from the next line and none is removed, any
+// builtin may be shadowed, and each call being walked may have hidden any variable.
 export function unread(walker: Walker, scope: Scope): Scope {
   return unreadFrom(readyNow(walker), scope);
 }
@@ -27,7 +27,7 @@ export function unreadFrom(now: Ready, scope: Scope): Scope {
   for (const name of variables.names())
     variables.update(name, (variable) => ({
       set: variable.set && { ...variable.set, paths: 'some' },
-      exported: 'some',
+      exported: variable.exported && 'some',
       integer: variable.integer && 'some',
       nameref: variable.nameref === undefined ? undefined : null,
     }));

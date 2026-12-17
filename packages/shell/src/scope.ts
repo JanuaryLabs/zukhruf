@@ -1,6 +1,11 @@
 import type { Stmt } from 'sh-syntax';
 
 import {
+  MAINTAINED,
+  type MaintainedVariables,
+  type StartRule,
+} from './maintained.ts';
+import {
   type ShellOptions,
   isBashOptions,
   joinOptions,
@@ -16,7 +21,9 @@ import type {
 } from './reached.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import {
+  type Exported,
   type OnPaths,
+  type Setting,
   UNSET,
   type Variable,
   Variables,
@@ -131,6 +138,105 @@ export const exportedFunction = (name: string): string => `BASH_FUNC_${name}%%`;
 const exportedName = (variable: string): string | undefined =>
   /^BASH_FUNC_(.+)%%$/s.exec(variable)?.[1];
 
+const plainVariable = (
+  set: Setting,
+  exported: Exported | undefined,
+): Variable => ({
+  set,
+  exported,
+  integer: undefined,
+  nameref: undefined,
+});
+
+// Where the environment exports a variable it gives (undefined: it gives none).
+function givenExport(
+  given: EnvironmentValue | undefined,
+): Exported | undefined {
+  if (given === undefined) return undefined;
+  return given.kind === 'maybe-unset' ? 'some' : 'all';
+}
+
+// The variable an environment value gives, exported as given.
+const givenVariable = (given: EnvironmentValue): Variable =>
+  plainVariable(
+    {
+      paths: given.kind === 'maybe-unset' ? 'some' : 'all',
+      text: given.kind === 'set' ? given.value : null,
+      elements: undefined,
+    },
+    givenExport(given),
+  );
+
+// The variable one shell starts with for a name, as `rule` says (undefined or `given`: the
+// shell keeps what its environment gives, as any variable; see StartRule), from what its
+// environment gives (undefined: nothing) and the shell's own value. One the shell sets and
+// no export took is exported only through the rest (see Exported). `exported` is not here:
+// startExports gives those names, so startScope never asks for them.
+function startVariable(
+  rule: Exclude<StartRule, 'exported'> | undefined,
+  given: EnvironmentValue | undefined,
+  own: Setting,
+): Variable {
+  switch (rule) {
+    case undefined:
+    case 'given':
+      return given === undefined ? UNSET : givenVariable(given);
+    case 'kept':
+      if (given === undefined) return plainVariable(own, undefined);
+      return given.kind === 'maybe-unset'
+        ? plainVariable(
+            { paths: 'all', text: null, elements: undefined },
+            'some',
+          )
+        : givenVariable(given);
+    case 'own':
+      return plainVariable(own, givenExport(given));
+    case 'dynamic':
+      return plainVariable(own, given === undefined ? undefined : 'some');
+    case 'dropped':
+      return plainVariable(own, undefined);
+    case 'unset':
+      return UNSET;
+  }
+}
+
+// The variables each shell exports as it starts, whatever its environment gives: bash
+// PWD and SHLVL; zsh these, `_`, and OLDPWD, set to PWD, and HOME and LOGNAME, from the
+// password file, where the environment gives none; dash PWD only, keeping the SHLVL its
+// environment gives (`env -i bash -c 'exec env'` prints PWD and SHLVL; probed in a root
+// with an empty /etc, bash 5.3.9, sh as bash, zsh 5.9.1 -f, dash 0.5.13). SHLVL counts the
+// shells, `_` names the program that runs, and the walk knows neither. bash's `_` is
+// exported only as its environment gives it (see maintained.ts). mksh was not probed.
+function startExports(
+  variant: ShellVariant,
+  values: Map<string, EnvironmentValue>,
+  exports: Map<string, EnvironmentValue>,
+): void {
+  if (variant === 'mksh') return;
+  const unknown: EnvironmentValue = { kind: 'unknown' };
+  exports.set('PWD', unknown);
+  for (const name of variant === 'zsh' ? ['SHLVL', '_'] : ['SHLVL']) {
+    const given = exports.get(name);
+    const value: EnvironmentValue =
+      variant !== 'posix' ||
+      (given !== undefined && given.kind !== 'maybe-unset')
+        ? unknown
+        : { kind: 'maybe-unset' };
+    values.set(name, value);
+    exports.set(name, value);
+  }
+  if (variant !== 'zsh') return;
+  values.set('OLDPWD', values.get('PWD')!);
+  exports.set('OLDPWD', unknown);
+  for (const name of ['HOME', 'LOGNAME']) {
+    const given = exports.get(name);
+    if (given === undefined || given.kind === 'maybe-unset') {
+      values.set(name, unknown);
+      exports.set(name, unknown);
+    }
+  }
+}
+
 export function startScope(
   cwd: string | null,
   environment: Environment,
@@ -163,8 +269,8 @@ export function startScope(
   // The shell sets PWD to its folder (`cwd`, the path the system gives, as getcwd does),
   // but keeps the environment's PWD where that names the same folder through a symlink,
   // which the walk cannot check (bash 5.3 and zsh 5.9.1, ADR 0010). So PWD is the folder
-  // only where the environment gives no PWD or that same path, and it stays exported where
-  // the environment gave it. bash keeps the environment's OLDPWD only where it names a
+  // only where the environment gives no PWD or that same path (see startExports for its
+  // export). bash keeps the environment's OLDPWD only where it names a
   // folder, which the walk does not know.
   const environmentPwd = exports.get('PWD');
   const keeps =
@@ -207,33 +313,72 @@ export function startScope(
     values.set('OLDPWD', { kind: 'maybe-unset' });
     exports.set('OLDPWD', { kind: 'maybe-unset' });
   }
+  startExports(variant, values, exports);
+  // zsh's CDPATH and its tied cdpath start empty (zsh 5.9.1); cd reads them. The others
+  // hold what the walk does not know: the host, the user, the time, the shell's build.
+  const empty = variant === 'zsh' && environment.rest === 'unset';
+  const own = (name: string): Setting => ({
+    paths: 'all',
+    text: empty && name === 'CDPATH' ? '' : null,
+    elements: empty && name === 'cdpath' ? [] : undefined,
+  });
+  const shells = MAINTAINED[variant];
+  // Each name a shell of the variant sets as it starts, but those startExports gives.
+  const exported = (rows: MaintainedVariables, name: string) =>
+    rows.get(name)?.start === 'exported';
+  const starts = new Set(
+    shells.flatMap((rows) =>
+      [...rows.keys()].filter(
+        (name) => !shells.some((other) => exported(other, name)),
+      ),
+    ),
+  );
+  // A variable the environment may not hold is set and exported on the paths that hold it,
+  // and one each shell sets as it starts is what its StartRule makes of the given one, in
+  // sh the join of what dash and bash make of it.
+  const variables = new Variables(
+    [
+      ...[...values]
+        .filter(([name]) => !starts.has(name))
+        .map(([name, value]): [string, Variable] => {
+          const given = exports.get(name);
+          return [
+            name,
+            {
+              ...givenVariable(value),
+              exported: givenExport(given),
+            },
+          ];
+        }),
+      ...[...starts].map((name): [string, Variable] => [
+        name,
+        shells
+          .map((rows) => {
+            const rule = rows.get(name)?.start;
+            return startVariable(
+              rule === 'exported' ? undefined : rule,
+              exports.get(name),
+              own(name),
+            );
+          })
+          .reduce(joinVariable),
+      ]),
+    ],
+    environment.rest === 'unknown' ? 'exported' : 'unset',
+  );
+  // bash starts with OLDPWD exported, unset where its environment gives none or one that
+  // names no folder (variables.c initialize_shell_variables: att_exported and
+  // att_invisible), so a later write of it is exported; dash keeps one its environment
+  // gives (probed: `OLDPWD=/b; env` passes OLDPWD=/b in bash, and in sh as bash).
+  if (variant === 'bash' || variant === 'posix')
+    variables.update('OLDPWD', (variable) => ({
+      ...variable,
+      exported:
+        variant === 'bash' || variable.exported === 'all' ? 'all' : 'some',
+    }));
   return {
     cwd,
-    // A variable the environment may not hold is set and exported on the paths that hold it.
-    variables: new Variables(
-      [...values].map(([name, value]): [string, Variable] => {
-        const given = exports.get(name);
-        return [
-          name,
-          {
-            set: {
-              paths: value.kind === 'maybe-unset' ? 'some' : 'all',
-              text: value.kind === 'set' ? value.value : null,
-              elements: undefined,
-            },
-            exported:
-              given === undefined
-                ? undefined
-                : given.kind === 'maybe-unset'
-                  ? 'some'
-                  : 'all',
-            integer: undefined,
-            nameref: undefined,
-          },
-        ];
-      }),
-      environment.rest === 'unknown' ? 'exported' : 'unset',
-    ),
+    variables,
     aliases: new Map(),
     functions: new Map(
       [...imported].map(

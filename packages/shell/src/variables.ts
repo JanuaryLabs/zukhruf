@@ -11,14 +11,20 @@ export interface Setting {
   readonly elements: readonly string[] | undefined;
 }
 
+// Where `export` (or `declare -x`) gave a variable, by its name, to the commands the
+// shell runs: on every path or on some. A variable no export took by name (undefined) is
+// exported only where an export of a name the walk does not know may have taken it, which
+// `unlisted` says of every name, so the environment gives it through its rest.
+export type Exported = OnPaths;
+
 // What the walk knows of one variable on the paths into a statement: where it is set
-// (undefined: on no path), where `export` (or `declare -x`) gave it to the commands the
-// shell runs, where `declare -i` gave it the integer attribute, whose writes bash evaluates
-// as arithmetic, and, when `declare -n` made it a nameref, the variable it names (null
-// when the walk does not know it). Each is undefined where no path has it.
+// (undefined: on no path), where it is exported (see Exported), where `declare -i` gave
+// it the integer attribute, whose writes bash evaluates as arithmetic, and, when
+// `declare -n` made it a nameref, the variable it names (null when the walk does not know
+// it). Each is undefined where no path has it.
 export interface Variable {
   readonly set: Setting | undefined;
-  readonly exported: OnPaths | undefined;
+  readonly exported: Exported | undefined;
   readonly integer: OnPaths | undefined;
   readonly nameref: string | null | undefined;
 }
@@ -68,6 +74,13 @@ export const sameVariable = (a: Variable, b: Variable): boolean =>
   a.integer === b.integer &&
   a.nameref === b.nameref;
 
+// Where a variable is exported by name where two paths meet: as both paths give it, else
+// on `some` paths.
+const joinExported = (
+  a: Exported | undefined,
+  b: Exported | undefined,
+): Exported | undefined => (a === b ? a : 'some');
+
 // What a variable is where two paths meet (ADR 0008, ADR 0010): each fact the paths give
 // alike, and the others unknown. It is set on `some` paths where one path does not set it
 // or sets it on some only, its text is unknown and its elements are not kept where the
@@ -98,7 +111,7 @@ export function joinVariable(a: Variable, b: Variable): Variable {
         };
   return {
     set,
-    exported: a.exported === b.exported ? a.exported : 'some',
+    exported: joinExported(a.exported, b.exported),
     integer: a.integer === b.integer ? a.integer : 'some',
     nameref: a.nameref === b.nameref ? a.nameref : null,
   };
@@ -135,6 +148,15 @@ export class Variables {
   // undefined when no path sets it.
   value(name: string): string | null | undefined {
     return this.#listed.get(name)?.set?.text;
+  }
+
+  // Whether some path may export `name`: by its name, or through the rest where a name
+  // the walk does not know may have been exported.
+  mayExport(name: string): boolean {
+    return (
+      this.#listed.get(name)?.exported !== undefined ||
+      this.unlisted === 'exported'
+    );
   }
 
   put(name: string, variable: Variable): void {
