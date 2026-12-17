@@ -248,10 +248,10 @@ Ezz ruled on each decision on 2026-12-16 ("Approve, build it"). Each decision na
 | agent-plugin `apps/coding/hooks/subagents/src/shell.ts`                                   | `simpleCommands` on shell-quote (`:296`) and its `WRAPPERS` (`:47`) go; `gitSubcommand` (`:393`) stays (git grammar)                                                                                                  | #6301  |
 | agent-plugin `apps/personal/skills/housekeeping/src/session.mjs`                          | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                                                                                                   | #6301  |
 | agent-plugin `apps/personal/hooks/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts` | `programsOf` (`failures.ts:92`) and `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) go                                                                                                              | #6301  |
-| agent-backlog `apps/eval/dataset/src/agent-searches.ts`                                   | moved in agent-backlog 795c81f (#8104): `backlogCommands` walks each line, and shell-quote is gone                                                                                                                    | #8104  |
+| agent-backlog `apps/eval/dataset/src/sources/agent-searches/backlog-calls.ts`             | moved in agent-backlog 795c81f (#8104): `backlogCommands` walks each line, and shell-quote is gone; moved to `backlog-calls.ts` in agent-backlog 495a6e1, which reads the two CLI grammars as `Grammar` strategies    | #8104  |
 | agent-backlog `apps/sqlite-bench/src/weights.ts`                                          | moved in 795c81f (#8104); ledger `docs/copied-code.md` C8 is closed                                                                                                                                                   | #8104  |
 
-Before and after, agent-backlog `agent-searches.ts`:
+Before and after, agent-backlog `agent-searches.ts` (now `sources/agent-searches/backlog-calls.ts`):
 
 ```ts
 // Before (agent-searches.ts:13, :305-329)
