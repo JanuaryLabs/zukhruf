@@ -9,8 +9,10 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { DatasetCard } from '../hugging-face/index.ts';
 import {
+  type Corpus,
   HfDatasetLayout,
   JsonQrels,
+  MemoryCorpus,
   Qrels,
   type SplitData,
   TestCollection,
@@ -157,6 +159,9 @@ const AGENT_BACKLOG_CORPUS = new Map([
   ['6108', { title: 'Election', text: 'A leader' }],
 ]);
 
+// The documents of a corpus in its order, which a test compares.
+const documents = (corpus: Corpus) => Array.fromAsync(corpus);
+
 // The grades of the qrels as ranx's JSON, which a test compares.
 const grades = (qrels: Qrels): unknown =>
   JSON.parse(new JsonQrels().stringify(qrels));
@@ -194,16 +199,10 @@ void test('read of SciFact (mteb/scifact) with no subset gives the shared corpus
   );
 
   // Assert
-  assert.deepEqual(
-    read.corpus,
-    new Map([
-      ['4983', { title: 'Microstructural development', text: 'Alterations' }],
-      [
-        '5836',
-        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
-      ],
-    ]),
-  );
+  assert.deepEqual(await documents(read.corpus), [
+    ['4983', { title: 'Microstructural development', text: 'Alterations' }],
+    ['5836', { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' }],
+  ]);
   assert.deepEqual(read.queries, new Map([['1', '1 in 5 million in UK']]));
   assert.deepEqual(grades(read.qrels), { '1': { '5836': 1 } });
 });
@@ -231,19 +230,22 @@ void test('readTopics of SciFact (mteb/scifact) with no qrels config and no qrel
   );
 
   // Assert
-  assert.deepEqual(read, {
-    corpus: new Map([
-      ['4983', { title: 'Microstructural development', text: 'Alterations' }],
-      [
-        '5836',
-        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+  assert.deepEqual(
+    { ...read, corpus: await documents(read.corpus) },
+    {
+      corpus: [
+        ['4983', { title: 'Microstructural development', text: 'Alterations' }],
+        [
+          '5836',
+          { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+        ],
       ],
-    ]),
-    queries: new Map([
-      ['0', '0-dimensional biomaterials'],
-      ['1', '1 in 5 million in UK'],
-    ]),
-  });
+      queries: new Map([
+        ['0', '0-dimensional biomaterials'],
+        ['1', '1 in 5 million in UK'],
+      ]),
+    },
+  );
 });
 
 void test.each(
@@ -280,7 +282,7 @@ void test.each(
       );
 
       // Assert
-      assert.deepEqual(read.corpus, AGENT_BACKLOG_CORPUS);
+      assert.deepEqual(await documents(read.corpus), [...AGENT_BACKLOG_CORPUS]);
       assert.deepEqual(
         read.queries,
         new Map(queries.map(([id = '', text = '']) => [id, text])),
@@ -361,13 +363,10 @@ void test('read takes an id from _id or from id (MTEB v2), and a number id, in t
   );
 
   // Assert
-  assert.deepEqual(
-    read.corpus,
-    new Map([
-      ['7', { title: undefined, text: 'by id' }],
-      ['d2', { title: undefined, text: 'by _id' }],
-    ]),
-  );
+  assert.deepEqual(await documents(read.corpus), [
+    ['7', { title: undefined, text: 'by id' }],
+    ['d2', { title: undefined, text: 'by _id' }],
+  ]);
   assert.deepEqual(read.queries, new Map([['1', 'one']]));
   assert.deepEqual(grades(read.qrels), { '1': { '7': 1 } });
 });
@@ -399,7 +398,7 @@ void test.each(
         /^RangeError: The config "search-qrels" of README\.md has no split "train", and more than one split: dev, test$/,
     },
     {
-      name: 'a glob path',
+      name: 'a glob that matches no file',
       layout: new HfDatasetLayout({ split: 'test' }),
       files: {
         ...SCIFACT,
@@ -409,20 +408,33 @@ void test.each(
         ),
       },
       error:
-        /^RangeError: The split "test" of the config "default" names the glob "qrels\/test-\*", and HfDatasetLayout reads named files only: a FileSystem of @zukhruf\/fs lists no files$/,
+        /^RangeError: The split "test" of the config "default" names the glob "qrels\/test-\*", which matches no file$/,
     },
     {
-      name: 'a Parquet file',
+      name: 'a file that is neither JSON Lines nor parquet',
       layout: new HfDatasetLayout({ split: 'test' }),
       files: {
         ...SCIFACT,
         'README.md': SCIFACT['README.md'].replace(
           'qrels/test.jsonl',
-          'qrels/test.parquet',
+          'qrels/test.tsv',
         ),
       },
       error:
-        /^RangeError: The split "test" of the config "default" names "qrels\/test\.parquet", and HfDatasetLayout reads JSON Lines files \(\.jsonl\) only$/,
+        /^RangeError: The split "test" of the config "default" names "qrels\/test\.tsv", which is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\)$/,
+    },
+    {
+      name: 'a split whose files have two extensions',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          'path: qrels/test.jsonl',
+          'path:\n    - qrels/test.jsonl\n    - qrels/more.parquet',
+        ),
+      },
+      error:
+        /^RangeError: The split "test" of the config "default" names files of the extensions \.jsonl and \.parquet, and one split is read in one form$/,
     },
     {
       name: 'a card with no front matter',
@@ -478,7 +490,7 @@ configs:
     qrels: readonly (readonly [string, string])[],
   ) =>
     new TestCollection({
-      corpus: AGENT_BACKLOG_CORPUS,
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
       queries: new Map(queries),
       qrels: new Qrels(
         new Map(
@@ -552,7 +564,10 @@ configs:
         name,
       );
   for (const [index, { collection: written }] of writes.entries()) {
-    assert.deepEqual(read[index]?.corpus, written.corpus);
+    assert.deepEqual(
+      await documents(read[index]?.corpus ?? written.corpus),
+      await documents(written.corpus),
+    );
     assert.deepEqual(read[index]?.queries, written.queries);
     assert.deepEqual(
       grades(read[index]?.qrels ?? written.qrels),
@@ -567,13 +582,15 @@ void test('write refuses a row that the shared file holds with other fields, and
     files: SCIFACT,
   });
   const changed = new TestCollection({
-    corpus: new Map([
-      ['4983', { title: 'Microstructural development', text: 'Changed' }],
-      [
-        '5836',
-        { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
-      ],
-    ]),
+    corpus: new MemoryCorpus(
+      new Map([
+        ['4983', { title: 'Microstructural development', text: 'Changed' }],
+        [
+          '5836',
+          { title: 'Induction of myelodysplasia', text: 'Myelodysplastic' },
+        ],
+      ]),
+    ),
     queries: new Map([['1', '1 in 5 million in UK']]),
     qrels: new Qrels(new Map([['1', new Map([['5836', 1]])]])),
     ignoreIdenticalIds: false,
@@ -614,7 +631,7 @@ configs:
     },
   });
   const collection = new TestCollection({
-    corpus: AGENT_BACKLOG_CORPUS,
+    corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
     queries: new Map([['lookup-1', 'workers']]),
     qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]])),
     ignoreIdenticalIds: false,
@@ -663,7 +680,7 @@ void test('write of topics with no qrels writes the corpus and the queries, whic
   await using folder = await new TemporaryFiles().directory('topics-');
   const layout = new HfDatasetLayout({ subset: 'search', split: 'dev' });
   const topics = new Topics({
-    corpus: AGENT_BACKLOG_CORPUS,
+    corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
     queries: new Map([
       ['lookup-2', 'lock'],
       ['lookup-1', 'workers'],
@@ -675,10 +692,11 @@ void test('write of topics with no qrels writes the corpus and the queries, whic
   await layout.write(topics, folder.path);
 
   // Assert
-  assert.deepEqual(await layout.readTopics(new DirFileSystem(folder.path)), {
-    corpus: topics.corpus,
-    queries: topics.queries,
-  });
+  const read = await layout.readTopics(new DirFileSystem(folder.path));
+  assert.deepEqual(
+    { corpus: await documents(read.corpus), queries: read.queries },
+    { corpus: [...AGENT_BACKLOG_CORPUS], queries: topics.queries },
+  );
   assert.deepEqual(
     (await readdir(folder.path, { recursive: true })).toSorted(),
     ['README.md', 'corpus.jsonl', 'queries.jsonl'],
@@ -713,7 +731,7 @@ void test('write of a test collection after topics of the same split adds the qr
   const layout = new HfDatasetLayout({ subset: 'search', split: 'dev' });
   await layout.write(
     new Topics({
-      corpus: AGENT_BACKLOG_CORPUS,
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
       queries: new Map([
         ['lookup-1', 'workers'],
         ['lookup-2', 'lock'],
@@ -723,7 +741,9 @@ void test('write of a test collection after topics of the same split adds the qr
     folder.path,
   );
   const collection = new TestCollection({
-    corpus: new Map([['6106', { title: 'Pool', text: 'A pool of workers' }]]),
+    corpus: new MemoryCorpus(
+      new Map([['6106', { title: 'Pool', text: 'A pool of workers' }]]),
+    ),
     queries: new Map([['lookup-1', 'workers']]),
     qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]])),
     ignoreIdenticalIds: false,
@@ -735,7 +755,7 @@ void test('write of a test collection after topics of the same split adds the qr
   // Assert
   const fileSystem = new DirFileSystem(folder.path);
   const read = await layout.read(fileSystem);
-  assert.deepEqual(read.corpus, AGENT_BACKLOG_CORPUS);
+  assert.deepEqual(await documents(read.corpus), [...AGENT_BACKLOG_CORPUS]);
   assert.deepEqual(read.queries, collection.queries);
   assert.deepEqual(grades(read.qrels), grades(collection.qrels));
   assert.deepEqual(
@@ -769,9 +789,11 @@ void test('write of topics to a repository whose card has a qrels config leaves 
     files: SCIFACT,
   });
   const topics = new Topics({
-    corpus: new Map([
-      ['9', { title: 'A new document', text: 'Added by the topics' }],
-    ]),
+    corpus: new MemoryCorpus(
+      new Map([
+        ['9', { title: 'A new document', text: 'Added by the topics' }],
+      ]),
+    ),
     queries: new Map([['99', 'a query with no grades yet']]),
     ignoreIdenticalIds: false,
   });
@@ -795,4 +817,34 @@ void test('write of topics to a repository whose card has a qrels config leaves 
     await readFile(join(folder.path, 'qrels/test.jsonl'), 'utf8'),
     SCIFACT['qrels/test.jsonl'],
   );
+});
+
+void test('write of the topics that readTopics read from the files of one folder writes a second folder that readTopics reads back to the same documents in the same order', async () => {
+  // Arrange
+  await using source = await new TemporaryFiles().directory('source-', {
+    files: SCIFACT,
+  });
+  await using target = await new TemporaryFiles().directory('target-');
+  const layout = new HfDatasetLayout({ split: 'test' });
+  const read = await layout.readTopics(new DirFileSystem(source.path));
+
+  // Act
+  await layout.write(
+    new Topics({ ...read, ignoreIdenticalIds: false }),
+    target.path,
+  );
+
+  // Assert
+  const written = await layout.readTopics(new DirFileSystem(target.path));
+  assert.deepEqual(
+    {
+      corpus: await documents(written.corpus),
+      queries: [...written.queries],
+    },
+    {
+      corpus: await documents(read.corpus),
+      queries: [...read.queries],
+    },
+  );
+  assert.equal(written.corpus.size, 2);
 });

@@ -1,21 +1,45 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { type FileHandle, readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 
-import { type FileSystem, isErrno } from '@zukhruf/fs';
+import {
+  DirFileSystem,
+  FileNotFoundError,
+  type FileSystem,
+  glob,
+  isErrno,
+} from '@zukhruf/fs';
 
 import { DatasetCard, type Features } from '../hugging-face/dataset-card.ts';
-import { JsonLinesQrels } from './json-lines-qrels.ts';
-import { type IdFields, JsonLines, type Row } from './json-lines.ts';
-import { type Layout, readTogether, splitData, topicsData } from './layout.ts';
+import type { Document } from './corpus.ts';
+import { Drafts } from './drafts.ts';
+import { qrelsLines, readQrels } from './hf-qrels.ts';
+import { JsonLinesFile, jsonLines } from './json-lines-file.ts';
+import {
+  type Layout,
+  corpusLine,
+  fulfilled,
+  readText,
+  splitData,
+  topicsData,
+} from './layout.ts';
+import { ParquetFile } from './parquet-file.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
+import type { IdFields, Row, RowFile } from './row.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
-import type { Document, Topics, TopicsData } from './topics.ts';
+import type { Topics, TopicsData } from './topics.ts';
 
 type Options = { readonly subset?: string; readonly split: string };
 
-type TopicsPaths = { readonly corpus: string; readonly queries: string };
+type TopicsFiles = {
+  readonly corpus: readonly RowFile[];
+  readonly queries: readonly RowFile[];
+};
 
-type Paths = TopicsPaths & { readonly qrels: string };
+// The rows of a shared file that write merges into: a corpus or the queries.
+type Rows<T> = {
+  has(id: string): boolean;
+  get(id: string): T | undefined | Promise<T | undefined>;
+} & (AsyncIterable<readonly [string, T]> | Iterable<readonly [string, T]>);
 
 const CARD = 'README.md';
 // The card of a repository with no README.md yet: no config, no dataset_info
@@ -25,7 +49,7 @@ const NEW_CARD = '---\n---\n';
 // repositories write id.
 const IDS: IdFields = ['_id', 'id'];
 // The columns of the corpus and of the qrels that write gives each row:
-// MTEB's corpus row, and the score a number (JsonLinesQrels.stringify).
+// MTEB's corpus row, and the score a number (qrelsLines).
 const CORPUS: Features = new Map([
   ['_id', { dtype: 'string' }],
   ['title', { dtype: 'string' }],
@@ -40,6 +64,11 @@ const QRELS: Features = new Map([
 const SPLIT = /^\w+(\.\w+)*$/;
 // The wildcards of fsspec's glob, which datasets resolves a path with.
 const GLOB = /[*?[]/;
+// The reader of each extension that a split's files may have.
+const READERS = new Map<string, (name: string) => RowFile>([
+  ['.jsonl', (name) => new JsonLinesFile(name)],
+  ['.parquet', (name) => new ParquetFile(name)],
+]);
 
 /**
  * One subset and split of a Hugging Face dataset repository: `README.md`
@@ -47,7 +76,9 @@ const GLOB = /[*?[]/;
  * configs and their split by the names of MTEB's RetrievalDatasetLoader
  * (retrieval_dataset_loaders.py:123-200), `<subset>-corpus`,
  * `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`,
- * `queries` (or `query`) and `default` (or `qrels`).
+ * `queries` (or `query`) and `default` (or `qrels`). A split is the list of
+ * its files in the order of the card, each glob resolved with `glob` of
+ * `@zukhruf/fs`, and its files are JSON Lines or parquet (ranking ADR 0022).
  */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
   readonly #subset: string | undefined;
@@ -74,38 +105,32 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
 
   async read(fileSystem: FileSystem): Promise<SplitData<Q>> {
     const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
-    const paths = this.#paths(card);
-    const [corpus, queries, qrels] = await readTogether(fileSystem, [
-      paths.corpus,
-      paths.queries,
-      paths.qrels,
+    const names = card.names();
+    const qrels = this.#qrels(names);
+    if (qrels === undefined)
+      throw new RangeError(
+        `${CARD} has no config "default" or "qrels" for the qrels; its configs are ${names.join(', ')}`,
+      );
+    const files = await this.#topicsFiles(card, fileSystem);
+    const qrelsFiles = await this.#files(card, qrels, fileSystem);
+    const [topics, grades] = await Promise.allSettled([
+      topicsData(fileSystem, files, IDS, this.#queryFormat),
+      readQrels(fileSystem, qrelsFiles),
     ]);
     return splitData(
-      {
-        corpus: new JsonLines(paths.corpus, corpus),
-        queries: new JsonLines(paths.queries, queries),
-        qrels: new JsonLinesQrels(paths.qrels).parse(qrels),
-      },
-      IDS,
-      this.#queryFormat,
+      fulfilled(topics),
+      fulfilled(grades),
       (query) =>
-        `${paths.qrels} judges the query "${query}", which ${paths.queries} lacks`,
+        `${joinedNames(qrelsFiles)} judges the query "${query}", which ${joinedNames(files.queries)} lacks`,
     );
   }
 
   /** The corpus and every query of the split; the card needs no qrels config. */
   async readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
     const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
-    const paths = this.#topicsPaths(card);
-    const [corpus, queries] = await readTogether(fileSystem, [
-      paths.corpus,
-      paths.queries,
-    ]);
     return topicsData(
-      {
-        corpus: new JsonLines(paths.corpus, corpus),
-        queries: new JsonLines(paths.queries, queries),
-      },
+      fileSystem,
+      await this.#topicsFiles(card, fileSystem),
       IDS,
       this.#queryFormat,
     );
@@ -123,7 +148,8 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
    * in `dataset_info`: the corpus's `_id`, `title` and `text`, the queries'
    * `_id` and the query format's `features`, and the qrels' `query-id`,
    * `corpus-id` and `score`, as `push_to_hub` declares the features of each
-   * config it writes.
+   * config it writes. Each file is streamed beside its path and moved onto it
+   * once every file is whole, so a refused row leaves the files as they were.
    */
   async write(topics: Topics<Q>, directory: string): Promise<void> {
     const text = await readIfAny(join(directory, CARD));
@@ -133,34 +159,41 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       corpus: this.#corpus(),
       queries: this.#queries(names),
     };
-    const paths: TopicsPaths = {
+    const paths = {
       corpus: names.includes(configs.corpus)
-        ? this.#path(card, configs.corpus)
+        ? this.#written(card, configs.corpus)
         : 'corpus.jsonl',
       queries: names.includes(configs.queries)
-        ? this.#path(card, configs.queries)
+        ? this.#written(card, configs.queries)
         : 'queries.jsonl',
     };
-    const corpus = await merged(
-      directory,
-      paths.corpus,
-      topics.corpus,
-      (row): Document => ({ title: row.title(), text: row.text() }),
-      (one, other) => one.title === other.title && one.text === other.text,
-      // JSON.stringify leaves out a title that is undefined.
-      (_id, { title, text }) => JSON.stringify({ _id, title, text }),
+    const folder = new DirFileSystem(directory);
+    await using drafts = new Drafts();
+    await drafts.write(
+      join(directory, paths.corpus),
+      merged(
+        folder,
+        paths.corpus,
+        topics.corpus,
+        (row): Document => row.document(),
+        (one, other) => one.title === other.title && one.text === other.text,
+        corpusLine,
+      ),
     );
-    const queries = await merged(
-      directory,
-      paths.queries,
-      topics.queries,
-      (row) => row.query(this.#queryFormat, IDS),
-      // Two queries are the same when they write the same fields.
-      (one, other) =>
-        JSON.stringify(this.#queryFormat.stringify(one)) ===
-        JSON.stringify(this.#queryFormat.stringify(other)),
-      (_id, query) =>
-        JSON.stringify({ _id, ...this.#queryFormat.stringify(query) }),
+    await drafts.write(
+      join(directory, paths.queries),
+      merged(
+        folder,
+        paths.queries,
+        topics.queries,
+        (row) => row.query(this.#queryFormat, IDS),
+        // Two queries are the same when they write the same fields.
+        (one, other) =>
+          JSON.stringify(this.#queryFormat.stringify(one)) ===
+          JSON.stringify(this.#queryFormat.stringify(other)),
+        (_id, query) =>
+          `${JSON.stringify({ _id, ...this.#queryFormat.stringify(query) })}\n`,
+      ),
     );
 
     const withCorpus = names.includes(configs.corpus)
@@ -175,10 +208,6 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         configs.queries,
         new Map([['_id', { dtype: 'string' }], ...this.#queryFormat.features]),
       );
-    const files: [path: string, text: string][] = [
-      [paths.corpus, corpus],
-      [paths.queries, queries],
-    ];
     // withSplit changes only the configs and withFeatures only dataset_info,
     // which the card sorts by config_name, so the qrels config added last
     // gives the card that adding it beside the corpus and the queries gives.
@@ -191,18 +220,10 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       next = next
         .withSplit(config, this.#split, path)
         .withFeatures(config, QRELS);
-      files.push([path, new JsonLinesQrels(path).stringify(topics.qrels)]);
+      await drafts.write(join(directory, path), [qrelsLines(topics.qrels)]);
     }
-
-    await Promise.all(
-      files.map(([path]) =>
-        mkdir(dirname(join(directory, path)), { recursive: true }),
-      ),
-    );
-    await Promise.all(
-      files.map(([path, text]) => writeFile(join(directory, path), text)),
-    );
-    await writeFile(join(directory, CARD), next.toString());
+    await drafts.write(join(directory, CARD), [next.toString()]);
+    await drafts.commit();
   }
 
   toJSON(): {
@@ -215,20 +236,13 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       : { format: 'hf', subset: this.#subset, split: this.#split };
   }
 
-  #paths(card: DatasetCard): Paths {
-    const names = card.names();
-    const qrels = this.#qrels(names);
-    if (qrels === undefined)
-      throw new RangeError(
-        `${CARD} has no config "default" or "qrels" for the qrels; its configs are ${names.join(', ')}`,
-      );
-    return { ...this.#topicsPaths(card), qrels: this.#path(card, qrels) };
-  }
-
-  #topicsPaths(card: DatasetCard): TopicsPaths {
+  async #topicsFiles(
+    card: DatasetCard,
+    fileSystem: FileSystem,
+  ): Promise<TopicsFiles> {
     return {
-      corpus: this.#path(card, this.#corpus()),
-      queries: this.#path(card, this.#queries(card.names())),
+      corpus: await this.#files(card, this.#corpus(), fileSystem),
+      queries: await this.#files(card, this.#queries(card.names()), fileSystem),
     };
   }
 
@@ -250,10 +264,13 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     return ['default', 'qrels'].find((name) => names.includes(name));
   }
 
-  // The file of the config's split: the split of the layout, or the
-  // config's only split, as MTEB's _get_split (retrieval_dataset_loaders.py:
-  // 123-135), so one corpus serves every split.
-  #path(card: DatasetCard, config: string): string {
+  // The split of the config, the split of the layout or the config's only
+  // split, as MTEB's _get_split (retrieval_dataset_loaders.py:123-135), so
+  // one corpus serves every split; and its paths in the order of the card.
+  #splitPaths(
+    card: DatasetCard,
+    config: string,
+  ): { readonly split: string; readonly paths: readonly string[] } {
     const files = card.dataFiles(config);
     if (files === undefined)
       throw new RangeError(
@@ -267,27 +284,66 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       throw new RangeError(
         `The config "${config}" of ${CARD} has no split "${this.#split}", and more than one split: ${splits.join(', ')}`,
       );
-    const paths = files.get(split) ?? [];
+    return { split, paths: files.get(split) ?? [] };
+  }
+
+  // The files of the config's split, in the order of the card, as datasets'
+  // parquet builder walks them by file_idx: a path with no wildcard is opened
+  // by its name, with no listing, and a glob gives its matches in the order
+  // of glob (fs ADR 0017). The files of a split have one extension, so one
+  // reader reads the split.
+  async #files(
+    card: DatasetCard,
+    config: string,
+    fileSystem: FileSystem,
+  ): Promise<readonly RowFile[]> {
+    const { split, paths } = this.#splitPaths(card, config);
+    const named = `The split "${split}" of the config "${config}"`;
+    const matches = await Promise.allSettled(
+      paths.map(async (path) => {
+        if (!GLOB.test(path)) return [path];
+        const found = await glob(fileSystem, path);
+        if (found.length === 0)
+          throw new RangeError(
+            `${named} names the glob "${path}", which matches no file`,
+          );
+        return found;
+      }),
+    );
+    const names = matches.flatMap(fulfilled);
+    if (names.length === 0) throw new RangeError(`${named} names no file`);
+    const extensions = new Set(names.map((name) => extname(name)));
+    for (const name of names)
+      if (!READERS.has(extname(name)))
+        throw new RangeError(
+          `${named} names "${name}", which is neither JSON Lines (.jsonl) nor parquet (.parquet)`,
+        );
+    if (extensions.size > 1)
+      throw new RangeError(
+        `${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
+      );
+    return names.map((name) => READERS.get(extname(name))!(name));
+  }
+
+  // The one JSON Lines file of the config's split, which write adds rows to.
+  #written(card: DatasetCard, config: string): string {
+    const { split, paths } = this.#splitPaths(card, config);
     const [path] = paths;
-    if (path === undefined || paths.length > 1)
+    if (
+      path === undefined ||
+      paths.length > 1 ||
+      GLOB.test(path) ||
+      extname(path) !== '.jsonl'
+    )
       throw new RangeError(
-        `The split "${split}" of the config "${config}" names ${paths.length} files, and HfDatasetLayout reads one file for each split`,
-      );
-    if (GLOB.test(path))
-      throw new RangeError(
-        `The split "${split}" of the config "${config}" names the glob "${path}", and HfDatasetLayout reads named files only: a FileSystem of @zukhruf/fs lists no files`,
-      );
-    if (!path.endsWith('.jsonl'))
-      throw new RangeError(
-        `The split "${split}" of the config "${config}" names "${path}", and HfDatasetLayout reads JSON Lines files (.jsonl) only`,
+        `The split "${split}" of the config "${config}" names the paths ${JSON.stringify(paths)}, and write adds rows to one JSON Lines file (.jsonl)`,
       );
     return path;
   }
 }
 
-async function readText(fileSystem: FileSystem, name: string): Promise<string> {
-  await using file = await fileSystem.open(name);
-  return await file.readFile('utf8');
+function joinedNames(files: readonly RowFile[]): string {
+  return files.map(({ name }) => name).join(', ');
 }
 
 async function readIfAny(path: string): Promise<string | undefined> {
@@ -299,29 +355,43 @@ async function readIfAny(path: string): Promise<string | undefined> {
   }
 }
 
-// The rows of the shared file and the rows of this split, in JSON Lines: a
-// row the file lacks is added after the file's rows, and a row the file holds
-// with other fields is refused, since another split reads it.
-async function merged<T>(
-  directory: string,
+async function openIfAny(
+  fileSystem: FileSystem,
+  name: string,
+): Promise<FileHandle | undefined> {
+  try {
+    return await fileSystem.open(name);
+  } catch (error) {
+    if (error instanceof FileNotFoundError) return undefined;
+    throw error;
+  }
+}
+
+// The lines of the shared file and of this split, in JSON Lines: the file's
+// rows in one pass, then each row that the file lacks; a row that the file
+// holds with other fields is refused, since another split reads it.
+async function* merged<T>(
+  fileSystem: FileSystem,
   path: string,
-  rows: ReadonlyMap<string, T>,
+  rows: Rows<T>,
   read: (row: Row) => T,
   same: (one: T, other: T) => boolean,
   line: (id: string, value: T) => string,
-): Promise<string> {
-  const all = new Map<string, T>();
-  const text = await readIfAny(join(directory, path));
-  if (text !== undefined)
-    for (const row of new JsonLines(path, text))
-      all.set(row.newId(all, IDS), read(row));
-  for (const [id, value] of rows) {
-    const held = all.get(id);
-    if (held !== undefined && !same(held, value))
-      throw new RangeError(
-        `${path} holds the row "${id}" with other fields: other splits read it, so a write adds the rows that the file lacks and changes none`,
-      );
-    all.set(id, value);
-  }
-  return [...all].map(([id, value]) => `${line(id, value)}\n`).join('');
+): AsyncGenerator<string> {
+  const held = new Set<string>();
+  await using file = await openIfAny(fileSystem, path);
+  if (file !== undefined)
+    for await (const { row } of jsonLines(file, path)) {
+      const id = row.newId(held, IDS);
+      held.add(id);
+      const value = read(row);
+      const written = rows.has(id) ? await rows.get(id) : undefined;
+      if (written !== undefined && !same(value, written))
+        throw new RangeError(
+          `${path} holds the row "${id}" with other fields: other splits read it, so a write adds the rows that the file lacks and changes none`,
+        );
+      yield line(id, value);
+    }
+  for await (const [id, value] of rows)
+    if (!held.has(id)) yield line(id, value);
 }

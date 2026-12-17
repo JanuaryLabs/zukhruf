@@ -18,6 +18,7 @@ export type {
   ManyToOneResult,
 } from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
+export { type Corpus, type Document, MemoryCorpus } from './corpus.ts';
 export { ComparisonDesign, type Experiments } from './designs.ts';
 export { decideRuns } from './decide-runs.ts';
 export type { DecisionResult, DeclaredDecision } from './decision-result.ts';

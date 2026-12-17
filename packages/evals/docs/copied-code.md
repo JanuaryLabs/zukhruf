@@ -28,9 +28,23 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 - Home: the card is `DatasetCard` of `./hugging-face`, `src/hugging-face/dataset-card.ts` (#8779, [ADR 0021](adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)), public and designed from datasets' `MetadataConfigs` and `DatasetInfosDict`: `configs`, and the `dataset_info` features of each config. MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
 - Copy: Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 142-205), MTEB's config names only (#8021). The card itself has one home since mteb 75a6ea8 (#8784): the loader reads it through `DatasetCard`, and mteb's own card parser is deleted with `loadDataset`.
-- Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split; JSON Lines files only.
-- Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs.
+- Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split.
+- Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs; mteb reads one JSON Lines file for each split, where evals reads the list of a split's files, globs resolved, as JSON Lines or parquet ([ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
 - A fix to MTEB's config names is made in both. The card's knowledge lives only in `DatasetCard`: mteb imports it since 75a6ea8 (#8784). agent-backlog's builders write their cards through `DatasetCard` since agent-backlog 6201ebf (#8780, `apps/eval/dataset/src/cards.ts`).
+
+**An AsyncBuffer of hyparquet over a FileHandle of @zukhruf/fs (source code).**
+
+- Places: `asyncBuffer` of `src/ranking/parquet-file.ts` (copy, #8930, #8931, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `recordsOf` of offers-evals' `apps/sob/src/tests.ts` (source), after the recipe [read parquet rows at a Hub commit](../../fs/docs/recipes/read-parquet-rows-at-a-hub-commit.md) of `@zukhruf/fs`.
+- Same: `byteLength` from `handle.stat()`, and `slice(start, end = size)` as one positional `handle.read` into a new `Uint8Array` of `end - start` bytes, whose `buffer` it gives; a short read is an `Error` that names the file and the bytes read of the bytes asked at `start`.
+- Changed: the copy is a function of its own that gives the `AsyncBuffer`, and its error names the file by its name in the file system; the source builds it inline in `recordsOf` and names `root/path` of `HfFileSystem`.
+- A fix to one copy is made in both, and the commit names both files. Backlog #8994 waits for a third consumer that reads parquet through a `FileHandle`, which moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port.
+
+**A write through a draft beside the file and a rename (source code).**
+
+- Places: `Drafts` of `src/ranking/drafts.ts` (copy, #8930, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `atomicWrite` of `@zukhruf/fs`, `src/atomic-write.ts` (source).
+- Same: the content goes to a draft beside the path, which then replaces the path by a rename, so a failed write leaves the path as it was and a file can be written from the rows of the file it replaces; a draft that never moved is removed.
+- Changed: `Drafts` streams each file from an `AsyncIterable` and moves every draft of one write after all are whole, with a plain `rename`; `atomicWrite` takes one whole `string` or `Uint8Array` and replaces with `replaceFile`, which retries a Windows rename by its clock.
+- A fix to the draft and rename rules is made in both, and the commit names both files. Backlog #8995 waits for a third place, or a Windows evals write that fails on its rename, which moves both onto one streaming atomic write of `@zukhruf/fs`.
 
 **The readers of a JSON result that name the path they refuse (source code).**
 

@@ -25,7 +25,12 @@ export class BeirQrels implements QrelsFormat {
         throw new RangeError(
           `Line ${index + 1} of BEIR's qrels TSV has a field that starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
         );
-      grades.add(index + 1, query, document, grade);
+      grades.add(
+        `Line ${index + 1} of BEIR's qrels TSV`,
+        query,
+        document,
+        grade,
+      );
     }
     return grades.qrels();
   }

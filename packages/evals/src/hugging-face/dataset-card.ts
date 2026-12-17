@@ -157,7 +157,7 @@ export class DatasetCard {
     const files = item['data_files'];
     if (files === undefined)
       throw new RangeError(
-        `The config "${config}" of ${this.#name} names no data_files: a FileSystem of @zukhruf/fs lists no files, so the files of a split are not inferred`,
+        `The config "${config}" of ${this.#name} names no data_files: datasets then finds the files of each split by its own search of the repository (get_data_patterns), which @zukhruf/evals does not port`,
       );
     // One path or a list of paths is the train split (data_files.py:27).
     if (typeof files === 'string') return new Map([['train', [files]]]);

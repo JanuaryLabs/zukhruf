@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
+  MemoryCorpus,
   NormalizedDcg,
   RankedPrecision,
   RankedRecall,
@@ -22,8 +23,8 @@ const collection = (qrels: string, ignoreIdenticalIds: boolean) => {
     ]),
   );
   return new TestCollection({
-    corpus: new Map(
-      [...documents].map((id) => [id, { title: undefined, text: id }]),
+    corpus: new MemoryCorpus(
+      new Map([...documents].map((id) => [id, { title: undefined, text: id }])),
     ),
     queries: new Map([...judged.queries].map((query) => [query, query])),
     qrels: judged,

@@ -128,6 +128,16 @@ export function confidenceScores(scores: readonly number[]): {
 };
 
 // @public
+export interface Corpus {
+    // (undocumented)
+    [Symbol.asyncIterator](): AsyncIterator<[id: string, document: Document_2]>;
+    get(id: string): Promise<Document_2 | undefined>;
+    // (undocumented)
+    has(id: string): boolean;
+    readonly size: number;
+}
+
+// @public
 export type Coverage = {
     readonly k: number;
     readonly unjudged: Readonly<Record<string, number>>;
@@ -168,6 +178,13 @@ export class DepthPool {
     });
     pool(topics: Topics<unknown>, runs: readonly Run[]): Pool;
 }
+
+// @public
+type Document_2 = {
+    readonly title: string | undefined;
+    readonly text: string;
+};
+export { Document_2 as Document }
 
 // @public
 export type Experiments<System, Measure extends string> = {
@@ -314,6 +331,22 @@ export type MeasureName<Base extends string, O, Reads extends keyof Options> = P
 ...RelParam<Field<Read<O, Reads>, 'relevanceLevel'>>,
 ...JudgedOnlyParam<Field<Read<O, Reads>, 'judgedOnly'>>
 ], Field<Read<O, Reads>, 'k'>>;
+
+// @public
+export class MemoryCorpus implements Corpus {
+    // (undocumented)
+    [Symbol.asyncIterator](): AsyncGenerator<[
+    id: string,
+    document: Document_2
+    ]>;
+    constructor(documents: ReadonlyMap<string, Document_2>);
+    // (undocumented)
+    get(id: string): Promise<Document_2 | undefined>;
+    // (undocumented)
+    has(id: string): boolean;
+    // (undocumented)
+    get size(): number;
+}
 
 // @public (undocumented)
 export class NormalizedDcg<const O extends NormalizedDcgOptions = NormalizedDcgOptions> implements Measure<MeasureName<'nDCG', O, 'k' | 'judgedOnly'>> {
@@ -587,17 +620,15 @@ export class Topics<Q = string> {
     constructor(input: TopicsData<Q> & {
         readonly ignoreIdenticalIds: boolean;
     });
-    // Warning: (ae-forgotten-export) The symbol "Document_2" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    readonly corpus: ReadonlyMap<string, Document_2>;
+    readonly corpus: Corpus;
     readonly ignoreIdenticalIds: boolean;
     readonly queries: ReadonlyMap<string, Q>;
 }
 
 // @public
 export type TopicsData<Q = string> = {
-    readonly corpus: ReadonlyMap<string, Document_2>;
+    readonly corpus: Corpus;
     readonly queries: ReadonlyMap<string, Q>;
 };
 

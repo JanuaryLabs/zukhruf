@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { TopicsWithQrels, TrecQrels } from './index.ts';
+import { MemoryCorpus, TopicsWithQrels, TrecQrels } from './index.ts';
 
 test('new TopicsWithQrels holds every query of the topics, the qrels that judge only some of them, and its ignoreIdenticalIds', () => {
   // Arrange
@@ -10,7 +10,7 @@ test('new TopicsWithQrels holds every query of the topics, the qrels that judge 
 
   // Act
   const topics = new TopicsWithQrels({
-    corpus: new Map([['a', { title: undefined, text: 'a' }]]),
+    corpus: new MemoryCorpus(new Map([['a', { title: undefined, text: 'a' }]])),
     queries: new Map([
       ['q1', 'one'],
       ['q2', 'two'],
@@ -50,7 +50,9 @@ void test.each(
       assert.throws(
         () =>
           new TopicsWithQrels({
-            corpus: new Map([['a', { title: undefined, text: 'a' }]]),
+            corpus: new MemoryCorpus(
+              new Map([['a', { title: undefined, text: 'a' }]]),
+            ),
             queries: new Map([
               ['q1', 'one'],
               ['q2', 'two'],

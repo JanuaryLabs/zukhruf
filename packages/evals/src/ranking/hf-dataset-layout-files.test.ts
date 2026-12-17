@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { type FileHandle, truncate, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { gzipSync, zstdCompressSync } from 'node:zlib';
+
+import { type ColumnSource, parquetWriteBuffer } from 'hyparquet-writer';
+
+import {
+  type DirEntry,
+  DirFileSystem,
+  type FileSystem,
+  TemporaryFiles,
+} from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
+
+import { HfDatasetLayout, JsonQrels, Topics } from './index.ts';
+
+// A folder as a file system that keeps the name of each folder it lists, so
+// a test can see whether a split was resolved by a listing.
+class ListedFileSystem implements FileSystem {
+  readonly listed: string[] = [];
+  readonly #folder: DirFileSystem;
+
+  constructor(root: string) {
+    this.#folder = new DirFileSystem(root);
+  }
+
+  open(name: string): Promise<FileHandle> {
+    return this.#folder.open(name);
+  }
+
+  readDir(name: string): Promise<readonly DirEntry[]> {
+    this.listed.push(name);
+    return this.#folder.readDir(name);
+  }
+
+  snapshot(): Promise<string> {
+    return this.#folder.snapshot();
+  }
+}
+
+// A parquet file of the columns, as push_to_hub writes a shard, in row
+// groups of `rowGroupSize` rows.
+const parquet = (columns: ColumnSource[], rowGroupSize = 2) =>
+  new Uint8Array(parquetWriteBuffer({ columnData: columns, rowGroupSize }));
+
+const strings = (name: string, data: readonly (string | null)[]) => ({
+  name,
+  data: [...data],
+  type: 'STRING' as const,
+});
+
+// mteb/MSMARCO_test_top_250_only_w_correct-v2 at 94fbe7a4: each config names
+// its split by a glob of the shards that push_to_hub writes.
+const CARD = `---
+configs:
+- config_name: corpus
+  data_files:
+  - split: test
+    path: corpus/test-*
+- config_name: default
+  data_files:
+  - split: test
+    path: data/test-*
+- config_name: queries
+  data_files:
+  - split: test
+    path: queries/test-*
+---
+`;
+
+const SHARDS = {
+  'README.md': CARD,
+  'corpus/test-00000-of-00002.parquet': parquet([
+    strings('_id', ['d1', 'd2', 'd3']),
+    strings('title', ['One', null, 'Three']),
+    strings('text', ['first', 'second', 'third']),
+  ]),
+  'corpus/test-00001-of-00002.parquet': parquet([
+    strings('_id', ['d4', 'd5']),
+    strings('title', ['Four', 'Five']),
+    strings('text', ['fourth', 'fifth']),
+  ]),
+  'queries/test-00000-of-00001.parquet': parquet([
+    strings('_id', ['q1', 'q2']),
+    strings('text', ['one', 'two']),
+  ]),
+  'data/test-00000-of-00001.parquet': parquet([
+    strings('query-id', ['q1', 'q2']),
+    strings('corpus-id', ['d4', 'd2']),
+    { name: 'score', data: [1n, 2n], type: 'INT64' },
+  ]),
+};
+
+void test('read of a split of parquet shards that the card names by a glob gives one corpus of the shards in their order, get of a document in either shard and in a later row group, undefined for an id it lacks, the queries and the qrels with an INT64 score', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('shards-', {
+    files: SHARDS,
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.deepEqual(
+    {
+      size: read.corpus.size,
+      documents: await Array.fromAsync(read.corpus),
+      get: await Promise.all(
+        ['d5', 'd2', 'd3', 'nope'].map((id) => read.corpus.get(id)),
+      ),
+      queries: read.queries,
+      qrels: JSON.parse(new JsonQrels().stringify(read.qrels)),
+    },
+    {
+      size: 5,
+      documents: [
+        ['d1', { title: 'One', text: 'first' }],
+        ['d2', { title: undefined, text: 'second' }],
+        ['d3', { title: 'Three', text: 'third' }],
+        ['d4', { title: 'Four', text: 'fourth' }],
+        ['d5', { title: 'Five', text: 'fifth' }],
+      ],
+      // d3 is in the second row group of the first shard.
+      get: [
+        { title: 'Five', text: 'fifth' },
+        { title: undefined, text: 'second' },
+        { title: 'Three', text: 'third' },
+        undefined,
+      ],
+      queries: new Map([
+        ['q1', 'one'],
+        ['q2', 'two'],
+      ]),
+      qrels: { q1: { d4: 1 }, q2: { d2: 2 } },
+    },
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'a glob',
+      path: 'corpus/test-*',
+      lists: true,
+    },
+    {
+      name: 'the names of its files',
+      path: '\n    - corpus/test-00000-of-00002.parquet\n    - corpus/test-00001-of-00002.parquet',
+      lists: false,
+    },
+  ],
+  ({ name, path, lists }) =>
+    test(`readTopics of a corpus split that the card names by ${name} lists ${lists ? 'a folder' : 'no folder'} and gives every document`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('named-', {
+        files: {
+          ...SHARDS,
+          'README.md': CARD.replace(
+            'path: corpus/test-*',
+            `path: ${path}`,
+          ).replace(
+            'path: queries/test-*',
+            'path: queries/test-00000-of-00001.parquet',
+          ),
+        },
+      });
+      const fileSystem = new ListedFileSystem(folder.path);
+
+      // Act
+      const topics = await new HfDatasetLayout({ split: 'test' }).readTopics(
+        fileSystem,
+      );
+
+      // Assert
+      assert.deepEqual(
+        {
+          lists: fileSystem.listed.length > 0,
+          ids: (await Array.fromAsync(topics.corpus)).map(([id]) => id),
+        },
+        { lists, ids: ['d1', 'd2', 'd3', 'd4', 'd5'] },
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'an _id that a second shard holds again',
+      shard: parquet([
+        strings('_id', ['d6', 'd2']),
+        strings('text', ['sixth', 'again']),
+      ]),
+      error:
+        /^RangeError: Row 2 of corpus\/test-00001-of-00002\.parquet holds the _id or id "d2" a second time$/,
+    },
+    {
+      name: 'a text that is missing',
+      shard: parquet([
+        strings('_id', ['d6', 'd7']),
+        strings('text', ['sixth', null]),
+      ]),
+      error:
+        /^TypeError: Row 2 of corpus\/test-00001-of-00002\.parquet: text is a string, not undefined$/,
+    },
+  ],
+  ({ name, shard, error }) =>
+    test(`read of a parquet split refuses ${name} with an error that names the shard and the row`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('refused-', {
+        files: { ...SHARDS, 'corpus/test-00001-of-00002.parquet': shard },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, (thrown: unknown) =>
+        error.test(String(thrown)),
+      );
+    }),
+);
+
+void test('write to a repository whose corpus split is a glob of parquet shards refuses with a RangeError, since write adds rows to one JSON Lines file', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('write-', {
+    files: SHARDS,
+  });
+  const layout = new HfDatasetLayout({ split: 'test' });
+  const topics = await layout.readTopics(new DirFileSystem(folder.path));
+
+  // Act
+  const write = layout.write(
+    new Topics({ ...topics, ignoreIdenticalIds: false }),
+    folder.path,
+  );
+
+  // Assert
+  await assert.rejects(
+    write,
+    /^RangeError: The split "test" of the config "corpus" names the paths \["corpus\/test-\*"\], and write adds rows to one JSON Lines file \(\.jsonl\)$/,
+  );
+});
+
+// Two files that pyarrow wrote, of mteb/MSMARCO_test_top_250_only_w_correct-v2
+// at the commit 94fbe7a44c4b2b6a4f663879aa34edb76aca0b8d: its queries (43
+// rows, one row group) and its qrels (9,260 rows in 10 row groups, an INT64
+// score); see fixtures/hub-parquet/README.md.
+const HUB = join(import.meta.dirname, 'fixtures/hub-parquet');
+const HUB_QUERIES = readFileSync(
+  join(HUB, 'queries/test-00000-of-00001.parquet'),
+);
+const HUB_QRELS = readFileSync(join(HUB, 'data/test-00000-of-00001.parquet'));
+
+void test('read of the parquet files that pyarrow wrote for a Hub dataset gives each row in the order of the file, get of a row by its id, and every grade of the qrels across their row groups', async () => {
+  // Arrange: the corpus config names the queries file, the one file of
+  // _id and text rows small enough to keep.
+  await using folder = await new TemporaryFiles().directory('hub-', {
+    files: {
+      'README.md': CARD.replace(
+        'path: corpus/test-*',
+        'path: queries/test-00000-of-00001.parquet',
+      ),
+      'queries/test-00000-of-00001.parquet': HUB_QUERIES,
+      'data/test-00000-of-00001.parquet': HUB_QRELS,
+    },
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  const documents = await Array.fromAsync(read.corpus);
+  let grades = 0;
+  for (const query of read.qrels.queries)
+    grades += read.qrels.case(query).expected.size;
+  assert.deepEqual(
+    {
+      size: read.corpus.size,
+      first: documents.slice(0, 3),
+      last: documents.at(-1),
+      get: await read.corpus.get('47923'),
+      queries: read.queries.size,
+      judged: [...read.qrels.queries].length,
+      grades,
+      firstAndLastGrade: [
+        read.qrels.case('19335').expected.get('1017759'),
+        read.qrels.case('1133167').expected.get('977421'),
+      ],
+    },
+    {
+      size: 43,
+      first: [
+        [
+          '19335',
+          {
+            title: undefined,
+            text: 'anthropological definition of environment',
+          },
+        ],
+        [
+          '47923',
+          {
+            title: undefined,
+            text: 'axon terminals or synaptic knob definition',
+          },
+        ],
+        [
+          '87181',
+          { title: undefined, text: 'causes of left ventricular hypertrophy' },
+        ],
+      ],
+      last: [
+        '1133167',
+        { title: undefined, text: 'how is the weather in jamaica' },
+      ],
+      get: {
+        title: undefined,
+        text: 'axon terminals or synaptic knob definition',
+      },
+      queries: 43,
+      judged: 43,
+      grades: 9260,
+      firstAndLastGrade: [0, 0],
+    },
+  );
+});
+
+// A corpus shard of five rows in three row groups, with the codec of the
+// writer's compressor: SNAPPY, which hyparquet decodes alone, or ZSTD and
+// GZIP, which pyarrow reads and hyparquet-compressors adds.
+void test.each(
+  [
+    { codec: 'SNAPPY' as const, compressors: {} },
+    {
+      codec: 'ZSTD' as const,
+      compressors: {
+        ZSTD: (input: Uint8Array) => new Uint8Array(zstdCompressSync(input)),
+      },
+    },
+    {
+      codec: 'GZIP' as const,
+      compressors: {
+        GZIP: (input: Uint8Array) => new Uint8Array(gzipSync(input)),
+      },
+    },
+  ],
+  ({ codec, compressors }) =>
+    test(`readTopics of a ${codec} shard of three row groups gives each row in order and get of the last row`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('codec-', {
+        files: {
+          'README.md': CARD,
+          'queries/test-00000-of-00001.parquet':
+            SHARDS['queries/test-00000-of-00001.parquet'],
+          'corpus/test-00000-of-00001.parquet': new Uint8Array(
+            parquetWriteBuffer({
+              columnData: [
+                strings('_id', ['e1', 'e2', 'e3', 'e4', 'e5']),
+                strings('text', ['one', 'two', 'three', 'four', 'five']),
+              ],
+              rowGroupSize: 2,
+              codec,
+              compressors,
+            }),
+          ),
+        },
+      });
+
+      // Act
+      const { corpus } = await new HfDatasetLayout({
+        split: 'test',
+      }).readTopics(new DirFileSystem(folder.path));
+
+      // Assert
+      assert.deepEqual(
+        {
+          ids: (await Array.fromAsync(corpus)).map(([id]) => id),
+          last: await corpus.get('e5'),
+        },
+        {
+          ids: ['e1', 'e2', 'e3', 'e4', 'e5'],
+          last: { title: undefined, text: 'five' },
+        },
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'replaced by a shard of other ids',
+      change: (path: string) =>
+        writeFile(
+          path,
+          parquet([strings('_id', ['x4', 'x5']), strings('text', ['a', 'b'])]),
+        ),
+    },
+    {
+      name: 'cut short',
+      change: (path: string) => truncate(path, 100),
+    },
+  ],
+  ({ name, change }) =>
+    test(`get of a parquet corpus whose shard was ${name} after the read rejects with an Error that names the shard`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('changed-', {
+        files: SHARDS,
+      });
+      const { corpus } = await new HfDatasetLayout({
+        split: 'test',
+      }).readTopics(new DirFileSystem(folder.path));
+      await change(join(folder.path, 'corpus/test-00001-of-00002.parquet'));
+
+      // Act
+      const get = corpus.get('d5');
+
+      // Assert
+      await assert.rejects(
+        get,
+        (error: unknown) =>
+          Error.isError(error) &&
+          error.constructor === Error &&
+          /^corpus\/test-00001-of-00002\.parquet changed after the read: /.test(
+            error.message,
+          ),
+      );
+    }),
+);

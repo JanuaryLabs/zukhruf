@@ -17,7 +17,7 @@ export class TrecQrels implements QrelsFormat {
         throw new RangeError(
           `Line ${number} of the TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
         );
-      grades.add(number, query, document, grade);
+      grades.add(`Line ${number} of the TREC qrels`, query, document, grade);
     }
     return grades.qrels();
   }

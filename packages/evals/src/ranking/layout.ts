@@ -1,13 +1,17 @@
-import { type FileHandle, mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import type { FileSystem } from '@zukhruf/fs';
 
-import { type IdFields, JsonLines } from './json-lines.ts';
+import type { Corpus, Document } from './corpus.ts';
+import { Drafts } from './drafts.ts';
+import { readCorpus } from './file-corpus.ts';
+import { JsonLinesFile } from './json-lines-file.ts';
 import type { QrelsFormat } from './qrels-format.ts';
+import type { Qrels } from './qrels.ts';
 import type { QueryFormat } from './query-format.ts';
+import type { IdFields, RowFile } from './row.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
-import type { Document, Topics, TopicsData } from './topics.ts';
+import type { Topics, TopicsData } from './topics.ts';
 
 /**
  * The files of a test collection, a Data Mapper between its parts and a
@@ -20,7 +24,9 @@ import type { Document, Topics, TopicsData } from './topics.ts';
  * the queries are documents of the corpus is not in the files: the host
  * declares it when it builds the `Topics` or the `TestCollection`. Each
  * query is a `Q`, which the layout's `QueryFormat` reads from its row and
- * writes back (ranking ADR 0019).
+ * writes back (ranking ADR 0019). A layout reads each file of the corpus and
+ * the queries in one pass as a stream, and the corpus keeps the documents in
+ * their files (ranking ADR 0022).
  */
 export interface Layout<Q = string> {
   read(fileSystem: FileSystem): Promise<SplitData<Q>>;
@@ -48,31 +54,26 @@ export class CollectionFiles<Q> {
     this.#queries = queries;
   }
 
+  // The qrels file is one text that its QrelsFormat parses (ranking ADR 0013).
   async read(fileSystem: FileSystem): Promise<SplitData<Q>> {
-    const [corpus, queries, qrels] = await readTogether(fileSystem, [
-      CORPUS,
-      QUERIES,
-      this.#qrels,
+    const [topics, qrels] = await Promise.allSettled([
+      this.readTopics(fileSystem),
+      readText(fileSystem, this.#qrels),
     ]);
     return splitData(
-      {
-        corpus: new JsonLines(CORPUS, corpus),
-        queries: new JsonLines(QUERIES, queries),
-        qrels: this.#format.parse(qrels),
-      },
-      IDS,
-      this.#queries,
+      fulfilled(topics),
+      this.#format.parse(fulfilled(qrels)),
       (query) =>
         `${this.#qrels} judges the query "${query}", which ${QUERIES} lacks`,
     );
   }
 
-  async readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
-    const [corpus, queries] = await readTogether(fileSystem, [CORPUS, QUERIES]);
+  readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
     return topicsData(
+      fileSystem,
       {
-        corpus: new JsonLines(CORPUS, corpus),
-        queries: new JsonLines(QUERIES, queries),
+        corpus: [new JsonLinesFile(CORPUS)],
+        queries: [new JsonLinesFile(QUERIES)],
       },
       IDS,
       this.#queries,
@@ -82,108 +83,104 @@ export class CollectionFiles<Q> {
   // The qrels file is written only for topics that hold qrels: a Topics has
   // no grades yet, and no stand-in grade is made for it (ranking ADR 0018).
   async write(topics: Topics<Q>, directory: string): Promise<void> {
-    const corpus = [...topics.corpus].map(
-      // JSON.stringify leaves out a title that is undefined.
-      ([_id, { title, text }]) => `${JSON.stringify({ _id, title, text })}\n`,
-    );
-    const queries = [...topics.queries].map(
-      ([_id, query]) =>
-        `${JSON.stringify({ _id, ...this.#queries.stringify(query) })}\n`,
-    );
-    const files: [name: string, text: string][] = [
-      [CORPUS, corpus.join('')],
-      [QUERIES, queries.join('')],
-    ];
-    if (topics instanceof TopicsWithQrels)
-      files.push([this.#qrels, this.#format.stringify(topics.qrels)]);
-    await Promise.all(
-      files.map(([name]) =>
-        mkdir(dirname(join(directory, name)), { recursive: true }),
+    await using drafts = new Drafts();
+    await drafts.write(join(directory, CORPUS), corpusLines(topics.corpus));
+    await drafts.write(
+      join(directory, QUERIES),
+      [...topics.queries].map(
+        ([_id, query]) =>
+          `${JSON.stringify({ _id, ...this.#queries.stringify(query) })}\n`,
       ),
     );
-    await Promise.all(
-      files.map(([name, text]) => writeFile(join(directory, name), text)),
-    );
+    if (topics instanceof TopicsWithQrels)
+      await drafts.write(join(directory, this.#qrels), [
+        this.#format.stringify(topics.qrels),
+      ]);
+    await drafts.commit();
   }
 }
 
-// Opens the files together and reads each as UTF-8. When an open rejects, the
-// handles that the other opens gave are closed, and the read rejects with the
-// error of the first file in the order of the names.
-export function readTogether(
-  fileSystem: FileSystem,
-  names: readonly [string, string],
-): Promise<[string, string]>;
-export function readTogether(
-  fileSystem: FileSystem,
-  names: readonly [string, string, string],
-): Promise<[string, string, string]>;
-export async function readTogether(
-  fileSystem: FileSystem,
-  names: readonly string[],
-): Promise<string[]> {
-  await using handles = new AsyncDisposableStack();
-  const opened = await Promise.allSettled(
-    names.map((name) => fileSystem.open(name)),
-  );
-  for (const result of opened)
-    if (result.status === 'fulfilled') handles.use(result.value);
-  const files = opened.map(handle);
-  return await Promise.all(files.map((file) => file.readFile('utf8')));
+/** The line of JSON Lines of a document. */
+export function corpusLine(_id: string, { title, text }: Document): string {
+  // JSON.stringify leaves out a title that is undefined.
+  return `${JSON.stringify({ _id, title, text })}\n`;
 }
 
-function handle(opened: PromiseSettledResult<FileHandle>): FileHandle {
-  if (opened.status === 'rejected') throw opened.reason;
-  return opened.value;
+async function* corpusLines(corpus: Corpus): AsyncGenerator<string> {
+  for await (const [id, document] of corpus) yield corpusLine(id, document);
+}
+
+export async function readText(
+  fileSystem: FileSystem,
+  name: string,
+): Promise<string> {
+  await using file = await fileSystem.open(name);
+  return await file.readFile('utf8');
+}
+
+/**
+ * The value of a settled read, or its error. Reads that run together each
+ * close their files, and a caller that takes their values in the order of
+ * its files rejects with the error of the first file in that order.
+ */
+export function fulfilled<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
 }
 
 /**
  * The corpus and the queries of a collection from the rows of their files,
  * whose ids are in the fields `ids`: every query, which `format` parses, in
- * the order of its file.
+ * the order of its files. The two are read together, and an error is the
+ * corpus's before the queries'.
  */
-export function topicsData<Q>(
-  files: { readonly corpus: JsonLines; readonly queries: JsonLines },
-  ids: IdFields,
-  format: QueryFormat<Q>,
-): TopicsData<Q> {
-  const corpus = new Map<string, Document>();
-  for (const row of files.corpus)
-    corpus.set(row.newId(corpus, ids), {
-      title: row.title(),
-      text: row.text(),
-    });
-  const queries = new Map<string, Q>();
-  for (const row of files.queries)
-    queries.set(row.newId(queries, ids), row.query(format, ids));
-  return { corpus, queries };
-}
-
-/**
- * The parts of a split from the rows of its corpus and its queries, whose
- * ids are in the fields `ids`, and its qrels; `format` parses each query.
- * Only the queries that the qrels judge are kept, and a judged query that the
- * queries lack is refused with the message `lackedQuery` gives.
- */
-export function splitData<Q>(
+export async function topicsData<Q>(
+  fileSystem: FileSystem,
   files: {
-    readonly corpus: JsonLines;
-    readonly queries: JsonLines;
-    readonly qrels: SplitData['qrels'];
+    readonly corpus: readonly RowFile[];
+    readonly queries: readonly RowFile[];
   },
   ids: IdFields,
   format: QueryFormat<Q>,
+): Promise<TopicsData<Q>> {
+  const [corpus, queries] = await Promise.allSettled([
+    readCorpus(fileSystem, files.corpus, ids),
+    readQueries(fileSystem, files.queries, ids, format),
+  ]);
+  return { corpus: fulfilled(corpus), queries: fulfilled(queries) };
+}
+
+async function readQueries<Q>(
+  fileSystem: FileSystem,
+  files: readonly RowFile[],
+  ids: IdFields,
+  format: QueryFormat<Q>,
+): Promise<ReadonlyMap<string, Q>> {
+  const queries = new Map<string, Q>();
+  for (const file of files)
+    for await (const { row } of file.rows(fileSystem))
+      queries.set(row.newId(queries, ids), row.query(format, ids));
+  return queries;
+}
+
+/**
+ * The parts of a split from its topics and its qrels. Only the queries that
+ * the qrels judge are kept, and a judged query that the queries lack is
+ * refused with the message `lackedQuery` gives.
+ */
+export function splitData<Q>(
+  { corpus, queries: all }: TopicsData<Q>,
+  qrels: Qrels,
   lackedQuery: (query: string) => string,
 ): SplitData<Q> {
-  const { corpus, queries: all } = topicsData(files, ids, format);
   // BEIR keeps the queries of the qrels, in their order, and fails on one
   // that queries.jsonl lacks (data_loader.py:87).
   const queries = new Map<string, Q>();
-  for (const query of files.qrels.queries) {
+  for (const query of qrels.queries) {
     // A Q may be undefined, so has() tells a lacked query from it.
     if (!all.has(query)) throw new RangeError(lackedQuery(query));
     queries.set(query, all.get(query)!);
   }
 
-  return { corpus, queries, qrels: files.qrels };
+  return { corpus, queries, qrels };
 }

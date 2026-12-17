@@ -10,7 +10,7 @@ import {
 } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { BeirLayout, JsonQrelsLayout, Topics } from './index.ts';
+import { BeirLayout, JsonQrelsLayout, MemoryCorpus, Topics } from './index.ts';
 
 // A folder as a file system that keeps each handle that it gives and each
 // error that an open rejects with, so a test can see whether the layout
@@ -186,16 +186,22 @@ void test.each(
       const topics = await layout.readTopics(fileSystem);
 
       // Assert
-      assert.deepEqual(topics, {
-        corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
-        queries: new Map([
-          ['q2', 'two'],
-          ['1', 'one'],
-        ]),
-      });
       assert.deepEqual(
         fileSystem.handles.map(({ fd }) => fd),
         [-1, -1],
+      );
+      assert.deepEqual(
+        {
+          corpus: await Array.fromAsync(topics.corpus),
+          queries: topics.queries,
+        },
+        {
+          corpus: [['d1', { title: undefined, text: 'x' }]],
+          queries: new Map([
+            ['q2', 'two'],
+            ['1', 'one'],
+          ]),
+        },
       );
     }),
 );
@@ -210,10 +216,12 @@ void test.each(
       // Arrange
       await using folder = await new TemporaryFiles().directory('topics-');
       const topics = new Topics({
-        corpus: new Map([
-          ['d1', { title: 'One', text: 'x' }],
-          ['d2', { title: undefined, text: 'y' }],
-        ]),
+        corpus: new MemoryCorpus(
+          new Map([
+            ['d1', { title: 'One', text: 'x' }],
+            ['d2', { title: undefined, text: 'y' }],
+          ]),
+        ),
         queries: new Map([
           ['q2', 'two'],
           ['q1', 'one'],
@@ -225,9 +233,16 @@ void test.each(
       await layout.write(topics, folder.path);
 
       // Assert
+      const read = await layout.readTopics(new DirFileSystem(folder.path));
       assert.deepEqual(
-        await layout.readTopics(new DirFileSystem(folder.path)),
-        { corpus: topics.corpus, queries: topics.queries },
+        {
+          corpus: await Array.fromAsync(read.corpus),
+          queries: read.queries,
+        },
+        {
+          corpus: await Array.fromAsync(topics.corpus),
+          queries: topics.queries,
+        },
       );
       assert.deepEqual(
         (await readdir(folder.path, { recursive: true })).toSorted(),

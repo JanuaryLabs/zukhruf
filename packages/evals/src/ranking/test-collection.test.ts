@@ -10,6 +10,7 @@ import {
   BeirQrels,
   JsonQrels,
   JsonQrelsLayout,
+  MemoryCorpus,
   Qrels,
   TestCollection,
 } from './index.ts';
@@ -36,13 +37,10 @@ test('beirLayout.read reads a BEIR folder as BEIR does: an optional title, other
     new DirFileSystem(folder.path),
   );
 
-  assert.deepEqual(
-    collection.corpus,
-    new Map([
-      ['d1', { title: 'One', text: 'first' }],
-      ['7', { title: undefined, text: 'untitled' }],
-    ]),
-  );
+  assert.deepEqual(await Array.fromAsync(collection.corpus), [
+    ['d1', { title: 'One', text: 'first' }],
+    ['7', { title: undefined, text: 'untitled' }],
+  ]);
   assert.deepEqual(
     [...collection.queries],
     [
@@ -93,10 +91,12 @@ void test.each(
     test(`${name}.write writes the files that read reads back to the same corpus, queries and qrels, and a document without a title without title`, async () => {
       await using folder = await new TemporaryFiles().directory('write-');
       const collection = new TestCollection({
-        corpus: new Map([
-          ['d1', { title: 'One', text: 'first\nline' }],
-          ['d2', { title: undefined, text: 'untitled' }],
-        ]),
+        corpus: new MemoryCorpus(
+          new Map([
+            ['d1', { title: 'One', text: 'first\nline' }],
+            ['d2', { title: undefined, text: 'untitled' }],
+          ]),
+        ),
         queries: new Map([
           ['q1', 'one'],
           ['q2', 'two'],
@@ -131,7 +131,10 @@ void test.each(
         await readFile(join(folder.path, qrels), 'utf8'),
         format.stringify(collection.qrels),
       );
-      assert.deepEqual(read.corpus, collection.corpus);
+      assert.deepEqual(
+        await Array.fromAsync(read.corpus),
+        await Array.fromAsync(collection.corpus),
+      );
       assert.deepEqual(read.queries, collection.queries);
       assert.deepEqual(
         JSON.parse(new JsonQrels().stringify(read.qrels)),
@@ -314,20 +317,24 @@ void test.each(
   [
     {
       name: 'an empty corpus',
-      corpus: new Map(),
+      corpus: new MemoryCorpus(new Map()),
       queries: new Map([['q1', 'one']]),
       message:
         /^The corpus of a test collection holds one document or more, not none$/,
     },
     {
       name: 'a query of the qrels with no text',
-      corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
+      corpus: new MemoryCorpus(
+        new Map([['d1', { title: undefined, text: 'x' }]]),
+      ),
       queries: new Map(),
       message: /judge the query "q1", which its queries lack$/,
     },
     {
       name: 'a query that the qrels do not judge',
-      corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
+      corpus: new MemoryCorpus(
+        new Map([['d1', { title: undefined, text: 'x' }]]),
+      ),
       queries: new Map([
         ['q1', 'one'],
         ['q2', 'two'],
@@ -356,7 +363,9 @@ void test.each(
 test('new TestCollection refuses a judged document that the corpus lacks with a RangeError that names the query and the document', () => {
   // Arrange
   const parts = {
-    corpus: new Map([['d1', { title: undefined, text: 'x' }]]),
+    corpus: new MemoryCorpus(
+      new Map([['d1', { title: undefined, text: 'x' }]]),
+    ),
     queries: new Map([['q1', 'one']]),
     qrels: new Qrels(
       new Map([
@@ -412,10 +421,12 @@ void test.each(
 
       // Act
       const collection = new TestCollection({
-        corpus: new Map([
-          ['d1', { title: undefined, text: 'x' }],
-          ['d2', { title: undefined, text: 'y' }],
-        ]),
+        corpus: new MemoryCorpus(
+          new Map([
+            ['d1', { title: undefined, text: 'x' }],
+            ['d2', { title: undefined, text: 'y' }],
+          ]),
+        ),
         queries: new Map([['q1', 'one']]),
         qrels,
         ignoreIdenticalIds,

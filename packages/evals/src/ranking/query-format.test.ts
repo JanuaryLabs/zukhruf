@@ -11,6 +11,7 @@ import {
   HfDatasetLayout,
   JsonQrelsLayout,
   type Layout,
+  MemoryCorpus,
   Qrels,
   type QueryFormat,
   TestCollection,
@@ -45,10 +46,12 @@ const topicFormat: QueryFormat<Topic> = {
 
 const topics = () =>
   new TestCollection<Topic>({
-    corpus: new Map([
-      ['d1', { title: 'Apixaban', text: 'Reduce the dose at 80 years.' }],
-      ['d2', { title: undefined, text: 'Warfarin interactions.' }],
-    ]),
+    corpus: new MemoryCorpus(
+      new Map([
+        ['d1', { title: 'Apixaban', text: 'Reduce the dose at 80 years.' }],
+        ['d2', { title: undefined, text: 'Warfarin interactions.' }],
+      ]),
+    ),
     queries: new Map([
       ['q1', { query: 'What dose of apixaban?', keywords: ['apixaban'] }],
       [

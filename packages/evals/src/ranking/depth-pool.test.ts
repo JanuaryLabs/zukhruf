@@ -5,6 +5,7 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   DepthPool,
   JsonQrels,
+  MemoryCorpus,
   Pool,
   Qrels,
   TestCollection,
@@ -17,11 +18,13 @@ import {
 const collection = (qrels: string, ignoreIdenticalIds: boolean) => {
   const judged = new TrecQrels().parse(qrels);
   return new TestCollection({
-    corpus: new Map(
-      ['a', 'b', 'c', 'd', 'q1', 'q2'].map((id) => [
-        id,
-        { title: undefined, text: id },
-      ]),
+    corpus: new MemoryCorpus(
+      new Map(
+        ['a', 'b', 'c', 'd', 'q1', 'q2'].map((id) => [
+          id,
+          { title: undefined, text: id },
+        ]),
+      ),
     ),
     queries: new Map([...judged.queries].map((query) => [query, query])),
     qrels: judged,
@@ -63,7 +66,7 @@ test("pool gives, for each query, the union of each run's first depth documents:
 test('pool of topics with no judged qrels gives every pooled pair of each query of the topics -1, as trectools pools from the runs alone, and a query that no run answers no entry', () => {
   // Arrange
   const topics = new Topics({
-    corpus: new Map([['a', { title: undefined, text: 'a' }]]),
+    corpus: new MemoryCorpus(new Map([['a', { title: undefined, text: 'a' }]])),
     queries: new Map([
       ['q1', 'one'],
       ['q2', 'two'],
@@ -149,8 +152,10 @@ test('pool keeps the human grades of a test collection, and gives the same corpu
 test('pool of topics with qrels keeps the grades of the queries that their qrels judge and gives -1 to every other pooled pair, of a judged query or of a query that no qrels judge, as TREC pools again with the judgments of earlier rounds', () => {
   // Arrange
   const topics = new TopicsWithQrels({
-    corpus: new Map(
-      ['a', 'b', 'c'].map((id) => [id, { title: undefined, text: id }]),
+    corpus: new MemoryCorpus(
+      new Map(
+        ['a', 'b', 'c'].map((id) => [id, { title: undefined, text: id }]),
+      ),
     ),
     queries: new Map([
       ['q1', 'one'],

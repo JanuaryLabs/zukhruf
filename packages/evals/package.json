@@ -93,6 +93,8 @@
     "@zukhruf/python": "^0.8.70",
     "@zukhruf/random": "^0.8.70",
     "@zukhruf/statistics": "^0.8.70",
+    "hyparquet": "^1.35.2",
+    "hyparquet-compressors": "^1.1.5",
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
@@ -116,6 +118,7 @@
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
+    "hyparquet-writer": "^0.18.10",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm-table": "^2.0.1",
     "mdast-util-to-markdown": "^2.2.5",

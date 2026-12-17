@@ -1,14 +1,11 @@
-export type Document = {
-  readonly title: string | undefined;
-  readonly text: string;
-};
+import type { Corpus } from './corpus.ts';
 
 /**
  * The corpus and the queries of a collection, as a `Layout` reads them from a
  * folder that has no qrels yet (ir_datasets' `msmarco-passage/eval`).
  */
 export type TopicsData<Q = string> = {
-  readonly corpus: ReadonlyMap<string, Document>;
+  readonly corpus: Corpus;
   readonly queries: ReadonlyMap<string, Q>;
 };
 
@@ -18,7 +15,7 @@ export type TopicsData<Q = string> = {
  * from them before any judgment, as trectools' `make_pool(runs)` does.
  */
 export class Topics<Q = string> {
-  readonly corpus: ReadonlyMap<string, Document>;
+  readonly corpus: Corpus;
   /**
    * Each query by its id: a string, or a record of the host's that its
    * layout's `QueryFormat` reads (ranking ADR 0019).
@@ -42,7 +39,7 @@ export class Topics<Q = string> {
       throw new RangeError(
         'The corpus of a test collection holds one document or more, not none',
       );
-    this.corpus = new Map(corpus);
+    this.corpus = corpus;
     this.queries = new Map(queries);
     this.ignoreIdenticalIds = ignoreIdenticalIds;
   }

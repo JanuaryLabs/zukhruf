@@ -54,8 +54,8 @@ const asBeirGives = (loaded: Loaded) => ({
   ),
 });
 
-const asRead = (parts: SplitData) => ({
-  corpus: parts.corpus,
+const asRead = async (parts: SplitData) => ({
+  corpus: new Map(await Array.fromAsync(parts.corpus)),
   queries: parts.queries,
   qrels: JSON.parse(new JsonQrels().stringify(parts.qrels)),
 });
@@ -66,7 +66,7 @@ test("beirLayout.read gives the corpus, the queries and the qrels that BEIR's Ge
   );
 
   const loaded = expected['inputs/beir'];
-  assert.deepEqual(asRead(collection), asBeirGives(loaded));
+  assert.deepEqual(await asRead(collection), asBeirGives(loaded));
   assert.deepEqual(
     [...collection.queries.keys()],
     loaded.queries.map(([id]) => id),
@@ -111,6 +111,6 @@ void test.each(
           await readFile(join(folder, path, name), 'utf8'),
           name,
         );
-      assert.deepEqual(asBeirGives(expected[path]), asRead(collection));
+      assert.deepEqual(asBeirGives(expected[path]), await asRead(collection));
     }),
 );

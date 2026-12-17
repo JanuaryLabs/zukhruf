@@ -295,6 +295,22 @@ The queries that a score of a run counts. trec_eval's default, `'intersection'`,
 What one topic asks of the corpus, by its id: a string, the default, or a host's record, such as an information need and its keywords. `Topics<Q>` and the classes that extend it hold each query as a `Q`, plain data that survives `structuredClone`. Nothing in the package reads a query: the scorers and the pool read ids only, as ranx and pytrec_eval do, and a layout reads and writes each row of `queries.jsonl` with a `QueryFormat<Q>`. `TextQuery`, the default, reads `text` and ignores the other fields, as BEIR and MTEB read a query (ranking ADR 0019).
 _Avoid_: question (a query may hold no question), prompt
 
+**Corpus**:
+The documents of a collection, each by its id with its `title` (optional) and its `text`. `Corpus` keeps the documents in their files and holds only the corpus index, as ir_datasets' `docs_store()` does: `size` and `has(id)` read the index, `get(id)` gives a `Promise` of one document, and `for await` gives each document in the order of its file (`docs_iter()`). It opens its file for each `get` and each pass and holds no open file. A layout builds the corpus of a file; `MemoryCorpus` is the corpus of a `Map`, for tests and for hosts that build topics in code (ranking ADR 0022).
+_Avoid_: corpus map (the corpus is no `Map`: its `get` is asynchronous, and it has no `keys` or `values`), docstore (ir_datasets' own file of documents, which the package does not build)
+
+**Corpus index**:
+The map in memory from each id of a corpus to the place of its row in the split: the byte offset of its line in JSON Lines files, or its row number in parquet files, counted on from one file to the next, so the place also names the file. A layout builds it in one pass over the files, the same pass that checks each row. It is the one part of a corpus that grows with the heap: 710 MB for the 8,841,823 passages of MS MARCO (ranking ADR 0022).
+_Avoid_: id map, offsets (a parquet index holds rows, not offsets)
+
+**Row group**:
+A block of rows of a parquet file, whose columns are compressed one by one, so a reader decodes one row group without the others. The footer of the file names the byte range of each. hyparquet reads a corpus one row group at a time, and `get` of a parquet corpus decodes the one row group that holds its row: 1,000 rows or fewer in each Hugging Face file measured (ranking ADR 0022).
+_Avoid_: page (a part of one column inside a row group), chunk, batch
+
+**Split files**:
+The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as the matches of `glob` of `@zukhruf/fs` in its order (fs ADR 0017). A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
+_Avoid_: partition (a word of databases for data split by a key; shards split by size), part, chunk
+
 **Topics**:
 The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus. A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
 _Avoid_: unjudged collection, queries alone (the topics hold the corpus too)
@@ -308,7 +324,7 @@ The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), wit
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
 **Layout**:
-The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes `Topics` to a folder, with the qrels file only for a `TopicsWithQrels` such as a `TestCollection`: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the files that the `configs` of a Hugging Face dataset card name, ranking ADR 0015). Each takes an optional `queries`, the `QueryFormat<Q>` of its rows of queries; with none it is a `Layout<string>` that reads `text` (ranking ADR 0019). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
+The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes `Topics` to a folder, with the qrels file only for a `TopicsWithQrels` such as a `TestCollection`: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the split files that the `configs` of a Hugging Face dataset card name, JSON Lines or parquet, ranking ADRs 0015 and 0022). A layout reads each file of the corpus and the queries in one pass as a stream, and never reads them whole. Each takes an optional `queries`, the `QueryFormat<Q>` of its rows of queries; with none it is a `Layout<string>` that reads `text` (ranking ADR 0019). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
 _Avoid_: loader, dataset reader
 
 **Hugging Face subset**:

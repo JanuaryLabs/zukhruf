@@ -10,7 +10,8 @@ export interface QrelsFormat {
 // int(): a whole number in decimal digits with an optional sign.
 const WHOLE_NUMBER = /^[+-]?[0-9]+$/;
 
-// The grades of a qrels file as its lines give them.
+// The grades of a qrels file as its lines or rows give them, each named by
+// its place in the file.
 export class Judgments {
   readonly #file: string;
   readonly #grades = new Map<string, Map<string, number>>();
@@ -19,16 +20,16 @@ export class Judgments {
     this.#file = file;
   }
 
-  add(line: number, query: string, document: string, grade: string): void {
+  add(where: string, query: string, document: string, grade: string): void {
     if (!WHOLE_NUMBER.test(grade))
       throw new TypeError(
-        `Line ${line} of ${this.#file}: the grade of "${document}" is a whole number, not ${JSON.stringify(grade)}`,
+        `${where}: the grade of "${document}" is a whole number, not ${JSON.stringify(grade)}`,
       );
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).
     if (judged.has(document))
       throw new RangeError(
-        `Line ${line} of ${this.#file} grades the document "${document}" of the query "${query}" a second time`,
+        `${where} grades the document "${document}" of the query "${query}" a second time`,
       );
     this.#grades.set(query, judged.set(document, Number(grade)));
   }

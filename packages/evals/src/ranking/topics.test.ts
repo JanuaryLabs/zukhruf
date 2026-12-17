@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Topics } from './index.ts';
+import { MemoryCorpus, Topics } from './index.ts';
 
-test('new Topics holds the corpus, every query with no grade and its ignoreIdenticalIds as given', () => {
+test('new Topics holds the corpus that it gets, with no copy, every query with no grade and its ignoreIdenticalIds as given', () => {
   // Arrange
-  const corpus = new Map([['d1', { title: undefined, text: 'x' }]]);
+  const corpus = new MemoryCorpus(
+    new Map([['d1', { title: undefined, text: 'x' }]]),
+  );
   const queries = new Map([
     ['q1', 'one'],
     ['q2', 'two'],
@@ -16,13 +18,13 @@ test('new Topics holds the corpus, every query with no grade and its ignoreIdent
   const topics = new Topics({ corpus, queries, ignoreIdenticalIds: true });
 
   // Assert
+  assert.equal(topics.corpus, corpus);
   assert.deepEqual(
     {
-      corpus: topics.corpus,
       queries: topics.queries,
       ignoreIdenticalIds: topics.ignoreIdenticalIds,
     },
-    { corpus, queries, ignoreIdenticalIds: true },
+    { queries, ignoreIdenticalIds: true },
   );
 });
 
@@ -30,7 +32,7 @@ test('new Topics refuses an empty corpus with a RangeError', () => {
   // Act
   const build = () =>
     new Topics({
-      corpus: new Map(),
+      corpus: new MemoryCorpus(new Map()),
       queries: new Map([['q1', 'one']]),
       ignoreIdenticalIds: false,
     });
