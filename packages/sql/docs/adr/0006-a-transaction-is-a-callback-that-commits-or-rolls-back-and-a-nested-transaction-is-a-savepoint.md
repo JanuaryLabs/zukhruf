@@ -1,5 +1,7 @@
 # A transaction is a callback that commits or rolls back, and a nested transaction is a savepoint
 
+Superseded in part on 2026-12-17 by [ADR 0017](./0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) for what `transaction` gives back: `transaction<T>` gives the value of the work once it commits, and a caller no longer writes what the work reads to a variable of its own.
+
 Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): a `transaction()` inside a transaction joins the outer transaction and makes no savepoint. A transaction runs on mssql's `Transaction`, at mssql's `READ COMMITTED` when the caller gives no level, and mssql's `EABORT` replaces the `@@TRANCOUNT` check.
 
 Status: Accepted 2026-12-10 (backlog #6882, #6634).

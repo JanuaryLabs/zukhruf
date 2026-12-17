@@ -73,7 +73,7 @@ Each `query` runs its statement inside `sp_executesql`. A `SET` option or a `#te
 
 ## Run a transaction
 
-`transaction` commits when the work resolves, and rolls back when it throws. The work gets a `SqlServerQueryable` whose calls run on the connection of the transaction. A `transaction` inside it joins the outer transaction ([ADR 0006](./docs/adr/0006-a-transaction-is-a-callback-that-commits-or-rolls-back-and-a-nested-transaction-is-a-savepoint.md), [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)).
+`transaction` commits when the work resolves, and gives the work's value; it rolls back when the work throws, and rejects with its error. The work gets a `SqlServerQueryable` whose calls run on the connection of the transaction. A `transaction` inside it joins the outer transaction ([ADR 0006](./docs/adr/0006-a-transaction-is-a-callback-that-commits-or-rolls-back-and-a-nested-transaction-is-a-savepoint.md), [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)).
 
 ```ts
 await dataSource.transaction(
@@ -249,7 +249,7 @@ const rows = await queryable.query(
 
 On postgres.js, a statement with parameters runs as a prepared statement, so a later run of it on the connection sends no Parse. postgres.js keeps at most 1000 of them on a connection and closes the oldest, and a pool that the host made with `prepare: false` prepares none. pg runs each statement unnamed: it keeps a named one with no bound, and it never waits for a Describe.
 
-`transaction` commits when the work resolves, and rolls back when it throws. The work gets a `PostgresQueryable` whose calls run on the connection of the transaction. A `transaction` inside it joins the outer transaction and makes no savepoint, as on SQL Server; an inner `isolationLevel` is a `TypeError`. When you give no `isolationLevel`, the transaction runs at the session's level, `read committed` unless the server or the role sets another.
+`transaction` commits when the work resolves, and gives the work's value; it rolls back when the work throws, and rejects with its error. The work gets a `PostgresQueryable` whose calls run on the connection of the transaction. A `transaction` inside it joins the outer transaction and makes no savepoint, as on SQL Server; an inner `isolationLevel` is a `TypeError`. When you give no `isolationLevel`, the transaction runs at the session's level, `read committed` unless the server or the role sets another.
 
 Over a reserved connection, the transaction sends BEGIN with its first statement, and COMMIT right after the statements that the work left unawaited, as Npgsql and elt's load do: on a warm connection the work below takes 2 flights, where postgres.js's `sql.begin` takes 3. It rejects with the first statement that failed in the order sent, not with the 25P02 of a later one. A COMMIT that Postgres answers with ROLLBACK, because a call of the queryable itself failed inside the transaction, rejects with `PostgresError` 25P02.
 
@@ -427,13 +427,13 @@ export interface SqlServerQueryable {
     parameters: SqlServerParameters,
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]>;
-  transaction(
-    work: (transaction: SqlServerQueryable) => Promise<void>,
+  transaction<T>(
+    work: (transaction: SqlServerQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
-  ): Promise<void>;
+  ): Promise<T>; // the value of the work, once the transaction commits
 }
 
 export class SqlServerDataSource
@@ -519,13 +519,13 @@ export interface PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]>;
-  transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void>; // an inner transaction joins the outer one
+  ): Promise<T>; // the value of the work, once the transaction commits; an inner transaction joins the outer one
 }
 
 export class PostgresJsQueryable implements PostgresQueryable {
@@ -589,7 +589,7 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 - [ADR 0003](./docs/adr/0003-a-data-source-pools-tedious-connections-over-tarn-and-pins-one-with-connect.md): a data source pools tedious connections over tarn, and pins one with connect (superseded in part by ADR 0013).
 - [ADR 0004](./docs/adr/0004-a-connection-goes-back-to-the-data-source-reset-and-no-query-validates-a-borrow.md): a connection goes back to the data source reset, and no query validates a borrow (superseded in part by ADR 0013).
 - [ADR 0005](./docs/adr/0005-a-connection-is-one-session-and-when-the-server-ends-it-the-next-call-rejects-and-it-never-logs-in-again.md): a connection is one session, and when the server ends it, the next call rejects and it never logs in again (superseded by ADR 0013).
-- [ADR 0006](./docs/adr/0006-a-transaction-is-a-callback-that-commits-or-rolls-back-and-a-nested-transaction-is-a-savepoint.md): a transaction is a callback that commits or rolls back, and a nested transaction is a savepoint (superseded in part by ADR 0013).
+- [ADR 0006](./docs/adr/0006-a-transaction-is-a-callback-that-commits-or-rolls-back-and-a-nested-transaction-is-a-savepoint.md): a transaction is a callback that commits or rolls back, and a nested transaction is a savepoint (superseded in part by ADR 0013 and ADR 0017).
 - [ADR 0007](./docs/adr/0007-every-session-runs-with-xact-abort-on.md): every session runs with XACT_ABORT ON (superseded in part by ADR 0013).
 - [ADR 0008](./docs/adr/0008-every-call-and-every-borrow-takes-a-signal-and-no-request-has-a-time-limit.md): every call and every borrow takes a signal, and no request has a time limit (superseded in part by ADR 0013).
 - [ADR 0009](./docs/adr/0009-parameters-are-named-and-take-their-sql-server-type-from-their-javascript-type-or-from-a-typed-value.md): parameters are named, and take their SQL Server type from their JavaScript type or from a typed value (superseded in part by ADR 0013).
@@ -600,6 +600,7 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 - [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared.
 - [ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md): a stream gives the rows of the first result set as the server sends them, and a data source takes a connection string.
 - [ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md): the sqlite subpath gives quoteIdentifier, which refuses a NUL, and mssql becomes an optional peer as pg and postgres are.
+- [ADR 0017](./docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md): a transaction gives the value of its work once it commits
 
 ## Layers
 

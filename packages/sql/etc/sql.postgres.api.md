@@ -17,10 +17,10 @@ export class NodePostgresQueryable implements PostgresQueryable {
     query(sql: string, parameters: readonly PostgresParameter[], options?: {
         readonly signal?: AbortSignal;
     }): Promise<readonly PostgresRow[]>;
-    transaction(work: (transaction: PostgresQueryable) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public
@@ -78,10 +78,10 @@ export class PostgresJsQueryable implements PostgresQueryable {
     query(sql: string, parameters: readonly PostgresParameter[], options?: {
         readonly signal?: AbortSignal;
     }): Promise<readonly PostgresRow[]>;
-    transaction(work: (transaction: PostgresQueryable) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public
@@ -104,10 +104,10 @@ export interface PostgresQueryable {
         readonly signal?: AbortSignal;
     }): Promise<readonly PostgresRow[]>;
     // (undocumented)
-    transaction(work: (transaction: PostgresQueryable) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public

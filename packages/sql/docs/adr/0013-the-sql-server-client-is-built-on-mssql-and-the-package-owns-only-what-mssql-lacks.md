@@ -1,5 +1,7 @@
 # The SQL Server client is built on mssql, and the package owns only what mssql lacks
 
+Superseded in part on 2026-12-17 by [ADR 0017](./0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) for what `transaction` gives back: `transaction<T>(work, { signal, isolationLevel })` gives `Promise<T>`, the value of the work once the transaction commits, in place of `Promise<void>`.
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Amended on 2026-12-10 (1a04b038): `no-tedious` is off for two test files that drive tedious itself, this package's `src/sqlserver/sqlserver-data-source.test.ts` and mutex's tedious lease subject; `tedious` is a devDependency of the package for that test only.

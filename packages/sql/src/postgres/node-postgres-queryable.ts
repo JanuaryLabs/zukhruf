@@ -42,24 +42,25 @@ export class NodePostgresQueryable implements PostgresQueryable {
     return borrowed.finish(sql, parameters, signal);
   }
 
-  /** Commits when the work resolves, and rolls back when it throws or the signal aborts. */
-  async transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  /** Commits when the work resolves and gives the work's value; rolls back when it throws or the signal aborts. */
+  async transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     const signal = options?.signal;
     const level = options?.isolationLevel;
     const borrowed = await borrow(this.#pool, signal);
+    let value: T;
     try {
       await borrowed.run(
         level === undefined ? 'BEGIN' : `BEGIN ISOLATION LEVEL ${level}`,
         [],
         signal,
       );
-      await untilAborted(
+      value = await untilAborted(
         work(new NodePostgresTransaction(borrowed, signal)),
         signal,
       );
@@ -68,6 +69,7 @@ export class NodePostgresQueryable implements PostgresQueryable {
       throw error;
     }
     await borrowed.finish('COMMIT', [], undefined);
+    return value;
   }
 }
 
@@ -94,16 +96,16 @@ class NodePostgresTransaction implements PostgresQueryable {
   }
 
   /** Joins this transaction: no savepoint, as on SQL Server (ADR 0013). */
-  async transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  async transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     refuseInnerIsolationLevel(options?.isolationLevel);
     const signal = joinedSignal(this.#signal, options?.signal);
-    await untilAborted(
+    return untilAborted(
       work(new NodePostgresTransaction(this.#borrowed, signal)),
       signal,
     );

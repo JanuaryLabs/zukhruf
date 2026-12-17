@@ -172,6 +172,48 @@ void suite.each(adapters, (adapter) =>
       );
     });
 
+    test('a transaction gives the value of its work once it commits, and a nested transaction gives the value of its own work', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = adapter.open(database, database, 2);
+      const { queryable } = opened;
+      await queryable.query('CREATE TABLE messages (id int)', []);
+
+      // Act
+      const value = await queryable.transaction(async (outer) => {
+        await outer.query('INSERT INTO messages (id) VALUES ($1)', [1]);
+        const nested = await outer.transaction(async (inner) =>
+          inner.query('SELECT count(*)::int AS n FROM messages', []),
+        );
+        return { nested: nested.map((row) => row['n']) };
+      });
+
+      // Assert
+      assert.deepEqual(value, { nested: [1] });
+      const rows = await queryable.query('SELECT id FROM messages', []);
+      assert.deepEqual(
+        rows.map((row) => row['id']),
+        [1],
+      );
+    });
+
+    test('a transaction gives the array that its work gave as it is, with a pending promise in it', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = adapter.open(database, database, 2);
+      const given = [Promise.resolve('later')];
+
+      // Act
+      const value = await opened.queryable.transaction(async () => given);
+
+      // Assert
+      assert.equal(value, given);
+    });
+
     test('a transaction rolls back when its work throws, and rejects with that error', async () => {
       // Arrange
       await using database = await new Postgres({
@@ -1250,6 +1292,34 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     assert.deepEqual(
       [...(await queryable.query('SELECT id FROM messages', []))],
       [],
+    );
+  });
+
+  test('a transaction gives the value of its work once it commits, and a nested transaction gives the value of its own work', async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using sql = postgresJs(database, database, 1);
+    await using reserved = await sql.reserve();
+    const queryable = new PostgresJsQueryable(reserved);
+    await queryable.query('CREATE TABLE messages (id int)', []);
+
+    // Act
+    const value = await queryable.transaction(async (outer) => {
+      await outer.query('INSERT INTO messages (id) VALUES ($1)', [1]);
+      const nested = await outer.transaction(async (inner) =>
+        inner.query('SELECT count(*)::int AS n FROM messages', []),
+      );
+      return { nested: nested.map((row) => row['n']) };
+    });
+
+    // Assert
+    assert.deepEqual(value, { nested: [1] });
+    const rows = await queryable.query('SELECT id FROM messages', []);
+    assert.deepEqual(
+      rows.map((row) => row['id']),
+      [1],
     );
   });
 

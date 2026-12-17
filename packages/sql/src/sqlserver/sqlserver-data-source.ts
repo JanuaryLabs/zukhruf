@@ -96,24 +96,30 @@ export class SqlServerDataSource
     yield* stream(pool.request(), sql, parameters, signal).rows;
   }
 
-  async transaction(
-    work: (transaction: SqlServerTransaction) => Promise<void>,
+  /** Commits when the work resolves and gives the work's value; rolls back when it throws, and rejects with its error. */
+  async transaction<T>(
+    work: (transaction: SqlServerTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     const signal = options?.signal;
     const pool = await untilAborted(this.#connect(), signal);
     const open = new OpenTransaction(pool);
     await open.begin(options?.isolationLevel, signal);
+    let value: T;
     try {
-      await untilAborted(work(new SqlServerTransaction(open, signal)), signal);
+      value = await untilAborted(
+        work(new SqlServerTransaction(open, signal)),
+        signal,
+      );
     } catch (error) {
       await open.rollback();
       throw error;
     }
     await open.commit();
+    return value;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

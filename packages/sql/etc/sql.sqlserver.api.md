@@ -64,11 +64,10 @@ export class SqlServerDataSource implements SqlServerQueryable, AsyncDisposable 
     stream(sql: string, parameters: SqlServerParameters, options?: {
         readonly signal?: AbortSignal;
     }): AsyncGenerator<SqlServerRow, void, undefined>;
-    // (undocumented)
-    transaction(work: (transaction: SqlServerTransaction) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public
@@ -136,10 +135,10 @@ export interface SqlServerQueryable {
         readonly signal?: AbortSignal;
     }): Promise<readonly SqlServerRow[]>;
     // (undocumented)
-    transaction(work: (transaction: SqlServerQueryable) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: SqlServerQueryable) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public (undocumented)
@@ -164,10 +163,10 @@ export class SqlServerTransaction implements SqlServerQueryable {
     stream(sql: string, parameters: SqlServerParameters, options?: {
         readonly signal?: AbortSignal;
     }): AsyncGenerator<SqlServerRow, void, undefined>;
-    transaction(work: (transaction: SqlServerTransaction) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // @public

@@ -499,7 +499,7 @@ function observed(inner: PostgresQueryable) {
           transaction: (nested) => nested(counted),
         };
         try {
-          await work(counted);
+          return await work(counted);
         } finally {
           roundTrips.push(trips);
         }

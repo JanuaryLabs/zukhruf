@@ -65,11 +65,11 @@ export interface SqlServerQueryable {
     parameters: SqlServerParameters,
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]>;
-  transaction(
-    work: (transaction: SqlServerQueryable) => Promise<void>,
+  transaction<T>(
+    work: (transaction: SqlServerQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
-  ): Promise<void>;
+  ): Promise<T>;
 }

@@ -1,5 +1,7 @@
 # The package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own
 
+Superseded in part on 2026-12-17 by [sql ADR 0017](../../../sql/docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) for "the session's `transaction(work)` gives nothing back": the `transaction` of `PostgresQueryable` and `SqlServerQueryable` now gives the value of the work once it commits. The `write` of a commit still gives `Promise<void>`.
+
 Superseded in part on 2026-12-17 (#9085) for the page of the Postgres and SQL Server `scan`. It reads at most 20,000 rows, and ends a page after the row that brings its key and value text to 4 MiB, a bound that the server counts ([ADR 0017](./0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)). The SQLite store keeps its keyset of 1000 rows.
 
 Superseded in part on 2026-12-10 (#6882) for the session ports. The Postgres and SQL Server stores take `PostgresQueryable` and `SqlServerQueryable` of `@zukhruf/sql` as their `queryable` option, in place of their own `PostgresSession` and `SqlServerSession` and the `session` option; the write of a commit gets the transaction as that port. Parameters are typed: a value that the port refuses, such as an array, goes as JSON text ([sql ADR 0002](../../../sql/docs/adr/0002-a-store-takes-a-queryable-port-of-query-and-transaction-and-a-store-that-only-reads-picks-query.md)).

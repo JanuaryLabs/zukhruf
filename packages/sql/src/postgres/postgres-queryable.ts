@@ -20,11 +20,11 @@ export interface PostgresQueryable {
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]>;
-  transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void>;
+  ): Promise<T>;
 }

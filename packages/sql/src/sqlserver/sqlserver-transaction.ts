@@ -274,19 +274,19 @@ export class SqlServerTransaction implements SqlServerQueryable {
    * outer signal and its own. A running transaction cannot change its
    * isolation level, so an inner `isolationLevel` is a TypeError.
    */
-  async transaction(
-    work: (transaction: SqlServerTransaction) => Promise<void>,
+  async transaction<T>(
+    work: (transaction: SqlServerTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     if (options?.isolationLevel !== undefined)
       throw new TypeError(
         `A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got '${options.isolationLevel}'.`,
       );
     const signal = this.#joined(options?.signal);
-    await untilAborted(
+    return untilAborted(
       work(new SqlServerTransaction(this.#open, signal)),
       signal,
     );

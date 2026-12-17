@@ -745,6 +745,34 @@ test(
 );
 
 test(
+  'a transaction gives the value of its work once it commits, and a nested transaction gives the value of its own work',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new SqlServerDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int)', {});
+
+    // Act
+    const value = await source.transaction(async (outer) => {
+      await outer.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
+      const nested = await outer.transaction(async (inner) =>
+        inner.query('SELECT @@TRANCOUNT AS depth', {}),
+      );
+      return { nested };
+    });
+
+    // Assert
+    assert.deepEqual(value, { nested: [{ depth: 1 }] });
+    assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), [
+      { id: 1 },
+    ]);
+  },
+);
+
+test(
   'a nested transaction joins the outer one, and rolls back with it',
   { skip: emulation },
   async () => {

@@ -125,8 +125,9 @@ test('apply on a database with no ledger succeeds through a session whose transa
           },
           transaction: async (nested) => nested(inner),
         };
-        await work(inner);
+        const result = await work(inner);
         await client.query('COMMIT');
+        return result;
       } catch (error) {
         await client.query('ROLLBACK');
         throw error;

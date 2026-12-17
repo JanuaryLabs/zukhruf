@@ -39,20 +39,20 @@ export class PostgresJsQueryable implements PostgresQueryable {
   }
 
   /**
-   * Commits when the work resolves, and rolls back when it throws. An abort
-   * rejects with the reason: over the pool at once, since postgres.js
-   * withdraws a wait for a connection (`Leasing.signal`) and rolls back a
-   * transaction that began; over a reserved connection once its ROLLBACK
-   * ended, so that the next call on the connection runs outside the
+   * Commits when the work resolves and gives the work's value, and rolls back
+   * when it throws. An abort rejects with the reason: over the pool at once,
+   * since postgres.js withdraws a wait for a connection (`Leasing.signal`) and
+   * rolls back a transaction that began; over a reserved connection once its
+   * ROLLBACK ended, so that the next call on the connection runs outside the
    * transaction.
    */
-  transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     const sql = this.#sql;
     const signal = options?.signal;
     const level = options?.isolationLevel;
@@ -61,26 +61,33 @@ export class PostgresJsQueryable implements PostgresQueryable {
   }
 }
 
-/** A transaction in `sql.begin`, on a connection that postgres.js leases from the pool for it. */
-async function inPool(
+/**
+ * A transaction in `sql.begin`, on a connection that postgres.js leases from
+ * the pool for it. The body boxes the work's value: `sql.begin` awaits each
+ * item of an array that its body gives (`UnwrapPromiseArray`), and the port
+ * gives the value as the work gave it.
+ */
+async function inPool<T>(
   sql: postgres.Sql,
-  work: (transaction: PostgresQueryable) => Promise<void>,
+  work: (transaction: PostgresQueryable) => Promise<T>,
   signal: AbortSignal | undefined,
   level: PostgresIsolationLevel | undefined,
-): Promise<void> {
+): Promise<T> {
   const body = async (transaction: postgres.TransactionSql) => {
     signal?.throwIfAborted();
-    await untilAborted(
+    const value = await untilAborted(
       work(new PostgresJsTransaction(transaction, signal)),
       signal,
     );
+    return { value };
   };
   const begun =
     level === undefined
       ? sql.begin(body)
       : sql.begin(`isolation level ${level}`, body);
   try {
-    await untilAborted(begun.signal(signal), signal);
+    const { value } = await untilAborted(begun.signal(signal), signal);
+    return value;
   } catch (error) {
     throw mapDriverError(error);
   }
@@ -118,16 +125,16 @@ class PostgresJsTransaction implements PostgresQueryable {
   }
 
   /** Joins this transaction: no savepoint, as on SQL Server (ADR 0013). */
-  async transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  async transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     refuseInnerIsolationLevel(options?.isolationLevel);
     const signal = joinedSignal(this.#signal, options?.signal);
-    await untilAborted(
+    return untilAborted(
       work(new PostgresJsTransaction(this.#transaction, signal)),
       signal,
     );
@@ -144,12 +151,12 @@ class PostgresJsTransaction implements PostgresQueryable {
  * with 25P02 and COMMIT ends in ROLLBACK, so the transaction rejects with the
  * first failure in that order.
  */
-async function onReserved(
+async function onReserved<T>(
   sql: postgres.ReservedSql,
-  work: (transaction: PostgresQueryable) => Promise<void>,
+  work: (transaction: PostgresQueryable) => Promise<T>,
   signal: AbortSignal | undefined,
   level: PostgresIsolationLevel | undefined,
-): Promise<void> {
+): Promise<T> {
   signal?.throwIfAborted();
   // The outcome of each statement of this transaction, BEGIN first, in the
   // order sent.
@@ -172,8 +179,12 @@ async function onReserved(
     keep(sent, outcome);
     return outcome;
   };
+  let value: T;
   try {
-    await untilAborted(work(new ReservedTransactionView(send, signal)), signal);
+    value = await untilAborted(
+      work(new ReservedTransactionView(send, signal)),
+      signal,
+    );
   } catch (error) {
     if (sent.length > 0) await run(sql, 'ROLLBACK', [], undefined);
     const outcomes = await Promise.allSettled(sent);
@@ -204,6 +215,7 @@ async function onReserved(
       `Postgres ended the transaction in ${command}, not COMMIT: a statement on its connection failed.`,
       undefined,
     );
+  return value;
 }
 
 /** Sends a statement of a transaction on a reserved connection, after its BEGIN. */
@@ -268,16 +280,16 @@ class ReservedTransactionView implements PostgresQueryable {
   }
 
   /** Joins this transaction: no savepoint, as on SQL Server (ADR 0013). */
-  async transaction(
-    work: (transaction: PostgresQueryable) => Promise<void>,
+  async transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
+  ): Promise<T> {
     refuseInnerIsolationLevel(options?.isolationLevel);
     const signal = joinedSignal(this.#signal, options?.signal);
-    await untilAborted(
+    return untilAborted(
       work(new ReservedTransactionView(this.#send, signal)),
       signal,
     );
