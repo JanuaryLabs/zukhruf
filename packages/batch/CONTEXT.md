@@ -37,8 +37,12 @@ An attempt whose count of completed requests has not risen for the time that the
 _Avoid_: Timeout, hang, deadline
 
 **Failover**:
-The sending that starts the next route, with every request that has no answer yet, when an attempt stalls or ends without answering some requests.
+The sending that starts the next route, with every request that has no answer yet, when an attempt stalls or ends without answering some requests, or when a route refuses to start a batch.
 _Avoid_: Fallback, retry
+
+**Refused**:
+A route whose provider answered a batch start with an error, such as no eligible endpoint for the model. No batch exists on it, so it is no attempt, nothing is paid and the reference does not hold it. A failover starts the same requests on the next route at once. Once the last route refused, the send waits for its attempts that still run; only with none does it reject with every refusal.
+_Avoid_: Failed attempt, rejected batch
 
 **Local batch**:
 A batch that runs each request as its own call from this process, a limited number at once, at the full price.

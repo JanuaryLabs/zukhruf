@@ -23,6 +23,7 @@ export { type BatchApi, Route } from './route.ts';
 export {
   Failover,
   NoNewCompletedFor,
+  type Refusal,
   type Sending,
   type StallRule,
   WaitForEnd,

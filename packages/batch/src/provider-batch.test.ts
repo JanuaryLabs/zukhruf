@@ -1342,6 +1342,36 @@ function routeApi({
   };
 }
 
+// A batch API that refuses every start, as OpenRouter's POST /batches did
+// with 404 for a model that had no eligible :batch endpoint on the provider
+// that the route allows (#9138), and the errors it threw, in order.
+function refusingApi(name: string) {
+  const errors: APICallError[] = [];
+  const provider: Experimental_BatchV4 = {
+    specificationVersion: 'v4',
+    provider: 'anthropic.batch',
+    supportedUrls: {},
+    async doStartBatch() {
+      const error = new APICallError({
+        message: `${name} has no eligible :batch endpoint`,
+        url: `https://${name}.test/v1/batches`,
+        requestBodyValues: {},
+        statusCode: 404,
+        isRetryable: false,
+      });
+      errors.push(error);
+      throw error;
+    },
+    async doGetBatchStatus() {
+      throw new TypeError(`${name} started no batch`);
+    },
+    async doGetBatchResults() {
+      throw new TypeError(`${name} started no batch`);
+    },
+  };
+  return { provider, errors };
+}
+
 // A pending status whose counts are those of the check.
 function pending(completed: number, failed = 0): Experimental_BatchV4Status {
   return {
@@ -1488,7 +1518,7 @@ describe('ProviderBatch failover', () => {
     assert.deepEqual(second.sentIds(0), ['q1', 'q2']);
     assert.deepEqual(
       seen.events
-        .filter(({ kind }) => kind === 'started' || kind === 'stalled')
+        .filter((event) => event.kind === 'started' || event.kind === 'stalled')
         .map(({ kind, batch }) => [kind, batch]),
       [
         ['started', 'first-1'],
@@ -1974,7 +2004,7 @@ describe('ProviderBatch failover', () => {
     assert.deepEqual(third.sentIds(0), ['q1', 'q2']);
     assert.deepEqual(
       seen.events
-        .filter(({ kind }) => kind === 'started' || kind === 'ended')
+        .filter((event) => event.kind === 'started' || event.kind === 'ended')
         .map(({ kind, batch }) => [kind, batch]),
       [
         ['started', 'first-1'],
@@ -2441,6 +2471,367 @@ describe('ProviderBatch failover', () => {
       1,
     );
     assert.equal(results.length, 2);
+  });
+
+  test("a route that refuses to start a batch says 'refused', and the next route starts at once with every request and gives every result", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = refusingApi('first');
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 1 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const refused = new Route({
+      api: first.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const next = new Route({ api: second.provider, model: 'claude-haiku-5-5' });
+    const batch = new ProviderBatch({
+      sending: new Failover([refused, next], new NoNewCompletedFor(3_000)),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      10,
+    );
+
+    // Assert
+    assert.deepEqual(second.sentIds(0), ['q1', 'q2']);
+    assert.deepEqual(
+      seen.events
+        .filter(({ kind }) => kind === 'refused' || kind === 'started')
+        .map((event) =>
+          event.kind === 'refused'
+            ? [event.kind, event.route === refused, event.error]
+            : [event.kind, event.route === next],
+        ),
+      [
+        ['refused', true, first.errors[0]],
+        ['started', true],
+      ],
+    );
+    assert.deepEqual(
+      results.map(({ id, status, route }) => [id, status, route === next]),
+      [
+        ['q1', 'succeeded', true],
+        ['q2', 'succeeded', true],
+      ],
+    );
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test("when every route refuses to start a batch, the send rejects with an AggregateError of each route's error in route order, naming each route's model and provider, and writes no file", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = refusingApi('first');
+    const second = refusingApi('second');
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-sonnet-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [first.errors[0], second.errors[0]]);
+      assert.match(
+        error.message,
+        /claude-haiku-5-5 on anthropic\.batch: first has no eligible :batch endpoint.*claude-sonnet-5 on anthropic\.batch: second has no eligible :batch endpoint/,
+      );
+      return true;
+    });
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  test('when a stall hands off to a route that refuses to start a batch, the route after it starts with every request, and the stalled attempt keeps racing', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: () => pending(0),
+      answer: succeeded,
+    });
+    const second = refusingApi('second');
+    const third = routeApi({
+      name: 'third',
+      status: (check) => (check > 2 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const stalled = new Route({
+      api: first.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const refused = new Route({
+      api: second.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const last = new Route({ api: third.provider, model: 'claude-haiku-5-5' });
+    const named = new Map([
+      [stalled, 'stalled'],
+      [refused, 'refused'],
+      [last, 'last'],
+    ]);
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [stalled, refused, last],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.deepEqual(third.sentIds(0), ['q1', 'q2']);
+    assert.deepEqual(
+      seen.events
+        .filter(({ kind }) => kind !== 'ended')
+        .map(({ kind, route }) => [kind, named.get(route)])
+        .slice(0, 9),
+      [
+        ['started', 'stalled'],
+        ['status', 'stalled'],
+        ['status', 'stalled'],
+        ['status', 'stalled'],
+        ['status', 'stalled'],
+        ['refused', 'refused'],
+        ['stalled', 'stalled'],
+        ['started', 'last'],
+        ['status', 'stalled'],
+      ],
+    );
+    assert.deepEqual(
+      seen.events.flatMap((event) =>
+        event.kind === 'stalled' ? [event.successor] : [],
+      ),
+      ['third-1'],
+    );
+    assert.deepEqual(
+      results.map(({ id, route }) => [id, named.get(route)]),
+      [
+        ['q1', 'last'],
+        ['q2', 'last'],
+      ],
+    );
+  });
+
+  test('when a stall hands off and every route left refuses to start a batch, the send does not reject: it waits for the stalled route, gives its answers, and the requests it left come back failed', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = routeApi({
+      name: 'first',
+      status: (check) => (check > 8 ? { status: 'completed' } : pending(0)),
+      answer: (id) => (id === 'q1' ? succeeded(id) : undefined),
+    });
+    const second = refusingApi('second');
+    const third = refusingApi('third');
+    const clock = createClock();
+    const seen = recorder();
+    const stalled = new Route({
+      api: first.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const refusedSecond = new Route({
+      api: second.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const refusedThird = new Route({
+      api: third.provider,
+      model: 'claude-haiku-5-5',
+    });
+    const named = new Map([
+      [stalled, 'stalled'],
+      [refusedSecond, 'second'],
+      [refusedThird, 'third'],
+    ]);
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [stalled, refusedSecond, refusedThird],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    });
+
+    // Act
+    const results = await settled(
+      clock,
+      Array.fromAsync(
+        batch.send({
+          requests,
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      ),
+      20,
+    );
+
+    // Assert
+    assert.equal(second.errors.length, 1);
+    assert.equal(third.errors.length, 1);
+    assert.deepEqual(
+      seen.events
+        .filter(({ kind }) => kind !== 'status')
+        .map(({ kind, route }) => [kind, named.get(route)]),
+      [
+        ['started', 'stalled'],
+        ['refused', 'second'],
+        ['refused', 'third'],
+        ['ended', 'stalled'],
+      ],
+    );
+    assert.deepEqual(
+      results.map(({ id, status, route }) => [id, status, named.get(route)]),
+      [
+        ['q1', 'succeeded', 'stalled'],
+        ['q2', 'failed', 'stalled'],
+      ],
+    );
+  });
+
+  test("WaitForEnd whose route refuses to start a batch rejects with that route's own error, and says nothing", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const only = refusingApi('only');
+    const seen = recorder();
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({ api: only.provider, model: 'claude-haiku-5-5' }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: seen.progress,
+    });
+
+    // Act
+    const sent = Array.fromAsync(
+      batch.send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, (error) => error === only.errors[0]);
+    assert.deepEqual(seen.events, []);
+  });
+
+  test('a rerun after a crash, of a send whose first route refused to start, attaches to the batch of the route that started and starts none', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const first = refusingApi('first');
+    const second = routeApi({
+      name: 'second',
+      status: (check) => (check > 2 ? { status: 'completed' } : pending(0)),
+      answer: succeeded,
+    });
+    const clock = createClock();
+    const seen = recorder();
+    const options = {
+      sending: new Failover(
+        [
+          new Route({ api: first.provider, model: 'claude-haiku-5-5' }),
+          new Route({ api: second.provider, model: 'claude-haiku-5-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference,
+      interval: 1_000,
+      clock,
+      progress: seen.progress,
+    };
+    const controller = new AbortController();
+    const crashed = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      }),
+    );
+    await second.checked(1);
+    const file = savedFile.parse(JSON.parse(await readFile(reference, 'utf8')));
+    controller.abort(new Error('the process ended'));
+    await assert.rejects(crashed);
+
+    // Act
+    const rerun = Array.fromAsync(
+      new ProviderBatch(options).send({
+        requests,
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+    await polls(clock, second, 2, 3);
+    const results = await rerun;
+
+    // Assert
+    assert.deepEqual(
+      file.attempts.map(({ route, batch, ids }) => [route, batch.id, ids]),
+      [[1, 'second-1', ['q1', 'q2']]],
+    );
+    assert.equal(first.errors.length, 1);
+    assert.equal(second.started.length, 1);
+    assert.deepEqual(
+      results.map(({ id }) => id),
+      ['q1', 'q2'],
+    );
+    await assert.rejects(access(reference), { code: 'ENOENT' });
   });
 
   test('a failover of one route, and the results of a running attempt, do not compile', () => {

@@ -4,6 +4,7 @@
 
 ```ts
 
+import { APICallError } from 'ai';
 import type { EmbeddingModelUsage } from 'ai';
 import type { Experimental_BatchProvider } from 'ai';
 import type { Experimental_BatchReference } from 'ai';
@@ -88,6 +89,10 @@ export type BatchProgress = {
     readonly route: Route;
     readonly batch: string;
     readonly status: Experimental_BatchStatus;
+} | {
+    readonly kind: 'refused';
+    readonly route: Route;
+    readonly error: APICallError;
 };
 
 // @public (undocumented)
@@ -105,6 +110,8 @@ export type BatchResult = Experimental_TextBatchItemResult<ToolSet, Output.Outpu
 // @public (undocumented)
 export class Failover implements Sending {
     constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule);
+    // (undocumented)
+    refused(last: Refusal, earlier: readonly Refusal[]): Error;
     // (undocumented)
     readonly routes: readonly [Route, Route, ...Route[]];
     // (undocumented)
@@ -173,6 +180,12 @@ export class ProviderBatch implements Batch {
 export type ProviderOptions = NonNullable<ModelRequest['providerOptions']>;
 
 // @public (undocumented)
+export type Refusal = {
+    readonly route: Route;
+    readonly error: APICallError;
+};
+
+// @public (undocumented)
 export type RequestCounts = NonNullable<Experimental_BatchStatus['requestCounts']>;
 
 // @public (undocumented)
@@ -220,6 +233,8 @@ export class Running {
 
 // @public (undocumented)
 export interface Sending {
+    // (undocumented)
+    refused(last: Refusal, earlier: readonly Refusal[]): Error;
     // (undocumented)
     readonly routes: readonly [Route, ...Route[]];
     // (undocumented)
@@ -291,6 +306,8 @@ export class UnknownPriceError extends Error {
 // @public (undocumented)
 export class WaitForEnd implements Sending {
     constructor(route: Route);
+    // (undocumented)
+    refused(input: Refusal): Error;
     // (undocumented)
     readonly routes: readonly [Route];
     // (undocumented)

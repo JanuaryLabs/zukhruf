@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
+  APICallError,
   type Experimental_BatchStatus,
   experimental_getBatchResults as getBatchResults,
   experimental_getBatchStatus as getBatchStatus,
@@ -33,7 +34,7 @@ import type {
 } from './batch.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
 import type { Route } from './route.ts';
-import type { Sending } from './sending.ts';
+import type { Refusal, Sending } from './sending.ts';
 
 // A result of a provider batch, with the route whose batch answered it and
 // the model that batch sent the request to: the request's own model, or else
@@ -74,6 +75,11 @@ export type BatchProgress =
       readonly route: Route;
       readonly batch: string;
       readonly status: Experimental_BatchStatus;
+    }
+  | {
+      readonly kind: 'refused';
+      readonly route: Route;
+      readonly error: APICallError;
     };
 
 // Sends the requests through a provider's batch API (Anthropic's Message
@@ -127,26 +133,61 @@ export class ProviderBatch implements Batch {
     // The AI SDK names the signal `abortSignal`.
     const abort = signal === undefined ? {} : { abortSignal: signal };
     const now = () => this.#clock.performance.now();
-    const start = async (lane: Lane, ids: ReadonlySet<string>) => {
+    // The refusals of this send, in route order: a route is started at most
+    // once, and only after the routes before it.
+    const refusals: Refusal[] = [];
+    // Whether every route after the newest attempt's refused its start, so
+    // no route follows the live attempts: they are waited for to their end.
+    let exhausted = false;
+    // Starts ids on lane, or, when its provider refuses the start (#9138),
+    // says so and starts them on the next lane at once. A refused start has
+    // no batch, so nothing is paid or saved for it. Once the last lane
+    // refused too, it gives that refusal, and gone() decides what follows.
+    const start = async (
+      lane: Lane,
+      ids: ReadonlySet<string>,
+    ): Promise<Running | Refusal> => {
       const sent = lane.requests.filter(({ id }) => ids.has(id));
-      const started = await startBatch({
-        provider: lane.route.api,
-        requests: sent,
-        output,
-        ...abort,
-      });
-      const { version, id, provider } = started;
-      return new Running(
-        {
-          route: lane.route,
-          index: lane.index,
-          batch: { version, id, provider },
-          ids,
-          sha256: sha256(sent, format),
-        },
-        started.requestCounts,
-        now(),
-      );
+      try {
+        const started = await startBatch({
+          provider: lane.route.api,
+          requests: sent,
+          output,
+          ...abort,
+        });
+        const { version, id, provider } = started;
+        return new Running(
+          {
+            route: lane.route,
+            index: lane.index,
+            batch: { version, id, provider },
+            ids,
+            sha256: sha256(sent, format),
+          },
+          started.requestCounts,
+          now(),
+        );
+      } catch (error) {
+        // An answer of the provider is a refusal; an abort or a request
+        // that the AI SDK cannot build is not, and fails on every route.
+        if (!APICallError.isInstance(error)) throw error;
+        const refusal = { route: lane.route, error };
+        const next = lanes[lane.index + 1];
+        if (next === undefined) return refusal;
+        refusals.push(refusal);
+        this.#progress({ kind: 'refused', ...refusal });
+        return start(next, ids);
+      }
+    };
+    // The last route refused: a send with no live attempt rejects with the
+    // error that the sending gives for its refusals; one with a live attempt
+    // says so and waits for its live attempts, as on the last route.
+    const gone = (last: Refusal): void => {
+      if (!attempts.some(({ state }) => state !== 'ended'))
+        throw this.#sending.refused(last, refusals);
+      refusals.push(last);
+      this.#progress({ kind: 'refused', ...last });
+      exhausted = true;
     };
     const read = (sent: Sent) =>
       async function* (): AsyncIterable<BatchItem> {
@@ -170,10 +211,24 @@ export class ProviderBatch implements Batch {
       saved === undefined ? [] : [...this.#attached(saved, lanes, format, all)];
     if (attempts.length === 0) {
       const running = await start(lanes[0], all);
+      if (!(running instanceof Running))
+        throw this.#sending.refused(running, refusals);
       attempts.push(running);
       await this.#save(attempts);
       this.#started(running);
     }
+    // The lane after the newest attempt's: attempts start in route order,
+    // and a route that refused its start has none (#9138). None follows once
+    // every route left refused.
+    const following = () => {
+      const newest = attempts.at(-1);
+      // A send holds an attempt from its start, started or attached above.
+      if (newest === undefined) throw new TypeError('The send has no attempt');
+      return {
+        newest,
+        after: exhausted ? undefined : lanes[newest.sent.index + 1],
+      };
+    };
     // Each id is given once: the first answer wins. An id whose batch ended
     // with no answer for it (expired, cancelled or no row) keeps that
     // non-answer until another attempt answers it.
@@ -245,7 +300,7 @@ export class ProviderBatch implements Batch {
       // it: a stalled attempt races on but holds nothing back. On the last
       // route, an id comes back as its non-answer once no running or stalled
       // attempt can still answer it.
-      const next = lanes[attempts.length];
+      const next = following().after;
       if (next === undefined)
         for (const [id, result] of unheld('running', 'stalled')) {
           answered.add(id);
@@ -256,35 +311,38 @@ export class ProviderBatch implements Batch {
         const orphans = unheld('running');
         if (orphans.length > 0) {
           const running = await start(next, new Set(orphans.map(([id]) => id)));
-          attempts.push(running);
-          await this.#save(attempts);
-          this.#started(running);
+          if (running instanceof Running) {
+            attempts.push(running);
+            await this.#save(attempts);
+            this.#started(running);
+          } else gone(running);
         }
       }
       if (answered.size === all.size) break;
       // Only the newest attempt can stall, and only while a route follows it.
-      const newest = attempts.at(-1);
-      const after = lanes[attempts.length];
+      const { newest, after } = following();
       if (
-        newest?.state === 'running' &&
+        newest.state === 'running' &&
         after !== undefined &&
         this.#sending.stalled(newest, now())
       ) {
         const successor = await start(after, all.difference(answered));
-        attempts[attempts.length - 1] = newest.stalled(
-          new Date(this.#clock.Date.now()).toISOString(),
-          successor.sent,
-        );
-        attempts.push(successor);
-        await this.#save(attempts);
-        this.#progress({
-          kind: 'stalled',
-          route: newest.sent.route,
-          batch: newest.sent.batch.id,
-          counts: newest.counts,
-          successor: successor.sent.batch.id,
-        });
-        this.#started(successor);
+        if (successor instanceof Running) {
+          attempts[attempts.length - 1] = newest.stalled(
+            new Date(this.#clock.Date.now()).toISOString(),
+            successor.sent,
+          );
+          attempts.push(successor);
+          await this.#save(attempts);
+          this.#progress({
+            kind: 'stalled',
+            route: newest.sent.route,
+            batch: newest.sent.batch.id,
+            counts: newest.counts,
+            successor: successor.sent.batch.id,
+          });
+          this.#started(successor);
+        } else gone(successor);
       }
       await delay(this.#interval, { clock: this.#clock, signal });
     }
@@ -373,10 +431,13 @@ export class ProviderBatch implements Batch {
   }
 
   // The saved attempts, each checked against the route it names: a route
-  // the sending does not have, ids that are not these requests, a sha256 of
-  // other requests, or a stalled attempt with no successor is a file for
-  // another send. A resumed attempt's stall clock starts again at the
-  // attach: the file keeps no time of progress (ADR 0012).
+  // the sending does not have or that does not follow the route of the
+  // attempt before it, ids that are not these requests (the first attempt
+  // holds them all), a sha256 of other requests, or a stalled attempt with
+  // no successor is a file for another send. A route may be skipped: one
+  // that refused its start has no attempt (#9138). A resumed attempt's
+  // stall clock starts again at the attach: the file keeps no time of
+  // progress (ADR 0012).
   #attached(
     saved: Saved,
     lanes: readonly Lane[],
@@ -386,10 +447,12 @@ export class ProviderBatch implements Batch {
     const attached = saved.attempts.map((entry, index) => {
       const lane = lanes[entry.route];
       const ids = new Set(entry.ids);
+      const previous = saved.attempts[index - 1];
       if (
         lane === undefined ||
-        entry.route !== index ||
-        (index === 0 && ids.size !== all.size) ||
+        (previous === undefined
+          ? ids.size !== all.size
+          : entry.route <= previous.route) ||
         !ids.isSubsetOf(all) ||
         sha256(
           lane.requests.filter(({ id }) => ids.has(id)),
@@ -399,7 +462,7 @@ export class ProviderBatch implements Batch {
         throw new BatchMismatchError(this.#reference);
       const sent: Sent = {
         route: lane.route,
-        index,
+        index: lane.index,
         batch: entry.batch,
         ids,
         sha256: entry.sha256,
