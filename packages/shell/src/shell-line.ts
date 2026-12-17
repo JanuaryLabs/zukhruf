@@ -36,7 +36,11 @@ export class ShellLine {
   readonly text: string;
   /** The language the line was parsed in. */
   readonly variant: ShellVariant;
-  /** mvdan/sh's tree of the line, through sh-syntax. */
+  /**
+   * mvdan/sh's tree of the line, through sh-syntax, as bash reads it: mvdan/sh reads
+   * `f() { :; } && next` as a declaration whose body is `{ :; } && next`, and the tree
+   * holds the `&&` list with the declaration as its first statement.
+   */
   readonly file: File;
   // Parses each script that the walk reads.
   readonly #parser: ShellParser;

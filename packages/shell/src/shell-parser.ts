@@ -2,13 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BinCmdOperator,
+  type BinaryCmd,
   ErrorCode,
   type File,
+  type FuncDecl,
   LangVariant,
   ParseError,
   type Processor,
   ShSyntaxError,
+  type Stmt,
   getProcessor,
+  walk,
 } from 'sh-syntax/sync';
 
 import { type ShellLine, parsedLine } from './shell-line.ts';
@@ -58,6 +63,120 @@ function syntaxError(
     },
     { cause: error },
   );
+}
+
+// A declaration whose body mvdan/sh read as the rest of its and-or list:
+// `f() { :; } && echo yes` is one declaration whose body is `{ :; } && echo yes`.
+function swallows(stmt: Stmt | null): stmt is Stmt & { cmd: FuncDecl } {
+  return (
+    stmt?.cmd?.type === 'FuncDecl' && stmt.cmd.body?.cmd?.type === 'BinaryCmd'
+  );
+}
+
+const piped = (cmd: BinaryCmd): boolean =>
+  cmd.op === BinCmdOperator.Pipe || cmd.op === BinCmdOperator.PipeAll;
+
+// Whether a declaration on the operators of `stmt` swallowed the rest of its list.
+function holdsSwallow(stmt: Stmt | null): boolean {
+  return (
+    swallows(stmt) ||
+    (stmt?.cmd?.type === 'BinaryCmd' &&
+      (holdsSwallow(stmt.cmd.x) || holdsSwallow(stmt.cmd.y)))
+  );
+}
+
+// An `&&` or `||` of an and-or list (its BinaryCmd) and the pipeline after it.
+interface Link {
+  readonly by: BinaryCmd;
+  readonly stmt: Stmt;
+}
+
+// `stmt` with the declaration in the place of its first statement: the body keeps the
+// redirections written after its braces, which bash runs with each call.
+function declaredFirst(stmt: Stmt, declaration: FuncDecl): Stmt {
+  const { cmd } = stmt;
+  if (cmd?.type === 'BinaryCmd' && cmd.x !== null)
+    return { ...stmt, cmd: { ...cmd, x: declaredFirst(cmd.x, declaration) } };
+  return {
+    ...stmt,
+    cmd: { ...declaration, body: stmt },
+    redirs: [],
+    negated: false,
+    background: false,
+    coprocess: false,
+    disown: false,
+  };
+}
+
+// `stmt` read as a pipeline of bash: a declaration that swallowed the rest of its list
+// gives that list's first pipeline, with the declaration in its first place and the `!`
+// written before the declaration (bash and zsh negate the pipeline), and the rest of the
+// list after it, which a `|` before the declaration does not hold either.
+function pipeline(stmt: Stmt): { readonly stmt: Stmt; readonly rest: Link[] } {
+  const { cmd } = stmt;
+  if (cmd?.type === 'BinaryCmd' && piped(cmd) && cmd.y !== null) {
+    const right = pipeline(cmd.y);
+    return {
+      stmt: { ...stmt, cmd: { ...cmd, y: right.stmt } },
+      rest: right.rest,
+    };
+  }
+  if (!swallows(stmt)) return { stmt, rest: [] };
+  const [first, ...rest] = andOr(stmt.cmd.body!);
+  return {
+    stmt: { ...declaredFirst(first, stmt.cmd), negated: stmt.negated },
+    rest,
+  };
+}
+
+// The pipelines of the and-or list `stmt` and the operators between them, as bash reads
+// them.
+function andOr(stmt: Stmt): [Stmt, ...Link[]] {
+  const { cmd } = stmt;
+  if (
+    cmd?.type === 'BinaryCmd' &&
+    !piped(cmd) &&
+    cmd.x !== null &&
+    cmd.y !== null
+  ) {
+    const right = pipeline(cmd.y);
+    return [...andOr(cmd.x), { by: cmd, stmt: right.stmt }, ...right.rest];
+  }
+  const first = pipeline(stmt);
+  return [first.stmt, ...first.rest];
+}
+
+// mvdan/sh reads `f() { :; } && echo yes` as one declaration whose body is the whole
+// list, and `false && g() { :; } || echo no` as `false && (g || echo no)`. bash declares
+// f with `{ :; }` and runs the list with the declaration in its first place, where it
+// passes; `&&` and `||` group from the left (bash's grammar). The tree is changed to
+// bash's reading as it is parsed, so the line's tree, its scripts' statements and each
+// path frame are one tree. The statement keeps what applies to the whole list: its
+// redirections, `&`, zsh's `&!` and `&|`.
+function declarationsFirst(file: File): void {
+  walk(file, (node) => {
+    if (node.type !== 'Stmt' || !holdsSwallow(node)) return;
+    const [first, ...links] = andOr({
+      ...node,
+      redirs: [],
+      background: false,
+      coprocess: false,
+      disown: false,
+    });
+    const list = links.reduce<Stmt>(
+      (x, { by, stmt: y }) => ({
+        ...x,
+        cmd: { ...by, x, y, start: x.start, end: y.end },
+        start: x.start,
+        end: y.end,
+        redirs: [],
+        negated: false,
+      }),
+      first,
+    );
+    node.cmd = list.cmd;
+    node.negated = list.negated;
+  });
 }
 
 /**
@@ -123,6 +242,7 @@ export class ShellParser {
       }
       throw syntaxError(text, variant, error) ?? error;
     }
+    declarationsFirst(file);
     return parsedLine(this, text, variant, file);
   }
 }

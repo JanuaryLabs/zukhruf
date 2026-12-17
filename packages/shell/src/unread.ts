@@ -1,15 +1,16 @@
 // The scope after a script the walk did not read ran in this shell.
+import { forgetOptions } from './options.ts';
 import { type Ready, type Scope, clone, joinReady } from './scope.ts';
 import { forgetAll } from './variable-writes.ts';
 import { type Ends, type Reach, type Walker, readyNow } from './walker.ts';
 
 // The scope after a script the walk did not read ran in this shell, or once the passes of
 // a loop or the calls one in another run out: the folder, each variable, alias text,
-// nameref target, integer attribute, function, what `local` hid and `set -a` are
-// unknown, each variable may be unset or exported, one the scope holds no fact of too, and
-// each export and exported function may be taken back, an alias counts from the next line
-// and none is removed, any builtin may be shadowed, and each call being walked may have
-// hidden any variable.
+// nameref target, integer attribute, function, what `local` hid and each shell option
+// are unknown, each variable may be unset or exported, one the scope holds no fact of
+// too, and each export and exported function may be taken back, an alias counts from the
+// next line and none is removed, any builtin may be shadowed, and each call being walked
+// may have hidden any variable.
 export function unread(walker: Walker, scope: Scope): Scope {
   return unreadFrom(readyNow(walker), scope);
 }
@@ -21,7 +22,7 @@ export function unreadFrom(now: Ready, scope: Scope): Scope {
   for (const [name, alias] of scope.aliases)
     scope.aliases.set(name, { text: null, ready: joinReady(alias.ready, now) });
   scope.unaliased.clear();
-  scope.allexport = null;
+  scope.options = forgetOptions(scope.options);
   const { variables } = scope;
   for (const name of variables.names())
     variables.update(name, (variable) => ({

@@ -9,11 +9,19 @@ import type { ShellVariant } from './shell-variant.ts';
 
 /** Where the line starts. No field has a default (ADR 0004). */
 export interface Start {
-  /** The folder the line starts in; null when not known. */
+  /**
+   * The folder the line starts in; null when not known. The shell sets PWD to it where the
+   * environment gives no PWD or this same path; an environment's PWD may name the folder
+   * through a link, which bash and zsh keep, so the walk leaves PWD unknown there. `cd`
+   * moves both (ADR 0010).
+   */
   readonly cwd: string | null;
-  /** The home folder for `~` and `$HOME`; null when not known. */
-  readonly home: string | null;
-  /** The exported variables the shell starts with, as a place's environment gives them (ADR 0010). */
+  /**
+   * The exported variables the shell starts with, as a place's environment gives them (ADR
+   * 0010). `~`, `$HOME` and a `cd` with no operand read its HOME, as bash reads the HOME
+   * variable; with no HOME, `~` is the user's home from the password file, which the walk
+   * does not know.
+   */
   readonly environment: Environment;
 }
 
@@ -243,8 +251,13 @@ export interface UnwalkedScript {
    * one that two paths declare with two bodies).
    * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
    * synopsis does not have, so the walk cannot tell the command after it.
+   * `npm-environment`: npx or npm exec, whose environment may set a key of npm's config
+   * that names a program or code it reaches besides its command (`npm_config_*` or
+   * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor, node-gyp, git),
+   * or `call` with no command (ADR 0006).
    */
-  readonly reason: 'depth' | 'unknown-text' | 'unknown-option';
+  readonly reason:
+    'depth' | 'unknown-text' | 'unknown-option' | 'npm-environment';
   /** The command that would run the script (eval, bash -c, ssh…). */
   readonly by: ProgramCommand;
 }

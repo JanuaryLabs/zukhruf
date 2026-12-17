@@ -61,7 +61,7 @@ _Avoid_: Skipped, ignored
 ### The words
 
 **Word**:
-One word of a simple command after quote removal. A **known word** has a `value`: its text with the expansions the walk resolves filled in (`~` and `$HOME` from the start home, a variable that the line assigned or the start environment gives). An **unknown word** holds an expansion the walk cannot resolve. mvdan/sh's `Word.Lit()` gives "" for such a word (`nodes.go:657`).
+One word of a simple command after quote removal. A **known word** has a `value`: its text with the expansions the walk resolves filled in (`~` and `$HOME` from the HOME variable, which the start environment gives and the line may write, with `~` expanded at a word's start and after a `:` or `=` only where the shell expands it there, a variable that the line assigned or the start environment gives). An **unknown word** holds an expansion the walk cannot resolve. mvdan/sh's `Word.Lit()` gives "" for such a word (`nodes.go:657`).
 _Avoid_: Literal (a known word can come from an expansion), token, argument
 
 **Text** (of a word):
@@ -71,11 +71,11 @@ _Avoid_: Raw, source
 ### Where it runs
 
 **Start**:
-What the host knows about where the line runs: the folder, the home folder and the exported environment. Each is required; a null folder or home says "not known". The environment gives each variable as a place's environment does: set to a value, set to a value not known, or maybe unset, and its **rest** says whether every other name is unset or unknown. bash and sh declare each function the environment gives (`BASH_FUNC_NAME%%`), so under an unknown rest any name may be one.
+What the host knows about where the line runs: the folder and the exported environment. Each is required; a null folder says "not known". The home folder is the environment's HOME, as bash reads it for `~`, so the two cannot disagree; the shell sets PWD to the folder where the environment gives no PWD or that same path (an environment's PWD may name the folder through a link, which the walk cannot check, so PWD is unknown there), and `cd`, `pushd` and `popd` move PWD and OLDPWD with it. The environment gives each variable as a place's environment does: set to a value, set to a value not known, or maybe unset, and its **rest** says whether every other name is unset or unknown. bash and sh declare each function the environment gives (`BASH_FUNC_NAME%%`), so under an unknown rest any name may be one.
 _Avoid_: Context, options
 
 **Place**:
-Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, once paths in two folders meet, after a text the walk does not read such as `eval "$x"` or `$x` as the program word, after a call of a function it cannot read, past the loop and call limits, for `sudo -i` and `-R`, `su -l`, and `pnpm -r`, `-w` and `--filter`), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
+Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, after a `cd` that no `&&`, `||` or condition tests, which may fail and stay where it was, once paths in two folders meet, after a text the walk does not read such as `eval "$x"` or `$x` as the program word, after a call of a function it cannot read, past the loop and call limits, for `sudo -i` and `-R`, `su -l`, and `pnpm -r`, `-w` and `--filter`), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
 _Avoid_: Machine (shell-lex's word), host
 
 **Environment**:
@@ -99,6 +99,10 @@ _Avoid_: Branch (one side of one construct), flow
 **Join**:
 The scope where paths meet: a fact they give one value keeps it, and one they give two values is unknown (ADR 0008). ShellCheck's and Semgrep's dataflow call this merge a join.
 _Avoid_: Merge, union (a union keeps both values, the join keeps neither)
+
+**Shell options** (of the scope):
+The options the walk reads, as one value whose fields are those of the shell's variant (bash and sh, zsh, mksh), each on, off or unknown: allexport, the physical path of cd (zsh's chase_links and chase_dots), cdable_vars, bash's POSIX mode and lastpipe, zsh's magic_equal_subst, local_options and sh_option_letters. The value is the one place the shell's variant lives. One reader fills it from every source, from the start environment's SHELLOPTS to a function's `local -`, and reads each command that sets options with that command's own argument grammar (ADR 0011). bash's POSIX mode follows POSIXLY_CORRECT wherever the variable changes, and SHELLOPTS and BASHOPTS are mirrors of the live options, whose text the walk does not know.
+_Avoid_: Flags, settings
 
 **Variable** (of the scope):
 What the walk knows of one shell variable at a statement, as one value: where it is set (on every path, on some, or on none) and to what text, with its elements when it is an array whose every element the walk knows; where it is exported; where it has the integer attribute of `declare -i`; and the variable it names when `declare -n` made it a nameref. A join joins the two values of each variable, and every name the scope holds no fact of is what its **unlisted** fact says: unset, set to a value not known, or exported (ADR 0010).

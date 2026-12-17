@@ -2,12 +2,14 @@
 import type { DeclClause } from 'sh-syntax/sync';
 
 import { globally, hidden } from './frames.ts';
+import { isBashOptions } from './options.ts';
 import { type Scope, everyPath } from './scope.ts';
 import {
   anyExport,
   assignVariable,
   elementName,
   exportAny,
+  exportVariable,
   forgetAll,
   forgetNumber,
   holdsNoWrite,
@@ -26,10 +28,12 @@ export function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
   if (
     cmd.variant?.value === 'local' &&
     scope.locals.length === 0 &&
-    (walker.variant === 'bash' || walker.variant === 'posix')
+    isBashOptions(scope.options)
   )
     return scope;
   const written = writtenArgs(walker, cmd, scope);
+  if (cmd.variant?.value === 'local')
+    saveOptions(scope, written === null ? null : declFlags(walker, cmd, scope));
   // `export -f`, and `declare -f` or `typeset -f`, name functions.
   if (declaresFunctions(walker, cmd, scope)) {
     exportFunctions(walker, cmd, scope, written);
@@ -41,6 +45,26 @@ export function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
     );
   else declareVariables(walker, cmd, scope, written);
   return scope;
+}
+
+// `local -` in a function saves the shell options, which its return gives back (bash 5.3
+// builtins/declare.def and variables.c, dash 0.5.13 local; probed); an option word the
+// walk does not know may be `-` (null `flags`). The first save holds.
+export function saveOptions(
+  scope: Scope,
+  flags: readonly string[] | null,
+): void {
+  const frame = scope.locals.at(-1);
+  if (
+    frame === undefined ||
+    !isBashOptions(scope.options) ||
+    frame.restores?.paths === 'all'
+  )
+    return;
+  if (flags === null)
+    frame.restores ??= { saved: scope.options, paths: 'some' };
+  else if (flags.includes('-'))
+    frame.restores = { saved: scope.options, paths: 'all' };
 }
 
 // The variables `declare`, `export`, `local`, `typeset` or `readonly` writes, hides,
@@ -86,7 +110,7 @@ function writtenArgs(
   const written: WrittenArg[] = [];
   for (const { name, value } of cmd.args) {
     if (name !== null || value === null) continue;
-    const text = wordValue(walker.source, value, scope);
+    const text = wordValue(walker.source, value, scope, 'word');
     if (text === null) return null;
     if (/^[-+]/.test(text)) continue;
     const assignment = /^([^=]*?)(\+?)=(.*)$/s.exec(text);
@@ -141,7 +165,7 @@ function assignWritten(
 const declFlags = (walker: Walker, cmd: DeclClause, scope: Scope): string[] =>
   cmd.args.flatMap(({ name, value }) =>
     name === null && value
-      ? [wordValue(walker.source, value, scope) ?? '']
+      ? [wordValue(walker.source, value, scope, 'word') ?? '']
       : [],
   );
 
@@ -212,7 +236,7 @@ function defineNamerefs(
               named:
                 naked || value === null
                   ? null
-                  : wordValue(walker.source, value, scope),
+                  : wordValue(walker.source, value, scope, 'assignment'),
             },
           ],
     ),
@@ -254,11 +278,7 @@ function exportVariables(
     const variable = target(scope, name);
     if (variable === null) continue;
     if (unexport) unexportVariable(scope, variable);
-    else
-      scope.variables.update(variable, (held) => ({
-        ...held,
-        exported: 'all',
-      }));
+    else exportVariable(scope, variable);
   }
   if (written === null) {
     const { variables } = scope;
@@ -319,9 +339,14 @@ function exportFunctions(
 
 // `local NAME`, and `declare` or `typeset` without -g, in a function make NAME a variable
 // of the call, with no integer attribute or nameref of the caller's (bash 5.3): its value
-// is the caller's again once the call returns. `local NAME` with no value leaves it unset,
-// though a shell started in the call still gets the caller's exported value. An option
-// the walk does not know may be -g, so what the call does to NAME is unknown after it.
+// is the caller's again once the call returns. In bash `local NAME` with no value leaves
+// it unset in the shell (probed: `x=1; f() { local x; echo ${x-u}; }` prints u, and
+// POSIXLY_CORRECT so made turns POSIX mode off for the call), with the caller's export
+// attribute; a shell started in the call still gets the caller's exported value, as the
+// environment passes over a context that is not set (see environment.ts contextValue;
+// probed: `export x=1; f(){ local x; env; }` gives x=1). zsh makes it empty, and the walk
+// keeps it set to a text it does not know there. An option the walk does not know may be
+// -g, so what the call does to NAME is unknown after it.
 function localize(
   walker: Walker,
   cmd: DeclClause,
@@ -345,6 +370,7 @@ function localize(
       value === undefined ? [name] : [],
     ),
   ]);
+  const bash = scope.options.variant === 'bash';
   // A word the walk does not know may name any variable.
   if (written === null)
     frame.unnamed ??= new Map(
@@ -359,16 +385,16 @@ function localize(
       frame.hidden.set(name, hidden(frame, scope, name));
     scope.variables.update(name, (variable) => {
       const local = { ...variable, integer: undefined, nameref: undefined };
-      return naked.has(name)
-        ? {
-            ...local,
-            set: {
-              paths: variable.set?.paths ?? 'all',
-              text: null,
-              elements: undefined,
-            },
-          }
-        : local;
+      if (!naked.has(name)) return local;
+      if (bash) return { ...local, set: undefined };
+      return {
+        ...local,
+        set: {
+          paths: variable.set?.paths ?? 'all',
+          text: null,
+          elements: undefined,
+        },
+      };
     });
   }
 }

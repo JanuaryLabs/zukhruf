@@ -5,8 +5,12 @@
 // with the letter it stands for. `permute` says options are read after a word that is no
 // option too, as glibc's getopt does unless the optstring starts with `+`;
 // `owners-differ` says one owner's getopt permutes and another's does not, so a word that
-// looks like an option after an operand may be either.
-export type Argument = 'none' | 'required' | 'optional';
+// looks like an option after an operand may be either. A letter followed by `;` takes the
+// rest of its word, or else the next word unless that word starts an option, with `-` or
+// with `+` where `plus` (bash's internal_getopt, bashgetopt.c; probed: `set -a -o +Z`
+// refuses +Z). `plus` says a word that starts with `+` is a cluster of
+// options too, each turned the other way (bash's `set`, zsh's `set` and setopt).
+export type Argument = 'none' | 'required' | 'optional' | 'unless-option';
 
 export interface LongOption {
   readonly name: string;
@@ -18,6 +22,7 @@ export interface Grammar {
   readonly short: string;
   readonly long: readonly LongOption[];
   readonly permute: boolean | 'owners-differ';
+  readonly plus?: boolean;
 }
 
 // Tail-recursive, so an optstring as long as ssh's stays within the compiler's depth.
@@ -44,11 +49,12 @@ export interface Token {
   readonly value: string | null;
 }
 
-// An option read: its name (the letter a long option stands for, when it has one), its
-// value, the index of its word, the letters before it in that word, and the index of the
-// word after it and its value.
+// An option read: its name (the letter a long option stands for, when it has one), the
+// sign its word starts with, its value, the index of its word, the letters before it in
+// that word, and the index of the word after it and its value.
 export interface Option {
   readonly name: string;
+  readonly sign: '-' | '+';
   readonly value: string | null;
   readonly at: number;
   readonly cluster: string;
@@ -73,7 +79,8 @@ export const unquote = (word: string): string =>
 
 const arguments_ = (short: string, letter: string): Argument | undefined => {
   const at = short.indexOf(letter);
-  if (at === -1 || letter === ':') return undefined;
+  if (at === -1 || letter === ':' || letter === ';') return undefined;
+  if (short[at + 1] === ';') return 'unless-option';
   if (short[at + 1] !== ':') return 'none';
   return short[at + 2] === ':' ? 'optional' : 'required';
 };
@@ -89,6 +96,7 @@ export function readOptions(
 ): Read {
   const options: Option[] = [];
   const operands: number[] = [];
+  const startsOption = grammar.plus === true ? /^[-+]/ : /^-/;
   let j = from;
   for (; j < words.length; j += 1) {
     const word = unquote(words[j]!.written);
@@ -107,6 +115,7 @@ export function readOptions(
     if (word === '-' && arguments_(grammar.short, '-') === 'none') {
       options.push({
         name: '-',
+        sign: '-',
         value: null,
         at: start,
         cluster: '',
@@ -129,6 +138,7 @@ export function readOptions(
             );
       options.push({
         name: option.alias === undefined ? `--${name}` : `-${option.alias}`,
+        sign: '-',
         value: given,
         at: start,
         cluster: '',
@@ -136,7 +146,7 @@ export function readOptions(
       });
       continue;
     }
-    if (!/^-./.test(word)) {
+    if (!startsOption.test(word) || word.length < 2) {
       if (grammar.permute !== true) break;
       operands.push(j);
       continue;
@@ -146,8 +156,9 @@ export function readOptions(
       const arg = arguments_(grammar.short, letter);
       if (arg === undefined)
         return { kind: 'unknown-option', option: `-${letter}` };
-      const option = {
+      const option: Pick<Option, 'name' | 'sign' | 'at' | 'cluster'> = {
         name: `-${letter}`,
+        sign: word.startsWith('+') ? '+' : '-',
         at: start,
         cluster: word.slice(1, k),
       };
@@ -155,7 +166,12 @@ export function readOptions(
         options.push({ ...option, value: null, next: start + 1 });
         continue;
       }
-      const given = value(k + 1, arg === 'required');
+      const given =
+        arg === 'unless-option' &&
+        k + 1 === word.length &&
+        startsOption.test(words[j + 1]?.value ?? '-')
+          ? null
+          : value(k + 1, arg !== 'optional');
       options.push({ ...option, value: given, next: j + 1 });
       break;
     }

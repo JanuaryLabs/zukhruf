@@ -43,6 +43,34 @@ function unknownKey(key: string): boolean {
 }
 
 /**
+ * The keys of npm 12's config (@npmcli/config 11.2.1's definitions) whose value is a
+ * program or code that `npm exec` reaches besides its command, from the command line or
+ * from an `npm_config_*` variable. `call` is the script of npm exec with no command, and
+ * is read apart. Probed with npm 12.2.3:
+ *
+ * - `script-shell`: libnpmexec's run-script.js runs the command with it (`sh -c` by
+ *   default); npx's `--shell` is this key (bin/npx-cli.js).
+ * - `node-options`: @npmcli/config's set-envs.js exports it as NODE_OPTIONS to the
+ *   command, whose `--require` runs a file in each node it starts.
+ * - `editor`: set-envs.js exports it as EDITOR to the command.
+ * - `node-gyp`: set-envs.js exports it, and npm runs it to build a package with native
+ *   code that npx installs.
+ * - `git`: pacote runs it to fetch a package from a git spec that npx installs.
+ *
+ * Not in the list: `shell` (only `npm explore`), `browser` and `viewer` (only npm's docs,
+ * help and fund), `ignore-scripts` (npm exec still runs the command through the
+ * script-shell), and the config files (`userconfig`, `globalconfig`, `prefix`), which the
+ * walk does not read (ADR 0006).
+ */
+export const PROGRAM_KEYS = [
+  'script-shell',
+  'node-options',
+  'editor',
+  'node-gyp',
+  'git',
+] as const;
+
+/**
  * The mark in front of a word whose value the walk does not know. No option of npm starts
  * with it, and a script that holds it is not known.
  */
@@ -138,8 +166,8 @@ export function npmExec(
       return unknown(read.replace(UNKNOWN, ''));
   }
   if (parsed['versions'] || parsed['version'] || parsed['usage']) return null;
-  if (typeof parsed['script-shell'] === 'string')
-    return unknown('--script-shell');
+  const program = PROGRAM_KEYS.find((name) => parsed[name] !== undefined);
+  if (program !== undefined) return unknown(`--${program}`);
   const call = parsed['call'];
   if (typeof call === 'string' && call !== '') {
     // npm's exec.js: `if (call && args.length) throw this.usageError()`.

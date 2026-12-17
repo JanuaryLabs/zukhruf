@@ -3,11 +3,17 @@
 import type { Assign } from 'sh-syntax/sync';
 
 import { MAYBE_UNSET } from './environment.ts';
+import {
+  type OptionState,
+  type ShellOptions,
+  isBashOptions,
+} from './options.ts';
 import type { Scope } from './scope.ts';
 import {
   type OnPaths,
   type Setting,
   type Variable,
+  type Variables,
   weaker,
 } from './variables.ts';
 import type { Walker } from './walker.ts';
@@ -75,7 +81,7 @@ export function storeVariable(
   scope.variables.update(variable, (held) => ({
     ...held,
     set: { paths: 'all', text, elements: undefined },
-    exported: writtenExport(held.exported, scope.allexport),
+    exported: writtenExport(held.exported, scope.options.allexport),
   }));
 }
 
@@ -190,7 +196,7 @@ function integerValue(scope: Scope, value: string | null): string | null {
 // may be exported after it.
 export function forgetAll(scope: Scope): void {
   const { variables } = scope;
-  const exports = scope.allexport !== false;
+  const exports = scope.options.allexport !== false;
   for (const name of variables.names())
     variables.update(name, (variable) => ({
       ...variable,
@@ -228,6 +234,17 @@ export function writtenValue(
   });
 }
 
+// The elements an `a+=(…)` appends to: those of the array `name` holds; none where it is
+// unset, which makes an array of the new ones; undefined where the walk does not know.
+function appendedTo(
+  variables: Variables,
+  name: string,
+): readonly string[] | undefined {
+  const held = variables.get(name).set;
+  if (held !== undefined) return held.elements;
+  return variables.unlisted === 'unset' ? [] : undefined;
+}
+
 // `NAME=v`, `NAME+=v`, `NAME[i]=v` and `NAME=(…)` write NAME, or the variable a nameref
 // NAME names. `$NAME` reads element 0 of an array, which its text holds.
 export function assignVariable(
@@ -246,7 +263,7 @@ export function assignVariable(
   variables.update(name, (variable) => ({
     ...variable,
     set: variable.set && { ...variable.set, paths: 'all' },
-    exported: writtenExport(variable.exported, scope.allexport),
+    exported: writtenExport(variable.exported, scope.options.allexport),
   }));
   if (assign.array !== null) {
     // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
@@ -255,27 +272,30 @@ export function assignVariable(
       const value = writtenValue(
         scope,
         name,
-        element.value ? wordValue(walker.source, element.value, scope) : '',
+        element.value
+          ? wordValue(walker.source, element.value, scope, 'element')
+          : '',
         undefined,
         false,
       );
       return element.index === null ? value : null;
     });
-    const before = assign.append ? variables.get(name).set?.elements : [];
+    const before = assign.append ? appendedTo(variables, name) : [];
     const elements =
       before !== undefined && values.every((value) => value !== null)
         ? [...before, ...values]
         : undefined;
     variables.update(name, (variable) => {
-      const set: Setting | undefined = assign.append
-        ? variable.set
-        : { paths: 'all', text: null, elements: undefined };
-      return { ...variable, set: set && { ...set, elements } };
+      const set: Setting =
+        assign.append && variable.set !== undefined
+          ? variable.set
+          : { paths: 'all', text: null, elements: undefined };
+      return { ...variable, set: { ...set, elements } };
     });
     return;
   }
   const text = assign.value
-    ? wordValue(walker.source, assign.value, scope)
+    ? wordValue(walker.source, assign.value, scope, 'assignment')
     : '';
   if (assign.index === null) {
     const value = writtenValue(
@@ -296,7 +316,7 @@ export function assignVariable(
   // (`a[i]`), and a negative one counts from the end. zsh counts from 1, and indexes the
   // characters of a scalar.
   const written = nodeText(walker.source, assign.index);
-  if (walker.variant === 'zsh' || !/^(?:0|[1-9]\d*)$/.test(written)) {
+  if (scope.options.variant === 'zsh' || !/^(?:0|[1-9]\d*)$/.test(written)) {
     writtenValue(scope, name, text, undefined, false);
     variables.update(name, (variable) => ({
       ...variable,
@@ -330,6 +350,14 @@ export function assignVariable(
   });
 }
 
+// The variable `name` is exported, on every path.
+export function exportVariable(scope: Scope, name: string): void {
+  scope.variables.update(name, (variable) => ({
+    ...variable,
+    exported: 'all',
+  }));
+}
+
 // The variable `name` is no longer exported. Once zsh exported IFS, it passes no IFS on
 // where the export is taken back (zsh 5.9.1): whether it passes one is no longer known.
 export function unexportVariable(scope: Scope, name: string): void {
@@ -343,4 +371,46 @@ export function unexportVariable(scope: Scope, name: string): void {
     ...variable,
     exported: undefined,
   }));
+}
+
+// bash's POSIX mode and the variable POSIXLY_CORRECT are one fact, which bash keeps in
+// both directions at the place each changes: `set -o posix` sets the variable to y and
+// `set +o posix` unsets it (setShellOptions; bash 5.3 general.c posix_initialize), and
+// each write or unset of the variable, and each return that gives a `local` one back,
+// turns the mode on where it is set and off where it is not (posixFollows; variables.c
+// sv_strict_posix; probed: `f() { local POSIXLY_CORRECT=1; }; f` leaves the mode off).
+// In sh, dash is in POSIX mode whatever the variable holds.
+
+// Sets the shell's options (see options.ts), and POSIXLY_CORRECT with POSIX mode.
+export function setShellOptions(scope: Scope, options: ShellOptions): void {
+  const was = scope.options;
+  scope.options = options;
+  if (!isBashOptions(options)) return;
+  const before = isBashOptions(was) ? was.posix : undefined;
+  if (before === options.posix) return;
+  if (options.posix === true) setVariable(scope, 'POSIXLY_CORRECT', 'y');
+  else
+    scope.variables.update('POSIXLY_CORRECT', (variable) => ({
+      ...variable,
+      set:
+        options.posix === false
+          ? undefined
+          : { paths: 'some', text: null, elements: undefined },
+    }));
+}
+
+// Turns POSIX mode on or off as POSIXLY_CORRECT now holds, after a write, an unset or a
+// return changed the variable.
+export function posixFollows(scope: Scope): void {
+  const { options } = scope;
+  if (!isBashOptions(options)) return;
+  const { set } = scope.variables.get('POSIXLY_CORRECT');
+  let bash: OptionState = null;
+  if (set === undefined) {
+    if (scope.variables.unlisted === 'unset') bash = false;
+  } else if (set.paths === 'all') bash = true;
+  scope.options = {
+    ...options,
+    posix: options.variant === 'posix' && bash !== true ? null : bash,
+  };
 }

@@ -1,5 +1,6 @@
 // The environment a command starts with, from the variables of the scope and of each
 // function call being walked (ADR 0010).
+import { isBashOptions } from './options.ts';
 import type { Environment, EnvironmentValue, Place } from './reached.ts';
 import { type Scope, exportedFunction } from './scope.ts';
 import { UNSET, type Unlisted, type Variable } from './variables.ts';
@@ -95,6 +96,11 @@ export function exportedEnvironment(scope: Scope): Environment {
       exportedFunction(name),
       paths === 'all' ? UNKNOWN : MAYBE_UNSET,
     );
+  // bash's SHELLOPTS and BASHOPTS are readonly: a write the walk reads is refused, and
+  // what a child gets is the text of the live options (see startScope).
+  if (isBashOptions(scope.options))
+    for (const mirror of ['SHELLOPTS', 'BASHOPTS'])
+      if (variables.get(mirror)?.kind === 'set') variables.set(mirror, UNKNOWN);
   // zsh passes its environment's IFS on, whatever the line does to its own, until the
   // line exports IFS; it then passes the one the line exports, or none (zsh 5.9.1).
   if (scope.passedIFS !== undefined)

@@ -1,6 +1,6 @@
 # A word is known or unknown, and a command whose program word is unknown is its own type
 
-Status: Accepted 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301). Amended 2026-12-17 by #8849: `Start` has no `home` field, so the test of `"$HOME"` below reads a start environment whose HOME is unknown ([ADR 0010](./0010-the-environment-gives-each-variable-as-set-unknown-or-maybe-unset.md), its amendment of 2026-12-17). The decision below keeps its first wording.
 
 Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D4 as proposed), on the change to callers (C5, C11). The researcher session shell-paper wrote the design from the leaders below.
 

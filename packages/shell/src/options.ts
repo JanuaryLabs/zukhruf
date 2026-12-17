@@ -1,0 +1,395 @@
+// The shell options that change what the walk knows, one value per shell variant (ADR
+// 0011). Each option is on (true), off (false) or unknown (null), and where two paths meet
+// an option they give two states is unknown, as every fact of the Scope (ADR 0008).
+import type { Environment, EnvironmentValue } from './reached.ts';
+import type { ShellVariant } from './shell-variant.ts';
+
+export type OptionState = boolean | null;
+
+// bash 5.3, and sh, which may be bash in POSIX mode or dash (the 'posix' variant): there
+// each option is the join of the two shells' states, and dash, which has none of
+// physical, cdable_vars and lastpipe, and is always in POSIX mode, leaves each at its
+// default unless bash may turn it on. `allexport` (set -a) exports each variable written
+// after it; `physical` (set -P) makes cd go by the links on disk; `posix` (set -o posix)
+// is bash's POSIX mode, which POSIXLY_CORRECT also turns on and off (variables.c
+// sv_strict_posix); `cdableVars` (shopt cdable_vars) lets cd go where a variable says;
+// `lastpipe` (shopt lastpipe) runs the last command of a pipe in this shell.
+export interface BashOptions {
+  readonly variant: 'bash' | 'posix';
+  readonly allexport: OptionState;
+  readonly physical: OptionState;
+  readonly posix: OptionState;
+  readonly cdableVars: OptionState;
+  readonly lastpipe: OptionState;
+}
+
+// zsh 5.9.1: all_export, chase_links (cd goes by the links), chase_dots (a `..` goes by
+// the links), cdable_vars, magic_equal_subst (a `~` after the `=` of a word shaped as an
+// assignment expands), local_options (a function's return gives back the options it
+// was called with, Src/exec.c doshfunc) and sh_option_letters (the letters of `set` and
+// setopt are ksh's, where -T is traps_async and -w is no option; zshoptions(1) SINGLE
+// LETTER OPTIONS).
+export interface ZshOptions {
+  readonly variant: 'zsh';
+  readonly allexport: OptionState;
+  readonly chaseLinks: OptionState;
+  readonly chaseDots: OptionState;
+  readonly cdableVars: OptionState;
+  readonly magicEqualSubst: OptionState;
+  readonly localOptions: OptionState;
+  readonly shOptionLetters: OptionState;
+}
+
+// mksh R59c: allexport (set -a) and physical (set -o physical). Not probed.
+export interface MkshOptions {
+  readonly variant: 'mksh';
+  readonly allexport: OptionState;
+  readonly physical: OptionState;
+}
+
+export type ShellOptions = BashOptions | ZshOptions | MkshOptions;
+
+// Whether `options` are bash's, which sh (the 'posix' variant) holds too.
+export const isBashOptions = (options: ShellOptions): options is BashOptions =>
+  options.variant === 'bash' || options.variant === 'posix';
+
+type BashField = Exclude<keyof BashOptions, 'variant'>;
+type ZshField = Exclude<keyof ZshOptions, 'variant'>;
+type MkshField = Exclude<keyof MkshOptions, 'variant'>;
+type Field = BashField | ZshField | MkshField;
+
+const BASH_FIELDS: readonly BashField[] = [
+  'allexport',
+  'physical',
+  'posix',
+  'cdableVars',
+  'lastpipe',
+];
+const ZSH_FIELDS: readonly ZshField[] = [
+  'allexport',
+  'chaseLinks',
+  'chaseDots',
+  'cdableVars',
+  'magicEqualSubst',
+  'localOptions',
+  'shOptionLetters',
+];
+const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'physical'];
+
+const ALL_FIELDS: readonly Field[] = [
+  ...BASH_FIELDS,
+  ...ZSH_FIELDS,
+  ...MKSH_FIELDS,
+];
+
+const isBashField = (field: Field): field is BashField =>
+  BASH_FIELDS.some((each) => each === field);
+const isZshField = (field: Field): field is ZshField =>
+  ZSH_FIELDS.some((each) => each === field);
+const isMkshField = (field: Field): field is MkshField =>
+  MKSH_FIELDS.some((each) => each === field);
+
+// The state of `field`, undefined where the variant holds no such option.
+function stateOf(options: ShellOptions, field: Field): OptionState | undefined {
+  if (options.variant === 'zsh')
+    return isZshField(field) ? options[field] : undefined;
+  if (options.variant === 'mksh')
+    return isMkshField(field) ? options[field] : undefined;
+  return isBashField(field) ? options[field] : undefined;
+}
+
+// The options with `field` set to `state`, where the variant holds it.
+function write(
+  options: ShellOptions,
+  field: Field,
+  state: OptionState,
+): ShellOptions {
+  if (options.variant === 'zsh')
+    return isZshField(field) ? { ...options, [field]: state } : options;
+  if (options.variant === 'mksh')
+    return isMkshField(field) ? { ...options, [field]: state } : options;
+  return isBashField(field) ? { ...options, [field]: state } : options;
+}
+
+// The value of `a`'s variant whose each option is what `state` gives for that option of
+// `a` and of `b`; both come from one shell, so they share its variant.
+function zip(
+  a: ShellOptions,
+  b: ShellOptions,
+  state: (x: OptionState, y: OptionState) => OptionState,
+): ShellOptions {
+  let options = a;
+  for (const field of ALL_FIELDS) {
+    const x = stateOf(a, field);
+    const y = stateOf(b, field);
+    if (x !== undefined && y !== undefined)
+      options = write(options, field, state(x, y));
+  }
+  return options;
+}
+
+export const sameOptions = (a: ShellOptions, b: ShellOptions): boolean =>
+  a.variant === b.variant &&
+  ALL_FIELDS.every((field) => stateOf(a, field) === stateOf(b, field));
+
+export const joinOptions = (a: ShellOptions, b: ShellOptions): ShellOptions =>
+  zip(a, b, (x, y) => (x === y ? x : null));
+
+// Every option unknown: after a script the walk does not read, or a word it does not know
+// that may name any option.
+export const forgetOptions = (options: ShellOptions): ShellOptions =>
+  zip(options, options, () => null);
+
+// Each option off, as a shell starts with no option given (every variant's default for
+// the options held here).
+export const ZSH_DEFAULTS: ZshOptions = {
+  variant: 'zsh',
+  allexport: false,
+  chaseLinks: false,
+  chaseDots: false,
+  cdableVars: false,
+  magicEqualSubst: false,
+  localOptions: false,
+  shOptionLetters: false,
+};
+
+function defaults(variant: ShellVariant): ShellOptions {
+  if (variant === 'zsh') return ZSH_DEFAULTS;
+  if (variant === 'mksh') return { variant, allexport: false, physical: false };
+  return {
+    variant,
+    allexport: false,
+    physical: false,
+    posix: variant === 'posix',
+    cdableVars: false,
+    lastpipe: false,
+  };
+}
+
+// The options of a shell as it starts in `environment`. bash turns on each option that
+// SHELLOPTS names (set -o names) and BASHOPTS names (shopt names) in its environment, and
+// enters POSIX mode where POSIXLY_CORRECT is in it (bash 5.3 variables.c
+// initialize_shell_variables, parse_shellopts, parse_bashopts; probed). sh as bash reads
+// them too, while dash reads none, so in 'posix' a name they give may turn the option on.
+// A value the walk does not know, or an environment whose rest may hold them, may name any.
+// zsh and mksh read no option from the environment.
+export function startOptions(
+  variant: ShellVariant,
+  environment: Environment,
+): ShellOptions {
+  const options = defaults(variant);
+  if (!isBashOptions(options)) return options;
+  const read = (name: string): ((option: string) => OptionState) => {
+    const value = environment.variables.get(name);
+    if (value === undefined && environment.rest === 'unset') return () => false;
+    if (value?.kind !== 'set') return () => null;
+    const names = value.value.split(':');
+    return (option) => names.includes(option);
+  };
+  const shellopts = read('SHELLOPTS');
+  const bashopts = read('BASHOPTS');
+  const posixly = environment.variables.get('POSIXLY_CORRECT');
+  const turns = (on: OptionState): OptionState => {
+    if (on === false) return false;
+    return on === true && variant === 'bash' ? true : null;
+  };
+  const posixSet = turns(shellopts('posix'));
+  let posix: OptionState = false;
+  if (variant === 'posix' || posixSet === true || posixly?.kind === 'set')
+    posix = true;
+  else if (posixSet === null || given(posixly, environment.rest)) posix = null;
+  return {
+    ...options,
+    allexport: turns(shellopts('allexport')),
+    physical: turns(shellopts('physical')),
+    posix,
+    cdableVars: turns(bashopts('cdable_vars')),
+    lastpipe: turns(bashopts('lastpipe')),
+  };
+}
+
+// The options of a shell that starts with `flags` (see shellFlags in option-commands.ts)
+// from the options its environment gives. bash reads SHELLOPTS, BASHOPTS and
+// POSIXLY_CORRECT after its flags, so an option they turn on stays on whatever a flag
+// says (probed: `env SHELLOPTS=physical bash +P`, `env BASHOPTS=cdable_vars bash +O
+// cdable_vars` and `env POSIXLY_CORRECT=1 bash +o posix` keep each on).
+export function flagged(
+  start: ShellOptions,
+  flags: (options: ShellOptions) => ShellOptions,
+): ShellOptions {
+  const options = flags(start);
+  if (options.variant === 'zsh' || options.variant === 'mksh') return options;
+  if (start.variant === 'zsh' || start.variant === 'mksh') return options;
+  const keep = (given: OptionState, set: OptionState): OptionState => {
+    if (given === true) return true;
+    return given === null && set !== true ? null : set;
+  };
+  return {
+    ...options,
+    allexport: keep(start.allexport, options.allexport),
+    physical: keep(start.physical, options.physical),
+    posix: keep(start.posix, options.posix),
+    cdableVars: keep(start.cdableVars, options.cdableVars),
+    lastpipe: keep(start.lastpipe, options.lastpipe),
+  };
+}
+
+// Whether the environment may give a variable it does not give for sure.
+const given = (
+  value: EnvironmentValue | undefined,
+  rest: Environment['rest'],
+): boolean => (value === undefined ? rest === 'unknown' : value.kind !== 'set');
+
+// The option a `set` letter names in each variant: bash's -a and -P, zsh's -a, -w
+// (chase_links) and -T (cdable_vars), mksh's -a (bash 5.3 set.def, zsh 5.9.1 Src/options.c
+// optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
+// option held here (zshoptions(1) SINGLE LETTER OPTIONS, sh/ksh emulation set).
+const LETTERS: Readonly<
+  Record<ShellVariant | 'zsh-sh', Readonly<Record<string, Field>>>
+> = {
+  bash: { a: 'allexport', P: 'physical' },
+  posix: { a: 'allexport', P: 'physical' },
+  mksh: { a: 'allexport' },
+  zsh: { a: 'allexport', w: 'chaseLinks', T: 'cdableVars' },
+  'zsh-sh': { a: 'allexport' },
+};
+
+// The field a `set -o` name, a shopt name or a setopt name sets, and whether the name
+// turns it on. zsh ignores case and each `_` in a name, and reads a `no` before it as the
+// other way (Src/options.c optlookup); a `-` makes the name one zsh does not have
+// (probed: `setopt chase-links` is "no such option"), and only the long options of its
+// command line read a `-` as `_` (see shellFlags).
+function named(
+  variant: ShellVariant,
+  name: string,
+  kind: NameKind,
+): { readonly field: Field; readonly on: boolean } | undefined {
+  if (variant === 'zsh') {
+    const plain = name.toLowerCase().replaceAll('_', '');
+    const field = ZSH_NAMES[plain];
+    if (field !== undefined) return { field, on: true };
+    const negated = plain.startsWith('no')
+      ? ZSH_NAMES[plain.slice(2)]
+      : undefined;
+    return negated === undefined ? undefined : { field: negated, on: false };
+  }
+  const table = kind === 'shopt' ? BASH_SHOPT : BASH_SET;
+  const field = variant === 'mksh' && kind !== 'set' ? undefined : table[name];
+  if (field === undefined || (variant === 'mksh' && field === 'posix'))
+    return undefined;
+  return { field, on: true };
+}
+
+const BASH_SET: Readonly<Record<string, Field>> = {
+  allexport: 'allexport',
+  physical: 'physical',
+  posix: 'posix',
+};
+const BASH_SHOPT: Readonly<Record<string, Field>> = {
+  cdable_vars: 'cdableVars',
+  lastpipe: 'lastpipe',
+};
+// zsh's names of the options held here, each folded as optlookup folds it, with the one
+// alias of OPTION ALIASES in zshoptions(1) that names one of them: physical is
+// chase_links (ksh and bash compatibility).
+const ZSH_NAMES: Readonly<Record<string, Field>> = {
+  allexport: 'allexport',
+  chaselinks: 'chaseLinks',
+  physical: 'chaseLinks',
+  shoptionletters: 'shOptionLetters',
+  chasedots: 'chaseDots',
+  cdablevars: 'cdableVars',
+  magicequalsubst: 'magicEqualSubst',
+  localoptions: 'localOptions',
+};
+
+// The options after a `set -LETTER` (on) or `set +LETTER` (off).
+export const setLetter = (
+  options: ShellOptions,
+  letter: string,
+  on: boolean,
+): ShellOptions => {
+  if (options.variant !== 'zsh') {
+    const field = LETTERS[options.variant][letter];
+    return field === undefined ? options : write(options, field, on);
+  }
+  const zsh = LETTERS.zsh[letter];
+  const ksh = LETTERS['zsh-sh'][letter];
+  const { shOptionLetters } = options;
+  if (zsh === ksh || shOptionLetters !== null) {
+    const field = shOptionLetters === true ? ksh : zsh;
+    return field === undefined ? options : write(options, field, on);
+  }
+  // The letter table is not known: the option either table names may change.
+  let changed: ShellOptions = options;
+  for (const field of [zsh, ksh])
+    if (field !== undefined) changed = write(changed, field, null);
+  return changed;
+};
+
+// Where a name comes from: `set -o` (and setopt), `shopt -s`, or `shopt -so`.
+export type NameKind = 'set' | 'shopt' | 'shopt-o';
+
+// The options after `set -o NAME` (on) or `set +o NAME` (off), zsh's setopt and unsetopt,
+// and `shopt -s` or `-u` (`shopt`); null for a name the walk does not know, which may name
+// any. In sh, which may be dash, a `set` that dash does not take ends the shell (a special
+// builtin's error), so only bash runs on; dash has no shopt and runs on with the option as
+// it was, so it may be either.
+export function setNamed(
+  options: ShellOptions,
+  name: string | null,
+  on: boolean,
+  kind: NameKind = 'set',
+): ShellOptions {
+  if (name === null) return forgetNamed(options, kind);
+  const found = named(options.variant, name, kind);
+  if (found === undefined) return options;
+  const state = found.on === on;
+  const dashLacks = options.variant === 'posix' && kind !== 'set';
+  return write(
+    options,
+    found.field,
+    dashLacks && stateOf(options, found.field) !== state ? null : state,
+  );
+}
+
+// The options a name the walk does not know may set: in bash a shopt name only shopt's
+// options, and a set -o name only set's; in zsh and mksh any.
+export function forgetNamed(
+  options: ShellOptions,
+  kind: NameKind,
+): ShellOptions {
+  if (!isBashOptions(options)) return forgetOptions(options);
+  return kind === 'shopt'
+    ? { ...options, cdableVars: null, lastpipe: null }
+    : { ...options, allexport: null, physical: null, posix: null };
+}
+
+// The options a function's return gives back from `saved`: zsh's local_options gives back
+// every option (zshoptions(1) LOCAL_OPTIONS); bash's `local -` only those `set` changes,
+// so shopt's stay as they are `now` (bash(1) `local`; probed: `f() { local -; shopt -s
+// cdable_vars; }; f` keeps cdable_vars on).
+export function restored(saved: ShellOptions, now: ShellOptions): ShellOptions {
+  if (isBashOptions(saved) && isBashOptions(now))
+    return { ...saved, cdableVars: now.cdableVars, lastpipe: now.lastpipe };
+  return saved;
+}
+
+// Whether cd goes by the links on disk, and whether a `..` does: bash's and mksh's
+// physical for both, zsh's chase_links for both and chase_dots for `..` alone.
+export function chases(options: ShellOptions): {
+  readonly links: OptionState;
+  readonly dots: OptionState;
+} {
+  if (options.variant !== 'zsh')
+    return { links: options.physical, dots: options.physical };
+  const { chaseLinks, chaseDots } = options;
+  let dots: OptionState = null;
+  if (chaseLinks === true || chaseDots === true) dots = true;
+  else if (chaseLinks === false && chaseDots === false) dots = false;
+  return { links: chaseLinks, dots };
+}
+
+// Whether a cd to a name that is no folder may go where a variable of that name says.
+export const cdableVars = (options: ShellOptions): OptionState =>
+  options.variant === 'mksh' ? false : options.cdableVars;

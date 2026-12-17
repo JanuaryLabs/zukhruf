@@ -1,6 +1,6 @@
 # The start folder, home and environment are inputs with no default
 
-Status: Accepted 2026-12-16 (backlog #6301).
+Status: Accepted 2026-12-16 (backlog #6301). Amended 2026-12-17 by #8849: `Start` has no `home` field; `~`, `$HOME` and a `cd` with no operand read the HOME of the start environment ([ADR 0010](./0010-the-environment-gives-each-variable-as-set-unknown-or-maybe-unset.md), its amendment of 2026-12-17). The decision below keeps its first wording.
 
 Decision-makers: Ezz, on 2026-12-16 ("Approve, build it"; D7 as proposed), on the change to callers (C4). The researcher session shell-paper wrote the design from the lib-creator rule "The clock, env and paths are required inputs with no default", zukhruf root ADR 0004 (the clock, line 21) and mvdan/sh.
 

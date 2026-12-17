@@ -1,5 +1,12 @@
 import type { Stmt } from 'sh-syntax';
 
+import {
+  type ShellOptions,
+  isBashOptions,
+  joinOptions,
+  sameOptions,
+  startOptions,
+} from './options.ts';
 import type {
   Environment,
   EnvironmentValue,
@@ -66,10 +73,20 @@ export type ShellFunction =
 // name, which its return gives back (null where the paths hid two different things), and,
 // once `local "$n"` hid a name the walk does not know, what each variable was then (null
 // where the paths differ), as any of them may be the one it hid; `unnamed` is null while
-// every name it hid is known.
+// every name it hid is known. `restores` holds the options its return may give back: bash's
+// and dash's `local -` saves those that hold as it runs, and zsh saves those of the call,
+// which its return gives back where local_options holds then.
 export interface Frame {
   readonly hidden: Map<string, Variable | null>;
   unnamed: ReadonlyMap<string, Variable | null> | null;
+  restores: Restores | null;
+}
+
+// The shell options a call's return gives back (see frames.ts returned), on every path
+// into it or on some.
+export interface Restores {
+  readonly saved: ShellOptions;
+  readonly paths: OnPaths;
 }
 
 // The builtins a command word may not run on a path, as `enable -n` turned them off or
@@ -82,18 +99,20 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // Variable), the aliases, and the functions declared so far, with those that `export -f`
 // gave to the shells it starts, on every path or on some. `exit` holds each EXIT trap the
 // shell may run as it exits. `locals` holds a frame for each function call being walked
-// (the innermost last). `shadowed` names the builtins a word may not run. `unaliased` gives, for each
-// alias that `unalias` removed, when its removal counts (see Ready). `allexport` says
-// whether `set -a` holds, which exports each variable and function written after it (null
-// where the paths disagree), and `lastpipe` whether `shopt -s lastpipe` holds, which runs
-// the last command of a pipe in this shell (null where the paths disagree). `importsAny` says whether any name
-// the scope holds no function of may name a function the environment gave, whose body the
-// walk does not read: bash and sh declare each `BASH_FUNC_NAME%%` of the environment, and
-// a start whose rest is unknown may hold any. `passedIFS` is the IFS zsh passes on to the
-// commands it starts: the one its environment gave, as given, until the line exports IFS
-// (zsh 5.9.1); undefined where the environment gave none, or the shell exports its own.
+// (the innermost last). `shadowed` names the builtins a word may not run. `unaliased`
+// gives, for each alias that `unalias` removed, when its removal counts (see Ready).
+// `options` holds the shell options the walk reads, each in one value (see options.ts):
+// `options.allexport` says whether `set -a` holds, which exports each variable and
+// function written after it (null where the paths disagree). `importsAny` says whether
+// any name the scope holds no function of may name a function the environment gave, whose
+// body the walk does not read: bash and sh declare each `BASH_FUNC_NAME%%` of the
+// environment, and a start whose rest is unknown may hold any. `passedIFS` is the IFS zsh
+// passes on to the commands it starts: the one its environment gave, as given, until the
+// line exports IFS (zsh 5.9.1); undefined where the environment gave none, or the shell
+// exports its own.
 export interface Scope extends Known {
   cwd: string | null;
+  options: ShellOptions;
   readonly variables: Variables;
   readonly aliases: Map<string, Alias>;
   readonly functions: Map<string, ShellFunction>;
@@ -102,8 +121,6 @@ export interface Scope extends Known {
   readonly locals: Frame[];
   shadowed: Shadowed;
   readonly unaliased: Map<string, Ready>;
-  allexport: boolean | null;
-  lastpipe: boolean | null;
   readonly importsAny: boolean;
   passedIFS: EnvironmentValue | undefined;
 }
@@ -116,7 +133,6 @@ const exportedName = (variable: string): string | undefined =>
 
 export function startScope(
   cwd: string | null,
-  home: string | null,
   environment: Environment,
   variant: ShellVariant,
 ): Scope {
@@ -144,9 +160,55 @@ export function startScope(
       : { kind: 'set', value: DEFAULT_IFS },
   );
   if (ifs !== undefined && imports) exports.set('IFS', ifs);
+  // The shell sets PWD to its folder (`cwd`, the path the system gives, as getcwd does),
+  // but keeps the environment's PWD where that names the same folder through a symlink,
+  // which the walk cannot check (bash 5.3 and zsh 5.9.1, ADR 0010). So PWD is the folder
+  // only where the environment gives no PWD or that same path, and it stays exported where
+  // the environment gave it. bash keeps the environment's OLDPWD only where it names a
+  // folder, which the walk does not know.
+  const environmentPwd = exports.get('PWD');
+  const keeps =
+    environmentPwd === undefined
+      ? environment.rest === 'unset'
+      : environmentPwd.kind === 'set' && environmentPwd.value === cwd;
+  values.set(
+    'PWD',
+    cwd === null || !keeps ? { kind: 'unknown' } : { kind: 'set', value: cwd },
+  );
+  // bash enters POSIX mode as SHELLOPTS names posix, and so does sh as bash, which sets
+  // POSIXLY_CORRECT to y then, unexported; dash sets none (probed).
+  const options = startOptions(variant, environment);
+  if (
+    isBashOptions(options) &&
+    options.posix !== false &&
+    environment.variables.get('POSIXLY_CORRECT') === undefined &&
+    environment.rest === 'unset'
+  )
+    values.set(
+      'POSIXLY_CORRECT',
+      options.posix === true && variant === 'bash'
+        ? { kind: 'set', value: 'y' }
+        : { kind: 'maybe-unset' },
+    );
+  // bash keeps SHELLOPTS and BASHOPTS as readonly mirrors of its live options, each a
+  // colon list that names every option on, those the walk does not hold too, so their
+  // text is not known; they stay exported where the environment gave them (bash 5.3
+  // variables.c set_shellopts, set_bashopts; probed: after `set -P; export SHELLOPTS`
+  // a child bash starts with physical). dash has neither.
+  if (variant === 'bash' || variant === 'posix')
+    for (const mirror of ['SHELLOPTS', 'BASHOPTS'])
+      values.set(
+        mirror,
+        variant === 'bash' || exports.has(mirror)
+          ? { kind: 'unknown' }
+          : { kind: 'maybe-unset' },
+      );
+  if (exports.has('OLDPWD')) {
+    values.set('OLDPWD', { kind: 'maybe-unset' });
+    exports.set('OLDPWD', { kind: 'maybe-unset' });
+  }
   return {
     cwd,
-    home,
     // A variable the environment may not hold is set and exported on the paths that hold it.
     variables: new Variables(
       [...values].map(([name, value]): [string, Variable] => {
@@ -183,8 +245,7 @@ export function startScope(
     locals: [],
     shadowed: new Set(),
     unaliased: new Map(),
-    allexport: false,
-    lastpipe: false,
+    options,
     importsAny: imports && environment.rest === 'unknown',
     passedIFS:
       ifs === undefined || imports
@@ -198,7 +259,6 @@ export function startScope(
 // A copy of `scope` that one path changes on its own.
 export const clone = (scope: Scope): Scope => ({
   cwd: scope.cwd,
-  home: scope.home,
   variables: scope.variables.clone(),
   aliases: new Map(scope.aliases),
   functions: new Map(scope.functions),
@@ -207,11 +267,11 @@ export const clone = (scope: Scope): Scope => ({
   locals: scope.locals.map((frame) => ({
     hidden: new Map(frame.hidden),
     unnamed: frame.unnamed,
+    restores: frame.restores,
   })),
   shadowed: scope.shadowed,
   unaliased: new Map(scope.unaliased),
-  allexport: scope.allexport,
-  lastpipe: scope.lastpipe,
+  options: scope.options,
   importsAny: scope.importsAny,
   passedIFS: scope.passedIFS,
 });
@@ -265,7 +325,13 @@ export const joinHidden = (
   b: Variable | null,
 ): Variable | null => (a === null || b === null ? null : joinVariable(a, b));
 
+const sameRestores = (a: Restores | null, b: Restores | null): boolean =>
+  a === null || b === null
+    ? a === b
+    : a.paths === b.paths && sameOptions(a.saved, b.saved);
+
 const sameFrame = (a: Frame, b: Frame): boolean =>
+  sameRestores(a.restores, b.restores) &&
   sameEach(a.hidden, b.hidden, sameHidden) &&
   (a.unnamed === null || b.unnamed === null
     ? a.unnamed === b.unnamed
@@ -295,8 +361,7 @@ export const same = (a: Scope, b: Scope): boolean =>
       sameReady(a.shadowed.since, b.shadowed.since)
     : sameSet(a.shadowed, b.shadowed)) &&
   sameEach(a.unaliased, b.unaliased, sameReady) &&
-  a.allexport === b.allexport &&
-  a.lastpipe === b.lastpipe &&
+  sameOptions(a.options, b.options) &&
   a.importsAny === b.importsAny &&
   samePassed(a.passedIFS, b.passedIFS);
 
@@ -329,6 +394,19 @@ function joinEach<V>(
   return joined;
 }
 
+// The options a return gives back where two paths meet: what either path saved, the join
+// where both did, on some paths unless both saved them on every path.
+function joinRestores(a: Restores | null, b: Restores | null): Restores | null {
+  if (a === null || b === null) {
+    const saved = a ?? b;
+    return saved && { saved: saved.saved, paths: 'some' };
+  }
+  return {
+    saved: joinOptions(a.saved, b.saved),
+    paths: a.paths === 'all' && b.paths === 'all' ? 'all' : 'some',
+  };
+}
+
 // Where two paths of one call meet: what either path's `local` hid is unknown where they hid
 // two different things, and a name the walk does not know that either path hid may be
 // any name, with what each variable was then unknown where the paths differ.
@@ -342,6 +420,7 @@ function joinFrame(a: Frame, b: Frame | undefined): Frame {
   return {
     hidden: joinEach(a.hidden, b?.hidden ?? new Map(), sameHidden, () => null),
     unnamed,
+    restores: joinRestores(a.restores, b?.restores ?? null),
   };
 }
 
@@ -430,7 +509,6 @@ export function join(
   if (b === undefined) return a;
   return {
     cwd: a.cwd === b.cwd ? a.cwd : null,
-    home: a.home,
     variables: a.variables.join(b.variables),
     aliases: joinEach(a.aliases, b.aliases, sameAlias, (x, y) =>
       x === undefined || y === undefined
@@ -456,8 +534,7 @@ export function join(
     unaliased: joinEach(a.unaliased, b.unaliased, sameReady, (x, y) =>
       x === undefined || y === undefined ? undefined : joinRemoved(x, y),
     ),
-    allexport: a.allexport === b.allexport ? a.allexport : null,
-    lastpipe: a.lastpipe === b.lastpipe ? a.lastpipe : null,
+    options: joinOptions(a.options, b.options),
     importsAny: a.importsAny || b.importsAny,
     // Both paths start from one environment: they pass on its IFS, or one stopped.
     passedIFS: samePassed(a.passedIFS, b.passedIFS)

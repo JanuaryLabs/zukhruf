@@ -8,17 +8,124 @@ import type {
 } from 'sh-syntax/sync';
 import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
+import type { ShellOptions } from './options.ts';
 import type { Word } from './reached.ts';
-import type { ShellVariant } from './shell-variant.ts';
 import type { Variables } from './variables.ts';
 
 // What a word's value depends on: the folder (null once a `cd` goes where the text does
-// not say), the home folder (null when the host does not know it) and the variables
-// assigned so far.
+// not say), the variables assigned so far, and the shell's variant and options (see
+// options.ts), which decide where a `~` expands.
 export interface Known {
   readonly cwd: string | null;
-  readonly home: string | null;
   readonly variables: Variables;
+  readonly options: ShellOptions;
+}
+
+// Where a word stands, which decides where a `~` after its start expands: the value of an
+// assignment (`x=a:~/b`, `export x=…`), an element of an array assignment (`a=(…)`), a
+// word of a command (an argument, a for item, the target of a redirection), or a word
+// whose place the walk does not know.
+export type WordRole = 'assignment' | 'element' | 'word' | 'any';
+
+// Where a `~` after the start of a word's unquoted literal expands: nowhere; after each
+// `:`; after the first `=` of a word shaped as an assignment and each `:` after it; or
+// the walk does not know.
+type Tildes = 'none' | 'colons' | 'equals' | 'unknown';
+
+// bash 5.3 expands a `~` after each `:` of an assignment's value, but not of an array's
+// element, and after the first `=` and each `:` of any other word that starts as an
+// assignment (`dd of=~/x`, `a[1]=~/x`, `a+=~/x`: subst.c and general.c assignment(),
+// also a for item or a redirection's target), except in POSIX mode (see options.ts). sh
+// may be dash, which never does so, or bash, which does once POSIX mode is off: there such
+// a word is unknown unless POSIX mode holds. zsh 5.9.1 expands after a `:` of a value and
+// of an element, and in any other word only under magic_equal_subst. mksh was not probed.
+// A subscript the walk does not read (an expansion in it, an `=` in it) is unknown.
+// Checked against each shell (see shell-line.test.ts).
+const ASSIGNMENT_SHAPE = /^[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?=/;
+const SUBSCRIPTED = /^[A-Za-z_]\w*\[/;
+
+function tildes(
+  word: { readonly parts: readonly WordPart[] },
+  known: Known,
+  role: WordRole,
+): Tildes {
+  const { options } = known;
+  const { variant } = options;
+  if (variant === 'mksh' || role === 'any') return 'unknown';
+  if (role === 'assignment') return 'colons';
+  if (role === 'element') return variant === 'zsh' ? 'colons' : 'none';
+  if (variant === 'zsh')
+    return options.magicEqualSubst === false ? 'none' : 'unknown';
+  // mvdan/sh splits a subscript off the name (`a`, `[1]=~/x`): the shape is read over the
+  // word's leading literals, and one that runs past the first is unknown (literalValue
+  // reads the first literal's `=`).
+  const [first] = word.parts;
+  if (first?.type !== 'Lit') return 'none';
+  const end = word.parts.findIndex((part) => part.type !== 'Lit');
+  const head = word.parts
+    .slice(0, end === -1 ? undefined : end)
+    .map((part) => (part.type === 'Lit' ? part.value : ''))
+    .join('');
+  if (!ASSIGNMENT_SHAPE.test(head))
+    return SUBSCRIPTED.test(head) ? 'unknown' : 'none';
+  if (!ASSIGNMENT_SHAPE.test(first.value)) return 'unknown';
+  if (options.posix === true) return 'none';
+  return options.posix === false && variant === 'bash' ? 'equals' : 'unknown';
+}
+
+// The value of an unquoted literal, `i` its place in its word and `last` whether it ends
+// the word, with each `~` the shell expands there replaced by the home folder: at the
+// start of the word, and where `tildes` says. The tilde-prefix runs to a `/` (or a `:`
+// where a `:` lets a `~` expand); one that holds more than the `~` names another user's
+// home (`~user`, `~+`), which the walk does not know, as it does not know a prefix that
+// runs on into a quoted or expanded part. A `\` before the `:` or `=` gives no value:
+// bash does not expand there, zsh does.
+function literalValue(
+  raw: string,
+  i: number,
+  last: boolean,
+  tildes: Tildes,
+  known: Known,
+): string | null {
+  const marks: number[] = [];
+  for (const { index } of raw.matchAll(/~/g)) {
+    if (index === 0) {
+      if (i === 0) marks.push(index);
+      continue;
+    }
+    const before = raw[index - 1];
+    if (before !== ':' && before !== '=') continue;
+    if (tildes === 'unknown') return null;
+    const expands =
+      before === ':'
+        ? tildes !== 'none'
+        : tildes === 'equals' && i === 0 && raw.indexOf('=') === index - 1;
+    if (!expands) continue;
+    if (raw[index - 2] === '\\') return null;
+    marks.push(index);
+  }
+  if (marks.length === 0) return unescape(raw);
+  const home = homeFolder(known.variables);
+  if (home === null) return null;
+  const ends = tildes === 'colons' || tildes === 'equals' ? /[/:]/ : /\//;
+  let out = '';
+  let from = 0;
+  for (const mark of marks) {
+    const rest = raw.slice(mark + 1);
+    const end = rest.search(ends);
+    if (end > 0 || (end === -1 && (rest !== '' || !last))) return null;
+    out += unescape(raw.slice(from, mark)) + home;
+    from = mark + 1;
+  }
+  return out + unescape(raw.slice(from));
+}
+
+// The folder `~` names: the HOME variable where every path sets it to a text the walk
+// knows (bash 5.3 and zsh 5.9.1 read the variable, as `$HOME` does). With HOME unset,
+// bash's `~` is the home of the password file, which the walk does not know.
+function homeFolder(variables: Variables): string | null {
+  const { set } = variables.get('HOME');
+  return set?.paths === 'all' ? set.text : null;
 }
 
 // Node offsets (`start`, `end`) count UTF-8 bytes, not string indexes, so a node's text
@@ -96,8 +203,6 @@ function paramValue(
   if (key === undefined) return null;
   const value = known.variables.value(key);
   if (value !== undefined) return value;
-  if (key === 'HOME') return known.home;
-  if (key === 'PWD') return known.cwd;
   return null;
 }
 
@@ -156,42 +261,58 @@ export function arithmValue(
   return value === null ? null : BigInt.asIntN(64, value);
 }
 
-// The value of one part of a word: `i` is its place in the word, where `~` at the start
-// is the home folder. Null for an expansion the walk cannot resolve.
+// The value of one part of a word: `i` is its place in the word and `last` whether it
+// ends it, where a `~` expands as `tildes` says (see literalValue). Null for an expansion
+// the walk cannot resolve.
 function partValue(
   source: Buffer,
   part: WordPart,
   i: number,
+  last: boolean,
   known: Known,
-  quoted: boolean,
+  tildes: Tildes | 'quoted',
 ): string | null {
-  if (part.type === 'Lit') {
-    const value = quoted ? unescapeDouble(part.value) : unescape(part.value);
-    if (quoted || i !== 0 || !value.startsWith('~')) return value;
-    if (value === '~' || value.startsWith('~/'))
-      return known.home === null ? null : known.home + value.slice(1);
-    // `~user` is another user's home, which the walk does not know.
-    return null;
-  }
+  if (part.type === 'Lit')
+    return tildes === 'quoted'
+      ? unescapeDouble(part.value)
+      : literalValue(part.value, i, last, tildes, known);
   if (part.type === 'SglQuoted')
     return part.dollar ? unescapeAnsiC(part.value) : part.value;
-  if (part.type === 'DblQuoted') return wordValue(source, part, known, true);
+  if (part.type === 'DblQuoted') return quotedValue(source, part, known);
   if (part.type === 'ParamExp') return paramValue(source, part, known);
   if (part.type === 'ArithmExp' && !part.unsigned)
     return arithmValue(source, part.x, known)?.toString() ?? null;
   return null;
 }
 
-// The value of a word, or null when an expansion the walk cannot resolve sits in it.
+// The value of a word standing as `role` says, or null when an expansion the walk
+// cannot resolve sits in it.
 export function wordValue(
   source: Buffer,
   word: { readonly parts: readonly WordPart[] },
   known: Known,
-  quoted = false,
+  role: WordRole,
+): string | null {
+  return partsValue(source, word, known, tildes(word, known, role));
+}
+
+// The value of the parts inside "…", where no `~` expands.
+const quotedValue = (
+  source: Buffer,
+  word: { readonly parts: readonly WordPart[] },
+  known: Known,
+): string | null => partsValue(source, word, known, 'quoted');
+
+function partsValue(
+  source: Buffer,
+  word: { readonly parts: readonly WordPart[] },
+  known: Known,
+  tildes: Tildes | 'quoted',
 ): string | null {
   let out = '';
   for (const [i, part] of word.parts.entries()) {
-    const value = partValue(source, part, i, known, quoted);
+    const last = i === word.parts.length - 1;
+    const value = partValue(source, part, i, last, known, tildes);
     if (value === null) return null;
     out += value;
   }
@@ -250,8 +371,10 @@ export function wordFields(
   source: Buffer,
   word: { readonly parts: readonly WordPart[] },
   known: Known,
-  variant: ShellVariant,
+  role: WordRole,
 ): readonly string[] | null {
+  const { variant } = known.options;
+  const tilde = tildes(word, known, role);
   const unquoted = word.parts
     .map((part) =>
       part.type === 'Lit' ? part.value.replaceAll(/\\./gs, '_') : '_',
@@ -269,7 +392,8 @@ export function wordFields(
   for (const [i, part] of word.parts.entries()) {
     const expands =
       part.type === 'ParamExp' || (part.type === 'ArithmExp' && !part.unsigned);
-    const value = partValue(source, part, i, known, false);
+    const last = i === word.parts.length - 1;
+    const value = partValue(source, part, i, last, known, tilde);
     if (value === null) return null;
     if (!expands) {
       field += value;
@@ -311,8 +435,13 @@ export function scriptText(source: Buffer, word: SyntaxWord): string {
     .join('');
 }
 
-export function toWord(source: Buffer, node: SyntaxWord, known: Known): Word {
-  const value = wordValue(source, node, known);
+export function toWord(
+  source: Buffer,
+  node: SyntaxWord,
+  known: Known,
+  role: WordRole,
+): Word {
+  const value = wordValue(source, node, known, role);
   const text = scriptText(source, node);
   return value === null
     ? { kind: 'unknown', text, node }
@@ -326,7 +455,7 @@ export function assignedWord(
   assign: Assign,
   known: Known,
 ): Word {
-  if (assign.value) return toWord(source, assign.value, known);
+  if (assign.value) return toWord(source, assign.value, known, 'assignment');
   return {
     kind: 'known',
     value: '',
@@ -416,7 +545,7 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
         ? { kind: 'text', text: values.join('') }
         : UNKNOWN;
     } else if (redirect.op === RedirOperator.WordHdoc && redirect.word) {
-      const value = wordValue(source, redirect.word, known);
+      const value = wordValue(source, redirect.word, known, 'word');
       fed = value === null ? UNKNOWN : { kind: 'text', text: `${value}\n` };
     } else if (redirect.op === RedirOperator.DplIn)
       fed =
@@ -427,7 +556,7 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
       // /dev/null reads as empty on every machine; any other file is the machine's.
       fed =
         redirect.word !== null &&
-        wordValue(source, redirect.word, known) === '/dev/null'
+        wordValue(source, redirect.word, known, 'word') === '/dev/null'
           ? { kind: 'text', text: '' }
           : UNKNOWN;
   }

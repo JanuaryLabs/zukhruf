@@ -12,6 +12,7 @@ import { Command } from '@zukhruf/process';
 
 import {
   type EnvironmentValue,
+  type PathFrame,
   type ProgramCommand,
   ShellParser,
   ShellSyntaxError,
@@ -30,14 +31,51 @@ const CLEAN = { variables: new Map(), rest: 'unset' } as const;
 
 const START: Start = {
   cwd: '/start',
-  home: '/home/me',
-  environment: CLEAN,
+  environment: {
+    variables: new Map([['HOME', { kind: 'set', value: '/home/me' }]]),
+    rest: 'unset',
+  },
+};
+
+// A start in /a/b whose environment's PWD names it through the link /l2, and one whose
+// environment gives CDPATH.
+const LINKED: Start = {
+  cwd: '/a/b',
+  environment: {
+    variables: new Map([
+      ['HOME', { kind: 'set', value: '/home/me' }],
+      ['PWD', { kind: 'set', value: '/l2' }],
+    ]),
+    rest: 'unset',
+  },
+};
+const WITH_CDPATH: Start = {
+  cwd: '/start',
+  environment: {
+    variables: new Map([
+      ['HOME', { kind: 'set', value: '/home/me' }],
+      ['CDPATH', { kind: 'set', value: '/a' }],
+    ]),
+    rest: 'unset',
+  },
 };
 
 // The values of an environment.
 const UNKNOWN = { kind: 'unknown' } as const;
 const MAYBE_UNSET = { kind: 'maybe-unset' } as const;
 const setTo = (value: string) => ({ kind: 'set', value }) as const;
+
+// A start in /start whose environment gives HOME and `variables`, and `rest`.
+const startWith = (
+  variables: readonly (readonly [string, EnvironmentValue])[],
+  rest: 'unset' | 'unknown' = 'unset',
+): Start => ({
+  cwd: '/start',
+  environment: {
+    variables: new Map([['HOME', setTo('/home/me')], ...variables]),
+    rest,
+  },
+});
 
 const wordText = (word: Word) =>
   word.kind === 'known' ? word.value : word.text;
@@ -315,7 +353,6 @@ suite('walk', () => {
     // Act
     for (const reached of line.walk({
       cwd: '/work',
-      home: '/home/me',
       environment: CLEAN,
     }))
       if (reached.kind === 'program')
@@ -580,6 +617,32 @@ suite('walk', () => {
       [
         'npx --shell, the program that npm runs the command with',
         'npx --shell=/bin/evil tsc a',
+        'unknown-option',
+        'npx',
+      ],
+      // npm 12.2.3: `npx --node-options='--require evil.cjs' envbin` printed
+      // PRELOADED-CODE-RAN, and `npx --editor=./pwn envbin` EDITOR=./pwn.
+      [
+        'npx --node-options, which npm exports as NODE_OPTIONS',
+        `npx --node-options='--require ./pwn.cjs' tsc a`,
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'npm exec --editor, which npm exports as EDITOR',
+        'npm exec --editor=./pwn tsc a',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        'npx --node-gyp, which builds what npx installs',
+        'npx --node-gyp=./pwn tsc a',
+        'unknown-option',
+        'npx',
+      ],
+      [
+        'npx --git, which fetches what npx installs',
+        'npx --git=./pwn tsc a',
         'unknown-option',
         'npx',
       ],
@@ -1639,12 +1702,80 @@ suite('wrappers', () => {
       [
         'npx with a script-shell from the environment',
         'npm_config_script_shell=/bin/evil npx tsc a',
-        ['null tsc a', 'unwalked unknown-option'],
+        ['null tsc a', 'unwalked npm-environment'],
       ],
       [
         'npx with no command and a call from the environment',
         `NPM_CONFIG_CALL='git push' npx`,
-        ['null npx', 'unwalked unknown-text'],
+        ['null npx', 'unwalked npm-environment'],
+      ],
+      [
+        'npx after a script the walk does not read, which may export a script-shell',
+        `eval "$x"; npx tsc a`,
+        [
+          '/start eval $x',
+          'unwalked unknown-text',
+          'null tsc a',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'npx with a command and a call from the environment, a usage error',
+        `NPM_CONFIG_CALL='git push' npx tsc a`,
+        ['null tsc a'],
+      ],
+      [
+        'npx with a prefix from the environment, which moves no program',
+        'npm_config_prefix=/tmp npx tsc a',
+        ['null tsc a'],
+      ],
+      // npm 12.2.3: the bin printed NODE_OPTIONS=--require …/evil.cjs after
+      // PRELOADED-CODE-RAN.
+      [
+        'npx with node-options from the environment, which npm exports as NODE_OPTIONS',
+        `npm_config_node_options='--require ./pwn.cjs' npx tsc a`,
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      // npm 12.2.3: the bin printed EDITOR=./pwn.
+      [
+        'npx with an editor from the environment, which npm exports as EDITOR',
+        'NPM_CONFIG_EDITOR=./pwn npx tsc a',
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'npx with a node-gyp from the environment, which builds what npx installs',
+        'npm_config_node_gyp=./pwn npx tsc a',
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'npx with a git from the environment, which fetches what npx installs',
+        'npm_config_git=./pwn npx tsc a',
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      // npm 12.2.3: `npm_config_shell=stub.sh npx envbin` ran envbin, not stub.sh.
+      [
+        'npx with a shell from the environment, which only npm explore runs',
+        'npm_config_shell=/bin/evil npx tsc a',
+        ['null tsc a'],
+      ],
+      // npm 12.2.3: env 'npm_config_script-shell=stub.sh' npx envbin printed
+      // STUB-SHELL -c 'envbin'; GNU env sets a name that holds `-`.
+      [
+        'npx after an env operand whose name holds -',
+        `env 'npm_config_script-shell=./stub.sh' npx tsc a`,
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      // npm 12.2.3: env 'npm_config_node-options=--require evil.cjs' npx envbin printed
+      // PRELOADED-CODE-RAN.
+      [
+        'npx after an env operand of node-options whose name holds -',
+        `env 'npm_config_node-options=--require ./pwn.cjs' npx tsc a`,
+        ['null tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'npx after an env operand whose name the walk does not know',
+        'env "$n=x" npx tsc a',
+        ['null tsc a', 'unwalked npm-environment'],
       ],
       [
         'npm exec -w, in the folder of the workspace',
@@ -1737,6 +1868,36 @@ suite('wrappers', () => {
 });
 
 suite('nested scripts', () => {
+  // Review 3 finding 10: a shell's flags set its start options; its script is the -c
+  // text as the shell reads it, with no line the walk made up before it.
+  void test.each(
+    [
+      ['bash -P', `bash -P -c 'ls'`],
+      ['bash -o of a word the walk does not know', `bash -o "$o" -c 'ls'`],
+      ['zsh --chaselinks', `zsh --emulate sh --chaselinks -c 'ls'`],
+      ['zsh -ochaselinks', `zsh --emulate sh -ochaselinks -c 'ls'`],
+    ] as const,
+    ([shape, text]) =>
+      test(`the script of ${shape} is its -c text`, () => {
+        // Act
+        const items = new ShellParser(SH_SYNTAX)
+          .parse(text, 'bash')
+          .walk(START)
+          .filter((item) => item.kind !== 'unwalked' && item.depth === 1)
+          .toArray();
+
+        // Assert
+        assert.deepEqual(
+          items.map((item) =>
+            item.kind === 'script'
+              ? [item.kind, item.text, item.stmts.length]
+              : [item.kind],
+          ),
+          [['script', 'ls', 1], ['program']],
+        );
+      }),
+  );
+
   void test.each(
     [
       [
@@ -1757,7 +1918,6 @@ suite('nested scripts', () => {
           '0:bash /start inherited sh -c ls',
           '1:posix /start inherited ls',
           '0:bash /start inherited zsh -o pipefail -c print ${(f)x}',
-          '1:zsh null inherited set -o pipefail',
           '1:zsh null inherited print ${(f)x}',
         ],
       ],
@@ -1788,10 +1948,12 @@ suite('nested scripts', () => {
       [
         'eval of known text in this shell, whose folder its cd moves',
         `eval 'cd /c' && ls`,
+        // The && tests eval, not the cd it runs, so the walk joins the cd's two paths:
+        // folder null, where a subshell's cd would leave /start.
         [
           '0:bash /start inherited eval cd /c',
           '0:bash /start inherited cd /c',
-          '0:bash /c inherited ls',
+          '0:bash null inherited ls',
         ],
       ],
       [
@@ -1887,7 +2049,7 @@ suite('nested scripts', () => {
           '0:bash /start redirected cat',
           '0:bash /start inherited bash',
           '1:bash /start inherited cd /a',
-          '1:bash /a inherited ls',
+          '1:bash null inherited ls',
         ],
       ],
       [
@@ -1907,7 +2069,7 @@ suite('nested scripts', () => {
           String.raw`0:bash /start redirected printf %s\n cd /a ls`,
           '0:bash /start inherited bash -s x',
           '1:bash /start inherited cd /a',
-          '1:bash /a inherited ls',
+          '1:bash null inherited ls',
         ],
       ],
       [
@@ -1946,8 +2108,6 @@ suite('nested scripts', () => {
         `bash "$flags" -c 'git push'`,
         [
           `0:bash /start inherited bash $flags -c git push`,
-          '1:bash /start inherited set -o $_',
-          '1:bash /start inherited shopt -s $_',
           '1:bash /start inherited git push',
         ],
       ],
@@ -1957,8 +2117,6 @@ suite('nested scripts', () => {
         [
           '0:bash /start redirected echo git push',
           '0:bash /start inherited sh $flags x',
-          '1:posix /start inherited set -o $_',
-          '1:posix /start inherited shopt -s $_',
           '1:posix /start inherited git push',
         ],
       ],
@@ -2017,7 +2175,7 @@ suite('nested scripts', () => {
         [
           '0:bash /start inherited trap git push EXIT',
           '0:bash /start inherited cd /tmp',
-          '0:bash /tmp inherited git push',
+          '0:bash null inherited git push',
         ],
       ],
       [
@@ -2027,9 +2185,9 @@ suite('nested scripts', () => {
           '0:bash /start inherited trap git push EXIT',
           '0:bash /start inherited trap ls EXIT',
           '0:bash /start inherited cd /usr',
-          '0:bash /usr inherited ls',
+          '0:bash null inherited ls',
           '0:bash /start inherited cd /var',
-          '0:bash /var inherited git push',
+          '0:bash null inherited git push',
         ],
       ],
       [
@@ -2368,12 +2526,12 @@ suite('folder', () => {
       ],
       [
         'cd with no operand to the home folder',
-        'cd; ls',
+        'cd && ls',
         ['/start cd', '/home/me ls'],
       ],
       [
         'cd -, to the folder before',
-        'cd /a; cd -; ls',
+        'cd /a && cd - && ls',
         ['/start cd', '/a cd', 'null ls'],
       ],
       [
@@ -2388,7 +2546,7 @@ suite('folder', () => {
       ],
       [
         'pushd and popd, which leave the folder unknown',
-        'pushd /a; ls; cd /b; popd; ls',
+        'pushd /a; ls; cd /b && popd; ls',
         ['/start pushd', 'null ls', 'null cd', '/b popd', 'null ls'],
       ],
       [
@@ -2426,7 +2584,7 @@ suite('folder', () => {
           '/start go',
           '/start up',
           '/start cd',
-          '/ pwd',
+          'null pwd',
         ],
       ],
     ] as const,
@@ -2443,9 +2601,9 @@ suite('folder', () => {
       }),
   );
 
-  test('with no home a cd with no operand leaves the folder unknown and ~ is an unknown word', () => {
+  test('with no home a cd with no operand fails and stays, and ~ is an unknown word', () => {
     // Arrange
-    const start: Start = { cwd: '/start', home: null, environment: CLEAN };
+    const start: Start = { cwd: '/start', environment: CLEAN };
 
     // Act
     const [cd, ls, cat] = programs('cd; ls; cat ~/.rc', start);
@@ -2457,9 +2615,53 @@ suite('folder', () => {
         ls?.place.kind === 'local' && ls.place.cwd,
         cat?.args[0]?.kind,
       ],
-      ['/start', null, 'unknown'],
+      ['/start', '/start', 'unknown'],
     );
   });
+
+  // Each row was run in bash 5.3.9 under env -i with HOME set.
+  void test.each(
+    [
+      [
+        'cd, which sets PWD and OLDPWD',
+        'cd /tmp && echo $PWD $OLDPWD',
+        [
+          '0:bash /start inherited cd /tmp',
+          '0:bash /tmp inherited echo /tmp /start',
+        ],
+      ],
+      [
+        'a write to HOME, which ~ reads as $HOME does',
+        'HOME=/y; echo ~ $HOME',
+        ['0:bash /start inherited echo /y /y'],
+      ],
+      [
+        'an unset HOME, where ~ is the home of the password file',
+        'unset HOME; echo ~',
+        [
+          '0:bash /start inherited unset HOME',
+          '0:bash /start inherited echo ~',
+        ],
+      ],
+      [
+        'a cd that may fail, which may leave PWD as it was',
+        'cd /nowhere || true; echo $PWD',
+        [
+          '0:bash /start inherited cd /nowhere',
+          '0:bash null inherited true',
+          '0:bash null inherited echo $PWD',
+        ],
+      ],
+    ] as const,
+    ([shape, text, seen]) =>
+      test(`PWD and ~ follow ${shape}`, () => {
+        // Act
+        const got = commands(text);
+
+        // Assert
+        assert.deepEqual(got, seen);
+      }),
+  );
 
   test('a command in a nested shell of ssh or docker has no folder or environment', () => {
     // Act
@@ -2471,9 +2673,1816 @@ suite('folder', () => {
     assert.deepEqual(places.slice(1, 2), [{ kind: 'remote', via: 'ssh' }]);
     assert.deepEqual(places.at(-1), { kind: 'remote', via: 'docker' });
   });
+
+  // Each comment gives what the shell printed (bash 5.3.9, zsh 5.9.1 -f, HOME and the
+  // folders made real in a fixture where /l2 is a link to /a/b); the walk gives the folder
+  // and the words where it knows them, and null or the word as written where it does not.
+  void test.each(
+    [
+      // #8849 finding 1: zsh writes its own folder to OLDPWD, bash the PWD it sees.
+      // zsh: /a
+      [
+        'an OLDPWD after a write to PWD',
+        'zsh',
+        'cd /a && PWD=/x && cd /tmp && echo $OLDPWD',
+        START,
+        '0:zsh /tmp inherited echo $OLDPWD',
+      ],
+      // bash: /x
+      [
+        'an OLDPWD after a write to PWD',
+        'bash',
+        'cd /a && PWD=/x && cd /tmp && echo $OLDPWD',
+        START,
+        '0:bash /tmp inherited echo /x',
+      ],
+      // zsh: /a
+      [
+        'an OLDPWD',
+        'zsh',
+        'cd /a && cd /tmp && echo $OLDPWD',
+        START,
+        '0:zsh /tmp inherited echo /a',
+      ],
+      // Finding 2: pushd -n and popd -n stay; popd on an empty stack fails and stays.
+      // bash: /a, in /tmp
+      [
+        'pushd -n',
+        'bash',
+        'cd /a && cd /tmp || exit; pushd -n /x; echo $OLDPWD',
+        START,
+        '0:bash /tmp inherited echo /a',
+      ],
+      // bash: directory stack empty, /a, in /tmp
+      [
+        'popd -n',
+        'bash',
+        'cd /a && cd /tmp || exit; popd -n; echo $OLDPWD',
+        START,
+        '0:bash /tmp inherited echo /a',
+      ],
+      // bash: directory stack empty, /a, in /tmp; the walk does not know the stack
+      [
+        'popd',
+        'bash',
+        'cd /a && cd /tmp || exit; popd; echo $OLDPWD',
+        START,
+        '0:bash null inherited echo $OLDPWD',
+      ],
+      // Finding 3: a failed cd to the folder it is in keeps the OLDPWD it had.
+      // bash: No such file or directory, /etc, in /r
+      [
+        'a failed cd to the same folder',
+        'bash',
+        'cd /etc && cd /r || exit; cd /r/nope/.. || echo $OLDPWD',
+        START,
+        '0:bash /r inherited echo $OLDPWD',
+      ],
+      // Finding 4: bash refuses an empty operand; zsh reads it as `.`.
+      // bash: null directory, /etc, in /tmp
+      [
+        'cd ""',
+        'bash',
+        'cd /etc && cd /tmp || exit; cd ""; echo $OLDPWD',
+        START,
+        '0:bash /tmp inherited echo /etc',
+      ],
+      // zsh: /tmp, in /tmp; the path where the cd fails keeps /etc
+      [
+        'cd ""',
+        'zsh',
+        'cd /etc && cd /tmp || exit; cd ""; echo $OLDPWD',
+        START,
+        '0:zsh /tmp inherited echo $OLDPWD',
+      ],
+      // Finding 5: cd reads its own prefix assignments.
+      // bash and zsh: ls in /a
+      [
+        'HOME=/a cd',
+        'bash',
+        'HOME=/a cd && ls',
+        START,
+        '0:bash /a inherited ls',
+      ],
+      ['HOME=/a cd', 'zsh', 'HOME=/a cd && ls', START, '0:zsh /a inherited ls'],
+      // bash: /etc /a
+      [
+        'PWD=/etc cd /a',
+        'bash',
+        'PWD=/etc cd /a && echo $OLDPWD $PWD',
+        START,
+        '0:bash /a inherited echo /etc $PWD',
+      ],
+      // zsh: /start /start, in /a
+      [
+        'PWD=/etc cd /a',
+        'zsh',
+        'PWD=/etc cd /a && echo $OLDPWD $PWD',
+        START,
+        '0:zsh /a inherited echo $OLDPWD $PWD',
+      ],
+      // bash: /a/b
+      [
+        'CDPATH=/a cd b',
+        'bash',
+        'CDPATH=/a cd b && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // Finding 6: a start PWD that names the folder through a link stays PWD.
+      // bash and zsh, in /a/b with PWD=/l2: ls in / (the parent of /l2)
+      [
+        'a cd .. from a start PWD the walk cannot check',
+        'bash',
+        'cd .. && ls',
+        LINKED,
+        '0:bash null inherited ls',
+      ],
+      // bash and zsh: /l2
+      [
+        'a start PWD the walk cannot check',
+        'bash',
+        'echo $PWD',
+        LINKED,
+        '0:bash /a/b inherited echo $PWD',
+      ],
+      // Finding 10: bash's -e, and -@, which Linux refuses.
+      // bash: ls in /a
+      ['cd -e', 'bash', 'cd -e /a && ls', START, '0:bash /a inherited ls'],
+      // bash: invalid option, ls in /start
+      ['cd -@', 'bash', 'cd -@ /a; ls', START, '0:bash /start inherited ls'],
+      // bash: /a/b
+      [
+        'cd -Pe',
+        'bash',
+        'cd -Pe /l2 && echo $PWD',
+        START,
+        '0:bash /l2 inherited echo $PWD',
+      ],
+      // zsh: string not in pwd: -e
+      ['cd -e', 'zsh', 'cd -e /a && ls', START, '0:zsh null inherited ls'],
+      // Finding 11: CDPATH, from the line or the start, and ./ which it skips.
+      // bash: ls in /a/b
+      [
+        'a CDPATH the line sets',
+        'bash',
+        'CDPATH=/a; cd b && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: ls in /start/b
+      [
+        'a ./ operand under CDPATH',
+        'bash',
+        'CDPATH=/a; cd ./b && ls',
+        START,
+        '0:bash /start/b inherited ls',
+      ],
+      // bash: ls in /a/b
+      [
+        'a CDPATH the start gives',
+        'bash',
+        'cd b && ls',
+        WITH_CDPATH,
+        '0:bash null inherited ls',
+      ],
+      // Finding 12: zsh's cd old new.
+      // zsh: replaces a with x in PWD
+      [
+        'cd old new',
+        'zsh',
+        'cd /a/b && cd a x && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // bash: too many arguments, ls in /a/b
+      [
+        'cd with two operands',
+        'bash',
+        'cd /a/b || exit; cd a x; ls',
+        START,
+        '0:bash /a/b inherited ls',
+      ],
+      // Finding 13: cd -P through a link.
+      // bash: ls in /a
+      [
+        'cd .. after cd -P',
+        'bash',
+        'cd -P /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: /a/b
+      [
+        'PWD after cd -P',
+        'bash',
+        'cd -P /l2 && echo $PWD',
+        START,
+        '0:bash /l2 inherited echo $PWD',
+      ],
+      // Finding 14: a command after a cd that nothing tests runs where either path leaves it.
+      // bash: No such file or directory, ls in /start
+      [
+        'a cd before ;',
+        'bash',
+        'cd /nowhere; ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: No such file or directory, ls in /start
+      [
+        'a cd before a newline',
+        'bash',
+        'cd /nowhere\nls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: No such file or directory, and the shell exits
+      [
+        'a cd || exit',
+        'bash',
+        'cd /a || exit; ls',
+        START,
+        '0:bash /a inherited ls',
+      ],
+      // bash: No such file or directory, and ls does not run
+      [
+        'a cd an if tests',
+        'bash',
+        'if cd /a; then ls; fi',
+        START,
+        '0:bash /a inherited ls',
+      ],
+      // set -P, set -o physical and shopt -so physical (bash), chase_links and chase_dots (zsh).
+      // bash: /a/b
+      [
+        'PWD after set -P',
+        'bash',
+        'set -P; cd /l2 && echo $PWD',
+        START,
+        '0:bash /l2 inherited echo $PWD',
+      ],
+      // bash: ls in /a
+      [
+        'cd .. after set -P',
+        'bash',
+        'set -P; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      [
+        'cd .. after set -o physical',
+        'bash',
+        'set -o physical; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      [
+        'cd .. after shopt -so physical',
+        'bash',
+        'shopt -so physical; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      [
+        'cd .. after set -P in a nested bash',
+        'bash',
+        `bash -P -c 'cd /l2 && cd .. && ls'`,
+        START,
+        '1:bash null inherited ls',
+      ],
+      [
+        'cd .. after an option the walk does not know',
+        'bash',
+        'set -o "$o"; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash, with A set: ls in /a; a set -P on one path may hold
+      [
+        'cd .. after a set -P on one path',
+        'bash',
+        'if test -n "$A"; then set -P; fi; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // a script the walk does not read may run set -P
+      [
+        'cd .. after a script the walk does not read',
+        'bash',
+        '. ./x; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash and zsh: ls in /a
+      [
+        'cd -P .. from a link the shell went to by its text',
+        'bash',
+        'cd /l2 && cd -P .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: ls in / (the parent of /l2)
+      [
+        'cd .. after set +P',
+        'bash',
+        'set -P; set +P; cd /l2 && cd .. && ls',
+        START,
+        '0:bash / inherited ls',
+      ],
+      [
+        'cd ..',
+        'bash',
+        'cd /l2 && cd .. && ls',
+        START,
+        '0:bash / inherited ls',
+      ],
+      // bash: /l2
+      [
+        'cd -L after set -P',
+        'bash',
+        'set -P; cd -L /l2 && echo $PWD',
+        START,
+        '0:bash /l2 inherited echo /l2',
+      ],
+      // zsh: /a/b
+      [
+        'PWD after setopt chase_links',
+        'zsh',
+        'setopt chase_links; cd /l2 && echo $PWD',
+        START,
+        '0:zsh /l2 inherited echo $PWD',
+      ],
+      // zsh: ls in /a
+      [
+        'cd .. after setopt CHASE_DOTS',
+        'zsh',
+        'setopt CHASE_DOTS; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      [
+        'cd .. after set -w',
+        'zsh',
+        'set -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      [
+        "cd .. after setopt -m 'chase*'",
+        'zsh',
+        "setopt -m 'chase*'; cd /l2 && cd .. && ls",
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: ls in /
+      [
+        'cd .. after unsetopt chase_links',
+        'zsh',
+        'setopt chase_links; unsetopt chase_links; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // zsh: ls in /
+      [
+        'cd .. after setopt nochaselinks',
+        'zsh',
+        'setopt nochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // zsh: ls in /a
+      [
+        'cd .. after unsetopt nochaselinks',
+        'zsh',
+        'unsetopt nochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /l2; -L keeps the links whatever chase_links says
+      [
+        'cd -L after setopt chase_links',
+        'zsh',
+        'setopt chase_links; cd -L /l2 && echo $PWD',
+        START,
+        '0:zsh /l2 inherited echo /l2',
+      ],
+      // cdable_vars (bash shopt, zsh option).
+      // bash: ls in /tmp
+      [
+        'shopt -s cdable_vars',
+        'bash',
+        'shopt -s cdable_vars; v=/tmp; cd v && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash, with A set: ls in /tmp
+      [
+        'shopt -s cdable_vars on one path',
+        'bash',
+        'if test -n "$A"; then shopt -s cdable_vars; fi; v=/tmp; cd v && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      [
+        'bash -O cdable_vars',
+        'bash',
+        `bash -O cdable_vars -c 'v=/tmp; cd v && ls'`,
+        START,
+        '1:bash null inherited ls',
+      ],
+      // bash: No such file or directory, where no ./v is
+      [
+        'a cd to a name with no cdable_vars',
+        'bash',
+        'v=/tmp; cd v && ls',
+        START,
+        '0:bash /start/v inherited ls',
+      ],
+      // zsh: ls in /tmp
+      [
+        'setopt cdablevars',
+        'zsh',
+        'setopt cdablevars; v=/tmp; cd v && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      [
+        'set -T',
+        'zsh',
+        'set -T; v=/tmp; cd v && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // The path by the links, where the text's path does not exist.
+      // bash and zsh, with /a/y and no /y: /a/y (bash --posix refuses)
+      [
+        'cd ../y from a link',
+        'bash',
+        'cd /l2 && cd ../y && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      [
+        'cd ../y from a link',
+        'zsh',
+        'cd /l2 && cd ../y && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // bash: ls in /
+      ['cd /l2/..', 'bash', 'cd /l2/.. && ls', START, '0:bash / inherited ls'],
+    ] as const,
+    ([shape, variant, text, start, last]) =>
+      test(`the folder in ${variant} follows ${shape}`, () => {
+        // Act
+        const seen = commands(text, start, variant).at(-1);
+
+        // Assert
+        assert.equal(seen, last);
+      }),
+  );
+  // #8849, the shell options (options.ts) and the findings of the whole-diff review. Each
+  // comment gives what the shell printed, run in a root that holds these folders (bubblewrap;
+  // bash 5.3.9, zsh 5.9.1 -f, and for sh both dash 0.5.13 and bash run as sh), with `pwd` in
+  // place of ls.
+  void test.each(
+    [
+      // bash: /a
+      [
+        'cd .. after SHELLOPTS=physical in the start environment',
+        'bash',
+        'cd /l2 && cd .. && ls',
+        startWith([['SHELLOPTS', setTo('physical')]]),
+        '0:bash null inherited ls',
+      ],
+      // bash: /
+      [
+        'cd .. after a SHELLOPTS that names no physical',
+        'bash',
+        'cd /l2 && cd .. && ls',
+        startWith([['SHELLOPTS', setTo('braceexpand:hashall')]]),
+        '0:bash / inherited ls',
+      ],
+      // bash with no SHELLOPTS: /
+      [
+        'cd .. after a SHELLOPTS the walk does not know',
+        'bash',
+        'cd /l2 && cd .. && ls',
+        startWith([['SHELLOPTS', UNKNOWN]]),
+        '0:bash null inherited ls',
+      ],
+      // bash with no SHELLOPTS: /
+      [
+        'cd .. in a start whose rest is unknown',
+        'bash',
+        'cd /l2 && cd .. && ls',
+        startWith([], 'unknown'),
+        '0:bash null inherited ls',
+      ],
+      // dash: /; sh as bash: /a
+      [
+        'cd .. after SHELLOPTS=physical in the start environment',
+        'posix',
+        'cd /l2 && cd .. && ls',
+        startWith([['SHELLOPTS', setTo('physical')]]),
+        '0:posix null inherited ls',
+      ],
+      // bash: /tmp
+      [
+        'cd to a name after BASHOPTS=cdable_vars in the start environment',
+        'bash',
+        'v=/tmp; cd v && ls',
+        startWith([['BASHOPTS', setTo('cdable_vars')]]),
+        '0:bash null inherited ls',
+      ],
+      // bash: /a
+      [
+        'cd .. in bash -c after env SHELLOPTS=physical',
+        'bash',
+        "env SHELLOPTS=physical bash -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // dash: shopt not found, cd: can't cd to v; sh as bash: /tmp
+      [
+        'shopt -s cdable_vars, which dash does not have',
+        'posix',
+        'shopt -s cdable_vars; v=/tmp; cd v && ls',
+        START,
+        '0:posix null inherited ls',
+      ],
+      // dash: set: Illegal option -P, and it exits; sh as bash: /a
+      [
+        'set -P, which ends dash',
+        'posix',
+        'set -P; cd /l2 && cd .. && ls',
+        START,
+        '0:posix null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'options[chaselinks]=on',
+        'zsh',
+        'options[chaselinks]=on; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /
+      [
+        'setopt and unsetopt of one option in two cases',
+        'zsh',
+        'setopt CHASE_LINKS; unsetopt Chase_Links; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // /a
+      [
+        'cd .. in zsh --chaselinks',
+        'bash',
+        "zsh --emulate sh --chaselinks -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+      // /a
+      [
+        'cd .. in zsh --chase-links',
+        'bash',
+        "zsh --emulate sh --chase-links -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+      // /
+      [
+        'cd .. in zsh -o chaselinks +o chaselinks',
+        'bash',
+        "zsh --emulate sh -o chaselinks +o chaselinks -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh / inherited ls',
+      ],
+      // /
+      [
+        'cd .. in bash -o physical +o physical',
+        'bash',
+        "bash -o physical +o physical -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash / inherited ls',
+      ],
+      // /
+      [
+        'cd .. in bash -P +P',
+        'bash',
+        "bash -P +P -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash / inherited ls',
+      ],
+      // cd: v: No such file or directory: cdable_vars is off, cd goes to ./v
+      [
+        'cd to a name in bash -O cdable_vars +O cdable_vars',
+        'bash',
+        "bash -O cdable_vars +O cdable_vars -c 'v=/tmp; cd v && ls'",
+        START,
+        '1:bash /start/v inherited ls',
+      ],
+      // bash: /a
+      [
+        'set +P after local - in a function',
+        'bash',
+        'set -P; f() { local -; set +P; }; f; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: /a
+      [
+        'local - after set -P in a function',
+        'bash',
+        'f() { set -P; local -; set +P; }; f; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: [y]
+      [
+        'set -o posix',
+        'bash',
+        'set -o posix; echo "[$POSIXLY_CORRECT]"',
+        START,
+        '0:bash /start inherited echo [y]',
+      ],
+      // bash: []; the walk gives any unset variable as a word it does not know
+      [
+        'set -o posix after local - in a function',
+        'bash',
+        'f() { local -; set -o posix; }; f; echo "[$POSIXLY_CORRECT]"',
+        START,
+        '0:bash /start inherited echo [$POSIXLY_CORRECT]',
+      ],
+      // bash: /tmp; `local -` gives back only what `set` changed
+      [
+        'shopt -s cdable_vars after local - in a function',
+        'bash',
+        'f() { local -; shopt -s cdable_vars; }; f; v=/tmp; cd v && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // dash: set: Illegal option -P, and it exits; sh as bash: /a
+      [
+        'set +P after local - in a function',
+        'posix',
+        'set -P; f() { local -; set +P; }; f; cd /l2 && cd .. && ls',
+        START,
+        '0:posix null inherited ls',
+      ],
+      // bash: /a where read fails and local - runs, / where it reads a line
+      [
+        'set +P after local - on one branch of a function',
+        'bash',
+        'set -P; f() { if read r; then :; else local -; fi; set +P; }; f; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: /a where read reads a line and local - runs, / where it fails
+      [
+        'set +P after local - on the other branch of a function',
+        'bash',
+        'set -P; f() { if read r; then local -; fi; set +P; }; f; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after setopt chase_dots',
+        'zsh',
+        'setopt chase_dots; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // dash: shopt: not found, push: not found; sh as bash runs `$x push` with x=git
+      [
+        'shopt -s lastpipe, which dash does not have',
+        'posix',
+        'shopt -s lastpipe; echo git | read x; $x push',
+        START,
+        '0:posix /start inherited $x push',
+      ],
+      // dash: shopt: not found, push: not found; sh as bash runs `$x push` with x=git
+      [
+        'an assignment that ends a pipe after shopt -s lastpipe',
+        'posix',
+        'shopt -s lastpipe; echo | x=git; $x push',
+        START,
+        '0:posix /start inherited $x push',
+      ],
+      // finding 1, zsh: /a/b
+      [
+        'cd b after cdpath=(/a)',
+        'zsh',
+        'cdpath=(/a); cd b && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a/b
+      [
+        'cd b after cdpath+=(/a)',
+        'zsh',
+        'cdpath+=(/a); cd b && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a/b
+      [
+        'pushd b after cdpath=(/a)',
+        'zsh',
+        'cdpath=(/a); pushd b && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: no such file or directory: b (no /start/b in the root)
+      [
+        'cd b after cdpath=()',
+        'zsh',
+        'cdpath=(); cd b && ls',
+        START,
+        '0:zsh /start/b inherited ls',
+      ],
+      // bash: git push, as `a+=(echo git push)` printed git push
+      [
+        'an array that += makes of an unset name',
+        'bash',
+        'unset a; a+=(git push); "${a[@]}"',
+        START,
+        '0:bash /start inherited git push',
+      ],
+      // finding 3, dash: /tmp; sh as bash: cd: too many arguments
+      [
+        'cd with two operands, tested',
+        'posix',
+        'cd /tmp extra && ls',
+        START,
+        '0:posix /tmp inherited ls',
+      ],
+      // dash: /tmp; sh as bash: /start
+      [
+        'cd with two operands, untested',
+        'posix',
+        'cd /tmp extra; ls',
+        START,
+        '0:posix null inherited ls',
+      ],
+      // finding 4, dash: /tmp; sh as bash: cd: null directory
+      [
+        "cd '', tested",
+        'posix',
+        "cd /etc && cd /tmp && cd '' && echo $OLDPWD",
+        START,
+        '0:posix /tmp inherited echo /tmp',
+      ],
+      // dash: /tmp; sh as bash: /etc
+      [
+        "cd '', untested",
+        'posix',
+        "cd /etc && cd /tmp && { cd ''; echo $OLDPWD; }",
+        START,
+        '0:posix /tmp inherited echo $OLDPWD',
+      ],
+      // finding 5, dash: /a; sh as bash: /tmp/x
+      [
+        'an OLDPWD after a write to PWD',
+        'posix',
+        'cd /a && PWD=/tmp/x && cd /tmp && echo $OLDPWD',
+        START,
+        '0:posix /tmp inherited echo $OLDPWD',
+      ],
+      // dash: /start; sh as bash: /etc
+      [
+        'an OLDPWD after a PWD prefix',
+        'posix',
+        'PWD=/etc cd /a && echo $OLDPWD',
+        START,
+        '0:posix /a inherited echo $OLDPWD',
+      ],
+      // dash and sh as bash: /a
+      [
+        'an OLDPWD after two cds',
+        'posix',
+        'cd /a && cd /tmp && echo $OLDPWD',
+        START,
+        '0:posix /tmp inherited echo /a',
+      ],
+      // finding 6, bash: /a
+      [
+        'cd .. in a shell started after unset PWD',
+        'bash',
+        "unset PWD; cd /l2 && bash -c 'cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // bash: /a
+      [
+        'cd .. in a shell started after export -n PWD',
+        'bash',
+        "export -n PWD; cd /l2 && bash -c 'cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // finding 8, bash: /start/-n
+      [
+        'pushd -- -n',
+        'bash',
+        'pushd -- -n && ls',
+        START,
+        '0:bash /start/-n inherited ls',
+      ],
+      // bash: /start
+      [
+        'pushd -n -- /tmp',
+        'bash',
+        'pushd -n -- /tmp && ls',
+        START,
+        '0:bash /start inherited ls',
+      ],
+      // finding 12, zsh: /tmp
+      ['chdir', 'zsh', 'chdir /tmp && ls', START, '0:zsh /tmp inherited ls'],
+      // bash: chdir: command not found
+      [
+        'chdir',
+        'bash',
+        'chdir /tmp && ls',
+        START,
+        '0:bash /start inherited ls',
+      ],
+      // finding 13, bash: //tmp
+      [
+        'cd //tmp',
+        'bash',
+        'cd //tmp && echo $PWD',
+        START,
+        '0:bash /tmp inherited echo //tmp',
+      ],
+      // zsh: /tmp
+      [
+        'cd //tmp',
+        'zsh',
+        'cd //tmp && echo $PWD',
+        START,
+        '0:zsh /tmp inherited echo /tmp',
+      ],
+      // dash and sh as bash: //tmp
+      [
+        'cd //tmp',
+        'posix',
+        'cd //tmp && echo $PWD',
+        START,
+        '0:posix /tmp inherited echo //tmp',
+      ],
+      // bash: /tmp
+      [
+        'cd ///tmp',
+        'bash',
+        'cd ///tmp && echo $PWD',
+        START,
+        '0:bash /tmp inherited echo /tmp',
+      ],
+      // review 3 finding 1. bash: /a: SHELLOPTS, once exported, gives a child bash the live options
+      [
+        'cd .. in a bash after set -P and export SHELLOPTS',
+        'bash',
+        "set -P; export SHELLOPTS; bash -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // bash: /a; the start environment exports SHELLOPTS
+      [
+        'cd .. in a bash after set -P, with SHELLOPTS in the start environment',
+        'bash',
+        "set -P; bash -c 'cd /l2 && cd .. && ls'",
+        startWith([['SHELLOPTS', setTo('braceexpand')]]),
+        '1:bash null inherited ls',
+      ],
+      // bash: /; SHELLOPTS not exported
+      [
+        'cd .. in a bash after set -P',
+        'bash',
+        "set -P; bash -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash / inherited ls',
+      ],
+      // bash: /a, and "SHELLOPTS: readonly variable": the child gets the live options
+      [
+        'cd .. in a bash after set -P and a refused read of SHELLOPTS',
+        'bash',
+        "set -P; read SHELLOPTS <<< braceexpand; export SHELLOPTS; bash -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // bash: /tmp
+      [
+        'cd to a name in a bash after shopt -s cdable_vars and export BASHOPTS',
+        'bash',
+        "shopt -s cdable_vars; export BASHOPTS; bash -c 'w=/tmp; cd w && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // review 3 finding 2. zsh: /a; physical is chase_links (zshoptions(1) OPTION ALIASES)
+      [
+        'cd .. after setopt physical',
+        'zsh',
+        'setopt physical; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after set -o physical',
+        'zsh',
+        'set -o physical; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /
+      [
+        'cd .. after setopt chaselinks and setopt nophysical',
+        'zsh',
+        'setopt chaselinks; setopt nophysical; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // /a
+      [
+        'cd .. in zsh --physical',
+        'bash',
+        "zsh --emulate sh --physical -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+      // /a
+      [
+        'cd .. in zsh -o physical',
+        'bash',
+        "zsh --emulate sh -o physical -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+      // review 3 finding 3. zsh: /a, and "unsetopt: no such option: chase-links"
+      [
+        'cd .. after unsetopt of a name with a -',
+        'zsh',
+        'setopt chaselinks; unsetopt chase-links; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /, and "setopt: no such option: -w": the words after a name are names
+      [
+        'cd .. after setopt of a name and -w, and unsetopt -w',
+        'zsh',
+        'setopt chaselinks -w; unsetopt -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // review 3 finding 4. zsh: /a; -o takes the rest of the cluster
+      [
+        'cd .. after set -ochaselinks',
+        'zsh',
+        'set -ochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after setopt -ochaselinks',
+        'zsh',
+        'setopt -ochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after emulate zsh -ochaselinks',
+        'zsh',
+        'emulate zsh -ochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // /a
+      [
+        'cd .. in zsh -ochaselinks',
+        'bash',
+        "zsh --emulate sh -ochaselinks -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+      // zsh: /; -A names an array and ends the options
+      [
+        'cd .. after set -A and -w',
+        'zsh',
+        'set -A arr -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // review 3 finding 5. bash: /a, and "set: -Z: invalid option": set changes nothing
+      [
+        'cd .. after set +P -Z',
+        'bash',
+        'set -P; set +P -Z; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // review 3 finding 6. bash: /tmp, and "shopt: -q: invalid shell option name"
+      [
+        'cd to a name after shopt -s cdable_vars -q',
+        'bash',
+        'shopt -s cdable_vars -q; w=/tmp; cd w && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: /tmp, and "shopt: nosuch: invalid shell option name"
+      [
+        'cd to a name after shopt -s of a bad name and cdable_vars',
+        'bash',
+        'shopt -s nosuch cdable_vars; w=/tmp; cd w && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // bash: "shopt: cannot set and unset shell options simultaneously", then "cd: w: No such file or directory"
+      [
+        'cd to a name after shopt -su cdable_vars',
+        'bash',
+        'shopt -su cdable_vars; w=/tmp; cd w && ls',
+        START,
+        '0:bash /start/w inherited ls',
+      ],
+      // bash: "shopt: -P: invalid option", then "cd: w: No such file or directory"
+      [
+        'cd to a name after shopt -sP cdable_vars',
+        'bash',
+        'shopt -sP cdable_vars; w=/tmp; cd w && ls',
+        START,
+        '0:bash /start/w inherited ls',
+      ],
+      // review 3 finding 7. zsh: /a; emulate -l only lists
+      [
+        'cd .. after emulate -l zsh',
+        'zsh',
+        'setopt chaselinks; emulate -l zsh >/dev/null; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after emulate -R zsh -o chaselinks',
+        'zsh',
+        'emulate -R zsh -o chaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a; -c runs its command in the mode and keeps this shell's options
+      [
+        'cd .. after emulate zsh -c',
+        'zsh',
+        'setopt chaselinks; emulate zsh -c true; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a, and "emulate: bad option: -X"
+      [
+        'cd .. after emulate -X zsh',
+        'zsh',
+        'setopt chaselinks; emulate -X zsh; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: "cd: no such file or directory: w"; in sh's letters -T is traps_async
+      [
+        'cd to a name after emulate sh and set -T',
+        'zsh',
+        'emulate sh; set -T; w=/tmp; cd w && ls',
+        START,
+        '0:zsh /start/w inherited ls',
+      ],
+      // zsh: /tmp
+      [
+        'cd to a name after set -T',
+        'zsh',
+        'set -T; w=/tmp; cd w && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // review 3 finding 10. bash: /a
+      [
+        'cd .. in bash -P',
+        'bash',
+        "bash -P -c 'cd /l2 && cd .. && ls'",
+        START,
+        '1:bash null inherited ls',
+      ],
+      // bash: /a; SHELLOPTS turns physical on after the flags
+      [
+        'cd .. in bash +P, with SHELLOPTS=physical in the start environment',
+        'bash',
+        "bash +P -c 'cd /l2 && cd .. && ls'",
+        startWith([['SHELLOPTS', setTo('physical')]]),
+        '1:bash null inherited ls',
+      ],
+      // bash: /a; -o lists the options before a word that starts with -, which set then reads
+      [
+        'cd .. after set -o -P',
+        'bash',
+        'set -o -P >/dev/null; cd /l2 && cd .. && ls',
+        START,
+        '0:bash null inherited ls',
+      ],
+      // zsh: /
+      [
+        'cd .. after setopt -onochaselinks',
+        'zsh',
+        'setopt chaselinks; setopt -onochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // zsh: /
+      [
+        'cd .. after set -onochaselinks',
+        'zsh',
+        'setopt chaselinks; set -onochaselinks; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // review 4 finding 1. zsh: /a; emulate reads the letters after the mode in the table of
+      // the shell that runs it, zsh's, where -w is chase_links
+      [
+        'cd .. after emulate sh -w',
+        'zsh',
+        'emulate sh -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after emulate -R ksh -w',
+        'zsh',
+        'emulate -R ksh -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /a
+      [
+        'cd .. after emulate -L sh -w in a function',
+        'zsh',
+        'f() { emulate -L sh -w; cd /l2 && cd .. && ls; }; f',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /tmp; -T is cdable_vars in zsh's table
+      [
+        'cd to a name after emulate sh -T',
+        'zsh',
+        'emulate sh -T; w=/tmp; cd w && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /, and "emulate: bad option: -w": ksh's table has no -w, and emulate changes nothing
+      [
+        'cd .. after emulate sh and emulate zsh -w',
+        'zsh',
+        'emulate sh; emulate zsh -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // zsh: /a, and "emulate: bad option: -w": the refused emulate leaves chase_links on
+      [
+        'cd .. after emulate sh, set -o chaselinks and emulate zsh -w',
+        'zsh',
+        'emulate sh; set -o chaselinks; emulate zsh -w; cd /l2 && cd .. && ls',
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // review 4 finding 4. zsh runs rm: emulate -c runs its command in this shell
+      [
+        'emulate sh -c',
+        'zsh',
+        "emulate sh -c 'rm -rf /x'",
+        START,
+        '0:zsh /start inherited rm -rf /x',
+      ],
+      // zsh: /tmp
+      [
+        'emulate sh -c and its cd',
+        'zsh',
+        "emulate sh -c 'cd /tmp || exit'; ls",
+        START,
+        '0:zsh /tmp inherited ls',
+      ],
+      // zsh: /a; the command runs with the emulated options
+      [
+        'emulate zsh -w -c and its cd ..',
+        'zsh',
+        "emulate zsh -w -c 'cd /l2 && cd .. && ls'",
+        START,
+        '0:zsh null inherited ls',
+      ],
+      // zsh: /; after the command every option is what it was before
+      [
+        'cd .. after emulate zsh -c and its setopt',
+        'zsh',
+        "emulate zsh -c 'setopt chaselinks'; cd /l2 && cd .. && ls",
+        START,
+        '0:zsh / inherited ls',
+      ],
+      // zsh: /start, and "emulate: bad option: -w": a refused emulate runs no command
+      [
+        "emulate zsh -w -c in sh's letters",
+        'zsh',
+        "emulate sh; emulate zsh -w -c 'cd /tmp'; ls",
+        START,
+        '0:zsh /start inherited ls',
+      ],
+      // review 4 finding 5. zsh runs rm: zsh's -O is correct_all and takes no word
+      [
+        'zsh -O -c',
+        'bash',
+        "zsh -O -c 'rm -rf /x'",
+        START,
+        '1:zsh null inherited rm -rf /x',
+      ],
+      // zsh: /tmp
+      [
+        'zsh -f -O -c and its cd',
+        'bash',
+        "zsh -f -O -c 'cd /tmp && ls'",
+        START,
+        '1:zsh null inherited ls',
+      ],
+    ] as const,
+    ([shape, variant, text, start, last]) =>
+      test(`the last command in ${variant} after ${shape} runs where the shell runs it`, () => {
+        // Act
+        const seen = commands(text, start, variant).at(-1);
+
+        // Assert
+        assert.equal(seen, last);
+      }),
+  );
+
+  // The words of the last command, null where the walk does not know one; each comment
+  // gives what the shell printed (HOME=/home/me).
+  void test.each(
+    [
+      // bash: of=~/x
+      [
+        'SHELLOPTS=posix in the start environment',
+        'bash',
+        'echo of=~/x',
+        startWith([['SHELLOPTS', setTo('posix')]]),
+        ['of=~/x'],
+      ],
+      // bash with no SHELLOPTS: of=/home/me/x
+      [
+        'a SHELLOPTS the walk does not know',
+        'bash',
+        'echo of=~/x',
+        startWith([['SHELLOPTS', UNKNOWN]]),
+        [null],
+      ],
+      // bash with no other variable: of=/home/me/x
+      [
+        'a start whose rest is unknown',
+        'bash',
+        'echo of=~/x',
+        startWith([], 'unknown'),
+        [null],
+      ],
+      // bash: of=~/x
+      [
+        'POSIXLY_CORRECT in the start environment',
+        'bash',
+        'echo of=~/x',
+        startWith([['POSIXLY_CORRECT', setTo('1')]]),
+        ['of=~/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'set -o posix and set +o posix',
+        'bash',
+        'set -o posix; set +o posix; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'a write of POSIXLY_CORRECT and its unset',
+        'bash',
+        'POSIXLY_CORRECT=1; unset POSIXLY_CORRECT; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // dash and sh as bash: of=~/x
+      ['no option', 'posix', 'echo of=~/x', START, ['of=~/x']],
+      // dash: set: Illegal option -o posix, and it exits; sh as bash: of=/home/me/x
+      ['set +o posix', 'posix', 'set +o posix; echo of=~/x', START, [null]],
+      // dash: of=~/x; sh as bash: of=/home/me/x
+      [
+        'unset POSIXLY_CORRECT',
+        'posix',
+        'unset POSIXLY_CORRECT; echo of=~/x',
+        START,
+        [null],
+      ],
+      // zsh: of=/home/me/x
+      [
+        'options[magicequalsubst]=on',
+        'zsh',
+        'options[magicequalsubst]=on; echo of=~/x',
+        START,
+        [null],
+      ],
+      // zsh: of=~/x
+      [
+        'emulate sh after setopt magicequalsubst',
+        'zsh',
+        'setopt magicequalsubst; emulate sh; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // zsh: of=/home/me/x
+      [
+        'a function that runs emulate -L zsh',
+        'zsh',
+        'setopt magicequalsubst; f() { emulate -L zsh; }; f; echo of=~/x',
+        START,
+        [null],
+      ],
+      // zsh: of=/home/me/x
+      [
+        'a function that sets localoptions and unsets magicequalsubst',
+        'zsh',
+        'setopt magicequalsubst; f() { setopt localoptions; unsetopt magicequalsubst; }; f; echo of=~/x',
+        START,
+        [null],
+      ],
+      // zsh: of=~/x
+      [
+        'a function that unsets magicequalsubst',
+        'zsh',
+        'setopt magicequalsubst; f() { unsetopt magicequalsubst; }; f; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // of=/home/me/x
+      [
+        'zsh --magicequalsubst',
+        'bash',
+        "zsh --emulate sh --magicequalsubst -c 'echo of=~/x'",
+        START,
+        [null],
+      ],
+      // zsh with x=-L: of=/home/me/x
+      [
+        'a function that runs emulate with a word the walk does not know',
+        'zsh',
+        'setopt magicequalsubst; f() { read x; emulate ${=x} zsh; unsetopt magicequalsubst; }; f; echo of=~/x',
+        START,
+        [null],
+      ],
+      // zsh with x='-o magicequalsubst': of=/home/me/x
+      [
+        'emulate sh with an option word the walk does not know',
+        'zsh',
+        'read x; emulate sh ${=x}; echo of=~/x',
+        START,
+        [null],
+      ],
+      // bash: [] of=/home/me/x, as `echo "[$POSIXLY_CORRECT]" of=~/x` printed
+      [
+        'set -o posix after local - in a function',
+        'bash',
+        'f() { local -; set -o posix; }; f; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // finding 7, bash: a[1]=/home/me/x a+=/home/me/x a[1]+=/home/me/x
+      [
+        'words shaped as an element or an append',
+        'bash',
+        'echo a[1]=~/x a+=~/x a[1]+=~/x',
+        START,
+        [null, 'a+=/home/me/x', null],
+      ],
+      // bash: a[1]=/home/me/x
+      [
+        'a word whose subscript holds an expansion',
+        'bash',
+        'i=1; echo a[$i]=~/x',
+        START,
+        [null],
+      ],
+      // bash: a[x=1]=~/x
+      [
+        'a word whose subscript holds an =',
+        'bash',
+        'echo a[x=1]=~/x',
+        START,
+        [null],
+      ],
+      // review 3 finding 1. bash: of=~/x
+      [
+        'set -o posix and export SHELLOPTS, in a child bash',
+        'bash',
+        "set -o posix; export SHELLOPTS; bash -c 'echo of=~/x'",
+        START,
+        [null],
+      ],
+      // bash: of=/home/me/x
+      [
+        'set -o posix, in a child bash',
+        'bash',
+        "set -o posix; bash -c 'echo of=~/x'",
+        START,
+        ['of=/home/me/x'],
+      ],
+      // review 3 finding 3. zsh: of=/home/me/x, and "unsetopt: no such option: magic-equal-subst"
+      [
+        'unsetopt of a name with a -',
+        'zsh',
+        'setopt magicequalsubst; unsetopt magic-equal-subst; echo of=~/x',
+        START,
+        [null],
+      ],
+      // review 3 finding 5. bash: of=/home/me/x, and "set: -Z: invalid option"
+      [
+        'set -o posix -Z',
+        'bash',
+        'set -o posix -Z; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x, and "set: bogus: invalid option name"
+      [
+        'set -o bogus -o posix',
+        'bash',
+        'set -o bogus -o posix; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x, and "set: bogus: invalid option name": the names before it hold
+      [
+        'set -o posix -o bogus',
+        'bash',
+        'set -o posix -o bogus; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // review 3 finding 7. zsh: of=/home/me/x
+      [
+        'emulate -l zsh',
+        'zsh',
+        'setopt magicequalsubst; emulate -l zsh >/dev/null; echo of=~/x',
+        START,
+        [null],
+      ],
+      // review 3 finding 8. bash: of=/home/me/x; the return gives back the unset POSIXLY_CORRECT, and the mode with it
+      [
+        'a local POSIXLY_CORRECT and its return',
+        'bash',
+        'f() { local POSIXLY_CORRECT=1; }; f; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x
+      [
+        'a local POSIXLY_CORRECT in its function',
+        'bash',
+        'f() { local POSIXLY_CORRECT=1; echo of=~/x; }; f',
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x
+      [
+        'a local POSIXLY_CORRECT unset in a function and its return',
+        'bash',
+        'f() { local POSIXLY_CORRECT; unset POSIXLY_CORRECT; }; f; echo of=~/x',
+        startWith([['POSIXLY_CORRECT', setTo('1')]]),
+        ['of=~/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'local - and set -o posix in a function',
+        'bash',
+        'f() { local -; set -o posix; }; f; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // review 3 finding 9. bash: of=~/x; the prefix of a special builtin stays
+      [
+        'POSIXLY_CORRECT=1 :',
+        'bash',
+        'POSIXLY_CORRECT=1 :; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x
+      [
+        'POSIXLY_CORRECT=1 export',
+        'bash',
+        'POSIXLY_CORRECT=1 export X=1; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'POSIXLY_CORRECT=1 true',
+        'bash',
+        'POSIXLY_CORRECT=1 true; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'POSIXLY_CORRECT=1 on a program',
+        'bash',
+        'POSIXLY_CORRECT=1 ls; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // review 3 finding 10. bash: of=~/x
+      [
+        'bash --posix',
+        'bash',
+        "bash --posix -c 'echo of=~/x'",
+        START,
+        ['of=~/x'],
+      ],
+      // review 4 finding 2. bash: of=~/x; the prefix turns POSIX mode on while eval runs
+      [
+        'POSIXLY_CORRECT=1 eval',
+        'bash',
+        "POSIXLY_CORRECT=1 eval 'echo of=~/x'",
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x | of=~/x; eval is a special builtin, whose prefix stays
+      [
+        'POSIXLY_CORRECT=1 eval and the command after it',
+        'bash',
+        "POSIXLY_CORRECT=1 eval 'echo of=~/x'; echo of=~/x",
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x
+      [
+        'POSIXLY_CORRECT=1 command eval',
+        'bash',
+        "POSIXLY_CORRECT=1 command eval 'echo of=~/x'",
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x | of=/home/me/x; command takes the special properties away
+      [
+        'POSIXLY_CORRECT=1 command eval and the command after it',
+        'bash',
+        "POSIXLY_CORRECT=1 command eval 'echo of=~/x'; echo of=~/x",
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x | of=/home/me/x
+      [
+        'POSIXLY_CORRECT=1 builtin eval and the command after it',
+        'bash',
+        "POSIXLY_CORRECT=1 builtin eval 'echo of=~/x'; echo of=~/x",
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x
+      [
+        'POSIXLY_CORRECT=1 on a function',
+        'bash',
+        'f() { echo of=~/x; }; POSIXLY_CORRECT=1 f',
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x | of=/home/me/x
+      [
+        'POSIXLY_CORRECT=1 on a function and the command after it',
+        'bash',
+        'f() { echo of=~/x; }; POSIXLY_CORRECT=1 f; echo of=~/x',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x; the prefix that stays is exported
+      [
+        'POSIXLY_CORRECT=1 : and a child bash',
+        'bash',
+        "POSIXLY_CORRECT=1 :; bash -c 'echo of=~/x'",
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x; the prefix is exported while the command runs
+      [
+        'POSIXLY_CORRECT=1 command eval of a child bash',
+        'bash',
+        `POSIXLY_CORRECT=1 command eval "bash -c 'echo of=~/x'"`,
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=/home/me/x; an unset in eval's text unsets the variable after the command too
+      [
+        'set -o posix and POSIXLY_CORRECT=1 command eval of an unset',
+        'bash',
+        "set -o posix; POSIXLY_CORRECT=1 command eval 'unset POSIXLY_CORRECT'; echo of=~/x",
+        START,
+        [null],
+      ],
+      // review 4 finding 3. bash: of=/home/me/x; a naked local leaves POSIXLY_CORRECT unset
+      [
+        'set -o posix and a naked local POSIXLY_CORRECT',
+        'bash',
+        'set -o posix; f() { local POSIXLY_CORRECT; echo of=~/x; }; f',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'set -o posix and a naked declare POSIXLY_CORRECT',
+        'bash',
+        'set -o posix; f() { declare POSIXLY_CORRECT; echo of=~/x; }; f',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'set -o posix and a naked typeset POSIXLY_CORRECT',
+        'bash',
+        'set -o posix; f() { typeset POSIXLY_CORRECT; echo of=~/x; }; f',
+        START,
+        ['of=/home/me/x'],
+      ],
+      // bash: of=/home/me/x
+      [
+        'a naked local POSIXLY_CORRECT, with POSIXLY_CORRECT in the start environment',
+        'bash',
+        'f() { local POSIXLY_CORRECT; echo of=~/x; }; f',
+        startWith([['POSIXLY_CORRECT', setTo('1')]]),
+        ['of=/home/me/x'],
+      ],
+      // bash: of=~/x; the return gives the variable back, and the mode with it
+      [
+        'set -o posix and a naked local POSIXLY_CORRECT, after the return',
+        'bash',
+        'set -o posix; f() { local POSIXLY_CORRECT; }; f; echo of=~/x',
+        START,
+        ['of=~/x'],
+      ],
+      // bash: of=~/x; a child still gets the caller's exported value
+      [
+        'a naked local POSIXLY_CORRECT and a child bash',
+        'bash',
+        "f() { local POSIXLY_CORRECT; bash -c 'echo of=~/x'; }; f",
+        startWith([['POSIXLY_CORRECT', setTo('1')]]),
+        ['of=~/x'],
+      ],
+      // bash: of=~/x
+      [
+        'a local POSIXLY_CORRECT set empty',
+        'bash',
+        'f() { local POSIXLY_CORRECT=; echo of=~/x; }; f',
+        START,
+        ['of=~/x'],
+      ],
+    ] as const,
+    ([shape, variant, text, start, values]) =>
+      test(`the words of the last command in ${variant} after ${shape} hold a ~ as the shell expands it`, () => {
+        // Act
+        const command = new ShellParser(SH_SYNTAX)
+          .parse(text, variant)
+          .walk(start)
+          .filter((item) => item.kind === 'program')
+          .toArray()
+          .at(-1);
+
+        // Assert
+        assert.deepEqual(
+          command?.args.map((arg) => (arg.kind === 'known' ? arg.value : null)),
+          values,
+        );
+      }),
+  );
 });
 
 suite('environment', () => {
+  // `printenv G` in bash 5.3.9, and in sh as dash 0.5.13 and as bash.
+  void test.each(
+    [
+      // bash: 1
+      [
+        'SHELLOPTS=allexport in the start environment',
+        'bash',
+        'G=1; git push',
+        startWith([['SHELLOPTS', setTo('allexport')]]),
+        setTo('1'),
+      ],
+      // dash: nothing; sh as bash: 1
+      [
+        'SHELLOPTS=allexport in the start environment',
+        'posix',
+        'G=1; git push',
+        startWith([['SHELLOPTS', setTo('allexport')]]),
+        MAYBE_UNSET,
+      ],
+      // bash with no SHELLOPTS: nothing; with SHELLOPTS=allexport: 1
+      [
+        'a start whose rest is unknown',
+        'bash',
+        'G=1; git push',
+        startWith([], 'unknown'),
+        MAYBE_UNSET,
+      ],
+      // bash: nothing
+      [
+        'a function that runs local - and set -a',
+        'bash',
+        'f() { local -; set -a; }; f; G=1; git push',
+        START,
+        undefined,
+      ],
+      // review 3 finding 4. zsh: nothing; -o takes the rest of the cluster, so no -a
+      [
+        'zsh -ochaselinks',
+        'bash',
+        "zsh --emulate sh -ochaselinks -c 'G=1; git push'",
+        START,
+        undefined,
+      ],
+      // review 3 finding 5. bash: nothing, and "set: -Z: invalid option"
+      ['set -a -Z', 'bash', 'set -a -Z; G=1; git push', START, undefined],
+      // bash: nothing, and "set: -i: invalid option"
+      ['set -a -i', 'bash', 'set -a -i; G=1; git push', START, undefined],
+      // bash: nothing; -o does not take -Z, which getopt refuses
+      ['set -a -o -Z', 'bash', 'set -a -o -Z; G=1; git push', START, undefined],
+      // bash: nothing; -o does not take +Z either
+      ['set -a +o +Z', 'bash', 'set -a +o +Z; G=1; git push', START, undefined],
+      // bash: 1; getopt takes allexport as -o's name, then set reads -a, and stops at -l
+      [
+        'set -oallexport',
+        'bash',
+        'set -oallexport; G=1; git push',
+        START,
+        setTo('1'),
+      ],
+      // review 3 finding 10. bash: 1
+      [
+        'bash -oa physical',
+        'bash',
+        "bash -oa physical -c 'G=1; git push'",
+        START,
+        setTo('1'),
+      ],
+      // dash: 1; sh as bash: "set: -I: invalid option", and it exits
+      [
+        'set -a -I, which dash takes and bash refuses',
+        'posix',
+        'set -a -I; G=1; git push',
+        START,
+        setTo('1'),
+      ],
+    ] as const,
+    ([shape, variant, text, start, value]) =>
+      test(`the environment of a ${variant} command after ${shape} holds what the shell exports`, () => {
+        // Act
+        const command = new ShellParser(SH_SYNTAX)
+          .parse(text, variant)
+          .walk(start)
+          .filter((item) => item.kind === 'program')
+          .toArray()
+          .at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(command.place.environment.variables.get('G'), value);
+      }),
+  );
+
+  // zsh 5.9.1 -f, `printenv G`: 1 after setopt allexport and set -o all_export, nothing
+  // without them.
+  void test.each(
+    [
+      ['setopt allexport', 'setopt allexport; G=1; git push', setTo('1')],
+      ['set -o all_export', 'set -o all_export; G=1; git push', setTo('1')],
+      ['no option', 'G=1; git push', undefined],
+    ] as const,
+    ([shape, text, value]) =>
+      test(`the environment of a zsh command after ${shape} holds what zsh exports`, () => {
+        // Act
+        const command = new ShellParser(SH_SYNTAX)
+          .parse(text, 'zsh')
+          .walk(START)
+          .filter((item) => item.kind === 'program')
+          .toArray()
+          .at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(command.place.environment.variables.get('G'), value);
+      }),
+  );
+
   void test.each(
     [
       [
@@ -2547,7 +4556,13 @@ suite('environment', () => {
         'su, which sets the variables of the user',
         `export FOO=1; su root -c 'git push'`,
         [],
-        { FOO: MAYBE_UNSET, IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          FOO: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
@@ -2636,21 +4651,39 @@ suite('environment', () => {
         'an export of a name the walk does not know, as maybe unset',
         'B=1; export "$n"; git push',
         [],
-        { IFS: MAYBE_UNSET, B: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          B: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'an export before an eval of a text the walk does not know, as maybe unset',
         'export A=1; eval "$x"; git push',
         [],
-        { IFS: MAYBE_UNSET, A: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          A: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'an export after an eval of a text the walk does not know, which may unset the variable, as maybe unset',
         'export A=1; eval "$x"; export A; git push',
         [],
-        { IFS: MAYBE_UNSET, A: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          A: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
@@ -2727,35 +4760,61 @@ suite('environment', () => {
         'an export of a name the walk does not know, as an unknown rest',
         'export "$n"; git push',
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'declare -x of a name the walk does not know, as an unknown rest',
         'declare -x "$n"; git push',
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'local -x of a name the walk does not know, as an unknown rest',
         'f(){ local -x "$n"; git push; }; f',
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'a write to a name the walk does not know under set -a, as an unknown rest',
         'H=1; set -a; read "$n" <<< /x; git push',
         [],
-        { IFS: MAYBE_UNSET, H: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          H: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'the unknown rest of the shell that starts a nested shell',
         `export "$n"; bash -c 'git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
@@ -2903,7 +4962,12 @@ suite('environment', () => {
         'an export of a name the walk does not know on the failing path of ||, as an unknown rest',
         '[ -n "$A" ] || export "$n"; git push',
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
@@ -2924,14 +4988,26 @@ suite('environment', () => {
         'declare -gx of a name the walk does not know under a local, as maybe unset',
         'export G=1; f(){ local G=2; declare -gx "$n"; }; f; git push',
         [],
-        { IFS: MAYBE_UNSET, G: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          G: MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
         'a function exported after an eval of a text the walk does not know, which may unset it, as maybe unset',
         'f(){ :; }; eval "$x"; export -f f; git push',
         [],
-        { IFS: MAYBE_UNSET, 'BASH_FUNC_f%%': MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+          'BASH_FUNC_f%%': MAYBE_UNSET,
+        },
         'unknown',
       ],
       [
@@ -2959,28 +5035,28 @@ suite('environment', () => {
         'the IFS zsh passes on as its environment gave it',
         `env IFS=: zsh -c 'IFS=q; unset IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
         'the IFS of a zsh that exported IFS and took the export back, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; typeset +x IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
         'the IFS of a zsh that exports IFS, as maybe unset',
         `env IFS=: zsh -c 'export IFS=q; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
         'the IFS of a zsh where one path took an export of IFS back, as maybe unset',
         `env IFS=: zsh -c 'if [ -n "$A" ]; then :; else export IFS=q; typeset +x IFS; fi; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -2994,7 +5070,7 @@ suite('environment', () => {
         'the IFS of a zsh whose function exported a local IFS, as maybe unset',
         `env IFS=: zsh -c 'f() { local IFS=q; export IFS; }; f; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -3015,7 +5091,7 @@ suite('environment', () => {
         'the default IFS of an export of IFS in a zsh of a clean start',
         `env -i zsh -c 'export IFS; git push'`,
         [],
-        { IFS: MAYBE_UNSET },
+        { IFS: MAYBE_UNSET, PWD: MAYBE_UNSET },
         'unknown',
       ],
       [
@@ -3043,8 +5119,22 @@ suite('environment', () => {
         'no unset variable for an export of a name the walk does not know',
         'export A=1; unset A; export "$n"; git push',
         [],
-        { IFS: MAYBE_UNSET },
+        {
+          BASHOPTS: MAYBE_UNSET,
+          SHELLOPTS: MAYBE_UNSET,
+          IFS: MAYBE_UNSET,
+          PWD: MAYBE_UNSET,
+        },
         'unknown',
+      ],
+      [
+        'the PWD the environment gives, which the start folder and cd replace, and OLDPWD',
+        'cd /tmp && git push',
+        [['PWD', setTo('/nowhere')]],
+        // bash prints OLDPWD=/start, but /nowhere may name /start through a symlink, which
+        // bash would keep as PWD (ADR 0010), so the walk does not know OLDPWD.
+        { PWD: setTo('/tmp'), OLDPWD: UNKNOWN },
+        'unset',
       ],
     ] as const,
     ([shape, text, start, expected, rest]) =>
@@ -3052,7 +5142,6 @@ suite('environment', () => {
         // Act
         const command = programs(text, {
           cwd: '/start',
-          home: '/home/me',
           environment: {
             variables: new Map<string, EnvironmentValue>(start),
             rest: 'unset',
@@ -3081,7 +5170,6 @@ suite('environment', () => {
         // Act
         const command = programs(text, {
           cwd: '/start',
-          home: '/home/me',
           environment: { variables: new Map(), rest: 'unknown' },
         }).at(-1);
 
@@ -3165,7 +5253,6 @@ suite('environment', () => {
         'unset',
         [
           ['unknown-option', 'docker'],
-          ['unknown-text', 'shopt'],
           ['unknown-text', 'git'],
         ],
       ],
@@ -3204,7 +5291,6 @@ suite('environment', () => {
         [
           ['unknown-option', 'zsh'],
           ['unknown-text', 'zsh'],
-          ['unknown-text', 'set'],
           ['unknown-text', 'git'],
         ],
       ],
@@ -3278,7 +5364,6 @@ suite('environment', () => {
           .parse(text, 'bash')
           .walk({
             cwd: '/start',
-            home: '/home/me',
             environment: {
               variables: new Map<string, EnvironmentValue>(variables),
               rest,
@@ -3300,7 +5385,6 @@ suite('environment', () => {
     // Act
     const command = programs('read -r x <<< git; $x push', {
       cwd: '/start',
-      home: '/home/me',
       environment: { variables: new Map([['IFS', setTo(':')]]), rest: 'unset' },
     }).at(-1);
 
@@ -3330,6 +5414,7 @@ suite('environment', () => {
     // Assert
     assert.ok(command?.place.kind === 'local');
     assert.deepEqual(Object.fromEntries(command.place.environment.variables), {
+      HOME: setTo('/home/me'),
       A: setTo('1'),
       B: setTo('2'),
     });
@@ -3342,7 +5427,13 @@ suite('environment', () => {
     // Assert
     assert.ok(command?.place.kind === 'local');
     assert.deepEqual(Object.fromEntries(command.place.variables), {
+      HOME: '/home/me',
       IFS: ' \t\n',
+      PWD: '/start',
+      // bash's mirrors of its live options, whose text names options the walk does not
+      // hold (bash 5.3: braceexpand:hashall:interactive-comments).
+      SHELLOPTS: null,
+      BASHOPTS: null,
       A: '1',
       B: '2',
     });
@@ -3399,12 +5490,228 @@ suite('words', () => {
       }),
   );
 
+  // Each row's comment gives what the shell printed with HOME=/home/me (bash 5.3.9,
+  // bash --posix as sh, zsh 5.9.1 -f): a `~` after `=` or `:` expands as words.ts says, and
+  // the walk gives null where it does not know whether the shell expands it.
+  void test.each(
+    [
+      // of=/home/me/x
+      [
+        'an argument shaped as an assignment',
+        'bash',
+        'echo of=~/x',
+        ['of=/home/me/x'],
+      ],
+      // a=/home/me:/home/me
+      [
+        'a ~ alone, and one after :',
+        'bash',
+        'echo a=~:~',
+        ['a=/home/me:/home/me'],
+      ],
+      // of=a:/home/me/b
+      [
+        'a ~ after a : of an argument shaped as an assignment',
+        'bash',
+        'echo of=a:~/b',
+        ['of=a:/home/me/b'],
+      ],
+      // a=b:/home/me/c
+      [
+        'a ~ after : past an expansion',
+        'bash',
+        'y=b; echo a=$y:~/c',
+        ['a=b:/home/me/c'],
+      ],
+      // a:~/b
+      [
+        'an argument not shaped as an assignment',
+        'bash',
+        'echo a:~/b',
+        ['a:~/b'],
+      ],
+      // --of=~/x
+      [
+        'an argument whose name is not one bash assigns',
+        'bash',
+        'echo --of=~/x',
+        ['--of=~/x'],
+      ],
+      // of=~x a=b=~/x: a quoted part in the tilde-prefix, and a second =
+      [
+        'a tilde-prefix that runs into a quote, and a ~ after a second =',
+        'bash',
+        'echo of=~"x" a=b=~/x',
+        [null, 'a=b=~/x'],
+      ],
+      // a script the walk does not read may set POSIXLY_CORRECT
+      [
+        'a script the walk does not read',
+        'bash',
+        '. ./x; HOME=/home/me; echo of=~/x',
+        [null],
+      ],
+      // of=~user/x, which another machine may expand
+      ["another user's home", 'bash', 'echo of=~user/x', [null]],
+      // ~/x and of=~/x
+      ['a quoted ~', 'bash', String.raw`echo \~/x of=\~/x`, ['~/x', 'of=~/x']],
+      // of=/home/me/x
+      [
+        'a for item shaped as an assignment',
+        'bash',
+        'for w in of=~/x; do echo $w; done',
+        ['of=/home/me/x'],
+      ],
+      // a:/home/me/b, in every shell
+      ['a value with ~ after :', 'bash', 'x=a:~/b; echo $x', ['a:/home/me/b']],
+      // a=~/b
+      [
+        'a value with ~ after a second =',
+        'bash',
+        'x=a=~/b; echo $x',
+        ['a=~/b'],
+      ],
+      // /home/me:/home/me/b
+      [
+        'a value that starts with ~ and has one after :',
+        'bash',
+        'x=~:~/b; echo $x',
+        ['/home/me:/home/me/b'],
+      ],
+      // bash a:~/b, zsh a:/home/me/b
+      ['a ~ after a quoted :', 'bash', String.raw`x=a\:~/b; echo $x`, [null]],
+      // a:/home/me/b
+      [
+        'an exported value with ~ after :',
+        'bash',
+        'export x=a:~/b; echo $x',
+        ['a:/home/me/b'],
+      ],
+      // x:~/b /home/me/c
+      [
+        'the elements of an array',
+        'bash',
+        'a=(echo x:~/b ~/c); "${a[@]}"',
+        ['x:~/b', '/home/me/c'],
+      ],
+      // x:/home/me/b /home/me/c
+      [
+        'the elements of an array',
+        'zsh',
+        'a=(echo x:~/b ~/c); "${a[@]}"',
+        ['x:/home/me/b', '/home/me/c'],
+      ],
+      // of=~/x
+      [
+        'POSIX mode that POSIXLY_CORRECT turns on',
+        'bash',
+        'POSIXLY_CORRECT=1; echo of=~/x',
+        ['of=~/x'],
+      ],
+      // of=~/x
+      [
+        'POSIX mode that set -o posix turns on',
+        'bash',
+        'set -o posix; echo of=~/x',
+        ['of=~/x'],
+      ],
+      // of=/home/me/x
+      [
+        'POSIX mode that set +o posix turns off',
+        'bash',
+        'set -o posix; set +o posix; echo of=~/x',
+        ['of=/home/me/x'],
+      ],
+      // of=~/x
+      [
+        'POSIX mode that shopt -so posix turns on',
+        'bash',
+        'shopt -so posix; echo of=~/x',
+        ['of=~/x'],
+      ],
+      [
+        'an option the walk does not know, which may be posix',
+        'bash',
+        'set -o "$o"; echo of=~/x',
+        [null],
+      ],
+      // of=~/x
+      ['bash --posix', 'bash', 'bash --posix -c "echo of=~/x"', ['of=~/x']],
+      // of=~/x
+      [
+        'an argument shaped as an assignment',
+        'posix',
+        'echo of=~/x',
+        ['of=~/x'],
+      ],
+      // a:/home/me/b
+      ['a value with ~ after :', 'posix', 'x=a:~/b; echo $x', ['a:/home/me/b']],
+      // of=~/x a:~/b
+      [
+        'arguments with ~ after = and :',
+        'zsh',
+        'echo of=~/x a:~/b',
+        ['of=~/x', 'a:~/b'],
+      ],
+      // a:/home/me/b
+      ['a value with ~ after :', 'zsh', 'x=a:~/b; echo $x', ['a:/home/me/b']],
+      // of=/home/me/x
+      [
+        'magic_equal_subst',
+        'zsh',
+        'setopt magic_equal_subst; echo of=~/x',
+        [null],
+      ],
+      // of=~/x
+      [
+        'magic_equal_subst turned off',
+        'zsh',
+        'setopt magicequalsubst; unsetopt MAGIC_EQUAL_SUBST; echo of=~/x',
+        ['of=~/x'],
+      ],
+      // zsh, with A set: of=/home/me/x
+      [
+        'magic_equal_subst on one path',
+        'zsh',
+        'if test -n "$A"; then setopt magic_equal_subst; fi; echo of=~/x',
+        [null],
+      ],
+      [
+        'an option the walk does not know, which may be magic_equal_subst',
+        'zsh',
+        'setopt "$o"; echo of=~/x',
+        [null],
+      ],
+    ] as const,
+    ([shape, variant, text, values]) =>
+      test(`the words of ${variant} after ${shape} hold a ~ expanded as the shell expands it`, () => {
+        // Act
+        const command = new ShellParser(SH_SYNTAX)
+          .parse(text, variant)
+          .walk(START)
+          .filter((item) => item.kind === 'program')
+          .toArray()
+          .at(-1);
+
+        // Assert
+        assert.deepEqual(
+          command?.args.map((arg) => (arg.kind === 'known' ? arg.value : null)),
+          values,
+        );
+      }),
+  );
+
   test('a known word gives its value and its text after quote removal', () => {
     // Arrange
     const start: Start = {
       cwd: '/start',
-      home: '/home/me',
-      environment: { variables: new Map([['T', setTo('tok')]]), rest: 'unset' },
+      environment: {
+        variables: new Map([
+          ['T', setTo('tok')],
+          ['HOME', setTo('/home/me')],
+        ]),
+        rest: 'unset',
+      },
     };
 
     // Act
@@ -3643,6 +5950,53 @@ suite('path and substitution', () => {
       }),
   );
 
+  // Each row was run in bash 5.3.9 with xtrace: the declaration passes, and the list
+  // after it runs.
+  void test.each(
+    [
+      [
+        'a pipe after a declaration before &&',
+        'f() { :; } && nx run a:t | tail && git push',
+      ],
+      [
+        'a declaration in the middle of an && list',
+        'chmod +x h && f() { :; } && git push | tail && echo pushed',
+      ],
+      [
+        'a declaration before && in a loop body',
+        'while :; do f() { :; } && a | b; break; done',
+      ],
+    ] as const,
+    ([shape, text]) =>
+      test(`each frame of a command's path stands in the statement of the frame around it, for ${shape}`, () => {
+        // Arrange
+        const line = new ShellParser(SH_SYNTAX).parse(text, 'bash');
+        const holding = (frame: PathFrame) =>
+          frame.kind === 'list'
+            ? frame.list[frame.index]!
+            : frame.cmd[frame.side];
+
+        // Act
+        const commands = line
+          .walk(START)
+          .filter((item) => item.kind === 'program')
+          .toArray();
+
+        // Assert
+        assert.ok(commands.length > 0);
+        for (const { path, stmt } of commands) {
+          assert.equal(
+            path[0]?.kind === 'list' && path[0].list,
+            line.file.stmts,
+          );
+          for (const [i, frame] of path.entries())
+            if (i > 0 && frame.kind === 'binary')
+              assert.equal(holding(path[i - 1]!)?.cmd, frame.cmd);
+          assert.equal(holding(path.at(-1)!), stmt);
+        }
+      }),
+  );
+
   test('a command keeps its path after the walk moves on', () => {
     // Act
     const paths = programs('a; b && c').map((command) =>
@@ -3675,6 +6029,32 @@ suite('control flow', () => {
         'a declaration before ||, which skips the right side',
         'f() { :; } || echo no; echo after',
         ['0:bash /start inherited echo after'],
+      ],
+      // bash and zsh print `no`: the `!` negates the declaration alone.
+      [
+        'a negated declaration before ||',
+        '! f() { :; } || echo no',
+        ['0:bash /start inherited echo no'],
+      ],
+      // bash and zsh print nothing.
+      ['a negated declaration before &&', '! f() { :; } && echo yes', []],
+      // bash prints `no`: the `!` negates the pipeline the declaration starts.
+      [
+        'a negated declaration that starts a pipeline, before ||',
+        '! f() { :; } | cat || echo no',
+        ['0:bash /start inherited cat', '0:bash /start inherited echo no'],
+      ],
+      // bash and zsh print `no`: && and || group from the left.
+      [
+        'a declaration on the right of && before ||',
+        'false && g() { :; } || echo no',
+        ['0:bash /start inherited false', '0:bash /start inherited echo no'],
+      ],
+      // bash prints `no`.
+      [
+        'a negated declaration before && and a declaration before ||',
+        '! f() { :; } && g() { :; } || echo no',
+        ['0:bash /start inherited echo no'],
       ],
       [
         'a declaration before &&, whose body is only its braces',
@@ -3796,19 +6176,21 @@ suite('control flow', () => {
         'cd /usr; if test -n "$A"; then cd /var; fi; git push',
         [
           '0:bash /start inherited cd /usr',
-          '0:bash /usr inherited test -n $A',
-          '0:bash /usr inherited cd /var',
+          '0:bash null inherited test -n $A',
+          '0:bash null inherited cd /var',
           '0:bash null inherited git push',
         ],
         {},
       ],
       [
         'a cd to the same folder in an if and its else',
-        'if test -n "$A"; then cd /usr; else cd /usr; fi; git push',
+        'if test -n "$A"; then cd /usr || exit; else cd /usr || exit; fi; git push',
         [
           '0:bash /start inherited test -n $A',
           '0:bash /start inherited cd /usr',
+          '0:bash null inherited exit',
           '0:bash /start inherited cd /usr',
+          '0:bash null inherited exit',
           '0:bash /usr inherited git push',
         ],
         {},
@@ -3969,7 +6351,7 @@ suite('control flow', () => {
           '0:bash /start inherited trap git push EXIT',
           '0:bash /start inherited test -n $A',
           '0:bash /start inherited cd /usr',
-          '0:bash /usr inherited exit',
+          '0:bash null inherited exit',
           '0:bash /start inherited cd /var',
           '0:bash null inherited git push',
         ],
@@ -4163,10 +6545,7 @@ suite('control flow', () => {
       [
         'builtin cd, which runs the builtin past a function of its name',
         'cd() { a; }; builtin cd sub; git push',
-        [
-          '0:bash /start inherited cd sub',
-          '0:bash /start/sub inherited git push',
-        ],
+        ['0:bash /start inherited cd sub', '0:bash null inherited git push'],
         {},
       ],
       [
@@ -4303,7 +6682,7 @@ suite('control flow', () => {
         [
           '0:bash /start inherited f',
           '0:bash /start inherited cd d 5',
-          '0:bash /start/d 5 inherited git push',
+          '0:bash null inherited git push',
         ],
         {},
       ],
@@ -4313,7 +6692,7 @@ suite('control flow', () => {
         [
           '0:bash /start inherited f',
           '0:bash /start inherited cd d5',
-          '0:bash /start/d5 inherited git push',
+          '0:bash null inherited git push',
         ],
         {},
       ],
@@ -4443,7 +6822,7 @@ suite('control flow', () => {
         [
           '0:bash /start inherited builtin cd /usr',
           '0:bash /start inherited cd /tmp',
-          '0:bash /tmp inherited git push',
+          '0:bash null inherited git push',
         ],
         {},
       ],
@@ -4637,7 +7016,7 @@ suite('control flow', () => {
       ],
       [
         'the folder of the call',
-        'f(){ git push; }; cd /usr; f',
+        'f(){ git push; }; cd /usr && f',
         ['0:bash /usr inherited git push'],
       ],
       [
@@ -4648,7 +7027,7 @@ suite('control flow', () => {
       [
         'a folder it moves to, after the call',
         'f(){ cd /usr; }; f; git push',
-        ['0:bash /usr inherited git push'],
+        ['0:bash null inherited git push'],
       ],
     ] as const,
     ([shape, text, expected]) =>
@@ -4700,7 +7079,7 @@ suite('control flow', () => {
         [
           '0:mksh /start inherited eval cd /tmp',
           '0:mksh /start inherited cd /tmp',
-          '0:mksh /tmp inherited git push',
+          '0:mksh null inherited git push',
         ],
       ],
       [

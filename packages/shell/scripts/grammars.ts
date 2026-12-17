@@ -801,6 +801,7 @@ const COLONS: Record<Argument, string> = {
   none: '',
   required: ':',
   optional: '::',
+  'unless-option': ';',
 };
 
 // The union of two owners' grammars: an option both have with another argument is

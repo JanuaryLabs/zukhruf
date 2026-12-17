@@ -9,7 +9,6 @@ import type {
 } from './reached.ts';
 import { type Alias, type Ready, type Scope, join } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
-import type { ShellVariant } from './shell-variant.ts';
 
 // Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
 // function (`return`), or out of the loop that many loops up (`break N`, `continue N`).
@@ -92,7 +91,6 @@ export function isReady(walker: Walker, ready: Ready): boolean {
 export interface Walker {
   readonly parser: ShellParser;
   readonly source: Buffer;
-  readonly variant: ShellVariant;
   readonly depth: number;
   // How many scripts that eval, an alias or env -S make stand around this one, and the
   // walker of the one around it (null for a line or a nested shell's script).
@@ -105,10 +103,12 @@ export interface Walker {
   // The host of ssh or the container of docker, for a script that runs there.
   readonly remote: RemotePlace | null;
   readonly repeated: boolean;
-  readonly home: string | null;
   readonly script: Script;
   // The statements a `time` keyword holds, whose words begin with time's options.
   readonly timed: Set<Stmt>;
+  // The statements whose status an `&&`, an `||` or a condition tests: a cd there keeps
+  // its path that moved apart from its path that failed (see `tested`).
+  readonly tested: Set<Stmt>;
   // The script that the left side of a pipe writes, by the statement on its right side
   // (null when it is not literal text): a shell there with no script of its own runs it.
   readonly piped: Map<Stmt, string | null>;

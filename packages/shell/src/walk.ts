@@ -13,7 +13,6 @@ import {
   type Command,
   type File,
   type ForClause,
-  type FuncDecl,
   type IfClause,
   type LetClause,
   type Lit,
@@ -27,14 +26,30 @@ import {
   walk,
 } from 'sh-syntax/sync';
 
-import { declare } from './declarations.ts';
+import { declare, saveOptions } from './declarations.ts';
 import {
   MAYBE_UNSET,
   UNKNOWN,
   exportedEnvironment,
   localPlace,
 } from './environment.ts';
+import { type FolderCommand, cd, popd, pushd } from './folder.ts';
 import { returned } from './frames.ts';
+import { PROGRAM_KEYS } from './npm-exec.ts';
+import {
+  emulateCommand,
+  setCommand,
+  setoptCommand,
+  shellFlags,
+  shoptCommand,
+} from './option-commands.ts';
+import {
+  type ShellOptions,
+  flagged,
+  forgetOptions,
+  isBashOptions,
+  sameOptions,
+} from './options.ts';
 import type {
   Assignment,
   Environment,
@@ -47,6 +62,7 @@ import type {
   Script,
   Start,
   UnknownProgramCommand,
+  Word,
   Wrapped,
 } from './reached.ts';
 import {
@@ -66,15 +82,19 @@ import { unread, unreadEnds, unreadFrom } from './unread.ts';
 import {
   assignVariable,
   elementName,
+  exportVariable,
   exportWritten,
   forget,
   forgetAll,
   forgetNumber,
   holdsNoWrite,
+  posixFollows,
+  setShellOptions,
   setVariable,
   target,
   unexportVariable,
 } from './variable-writes.ts';
+import { type Variable, joinVariable, sameVariable } from './variables.ts';
 import {
   type Edge,
   type Ends,
@@ -175,8 +195,7 @@ export function* walkLine(
   yield* walkScript(
     file,
     text,
-    variant,
-    startScope(start.cwd, start.home, start.environment, variant),
+    startScope(start.cwd, start.environment, variant),
     {
       parser,
       depth: 0,
@@ -196,7 +215,6 @@ export function* walkLine(
 function* walkScript(
   file: File,
   text: string,
-  variant: ShellVariant,
   scope: Scope,
   {
     parser,
@@ -213,10 +231,11 @@ function* walkScript(
   }: ScriptStart,
 ): Generator<Reached, Ends, undefined> {
   const source = Buffer.from(text);
+  const { variant } = scope.options;
   const known: Known = {
     cwd: scope.cwd,
-    home: scope.home,
     variables: scope.variables.clone(),
+    options: scope.options,
   };
   const script: Script = {
     kind: 'script',
@@ -225,13 +244,12 @@ function* walkScript(
     variant,
     depth,
     place: remote ?? localPlace(scope.cwd, exportedEnvironment(scope), scope),
-    word: (node) => toWord(source, node, known),
+    word: (node) => toWord(source, node, known, 'any'),
   };
   yield script;
   const walker: Walker = {
     parser,
     source,
-    variant,
     depth,
     rereads,
     outer,
@@ -239,9 +257,9 @@ function* walkScript(
     top: null,
     remote,
     repeated,
-    home: scope.home,
     script,
     timed: new Set(),
+    tested: new Set(),
     piped: new Map(),
     path: [],
     substitution: null,
@@ -321,13 +339,56 @@ function* statement(
   for (const redirect of stmt.redirs)
     yield* substitutions(walker, stmt, redirect, scope);
   if (!stmt.cmd) return next(scope);
-  if (!stmt.background)
-    return yield* command(walker, stmt, scope, stdoutRedirected);
+  if (!stmt.background) {
+    const before = optionVariables(scope);
+    const ends = yield* command(walker, stmt, scope, stdoutRedirected);
+    for (const at of ends.values()) optionsWritten(before, at);
+    return ends;
+  }
   // `cmd &` runs in a subshell: no path of this shell leaves through it.
   yield* subshell(walker, scope, (own) =>
     command(walker, stmt, own, stdoutRedirected),
   );
   return next(scope);
+}
+
+// The variables that hold options, and the options, before a statement.
+interface OptionVariables {
+  readonly options: ShellOptions;
+  readonly posixly: Variable;
+  readonly zsh: Variable;
+}
+
+const optionVariables = (scope: Scope): OptionVariables => ({
+  options: scope.options,
+  posixly: scope.variables.get('POSIXLY_CORRECT'),
+  zsh: scope.variables.get('options'),
+});
+
+// Whether the last command of a pipe runs in this shell: always in zsh, never in mksh,
+// and in bash as `shopt lastpipe` says.
+function lastpipeState(options: ShellOptions): boolean | null {
+  if (options.variant === 'zsh') return true;
+  if (options.variant === 'mksh') return false;
+  return options.lastpipe;
+}
+
+// After a statement that changed POSIXLY_CORRECT, bash's POSIX mode follows it (see
+// posixFollows). zsh's `options` array holds each option by name,
+// `options[chaselinks]=on` turns it on (zsh 5.9.1 Src/params.c, zshmodules(1)
+// zsh/parameter); after a write to it any option may have changed.
+function optionsWritten(before: OptionVariables, scope: Scope): void {
+  const { options } = scope;
+  if (options.variant === 'zsh') {
+    if (
+      sameOptions(before.options, options) &&
+      scope.variables.get('options') !== before.zsh
+    )
+      scope.options = forgetOptions(options);
+    return;
+  }
+  if (scope.variables.get('POSIXLY_CORRECT') !== before.posixly)
+    posixFollows(scope);
 }
 
 // The arithmetic operators that assign to their left side: `=`, `+=` and the others.
@@ -464,7 +525,7 @@ function testedElementHidesWrites(
     node.x?.type !== 'Word'
   )
     return false;
-  const value = wordValue(walker.source, node.x, scope);
+  const value = wordValue(walker.source, node.x, scope, 'any');
   const element = elementName(value);
   return (
     value === null || (element !== null && !holdsNoWrite(scope, element.index))
@@ -482,7 +543,7 @@ function hidesWrites(
     if (expr === null) return false;
     switch (expr.type) {
       case 'Word': {
-        const value = wordValue(walker.source, expr, scope);
+        const value = wordValue(walker.source, expr, scope, 'any');
         return value === null || !holdsNoWrite(scope, value);
       }
       case 'ParenArithm':
@@ -585,19 +646,15 @@ function* command(
         // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x;
         // so do bash and sh under `shopt -s lastpipe`, and where it may hold, the paths
         // that run it in a subshell leave this shell as it was.
-        const lastpipe =
-          walker.variant === 'zsh' ||
-          (walker.variant !== 'mksh' && scope.lastpipe !== false);
-        if (lastpipe) {
+        const lastpipe = lastpipeState(scope.options);
+        if (lastpipe !== false) {
           const before = clone(scope);
           const ends = yield* framed(
             walker,
             { kind: 'binary', cmd, side: 'y' },
             () => statement(walker, cmd.y, scope, filtered),
           );
-          return walker.variant === 'zsh' || scope.lastpipe === true
-            ? ends
-            : merge(ends, next(before));
+          return lastpipe === true ? ends : merge(ends, next(before));
         }
         yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
           subshell(walker, scope, (own) =>
@@ -714,16 +771,6 @@ function* command(
       );
       return next(scope);
     case 'FuncDecl': {
-      // mvdan/sh reads `f() { :; } && echo yes` as one declaration whose body is the
-      // whole list. bash declares f with `{ :; }` and runs the list with the declaration
-      // in its first place, where it passes.
-      if (cmd.body?.cmd?.type === 'BinaryCmd')
-        return yield* command(
-          walker,
-          { ...stmt, cmd: declaredFirst(cmd.body.cmd, cmd) },
-          scope,
-          filtered,
-        );
       // The body runs at each call (see `functionCall`), and not here.
       if (cmd.body === null) return next(scope);
       const declaration: Declaration = {
@@ -740,23 +787,43 @@ function* command(
         ),
       };
       // Under `set -a` bash exports each function it declares, to bash and sh.
-      const exports = walker.variant === 'bash' || walker.variant === 'posix';
+      const exports = isBashOptions(scope.options);
       for (const name of [cmd.name, ...cmd.names]) {
         if (!name) continue;
         scope.functions.set(name.value, { kind: 'declared', declaration });
         if (exports)
-          exportWritten(scope.exportedFunctions, name.value, scope.allexport);
+          exportWritten(
+            scope.exportedFunctions,
+            name.value,
+            scope.options.allexport,
+          );
       }
       return next(scope);
     }
     case 'DeclClause': {
       yield* substitutions(walker, stmt, cmd.args, scope);
+      if (POSIX_SPECIAL.includes(cmd.variant?.value ?? ''))
+        keepsPosixlyCorrect(
+          posixlyPrefix(
+            cmd.assigns.flatMap((assign) =>
+              assign.name === null
+                ? []
+                : [
+                    {
+                      name: assign.name.value,
+                      value: assignedWord(walker.source, assign, scope),
+                    },
+                  ],
+            ),
+          ),
+          scope,
+        );
       // mvdan/sh reads `export`, `declare`, `local`, `typeset` and `readonly` as a clause,
       // but bash runs a function of the name in their place.
       const called =
         cmd.variant === null
           ? undefined
-          : lookupFunction(walker, cmd.variant.value, scope);
+          : lookupFunction(cmd.variant.value, scope);
       if (called === undefined || cmd.variant === null)
         return next(declare(walker, cmd, scope));
       return yield* clauseCall(
@@ -778,7 +845,7 @@ function* command(
       return next(scope);
     }
     case 'LetClause': {
-      const called = lookupFunction(walker, 'let', scope);
+      const called = lookupFunction('let', scope);
       if (called !== undefined) {
         yield* substitutions(walker, stmt, cmd, scope);
         return yield* clauseCall(
@@ -846,28 +913,6 @@ function* andOr(
     : { passed: join(left.passed, right.passed), failed: right.failed, jumped };
 }
 
-// The list of a declaration whose body mvdan/sh read as a list, with the declaration of
-// the list's first statement in that statement's place.
-function declaredFirst(list: BinaryCmd, declaration: FuncDecl): BinaryCmd {
-  const first = list.x;
-  if (first === null) return list;
-  return {
-    ...list,
-    x:
-      first.cmd?.type === 'BinaryCmd'
-        ? { ...first, cmd: declaredFirst(first.cmd, declaration) }
-        : {
-            ...first,
-            cmd: { ...declaration, body: first },
-            redirs: [],
-            negated: false,
-            background: false,
-            coprocess: false,
-            disown: false,
-          },
-  };
-}
-
 // A part of an `&&` or `||` list by its status: a list in it keeps them apart (swapped by
 // `!`); for any other statement both are the paths that fall through it.
 function* tested(
@@ -890,6 +935,10 @@ function* tested(
       : list;
   }
   const cwd = scope.cwd;
+  const folderVariables = ['PWD', 'OLDPWD'].map(
+    (name) => [name, scope.variables.get(name)] as const,
+  );
+  if (stmt !== null) walker.tested.add(stmt);
   const jumped = yield* statement(walker, stmt, scope, filtered);
   const fallen = takeNext(jumped);
   if (fallen === undefined)
@@ -900,9 +949,11 @@ function* tested(
       ? { passed: undefined, failed: fallen, jumped }
       : { passed: fallen, failed: undefined, jumped };
   // A command that fails may have failed before it changed the folder: a `cd` that
-  // fails stays where it was.
+  // fails stays where it was, and PWD and OLDPWD hold what they held, or what it wrote.
   const failed = clone(fallen);
   if (failed.cwd !== cwd) failed.cwd = null;
+  for (const [name, was] of folderVariables)
+    failed.variables.update(name, (now) => joinVariable(was, now));
   return stmt?.negated
     ? { passed: failed, failed: fallen, jumped }
     : { passed: fallen, failed, jumped };
@@ -1181,10 +1232,10 @@ function loopValues(
   if (loop?.type !== 'WordIter' || loop.name === null) return null;
   const names = [loop.name, ...loop.names].map(({ value }) => value);
   const fields =
-    loop.inPos.line === 0 || cmd.select || walker.variant === 'zsh'
+    loop.inPos.line === 0 || cmd.select || scope.options.variant === 'zsh'
       ? null
       : loop.items.map((item) =>
-          wordFields(walker.source, item, scope, walker.variant),
+          wordFields(walker.source, item, scope, 'word'),
         );
   return {
     names,
@@ -1250,16 +1301,30 @@ function passStdin(
   for (const side of sides) if (side !== null) walker.piped.set(side, text);
 }
 
-// A word before a program: its text, and its value when the walk knows it.
-interface PrefixWord {
-  readonly text: string;
+// A variable that a word before a program sets: its name (null where the walk does not
+// know it, so it may be any variable) and its value (null where the walk does not know
+// it).
+interface Setting {
+  readonly name: string | null;
   readonly value: string | null;
 }
 
-// What an env wrapper does to the environment, with the word of each NAME=value.
+// What an env wrapper does to the environment, with the variable of each NAME=value.
 type Change =
   | Exclude<EnvironmentEdit, { kind: 'set' }>
-  | { readonly kind: 'set'; readonly word: PrefixWord };
+  | { readonly kind: 'set'; readonly setting: Setting };
+
+// The variable of an operand that env or sudo reads as NAME=value: GNU env (env.c) and
+// sudo (parse_args.c) split it at its first `=` and set any name, `npm_config_script-shell`
+// too. Where the walk does not know the word, the name is the text before its first `=`
+// when that text has no quote, expansion or pattern; else the walk does not know it.
+function operandSetting(value: string | null, written: string): Setting {
+  if (value !== null) {
+    const eq = value.indexOf('=');
+    return { name: value.slice(0, eq), value: value.slice(eq + 1) };
+  }
+  return { name: /^([^=$`'"\\*?[{~\s]+)=/.exec(written)?.[1] ?? null, value };
+}
 
 // The environment a program starts with: `base`, then its own assignments (`NAME=value
 // cmd`), then what each wrapper in front of it does: env -i, --ignore-environment or `-`
@@ -1269,26 +1334,23 @@ type Change =
 // names.
 function processEnvironment(
   base: Environment,
-  assigns: readonly PrefixWord[],
+  assigns: readonly Setting[],
   changes: readonly Change[],
 ): Environment {
   const environment = new Map(base.variables);
   let rest = base.rest;
-  const assign = ({ text, value }: PrefixWord) => {
-    const name = /^([A-Za-z_]\w*)=/.exec(text)?.[1];
-    if (name === undefined) return;
-    environment.set(
-      name,
-      value === null
-        ? UNKNOWN
-        : { kind: 'set', value: value.slice(name.length + 1) },
-    );
+  const assign = ({ name, value }: Setting) => {
+    if (name === null) {
+      for (const known of environment.keys()) environment.set(known, UNKNOWN);
+      rest = 'unknown';
+    } else
+      environment.set(name, value === null ? UNKNOWN : { kind: 'set', value });
   };
   for (const word of assigns) assign(word);
   for (const change of changes)
     switch (change.kind) {
       case 'set':
-        assign(change.word);
+        assign(change.setting);
         break;
       case 'unset':
         if (change.name !== null) environment.delete(change.name);
@@ -1317,7 +1379,7 @@ const lexemes = (
   known: Known,
 ): Lexeme[] =>
   args.map((node) => {
-    const value = wordValue(source, node, known);
+    const value = wordValue(source, node, known, 'word');
     return { node, value, written: value ?? nodeText(source, node) };
   });
 
@@ -1333,13 +1395,15 @@ interface Taken {
 // What a script runs besides the program: env -S's string, read again in this shell (null
 // when the walk does not know it); the script that a runner's -c gives sh (null when the
 // walk does not know it); the shell npm starts with no command, which reads its script
-// from stdin; or the words after an option that the wrapper's synopsis does not have,
-// which the walk cannot read.
+// from stdin; the words after an option that the wrapper's synopsis does not have, which
+// the walk cannot read; or npm under an environment that may set a key of its config that
+// changes what it runs.
 type Runs =
   | { readonly kind: 'split'; readonly script: string | null }
   | { readonly kind: 'sh'; readonly script: string | null }
   | { readonly kind: 'stdin' }
-  | { readonly kind: 'unknown-option' };
+  | { readonly kind: 'unknown-option' }
+  | { readonly kind: 'npm-environment' };
 
 // The program word of a simple command, past wrappers such as sudo, env and timeout, or
 // past only the precommands that keep a builtin in this shell (command, builtin, noglob,
@@ -1466,7 +1530,10 @@ function redirection(
   return {
     fd: node.n === null ? null : Number(node.n.value),
     op: walker.source.subarray(node.opPos.offset, end).toString().trim(),
-    target: node.word === null ? null : toWord(walker.source, node.word, known),
+    target:
+      node.word === null
+        ? null
+        : toWord(walker.source, node.word, known, 'word'),
     node,
   };
 }
@@ -1482,7 +1549,8 @@ function simpleCommand(
   scope: Scope,
   filtered: boolean,
 ): ProgramCommand | UnknownProgramCommand {
-  const word = (lexeme: Lexeme) => toWord(walker.source, lexeme.node, scope);
+  const word = (lexeme: Lexeme) =>
+    toWord(walker.source, lexeme.node, scope, 'word');
   const wrappers: Wrapped[] = found.wrappers.map(({ name, from, to }) => ({
     name,
     words: words.slice(from, to).map(word),
@@ -1499,16 +1567,16 @@ function simpleCommand(
   );
   const environment = processEnvironment(
     exportedEnvironment(scope),
-    assigns.map((assign) => {
-      const text = nodeText(walker.source, assign);
-      if (assign.name === null || assign.array !== null)
-        return { text, value: null };
-      const value = assign.value
-        ? wordValue(walker.source, assign.value, scope)
-        : '';
+    assigns.map((assign): Setting => {
+      const name = assign.name?.value ?? null;
+      // `a+=x`, `a[1]=x` and `a=(x)` give a value the walk does not take apart.
+      if (assign.append || assign.index !== null || assign.array !== null)
+        return { name, value: null };
       return {
-        text,
-        value: value === null ? null : `${assign.name.value}=${value}`,
+        name,
+        value: assign.value
+          ? wordValue(walker.source, assign.value, scope, 'assignment')
+          : '',
       };
     }),
     found.wrappers.flatMap(({ edits }) =>
@@ -1517,7 +1585,7 @@ function simpleCommand(
         const { node, value } = words[edit.at]!;
         return {
           kind: 'set',
-          word: { text: value ?? scriptText(walker.source, node), value },
+          setting: operandSetting(value, scriptText(walker.source, node)),
         };
       }),
     ),
@@ -1542,7 +1610,7 @@ function simpleCommand(
     return { ...shared, kind: 'unknown-program', program };
   // A brace expansion, a pattern or a split in the program word makes words that the walk
   // does not name (a split one is read again as its fields before it gets here).
-  const fields = wordFields(walker.source, program.node, scope, walker.variant);
+  const fields = wordFields(walker.source, program.node, scope, 'word');
   return fields?.length === 1 && fields[0] === program.value
     ? { ...shared, kind: 'program', program, name: baseName(program.value) }
     : {
@@ -1564,7 +1632,7 @@ function joinedScript(
 ): string | null {
   const parts = words.map(
     ({ node }) =>
-      wordFields(walker.source, node, known, walker.variant)?.join(' ') ?? null,
+      wordFields(walker.source, node, known, 'word')?.join(' ') ?? null,
   );
   return parts.every((part) => part !== null) ? parts.join(' ') : null;
 }
@@ -1583,12 +1651,7 @@ function splitCommand(
   const written = (node: Assign | SyntaxWord) => nodeText(walker.source, node);
   let split = false;
   const head = words.slice(0, found.reads).map((lexeme) => {
-    const fields = wordFields(
-      walker.source,
-      lexeme.node,
-      scope,
-      walker.variant,
-    );
+    const fields = wordFields(walker.source, lexeme.node, scope, 'word');
     if (
       lexeme.value === null ||
       fields === null ||
@@ -1850,12 +1913,11 @@ const POSIX_EITHER: ReadonlySet<string> = new Set(['source', 'local']);
 // walk did not read declared (see Shadowed). Undefined when the builtin or program runs.
 type Called = ShellFunction | { readonly kind: 'any' };
 
-function lookupFunction(
-  walker: Walker,
-  name: string,
-  scope: Scope,
-): Called | undefined {
-  if (name.includes('/') || BUILTINS_FIRST.get(walker.variant)?.has(name))
+function lookupFunction(name: string, scope: Scope): Called | undefined {
+  if (
+    name.includes('/') ||
+    BUILTINS_FIRST.get(scope.options.variant)?.has(name)
+  )
     return undefined;
   const declared = scope.functions.get(name);
   if (declared === undefined) {
@@ -1864,7 +1926,7 @@ function lookupFunction(
     return scope.importsAny ? { kind: 'unknown', paths: 'some' } : undefined;
   }
   return declared.kind === 'declared' &&
-    walker.variant === 'posix' &&
+    scope.options.variant === 'posix' &&
     POSIX_EITHER.has(name)
     ? { kind: 'maybe', declaration: declared.declaration }
     : declared;
@@ -1891,7 +1953,7 @@ function functionAt(
   for (; at < words.length; at += 1) {
     const name = words[at]!.value;
     if (name === null) return undefined;
-    const called = lookupFunction(walker, name, scope);
+    const called = lookupFunction(name, scope);
     if (called !== undefined)
       return {
         found: {
@@ -2074,7 +2136,6 @@ function* functionCall(
   const body: Walker = {
     parser: walker.parser,
     source: declaration.source,
-    variant: declaration.script.variant,
     depth: walker.depth,
     rereads: walker.rereads,
     outer: walker,
@@ -2082,9 +2143,9 @@ function* functionCall(
     top: declaration.top,
     remote: walker.remote,
     repeated: walker.repeated,
-    home: walker.home,
     script: declaration.script,
     timed: new Set(),
+    tested: new Set(),
     piped: new Map(
       stdin.kind === 'none'
         ? []
@@ -2100,7 +2161,15 @@ function* functionCall(
   };
   // The call's own assignments (`x=git f`) hold for the call, exported to what it runs,
   // as a `local -x` would (bash 5.3, and sh).
-  const frame: Frame = { hidden: new Map(), unnamed: null };
+  // zsh saves the options of each call (Src/exec.c doshfunc), see Frame.
+  const frame: Frame = {
+    hidden: new Map(),
+    unnamed: null,
+    restores:
+      scope.options.variant === 'zsh'
+        ? { saved: scope.options, paths: 'all' }
+        : null,
+  };
   scope.locals.push(frame);
   for (const assign of assigns) {
     const name = assign.name === null ? null : target(scope, assign.name.value);
@@ -2111,11 +2180,11 @@ function* functionCall(
     if (!frame.hidden.has(name))
       frame.hidden.set(name, scope.variables.get(name));
     assignVariable(walker, assign, scope);
-    scope.variables.update(name, (variable) => ({
-      ...variable,
-      exported: 'all',
-    }));
+    exportVariable(scope, name);
   }
+  // A POSIXLY_CORRECT of the call turns POSIX mode on for it (probed: `f() { echo
+  // of=~/x; }; POSIXLY_CORRECT=1 f` prints of=~/x); the return gives the mode back.
+  if (frame.hidden.has('POSIXLY_CORRECT')) posixFollows(scope);
   const ends = yield* statement(body, declaration.body, scope, filtered);
   const out: Ends = new Map();
   for (const [edge, at] of ends)
@@ -2158,22 +2227,69 @@ function* builtinCall(
     walker.timed.has(stmt),
   );
   const builtin = words.slice(kept.at);
-  const skipped = isShadowed(scope.shadowed, builtin[0]?.written ?? '')
+  const name = builtin[0]?.written ?? '';
+  const skipped = isShadowed(scope.shadowed, name)
     ? next(clone(scope))
     : new Map<Edge, Scope>();
+  // `command` and `builtin` take a special builtin's special properties away (probed:
+  // `POSIXLY_CORRECT=1 command eval :; echo of=~/x` expands the ~).
+  const special =
+    POSIX_SPECIAL.includes(name) &&
+    kept.wrappers.every(
+      (wrapper) => wrapper.name !== 'command' && wrapper.name !== 'builtin',
+    );
   return merge(
-    yield* builtinRuns(
-      walker,
-      stmt,
-      words,
-      found,
-      builtin,
-      command,
+    yield* posixlyPrefixed(
+      posixlyPrefix(command.assignments),
+      special,
       scope,
-      filtered,
+      () =>
+        builtinRuns(
+          walker,
+          stmt,
+          words,
+          found,
+          builtin,
+          command,
+          scope,
+          filtered,
+        ),
     ),
     skipped,
   );
+}
+
+// A POSIXLY_CORRECT prefix sets the variable, exported, while its builtin runs, and with
+// it POSIX mode (variables.c sv_strict_posix; probed: `POSIXLY_CORRECT=1 eval 'echo
+// of=~/x'` and the same with `command eval` print of=~/x). A special builtin keeps it
+// after (see keepsPosixlyCorrect); after any other the variable is what it was, and the
+// mode with it, or, where the builtin changed it (`unset POSIXLY_CORRECT` in eval's text
+// unsets both, probed), the join of the two.
+function* posixlyPrefixed(
+  prefix: Word | undefined,
+  special: boolean,
+  scope: Scope,
+  runs: () => Generator<Reached, Ends, undefined>,
+): Generator<Reached, Ends, undefined> {
+  if (prefix === undefined || !isBashOptions(scope.options))
+    return yield* runs();
+  if (special) {
+    exportPrefix(prefix, scope);
+    return yield* runs();
+  }
+  const held = scope.variables.get('POSIXLY_CORRECT');
+  exportPrefix(prefix, scope);
+  const during = scope.variables.get('POSIXLY_CORRECT');
+  const ends = yield* runs();
+  for (const end of ends.values()) {
+    const now = end.variables.get('POSIXLY_CORRECT');
+    end.variables.put(
+      'POSIXLY_CORRECT',
+      sameVariable(now, during) ? held : joinVariable(held, now),
+    );
+    posixFollows(end);
+  }
+  return ends;
 }
 
 function* builtinRuns(
@@ -2192,16 +2308,57 @@ function* builtinRuns(
     return new Map(
       edges.map((edge, i) => [edge, i === 0 ? scope : clone(scope)]),
     );
-  if (name === 'cd') changeFolder(builtin, scope);
-  else if (name === 'unset') unset(builtin, scope);
+  // zsh's chdir is its cd (zshbuiltins(1)).
+  const folder =
+    name === 'chdir' && scope.options.variant === 'zsh'
+      ? cd
+      : FOLDER_BUILTINS.get(name);
+  if (folder !== undefined) {
+    yield* runs(walker, stmt, words.slice(found.at), command, scope, filtered);
+    return next(changeFolder(walker, stmt, builtin, folder, command, scope));
+  }
+  if (name === 'unset') unset(builtin, scope);
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
-  // pushd and popd go where the stack says.
-  else if (FOLDER_STACK.has(name)) scope.cwd = null;
   else if (name === 'alias') defineAliases(walker, builtin, scope);
   else if (name === 'unalias') unalias(walker, builtin, scope);
-  else if (name === 'set') setOptions(builtin, scope);
-  else if (name === 'shopt') shopt(walker, builtin, scope);
-  else if (name === 'enable') enable(walker, builtin, scope);
+  else if (name === 'set')
+    setShellOptions(scope, setCommand(scope.options, values(builtin)));
+  // sh reads `local` as a command, not a declaration (mvdan/sh LangPOSIX).
+  else if (name === 'local' && scope.options.variant === 'posix')
+    saveOptions(
+      scope,
+      builtin.slice(1).some(({ value }) => value === null)
+        ? null
+        : builtin.slice(1).map(({ value }) => value!),
+    );
+  else if (name === 'shopt')
+    setShellOptions(scope, shoptCommand(scope.options, values(builtin)));
+  else if (
+    scope.options.variant === 'zsh' &&
+    (name === 'setopt' || name === 'unsetopt')
+  )
+    setShellOptions(
+      scope,
+      setoptCommand(scope.options, values(builtin), name === 'setopt'),
+    );
+  else if (scope.options.variant === 'zsh' && name === 'emulate') {
+    const emulated = emulateCommand(scope.options, values(builtin));
+    if (emulated.kind === 'sets') scope.options = emulated.options;
+    else {
+      // The command runs in this shell like eval's text, in the emulation; then emulate
+      // gives back the options it had before.
+      const before = scope.options;
+      scope.options = emulated.options;
+      let ends: Ends;
+      if (emulated.text === null) {
+        yield { kind: 'unwalked', reason: 'unknown-text', by: command };
+        ends = unreadEnds(walker, scope, walker.reach);
+      } else
+        ends = yield* reread(walker, emulated.text, scope, filtered, command);
+      for (const end of ends.values()) end.options = before;
+      return ends;
+    }
+  } else if (name === 'enable') enable(walker, builtin, scope);
   // A script the walk does not read runs in this shell; its `return` ends it.
   else if (name === 'source' || name === '.')
     return unreadEnds(walker, scope, { ...walker.reach, function: false });
@@ -2419,18 +2576,23 @@ function npmConfigMaySet(by: ProgramCommand, key: string): boolean {
   );
 }
 
-// What runs past the wrappers, with npm's config from its environment: a script-shell
-// there makes npm run that program with the command as its script (npm exec runs each
-// command through it), and a call there gives npm with no command its script.
+// What runs past the wrappers, with npm's config from its environment. Of npm 12's config
+// keys, the PROGRAM_KEYS (npm-exec.ts) name a program or code that npm exec reaches
+// besides its command, and a call gives npm with no command its script (with a command,
+// npm refuses it). The others change where npm runs (prefix, workspace, workspaces,
+// include-workspace-root: a folder the walk does not know already), which package gives
+// the binary (package, yes, registry…), or how npm logs and installs, not the program.
 function configuredRuns(found: Found, by: ProgramCommand): Runs | null {
   const npm =
     found.wrappers.some(({ name }) => npmRuns(name)) ||
     (found.runs !== null && npmRuns(by.name));
   if (!npm) return found.runs;
   if (found.runs?.kind === 'unknown-option') return found.runs;
-  if (npmConfigMaySet(by, 'script-shell')) return { kind: 'unknown-option' };
-  if (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call'))
-    return { kind: 'sh', script: null };
+  if (
+    PROGRAM_KEYS.some((key) => npmConfigMaySet(by, key)) ||
+    (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call'))
+  )
+    return { kind: 'npm-environment' };
   return found.runs;
 }
 
@@ -2442,8 +2604,8 @@ function* runner(
   known: Known,
   filtered: boolean,
 ): Generator<Reached, void, undefined> {
-  if (runs.kind === 'unknown-option') {
-    yield { kind: 'unwalked', reason: 'unknown-option', by };
+  if (runs.kind === 'unknown-option' || runs.kind === 'npm-environment') {
+    yield { kind: 'unwalked', reason: runs.kind, by };
     return;
   }
   if (runs.kind === 'stdin') {
@@ -2483,13 +2645,38 @@ function shellStart(walker: Walker, by: ProgramCommand): NestedStart {
     ? {
         cwd: by.place.cwd,
         environment: by.place.environment,
-        home: walker.home,
         remote: null,
         repeated: false,
         oneRead: false,
       }
     : { ...ELSEWHERE, remote: walker.remote };
 }
+
+// A POSIXLY_CORRECT prefix turns bash's POSIX mode on before the command runs, and in
+// POSIX mode the prefix of a special builtin stays set, and exported, after it (XCU
+// 2.9.1.2), so bash and dash stay in POSIX mode after `POSIXLY_CORRECT=1 :`; on any other
+// command the prefix goes with it and the mode with it (probed: `POSIXLY_CORRECT=1 :;
+// echo of=~/x` keeps of=~/x, `POSIXLY_CORRECT=1 :; bash -c 'echo $POSIXLY_CORRECT'`
+// prints 1, `POSIXLY_CORRECT=1 true; echo of=~/x` expands it).
+function keepsPosixlyCorrect(prefix: Word | undefined, scope: Scope): void {
+  if (prefix !== undefined && isBashOptions(scope.options))
+    exportPrefix(prefix, scope);
+}
+
+// Sets POSIXLY_CORRECT as a prefix sets it, exported, and POSIX mode with it.
+function exportPrefix(prefix: Word, scope: Scope): void {
+  setVariable(
+    scope,
+    'POSIXLY_CORRECT',
+    prefix.kind === 'known' ? prefix.value : null,
+  );
+  exportVariable(scope, 'POSIXLY_CORRECT');
+  posixFollows(scope);
+}
+
+// The value of the last POSIXLY_CORRECT of a command's prefix.
+const posixlyPrefix = (assignments: readonly Assignment[]): Word | undefined =>
+  assignments.findLast(({ name }) => name === 'POSIXLY_CORRECT')?.value;
 
 // The builtins that write the variables their words name, with the ones they write
 // besides: read (REPLY when it names none), mapfile and readarray (MAPFILE), getopts
@@ -2608,51 +2795,9 @@ function isRemoved(walker: Walker, scope: Scope, name: string): boolean {
   return removed !== undefined && isReady(walker, removed);
 }
 
-// `set -a` and `set -o allexport` export each variable and function written after them,
-// and `set +a` and `set +o allexport` stop it. A word the walk does not know may be any
-// option, or end them.
-function setOptions(words: readonly Lexeme[], scope: Scope): void {
-  for (let at = 1; at < words.length; at += 1) {
-    const value = words[at]!.value;
-    if (value === null) {
-      scope.allexport = null;
-      return;
-    }
-    if (!/^[-+][^-+]/.test(value)) return;
-    const on = value.startsWith('-');
-    for (const option of value.slice(1)) {
-      if (option === 'a') scope.allexport = on;
-      if (option !== 'o') continue;
-      at += 1;
-      const name = words[at]?.value;
-      if (name === null) scope.allexport = null;
-      else if (name === 'allexport') scope.allexport = on;
-    }
-  }
-}
-
-// `shopt -s lastpipe` runs the last command of a pipe in this shell, as bash runs a script
-// with no job control, and `shopt -u lastpipe` stops it; with -o the names are `set -o`'s,
-// as `shopt -so allexport`. A word the walk does not know may name either. sh may be dash,
-// which has no shopt, so there it may or may not hold.
-function shopt(walker: Walker, words: readonly Lexeme[], scope: Scope): void {
-  const flags = words
-    .slice(1)
-    .filter(({ value }) => /^-\w+$/.test(value ?? ''));
-  const options = flags.map(({ value }) => value!).join('');
-  const on = options.includes('s');
-  if (!on && !options.includes('u')) return;
-  const names = words.slice(1 + flags.length).map(({ value }) => value);
-  const set = (current: boolean | null): boolean | null => {
-    if (walker.variant === 'bash' && !names.includes(null)) return on;
-    return current === on ? on : null;
-  };
-  if (options.includes('o')) {
-    if (names.includes('allexport') || names.includes(null))
-      scope.allexport = set(scope.allexport);
-  } else if (names.includes('lastpipe') || names.includes(null))
-    scope.lastpipe = set(scope.lastpipe);
-}
+// The values of a command's words, null where the walk does not know one.
+const values = (words: readonly Lexeme[]): (string | null)[] =>
+  words.map(({ value }) => value);
 
 // `trap ACTION SIGNAL…` runs ACTION as a script of this shell when a signal comes or the
 // shell exits: the walk reads it as it reads eval's text, for a signal where the trap
@@ -2677,7 +2822,7 @@ function* trap(
   const resets =
     resetsAll || (action.value !== null && /^-?$/.test(action.value));
   const signals = (resetsAll ? operands : operands.slice(1)).map(({ value }) =>
-    value === null ? null : exitSignal(walker.variant, value),
+    value === null ? null : exitSignal(scope.options.variant, value),
   );
   const namesExit = signals.some((exits) => exits === true);
   if (resets) {
@@ -2809,9 +2954,8 @@ function* reread(
     return unreadEnds(walker, scope, walker.reach);
   }
   return yield* walkScript(
-    walker.parser.parse(script, walker.variant).file,
+    walker.parser.parse(script, scope.options.variant).file,
     script,
-    walker.variant,
     scope,
     {
       parser: walker.parser,
@@ -2832,17 +2976,15 @@ function* reread(
 interface NestedStart {
   readonly cwd: string | null;
   readonly environment: Environment;
-  readonly home: string | null;
   readonly remote: RemotePlace | null;
   readonly repeated: boolean;
   readonly oneRead: boolean;
 }
 
 // Another machine's shell starts with nothing of this one: no folder the walk knows, none
-// of its variables, an environment the walk does not know and no home the host knows.
+// of its variables and an environment the walk does not know.
 const ELSEWHERE = {
   cwd: null,
-  home: null,
   environment: {
     variables: new Map<string, EnvironmentValue>(),
     rest: 'unknown',
@@ -2852,12 +2994,14 @@ const ELSEWHERE = {
 } as const;
 
 // What a shell does as it starts, before its script: run a startup file the walk does not
-// read (`sourced`), and, started with -a, export each variable it sets then, which the walk
-// does not list (bash 5.3 exports BASH, IFS, UID and more), so every name may be exported.
+// read (`sourced`), and take the options its flags give (see shellFlags) over the ones
+// its environment gives.
 interface Startup {
   readonly sourced: boolean;
-  readonly allexport: boolean;
+  readonly options: (start: ShellOptions) => ShellOptions;
 }
+
+const NO_FLAGS = (start: ShellOptions): ShellOptions => start;
 
 // Walks the script that a shell started by `by` runs, from `start` and its `startup`.
 function* nested(
@@ -2867,7 +3011,7 @@ function* nested(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
-  startup: Startup = { sourced: false, allexport: false },
+  startup: Startup = { sourced: false, options: NO_FLAGS },
 ): Generator<Reached, void, undefined> {
   // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
   if (walker.silent) return;
@@ -2875,12 +3019,20 @@ function* nested(
     yield { kind: 'unwalked', reason: 'depth', by };
     return;
   }
-  const scope = startScope(start.cwd, start.home, start.environment, variant);
-  if (startup.allexport) scope.variables.unlisted = 'exported';
+  const scope = startScope(start.cwd, start.environment, variant);
+  // A shell that its environment gives no PWD sets it from getcwd, the path by the links
+  // on disk, where the parent's folder is its own path, which may hold a link (bash 5.3
+  // and zsh 5.9.1, after `unset PWD`; probed).
+  if (start.environment.variables.get('PWD') === undefined)
+    setVariable(scope, 'PWD', null);
+  setShellOptions(scope, flagged(scope.options, startup.options));
+  // A shell that starts with allexport on exports each variable it sets as it starts,
+  // which the walk does not list (bash 5.3 exports BASH, IFS, UID and more), so every
+  // name may be exported.
+  if (scope.options.allexport !== false) scope.variables.unlisted = 'exported';
   yield* walkScript(
     walker.parser.parse(script, variant).file,
     script,
-    variant,
     // The file ran before the script was read: what it defines counts from its first line.
     startup.sourced ? unreadFrom(new Map(), scope) : scope,
     {
@@ -2994,7 +3146,7 @@ function* runs(
         shellStart(walker, by),
         filtered,
         by,
-        { sourced: true, allexport: false },
+        { sourced: true, options: NO_FLAGS },
       );
     }
     const remote = {
@@ -3072,7 +3224,7 @@ function* runs(
       yield { kind: 'unwalked', reason: 'unknown-text', by };
       yield* nested(walker, after.script, 'posix', user, filtered, by, {
         sourced: true,
-        allexport: false,
+        options: NO_FLAGS,
       });
     } else if (after.kind === 'next')
       yield* nestedShell(
@@ -3181,16 +3333,48 @@ function* started(
   yield* runs(walker, stmt, words.slice(found.at), command, child, filtered);
 }
 
-const FOLDER_STACK = new Set(['pushd', 'popd']);
+const FOLDER_BUILTINS = new Map<string, FolderCommand>([
+  ['cd', cd],
+  ['pushd', pushd],
+  ['popd', popd],
+]);
 
-function changeFolder(words: readonly Lexeme[], scope: Scope): void {
-  const target = words
-    .slice(1)
-    .find(({ written }) => written !== '--' && !/^-[qsLP]+$/.test(written));
-  const folder = target ? target.value : scope.home;
-  if (folder === null || folder === '-') scope.cwd = null;
-  else if (isAbsolute(folder)) scope.cwd = resolve(folder);
-  else scope.cwd = scope.cwd === null ? null : resolve(scope.cwd, folder);
+// The scope after cd, pushd or popd (see folder.ts), which read the variables with the
+// command's own assignments. Each may fail and stay where it is: where an `&&`, an `||`
+// or a condition tests it, `tested` keeps that path apart; after any other separator the
+// next command runs where either path leaves it (ADR 0008). A PWD or OLDPWD the command
+// assigns is unknown after it: bash keeps what cd wrote, zsh puts the old value back.
+function changeFolder(
+  walker: Walker,
+  stmt: Stmt,
+  builtin: readonly Lexeme[],
+  change: FolderCommand,
+  command: ProgramCommand,
+  scope: Scope,
+): Scope {
+  const variables = scope.variables.clone();
+  for (const { name, value } of command.assignments)
+    variables.put(name, {
+      ...variables.get(name),
+      set: {
+        paths: 'all',
+        text: value.kind === 'known' ? value.value : null,
+        elements: undefined,
+      },
+    });
+  const changed = change(
+    { cwd: scope.cwd, variables, options: scope.options },
+    builtin.slice(1).map(({ value }) => value),
+  );
+  if (changed.kind === 'stays') return scope;
+  const moved = clone(scope);
+  setVariable(moved, 'OLDPWD', changed.oldpwd);
+  exportVariable(moved, 'OLDPWD');
+  setVariable(moved, 'PWD', changed.pwd);
+  for (const { name } of command.assignments)
+    if (name === 'PWD' || name === 'OLDPWD') setVariable(moved, name, null);
+  moved.cwd = changed.folder;
+  return walker.tested.has(stmt) ? moved : join(scope, moved);
 }
 
 // The text a statement writes to stdout when the command says it in full: the heredoc
@@ -3220,12 +3404,6 @@ function literalOutput(
   return name?.written === 'printf' ? printfOutput(values) : null;
 }
 
-// Long options of bash and zsh that take the next word as their value.
-const SHELL_VALUE_OPTIONS = new Set(['--rcfile', '--init-file', '--emulate']);
-// A long option with no value: bash's --norc, --login, --posix, zsh's --no-rcs and
-// any zsh option by name, `--option-name` or `+-option-name`.
-const LONG_OPTION = /^(?:--|\+-)[A-Za-z][\w-]*$/;
-
 const fedText = (text: string | null): Fed =>
   text === null ? { kind: 'unknown' } : { kind: 'text', text };
 
@@ -3253,93 +3431,14 @@ function* nestedShell(
   by: ProgramCommand,
   shell: 'named' | 'login' = 'named',
 ): Generator<Reached, void, undefined> {
-  let runsString = false;
-  let readsStdin = false;
-  let operand: Lexeme | undefined;
-  // The options that change the walk, as `set` and `shopt` lines before the script; an
-  // option name the walk does not know may be any, allexport and lastpipe too.
-  const sets = new Map<string, string>();
-  let allexport = false;
-  // zsh emulating sh or ksh reads no zshenv; a word the walk does not know may name zsh.
-  let emulation: string | null = 'zsh';
-  for (let i = 1; i < words.length; i += 1) {
-    const text = words[i]!.value;
-    // A word the walk does not know may be any option cluster (-x, -c, -s, -a, --rcfile)
-    // or none (an empty word is a script file): the shell may still run the -c word or
-    // stdin after it, so the walk reads on past it as options it does not know. After -c
-    // it is read as the script, which the walk does not know either.
-    if (text === null && !runsString) {
-      yield { kind: 'unwalked', reason: 'unknown-option', by };
-      sets.set(
-        `unknown ${i}`,
-        variant === 'bash' || variant === 'posix'
-          ? 'set -o "$_"; shopt -s "$_"'
-          : 'set -o "$_"',
-      );
-      allexport = true;
-      readsStdin = true;
-      emulation = null;
-      continue;
-    }
-    if (text === null) {
-      operand = words[i];
-      break;
-    }
-    // `--` and `-` end the options.
-    if (text === '--' || text === '-') {
-      operand = words[i + 1];
-      break;
-    }
-    if (SHELL_VALUE_OPTIONS.has(text)) {
-      if (text === '--emulate') emulation = words[i + 1]?.value ?? null;
-      i += 1;
-      continue;
-    }
-    if (LONG_OPTION.test(text)) continue;
-    if (/^[-+][A-Za-z]+$/.test(text)) {
-      const on = text.startsWith('-');
-      if (on && text.includes('c')) runsString = true;
-      if (on && text.includes('s')) readsStdin = true;
-      if (on && text.includes('a')) {
-        sets.set('allexport', 'set -a');
-        allexport = true;
-      }
-      // -o and -O take an option name, one word each.
-      const takes = text.match(/[oO]/g) ?? [];
-      takes.forEach((option, k) => {
-        const word = words[i + 1 + k];
-        if (!on || word === undefined) return;
-        const name = word.value;
-        if (name === null) {
-          sets.set(
-            `${option} ${i + 1 + k}`,
-            `${option === 'O' ? 'shopt -s' : 'set -o'} "$_"`,
-          );
-          if (option === 'o') allexport = true;
-        } else if (option === 'O' && name === 'lastpipe')
-          sets.set(name, 'shopt -s lastpipe');
-        else if (
-          option === 'o' &&
-          (name === 'pipefail' || name === 'allexport')
-        ) {
-          sets.set(name, `set -o ${name}`);
-          if (name === 'allexport') allexport = true;
-        }
-      });
-      i += takes.length;
-      continue;
-    }
-    operand = words[i];
-    break;
-  }
+  const flags = shellFlags(variant, values(words));
+  const { runsString, readsStdin, emulation } = flags;
+  if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };
+  const operand =
+    flags.operand === undefined ? undefined : words[flags.operand];
   if (runsString) {
     if (operand === undefined) return;
-    const fields = wordFields(
-      walker.source,
-      operand.node,
-      known,
-      walker.variant,
-    );
+    const fields = wordFields(walker.source, operand.node, known, 'word');
     if (fields === null) {
       yield { kind: 'unwalked', reason: 'unknown-text', by };
       return;
@@ -3350,15 +3449,14 @@ function* nestedShell(
       shell === 'login' ||
       readsStartupFile(variant, start.environment, emulation);
     if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
-    // The options hold before the string runs, as first `set` and `shopt` lines do.
     yield* nested(
       walker,
-      [...sets.values(), script].join('\n'),
+      script,
       variant,
       { ...start, oneRead: variant === 'zsh' },
       filtered,
       by,
-      { sourced, allexport },
+      { sourced, options: flags.options },
     );
     return;
   }
@@ -3374,15 +3472,10 @@ function* nestedShell(
       shell === 'login' ||
       readsStartupFile(variant, start.environment, emulation);
     if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
-    yield* nested(
-      walker,
-      [...sets.values(), script.text].join('\n'),
-      variant,
-      start,
-      filtered,
-      by,
-      { sourced, allexport },
-    );
+    yield* nested(walker, script.text, variant, start, filtered, by, {
+      sourced,
+      options: flags.options,
+    });
   }
 }
 
