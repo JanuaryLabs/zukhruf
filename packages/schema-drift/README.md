@@ -335,7 +335,7 @@ Apply the declaration.
 
 ## Work on SQL Server
 
-The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. `@zukhruf/schema-drift/sqlserver` knows a missing ledger by its error classes, so it loads mssql; a host's own adapter throws them with `mapDriverError`. The example gives a `SqlServerDataSource`, makes the table as an older elt did, and repairs it.
+The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. `@zukhruf/schema-drift/sqlserver` knows a missing ledger by its error classes, which load no driver (sql ADR 0018); a host's own adapter throws them with `mapDriverError`. The example gives a `SqlServerDataSource`, makes the table as an older elt did, and repairs it.
 
 ```ts
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';

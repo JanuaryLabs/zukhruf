@@ -25,7 +25,7 @@ Decision-makers: the main session of #9096, on 2026-12-17: "the `./sqlserver` en
 - `import('@zukhruf/sql/sqlserver')` loads where `mssql` is not installed. A host that only quotes a name, maps an error or types a port installs no `mssql`; one that builds a `SqlServerDataSource` still lists it, as ADR 0016 says.
 - A change that callers see: a connection string that mssql's parser refuses (a key whose number is not a number, named pipes) used to throw from the constructor; it now rejects the first call, and every later call rejects with the same error. A missing `mssql` rejects the first call with Node's `ERR_MODULE_NOT_FOUND`.
 - The declarations of the entry still name mssql's types (`SqlServerDataSourceOptions` is mssql's `config` without the forced keys), so a host that type-checks them without `skipLibCheck` still needs `@types/mssql`.
-- model-middleware deletes its copy of `quoteIdentifier` and imports it from `./sqlserver`. checkpoint's copy goes in its own change.
+- model-middleware deletes its copy of `quoteIdentifier` and imports it from `./sqlserver`. checkpoint deletes its copy in the same change (checkpoint ADR 0019).
 - ADR 0016 is superseded in part: its sentence that `./sqlserver`'s index loads mssql when the module loads no longer holds.
 
 ## Confirmation
