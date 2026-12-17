@@ -5,12 +5,15 @@ import { forgetAll } from './variable-writes.ts';
 import { type Ends, type Reach, type Walker, readyNow } from './walker.ts';
 
 // The scope after a script the walk did not read ran in this shell, or once the passes of
-// a loop or the calls one in another run out: the folder, each variable, alias text,
-// nameref target, integer attribute, function, what `local` hid and each shell option
-// are unknown, each variable may be unset or exported (through the rest where no export
-// took it by name), one the scope holds no fact of too, and each export and exported
-// function may be taken back, an alias counts from the next line and none is removed, any
-// builtin may be shadowed, and each call being walked may have hidden any variable.
+// a loop or the calls one in another run out: the folder, each variable, nameref target,
+// integer attribute, what `local` hid and each shell option are unknown, each variable
+// may be unset or exported (through the rest where no export took it by name), one the
+// scope holds no fact of too, and each export and exported function may be taken back.
+// Each function keeps the body the walk read, which the script may have declared again
+// or unset (redefinable, ADR 0014), and each alias its text, as any word may be an alias
+// the script defined from then on (see Shadowed); an alias counts from the next line and
+// none is removed, any builtin may be shadowed, and each call being walked may have hidden
+// any variable.
 export function unread(walker: Walker, scope: Scope): Scope {
   return unreadFrom(readyNow(walker), scope);
 }
@@ -20,7 +23,10 @@ export function unreadFrom(now: Ready, scope: Scope): Scope {
   scope.cwd = null;
   forgetAll(scope);
   for (const [name, alias] of scope.aliases)
-    scope.aliases.set(name, { text: null, ready: joinReady(alias.ready, now) });
+    scope.aliases.set(name, {
+      text: alias.text,
+      ready: joinReady(alias.ready, now),
+    });
   scope.unaliased.clear();
   scope.options = forgetOptions(scope.options);
   const { variables } = scope;
@@ -32,8 +38,13 @@ export function unreadFrom(now: Ready, scope: Scope): Scope {
       nameref: variable.nameref === undefined ? undefined : null,
     }));
   variables.unlisted = 'exported';
-  for (const name of scope.functions.keys())
-    scope.functions.set(name, { kind: 'unknown', paths: 'some' });
+  for (const [name, declared] of scope.functions)
+    scope.functions.set(
+      name,
+      declared.kind === 'unknown'
+        ? { kind: 'unknown', paths: 'some' }
+        : { kind: 'redefinable', declaration: declared.declaration },
+    );
   for (const name of scope.exportedFunctions.keys())
     scope.exportedFunctions.set(name, 'some');
   for (const frame of scope.locals) {

@@ -205,7 +205,7 @@ interface ScriptStart {
   readonly depth: number;
   readonly filtered: boolean;
   readonly remote: RemotePlace | null;
-  readonly entrypoint: boolean;
+  readonly unseenLayer: boolean;
   readonly repeated: boolean;
   readonly rereads: number;
   readonly outer: Walker | null;
@@ -238,7 +238,7 @@ export function* walkLine(
       depth: 0,
       filtered: false,
       remote: null,
-      entrypoint: false,
+      unseenLayer: false,
       repeated: false,
       rereads: 0,
       outer: null,
@@ -262,7 +262,7 @@ function* walkScript(
     depth,
     filtered,
     remote,
-    entrypoint,
+    unseenLayer,
     repeated,
     rereads,
     outer,
@@ -301,7 +301,7 @@ function* walkScript(
     oneRead,
     top: null,
     remote,
-    entrypoint,
+    unseenLayer,
     repeated,
     script,
     timed: new Set(),
@@ -1796,7 +1796,7 @@ function simpleCommand(
         kind: 'program',
         program,
         name: baseName(program.value),
-        mayBeShadowed: mayBeShadowed || walker.entrypoint,
+        mayBeShadowed: mayBeShadowed || walker.unseenLayer,
       }
     : {
         ...shared,
@@ -1945,6 +1945,13 @@ function* call(
   return merge(written, read);
 }
 
+// The walker of a function's body that a script the walk did not read may have declared
+// again: each command of it may not run as named (see mayBeShadowed).
+const behindUnseenLayer = (walker: Walker): Walker => ({
+  ...walker,
+  unseenLayer: true,
+});
+
 // A call of the function its first word names, or else of the program its words name,
 // past the wrappers in front of it: bash looks the first word up as a function before it
 // runs a wrapper (`sudo(){ git push; }; sudo ls` runs git push). `shadowed` says an alias
@@ -2017,8 +2024,16 @@ function* programCall(
     assigns,
     scope,
     filtered,
-    shadowed || called.kind === 'unknown',
+    shadowed || called.kind === 'unknown' || called.kind === 'redefinable',
   );
+  // A function that a script the walk did not read may have declared again or unset
+  // (ADR 0014): the walk reads the body it knows, behind that layer, or the builtin or
+  // program of the name, and where the script declared another, the call leaves the scope
+  // as a call the walk does not read does.
+  const redefined =
+    called.kind === 'redefinable'
+      ? unreadEnds(walker, clone(scope), OUTSIDE)
+      : null;
   yield command;
   if (command.kind === 'unknown-program')
     return unreadEnds(walker, scope, walker.reach);
@@ -2033,7 +2048,7 @@ function* programCall(
   );
   if (called.kind === 'declared') return ran;
   // Where the function may not be declared, the builtin or program of the name runs.
-  return merge(
+  const ends = merge(
     ran,
     lookup.found.at === found.at && found.runs === null
       ? yield* builtinCall(
@@ -2054,9 +2069,10 @@ function* programCall(
           assigns,
           other,
           filtered,
-          shadowed,
+          shadowed || redefined !== null,
         ),
   );
+  return redefined === null ? ends : merge(ends, redefined);
 }
 
 // The program the words name past the wrappers in front of it, when no function runs.
@@ -2242,7 +2258,7 @@ function* functionRuns(
 ): Steps<Ends> {
   if (called.kind === 'unknown') return yield* unknownCall(walker, by, scope);
   return yield* functionCall(
-    walker,
+    called.kind === 'redefinable' ? behindUnseenLayer(walker) : walker,
     stmt,
     called.declaration,
     by,
@@ -2329,8 +2345,14 @@ function* clauseCall(
     assigns,
     scope,
     filtered,
-    called.kind === 'unknown' || called.kind === 'imported',
+    called.kind === 'unknown' ||
+      called.kind === 'imported' ||
+      called.kind === 'redefinable',
   );
+  const redefined =
+    called.kind === 'redefinable'
+      ? unreadEnds(walker, clone(scope), OUTSIDE)
+      : null;
   yield command;
   // A function the environment may have given runs, or the clause does (see programCall).
   if (called.kind === 'imported')
@@ -2347,7 +2369,9 @@ function* clauseCall(
           filtered,
         )
       : unreadEnds(walker, scope, walker.reach);
-  return called.kind === 'declared' ? ran : merge(ran, clause(other));
+  if (called.kind === 'declared') return ran;
+  const ends = merge(ran, clause(other));
+  return redefined === null ? ends : merge(ends, redefined);
 }
 
 // The word a literal of the tree spells.
@@ -2477,7 +2501,7 @@ function* functionBody(
     oneRead: declaration.oneRead,
     top: declaration.top,
     remote: walker.remote,
-    entrypoint: walker.entrypoint,
+    unseenLayer: walker.unseenLayer,
     repeated: walker.repeated,
     script: declaration.script,
     timed: new Set(),
@@ -3089,14 +3113,14 @@ function shellStart(walker: Walker, by: ProgramCommand): NestedStart {
         cwd: by.place.cwd,
         environment: by.place.environment,
         remote: null,
-        entrypoint: false,
+        unseenLayer: false,
         repeated: false,
         oneRead: false,
       }
     : {
         ...ELSEWHERE,
         remote: walker.remote,
-        entrypoint: walker.entrypoint,
+        unseenLayer: walker.unseenLayer,
       };
 }
 
@@ -3425,7 +3449,7 @@ function* reread(
       depth: walker.depth,
       filtered,
       remote: walker.remote,
-      entrypoint: walker.entrypoint,
+      unseenLayer: walker.unseenLayer,
       repeated: walker.repeated,
       rereads: walker.rereads + 1,
       outer: walker,
@@ -3770,7 +3794,7 @@ interface NestedStart {
   readonly cwd: string | null;
   readonly environment: Environment;
   readonly remote: RemotePlace | null;
-  readonly entrypoint: boolean;
+  readonly unseenLayer: boolean;
   readonly repeated: boolean;
   readonly oneRead: boolean;
 }
@@ -3949,7 +3973,7 @@ function* nested(
       depth: walker.depth + 1,
       filtered,
       remote: start.remote,
-      entrypoint: start.entrypoint,
+      unseenLayer: start.unseenLayer,
       repeated: walker.repeated || start.repeated,
       rereads: 0,
       outer: null,
@@ -4120,7 +4144,7 @@ function* startupFile(
           depth: walker.depth + 1,
           filtered,
           remote: start.remote,
-          entrypoint: start.entrypoint,
+          unseenLayer: start.unseenLayer,
           repeated: walker.repeated || start.repeated,
           rereads: 0,
           outer: walker,
@@ -4234,7 +4258,7 @@ function* runs(
     const remote = {
       ...ELSEWHERE,
       remote: { kind: 'remote', via: 'ssh' },
-      entrypoint: walker.entrypoint,
+      unseenLayer: walker.unseenLayer,
     } as const;
     const command = words.slice(after.at);
     const script: Fed =
@@ -4349,7 +4373,7 @@ function* runs(
     const container = {
       ...ELSEWHERE,
       remote: { kind: 'remote', via: 'docker' },
-      entrypoint: walker.entrypoint || start.kind === 'image',
+      unseenLayer: walker.unseenLayer || start.kind === 'image',
     } as const;
     if (variant !== undefined)
       yield* nestedShell(
@@ -4370,7 +4394,7 @@ function* runs(
         {
           ...walker,
           remote: container.remote,
-          entrypoint: container.entrypoint,
+          unseenLayer: container.unseenLayer,
         },
         stmt,
         found,

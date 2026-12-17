@@ -144,9 +144,11 @@ export interface Walker {
   top: Stmt | null;
   // The host of ssh or the container of docker, for a script that runs there.
   readonly remote: RemotePlace | null;
-  // Whether an image's ENTRYPOINT, which the walk cannot read, stands in front of the
-  // commands of this script: `docker run img sh -c '…'` passes `sh -c '…'` to it.
-  readonly entrypoint: boolean;
+  // Whether a layer the walk cannot read stands in front of every command of this script
+  // (ADR 0014): an image's ENTRYPOINT (`docker run img sh -c '…'` passes `sh -c '…'` to
+  // it), or a function that a script the walk did not read may have declared again,
+  // whose known body this is.
+  readonly unseenLayer: boolean;
   readonly repeated: boolean;
   readonly script: Script;
   // The statements a `time` keyword holds, whose words begin with time's options.

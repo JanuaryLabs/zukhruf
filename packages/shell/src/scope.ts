@@ -69,11 +69,16 @@ export interface Declaration {
 
 // The function a call of a name runs in place of its builtin or program: the one a
 // declaration gives on every path into the call, or on some of them (on the others the
-// builtin or program runs), or one the walk cannot read, on every path (two paths declared
-// it with two bodies, the environment gave it) or on some (a script the walk did not read
-// may have declared or unset it, the environment may have given it).
+// builtin or program runs), or the last one the walk read where a script it did not read
+// ran since, which may have declared another or unset it (`redefinable`, an unseen layer
+// in front of the body, ADR 0014), or one the walk cannot read, on every path (two paths
+// declared it with two bodies, the environment gave it) or on some (the environment may
+// have given it, a script the walk did not read may have declared it).
 export type ShellFunction =
-  | { readonly kind: 'declared' | 'maybe'; readonly declaration: Declaration }
+  | {
+      readonly kind: 'declared' | 'maybe' | 'redefinable';
+      readonly declaration: Declaration;
+    }
   | { readonly kind: 'unknown'; readonly paths: OnPaths };
 
 // One function call being walked: the variable of the caller that its `local` hid of each
@@ -624,7 +629,8 @@ export const everyPath = (f: ShellFunction | undefined): boolean =>
 
 // The function of a name that the paths give two ways: the declaration of one path where
 // the other declares none, or declares the same one on only some of its paths, counts on
-// some paths; any other two are unknown, on every path where both declare one.
+// some paths, and stays redefinable where either path may have redefined it; any other
+// two are unknown, on every path where both declare one.
 function joinFunction(
   x: ShellFunction | undefined,
   y: ShellFunction | undefined,
@@ -633,11 +639,19 @@ function joinFunction(
   if (x?.kind === 'unknown' || y?.kind === 'unknown')
     return { kind: 'unknown', paths };
   const declared = x ?? y!;
-  return x === undefined ||
-    y === undefined ||
-    sameDeclaration(x.declaration, y.declaration)
-    ? { kind: 'maybe', declaration: declared.declaration }
-    : { kind: 'unknown', paths };
+  if (
+    x !== undefined &&
+    y !== undefined &&
+    !sameDeclaration(x.declaration, y.declaration)
+  )
+    return { kind: 'unknown', paths };
+  return {
+    kind:
+      x?.kind === 'redefinable' || y?.kind === 'redefinable'
+        ? 'redefinable'
+        : 'maybe',
+    declaration: declared.declaration,
+  };
 }
 
 // The scope where the paths `a` and `b` meet, the flat lattice of ShellCheck's and

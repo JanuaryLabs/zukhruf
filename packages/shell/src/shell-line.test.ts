@@ -6633,6 +6633,211 @@ suite('environment', () => {
       }),
   );
 
+  // A script the walk does not read may declare a function, or define an alias, again or
+  // remove it: real bash 5.3.9 and zsh 5.9.1 ran `f() { git status; }; eval "$x"; f`, and
+  // `alias g=git; eval "$x"` then `g push` (zsh through a later eval, as it reads a -c
+  // string in one go), to the known body or text with an empty x, to another with
+  // x='f() { echo redefined-f; }' or x='alias g="echo redefined-g"', and to no function
+  // or alias with x='unset -f f' or x='unalias g'
+  // (/tmp/pkg-survey-2026-12-16/impl-9000/real.out). The walk reads the known body or
+  // text, every command of it flagged, and goes on (ADR 0014).
+  void test.each(
+    [
+      [
+        'a declared function',
+        'bash',
+        'f() { git status; }; f',
+        ['f false', 'git false'],
+      ],
+      [
+        'a declared function after a script the walk does not read',
+        'bash',
+        'f() { git status; }; eval "$x"; f; rm -rf /x',
+        [
+          'eval false',
+          'unwalked unknown-text',
+          'f true',
+          'git true',
+          'rm true',
+        ],
+      ],
+      [
+        'a known alias',
+        'bash',
+        'shopt -s expand_aliases\nalias g=git\ng push',
+        ['shopt false', 'alias false', 'g false', 'git false'],
+      ],
+      [
+        'a known alias after a script the walk does not read',
+        'bash',
+        'shopt -s expand_aliases\nalias g=git; eval "$x"\ng push; rm -rf /x',
+        [
+          'shopt false',
+          'alias false',
+          'eval false',
+          'unwalked unknown-text',
+          'g true',
+          'git true',
+          'rm true',
+        ],
+      ],
+      [
+        "zsh's declared function",
+        'zsh',
+        'f() { git status; }; f',
+        ['f false', 'git false'],
+      ],
+      [
+        "zsh's declared function after a script the walk does not read",
+        'zsh',
+        'f() { git status; }; eval "$x"; f; rm -rf /x',
+        [
+          'eval false',
+          'unwalked unknown-text',
+          'f true',
+          'git true',
+          'rm true',
+        ],
+      ],
+      [
+        "zsh's known alias in a later text",
+        'zsh',
+        'alias g=git; eval "g push"',
+        ['alias false', 'eval false', 'g false', 'git false'],
+      ],
+      [
+        "zsh's known alias in a later text after a script the walk does not read",
+        'zsh',
+        'alias g=git; eval "$x"; eval "g push"; rm -rf /x',
+        [
+          'alias false',
+          'eval false',
+          'unwalked unknown-text',
+          'eval true',
+          'g true',
+          'git true',
+          'rm true',
+        ],
+      ],
+      [
+        'a function of a clause',
+        'bash',
+        'function export { git status; }; eval "$x"; export y=1',
+        ['eval false', 'unwalked unknown-text', 'export true', 'git true'],
+      ],
+      [
+        'a declared function, after a branch that runs such a script',
+        'bash',
+        'f() { git status; }; if c; then eval "$x"; fi; f',
+        [
+          'c false',
+          'eval false',
+          'unwalked unknown-text',
+          'f true',
+          'git true',
+        ],
+      ],
+      [
+        'a known alias, after a branch that runs such a script',
+        'bash',
+        `shopt -s expand_aliases\nalias g='bash -c "git push"'\nif c; then eval "$x"; fi\ng`,
+        [
+          'shopt false',
+          'alias false',
+          'c false',
+          'eval false',
+          'unwalked unknown-text',
+          'g true',
+          'bash true',
+          'unwalked unknown-text',
+          'git true',
+        ],
+      ],
+      [
+        "sh's special builtin in the known body",
+        'posix',
+        'f() { exit 0; }; eval "$x"; f',
+        ['eval false', 'unwalked unknown-text', 'f true', 'exit true'],
+      ],
+      [
+        'a shell the known body starts',
+        'bash',
+        `f() { bash -c 'git push'; }; eval "$x"; f`,
+        [
+          'eval false',
+          'unwalked unknown-text',
+          'f true',
+          'bash true',
+          'unwalked unknown-text',
+          'git true',
+        ],
+      ],
+      [
+        'a shell the known alias text starts',
+        'bash',
+        `shopt -s expand_aliases\nalias g='bash -c "git push"'; eval "$x"\ng`,
+        [
+          'shopt false',
+          'alias false',
+          'eval false',
+          'unwalked unknown-text',
+          'g true',
+          'bash true',
+          'unwalked unknown-text',
+          'git true',
+        ],
+      ],
+      [
+        'a function declared again after the script',
+        'bash',
+        'f() { git status; }; eval "$x"; f() { git push; }; f',
+        ['eval false', 'unwalked unknown-text', 'f false', 'git true'],
+      ],
+      [
+        'a declared function, after which a function declared later may have been declared again',
+        'bash',
+        'f() { x=1; }; eval "$x"; g() { git push; }; f; g',
+        ['eval false', 'unwalked unknown-text', 'f true', 'g true', 'git true'],
+      ],
+      [
+        'a function of a clause, after which a function declared later may have been declared again',
+        'bash',
+        'function export { x=1; }; eval "$x"; g() { git push; }; export y=1; g',
+        [
+          'eval false',
+          'unwalked unknown-text',
+          'export true',
+          'g true',
+          'git true',
+        ],
+      ],
+    ] as const,
+    ([shape, variant, text, expected]) =>
+      test(`the walk reads the known body or text of ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, variant).walk({
+            cwd: '/start',
+            environment: { variables: new Map(), rest: 'unset' },
+          }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program'
+              ? [`${item.name} ${item.mayBeShadowed}`]
+              : item.kind === 'unwalked'
+                ? [`unwalked ${item.reason}`]
+                : item.kind === 'unknown-program'
+                  ? [item.kind]
+                  : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
   // docker exec runs its words as a program; docker run passes them to the image's
   // ENTRYPOINT, which the walk cannot read, or runs its CMD with none, unless
   // --entrypoint names the program (docs.docker.com, docker container run and Dockerfile
