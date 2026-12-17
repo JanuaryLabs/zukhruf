@@ -20,7 +20,9 @@ export type OptionState = boolean | null;
 // mode always look it up in PATH (probed: `shopt -u sourcepath; set -o posix; . x.sh`
 // finds no x.sh of the folder); `nocasematch` (shopt nocasematch) makes the = == and !=
 // of `[[ ]]` and the patterns of `case` match with case ignored, a quoted right side too
-// (bash(1) shopt; probed: `shopt -s nocasematch; [[ A == "a" ]]` passes).
+// (bash(1) shopt; probed: `shopt -s nocasematch; [[ A == "a" ]]` passes); `privileged`
+// (set -p) makes a starting shell skip BASH_ENV and ENV and ignore BASHOPTS, and with -p
+// SHELLOPTS too (see flagged).
 export interface BashOptions {
   readonly variant: 'bash' | 'posix';
   readonly allexport: OptionState;
@@ -31,6 +33,7 @@ export interface BashOptions {
   readonly lastpipe: OptionState;
   readonly sourcepath: OptionState;
   readonly nocasematch: OptionState;
+  readonly privileged: OptionState;
 }
 
 // zsh 5.9.1: all_export, err_exit, chase_links (cd goes by the links), chase_dots (a `..`
@@ -50,7 +53,8 @@ export interface BashOptions {
 // no_equals`). sh_word_split splits an unquoted parameter's value on IFS, and glob_subst
 // matches it as a pattern (zshoptions(1); both off as zsh starts, on in sh and ksh
 // emulation, and glob_subst in csh's; probed: `P='a b'; setopt shwordsplit; printf
-// '<%s>' $P` prints <a><b>).
+// '<%s>' $P` prints <a><b>). privileged (-p) makes a starting zsh skip its files in
+// ZDOTDIR or HOME (probed: `zsh -p`).
 export interface ZshOptions {
   readonly variant: 'zsh';
   readonly allexport: OptionState;
@@ -67,6 +71,7 @@ export interface ZshOptions {
   readonly equals: OptionState;
   readonly shWordSplit: OptionState;
   readonly globSubst: OptionState;
+  readonly privileged: OptionState;
 }
 
 // mksh R59c: allexport (set -a), errexit (set -e) and physical (set -o physical). Not
@@ -110,6 +115,7 @@ const BASH_FIELDS: readonly BashField[] = [
   'lastpipe',
   'sourcepath',
   'nocasematch',
+  'privileged',
 ];
 const ZSH_FIELDS: readonly ZshField[] = [
   'allexport',
@@ -126,6 +132,7 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'equals',
   'shWordSplit',
   'globSubst',
+  'privileged',
 ];
 const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'errexit', 'physical'];
 
@@ -211,6 +218,7 @@ export const ZSH_DEFAULTS: ZshOptions = {
   equals: true,
   shWordSplit: false,
   globSubst: false,
+  privileged: false,
 };
 
 function defaults(variant: ShellVariant): ShellOptions {
@@ -227,6 +235,7 @@ function defaults(variant: ShellVariant): ShellOptions {
     lastpipe: false,
     sourcepath: true,
     nocasematch: false,
+    privileged: false,
   };
 }
 
@@ -275,6 +284,7 @@ export function startOptions(
     cdableVars: turns(bashopts('cdable_vars')),
     lastpipe: turns(bashopts('lastpipe')),
     nocasematch: turns(bashopts('nocasematch')),
+    privileged: turns(shellopts('privileged')),
   };
 }
 
@@ -284,7 +294,12 @@ export function startOptions(
 // says (probed: `env SHELLOPTS=physical bash +P`, `env BASHOPTS=cdable_vars bash +O
 // cdable_vars` and `env POSIXLY_CORRECT=1 bash +o posix` keep each on). sourcepath is on
 // as bash starts, and BASHOPTS, which an exported mirror names it in, may turn it back on
-// after a flag turned it off, so a flag that changes it leaves it unknown.
+// after a flag turned it off, so a flag that changes it leaves it unknown. A privileged
+// shell ignores BASHOPTS, and one that -p made privileged SHELLOPTS too, but not
+// POSIXLY_CORRECT (probed: `env SHELLOPTS=privileged BASHOPTS=lastpipe bash`, `env
+// SHELLOPTS=errexit bash -p` and `env BASHOPTS=cdable_vars bash -p` leave each off, `env
+// POSIXLY_CORRECT=1 bash -p` is in POSIX mode), so where it may be privileged an option
+// its environment may turn on is unknown unless a flag turned it on.
 export function flagged(
   start: ShellOptions,
   flags: (options: ShellOptions) => ShellOptions,
@@ -292,19 +307,30 @@ export function flagged(
   const options = flags(start);
   if (options.variant === 'zsh' || options.variant === 'mksh') return options;
   if (start.variant === 'zsh' || start.variant === 'mksh') return options;
-  const keep = (given: OptionState, set: OptionState): OptionState => {
+  // The options the flags give on their own, from none the environment gives.
+  const own = flags(defaults(start.variant));
+  if (!isBashOptions(own)) return options;
+  const plain = (given: OptionState, set: OptionState): OptionState => {
     if (given === true) return true;
     return given === null && set !== true ? null : set;
   };
+  const privileged = plain(start.privileged, options.privileged);
+  const keep = (field: Exclude<BashField, 'privileged' | 'sourcepath'>) => {
+    const given = start[field];
+    if (given === false || privileged === false)
+      return plain(given, options[field]);
+    return own[field] === true ? true : null;
+  };
   return {
     ...options,
-    allexport: keep(start.allexport, options.allexport),
-    errexit: keep(start.errexit, options.errexit),
-    physical: keep(start.physical, options.physical),
-    posix: keep(start.posix, options.posix),
-    cdableVars: keep(start.cdableVars, options.cdableVars),
-    lastpipe: keep(start.lastpipe, options.lastpipe),
-    nocasematch: keep(start.nocasematch, options.nocasematch),
+    privileged,
+    allexport: keep('allexport'),
+    errexit: keep('errexit'),
+    physical: keep('physical'),
+    posix: keep('posix'),
+    cdableVars: keep('cdableVars'),
+    lastpipe: keep('lastpipe'),
+    nocasematch: keep('nocasematch'),
     sourcepath:
       options.sourcepath === start.sourcepath ? start.sourcepath : null,
   };
@@ -326,8 +352,8 @@ const given = (
 const LETTERS: Readonly<
   Record<ShellVariant | 'zsh-sh', Readonly<Record<string, Field>>>
 > = {
-  bash: { a: 'allexport', e: 'errexit', P: 'physical' },
-  posix: { a: 'allexport', e: 'errexit', P: 'physical' },
+  bash: { a: 'allexport', e: 'errexit', P: 'physical', p: 'privileged' },
+  posix: { a: 'allexport', e: 'errexit', P: 'physical', p: 'privileged' },
   mksh: { a: 'allexport', e: 'errexit' },
   zsh: {
     a: 'allexport',
@@ -337,8 +363,9 @@ const LETTERS: Readonly<
     f: 'rcs',
     Q: 'pathDirs',
     y: 'shWordSplit',
+    p: 'privileged',
   },
-  'zsh-sh': { a: 'allexport', e: 'errexit' },
+  'zsh-sh': { a: 'allexport', e: 'errexit', p: 'privileged' },
 };
 
 // The field a `set -o` name, a shopt name or a setopt name sets, and whether the name
@@ -372,6 +399,7 @@ const BASH_SET: Readonly<Record<string, Field>> = {
   errexit: 'errexit',
   physical: 'physical',
   posix: 'posix',
+  privileged: 'privileged',
 };
 const BASH_SHOPT: Readonly<Record<string, Field>> = {
   cdable_vars: 'cdableVars',
@@ -398,6 +426,7 @@ const ZSH_NAMES: Readonly<Record<string, Field>> = {
   equals: 'equals',
   shwordsplit: 'shWordSplit',
   globsubst: 'globSubst',
+  privileged: 'privileged',
 };
 
 // The options after a `set -LETTER` (on) or `set +LETTER` (off).
@@ -474,6 +503,7 @@ export function forgetNamed(
         errexit: null,
         physical: null,
         posix: null,
+        privileged: null,
       };
 }
 

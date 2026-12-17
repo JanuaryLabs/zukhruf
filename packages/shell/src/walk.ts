@@ -42,6 +42,7 @@ import {
 import { type FolderCommand, cd, popd, pushd } from './folder.ts';
 import { returned } from './frames.ts';
 import { readOptions } from './getopt.ts';
+import { ENV as ENV_OPTIONS } from './grammars.generated.ts';
 import { movedExport } from './maintained.ts';
 import {
   NPM_LOAD,
@@ -4168,14 +4169,16 @@ const fixedFile =
   () =>
     tries;
 
-// What a shell does as it starts, before its script: run its startup files, take the
-// options its flags give (see shellFlags) over the ones its environment gives, and take
-// the positional parameters its operands give (`bash -c TEXT NAME WORD…`, `bash -s WORD…`;
-// none for a `-c` with no words after its name).
+// What a shell does as it starts, before its script: take the options its flags give (see
+// shellFlags) over the ones its environment gives, run its startup files, change the
+// options it changes after them (see afterFiles), and take the positional parameters its
+// operands give (`bash -c TEXT NAME WORD…`, `bash -s WORD…`; none for a `-c` with no
+// words after its name).
 interface Startup {
   readonly positional: Positional;
   readonly files: StartupFiles;
   readonly options: (start: ShellOptions) => ShellOptions;
+  readonly afterFiles: (options: ShellOptions) => ShellOptions;
   readonly interactive: boolean | null;
 }
 
@@ -4193,6 +4196,7 @@ function* nested(
     positional: [],
     files: NO_FILES,
     options: NO_FLAGS,
+    afterFiles: NO_FLAGS,
     interactive: false,
   },
 ): Steps<void> {
@@ -4219,6 +4223,7 @@ function* nested(
     filtered,
     by,
   );
+  setShellOptions(started, startup.afterFiles(started.options));
   // A shell that starts with allexport on exports each variable it sets as it starts,
   // which the walk does not list (bash 5.3 exports BASH, IFS, UID and more), so every
   // name may be exported. The walk widens the scope after the startup files, whose paths
@@ -4523,6 +4528,7 @@ function* runs(
           positional: [],
           files: UNKNOWN_FILES,
           options: NO_FLAGS,
+          afterFiles: NO_FLAGS,
           interactive: false,
         },
       );
@@ -4604,6 +4610,7 @@ function* runs(
         positional: [],
         files: UNKNOWN_FILES,
         options: NO_FLAGS,
+        afterFiles: NO_FLAGS,
         interactive: false,
       });
     } else if (after.kind === 'next')
@@ -4925,6 +4932,7 @@ function* nestedShell(
         positional: after(at + 2),
         files: readsAtStart(start, flags, shell),
         options: flags.options,
+        afterFiles: afterFiles(flags.starts),
         interactive: flags.starts.interactive,
       },
     );
@@ -4942,36 +4950,102 @@ function* nestedShell(
       positional: after(at),
       files: readsAtStart(start, flags, shell),
       options: flags.options,
+      afterFiles: afterFiles(flags.starts),
       interactive: flags.starts.interactive,
     });
   }
 }
 
-// The flags of a shell that `exec` runs, with the name it gives the shell: `exec -l`, or
-// `exec -a NAME` with a NAME that starts with `-`, makes a login shell, as login(1) does
-// (bash 5.3 exec.def; probed: `exec -a -bash bash -c` and `exec -l bash -c` read
-// ~/.bash_profile); a NAME the walk does not know may.
-function argv0(flags: ShellFlags, by: ProgramCommand): ShellFlags {
+// The name a wrapper gives the program it starts: `exec -a NAME`, with a `-` before it, or
+// before the program's own name, for `exec -l` (bash 5.3 exec.def), and GNU env's -a NAME
+// (--argv0). Undefined where the wrapper gives none, null where the walk does not know it.
+function givenName(by: ProgramCommand): string | null | undefined {
   const wrapper = by.wrappers.at(-1);
-  if (wrapper?.name !== 'exec') return flags;
+  if (wrapper?.name !== 'exec' && wrapper?.name !== 'env') return undefined;
   const read = readOptions(
-    { short: 'cla:', long: [], permute: false },
+    wrapper.name === 'exec'
+      ? { short: 'cla:', long: [], permute: false }
+      : ENV_OPTIONS,
     wrapper.words.map((word) => ({
       written: word.text,
       value: word.kind === 'known' ? word.value : null,
     })),
     0,
   );
-  let login: boolean | null = false;
-  if (read.kind === 'unknown-option') login = null;
-  else
-    for (const option of read.options)
-      if (option.name === '-l') login = true;
-      else if (option.name === '-a' && login === false)
-        login = option.value === null ? null : option.value.startsWith('-');
-  if (login === false || flags.starts.login === true) return flags;
-  const starts: Starts = { ...flags.starts, login };
-  return { ...flags, starts };
+  if (read.kind === 'unknown-option') return null;
+  let name: string | null | undefined;
+  let login = false;
+  for (const option of read.options)
+    if (option.name === '-a') name = option.value;
+    else if (option.name === '-l' && wrapper.name === 'exec') login = true;
+  if (!login) return name;
+  const named = name === undefined ? by.name : name;
+  return named === null ? null : `-${named}`;
+}
+
+// The emulation zsh takes from its name, without the path and a leading `-`: csh, ksh or
+// sh by its first letter, or its second after an `r` (zsh 5.9.1 Src/init.c emulate;
+// probed: zsh named sh or bash emulates sh, named ksh ksh, named foo zsh).
+function zshEmulation(name: string): string {
+  const plain = baseName(name).replace(/^-/, '');
+  const letter = plain.startsWith('r') ? plain[1] : plain[0];
+  if (letter === 'c') return 'csh';
+  if (letter === 'k') return 'ksh';
+  return letter === 's' || letter === 'b' ? 'sh' : 'zsh';
+}
+
+// The flags of a shell with the name a wrapper gives it (see givenName). A name that starts
+// with `-` makes a login shell, as login(1) does; bash named `sh` acts like sh (bash 5.3
+// shell.c set_shell_name), and sh, which may be bash, acts like sh only named so; zsh
+// emulates as its name says (see zshEmulation), and the walk does not know the startup
+// files of a zsh that emulates another shell (probed: `exec -a -bash bash -c` and `exec -l
+// bash -c` read ~/.bash_profile, `exec -a sh bash -c 'shopt -o posix'` and `env -a sh bash
+// -c` print on, `exec -a shx bash` and `exec -a /x/sh bash` off and on, `exec -a sh zsh`
+// reads no ~/.zshenv). A name the walk does not know may be any.
+function argv0(flags: ShellFlags, by: ProgramCommand): ShellFlags {
+  const name = givenName(by);
+  if (name === undefined) return flags;
+  let { login } = flags.starts;
+  if (login !== true)
+    login = name === null ? null : name.startsWith('-') || login;
+  const base = name === null ? null : baseName(name);
+  const shell =
+    base !== null && name?.startsWith('-') === true && base.startsWith('-')
+      ? base.slice(1)
+      : base;
+  const actsLikeSh = shell === null ? null : shell === 'sh';
+  const { starts } = flags;
+  switch (starts.variant) {
+    case 'bash':
+    case 'posix':
+      return { ...flags, starts: { ...starts, login, actsLikeSh } };
+    case 'zsh':
+      return {
+        ...flags,
+        starts: { ...starts, login },
+        emulation:
+          name !== null && zshEmulation(name) === 'zsh'
+            ? flags.emulation
+            : null,
+      };
+    case 'mksh':
+      return { ...flags, starts: { ...starts, login } };
+  }
+}
+
+// bash that acts like sh enters POSIX mode after its startup files, which it reads out of
+// it (bash 5.3 shell.c main; probed: under `exec -a sh bash -l -c 'shopt -o posix'`,
+// ~/.profile's `shopt -o posix` prints off and the script's on).
+function afterFiles(starts: Starts): (options: ShellOptions) => ShellOptions {
+  if (starts.variant !== 'bash' || starts.actsLikeSh === false) return NO_FLAGS;
+  const { actsLikeSh } = starts;
+  return (options) =>
+    isBashOptions(options)
+      ? {
+          ...options,
+          posix: actsLikeSh === true || options.posix === true ? true : null,
+        }
+      : options;
 }
 
 // The global zshenv a zsh build reads: /etc/zshenv, Debian's and Arch's /etc/zsh/zshenv,
@@ -4986,14 +5060,19 @@ const ZSHENV_PATHS = [
 // The startup files a shell runs before its script (bash(1) INVOCATION, bash 5.3 shell.c
 // run_startup_files; zsh(1) STARTUP/SHUTDOWN FILES; dash(1) Invocation; each probed).
 // - bash in POSIX mode reads ENV where it is interactive, and no other file.
+// - bash that acts like sh (see argv0) reads, out of POSIX mode as a login shell,
+//   /etc/profile and ~/.profile, unless --noprofile, and, interactive, the file ENV names,
+//   --norc or not; it reads no BASH_ENV (probed).
 // - bash as a login shell reads /etc/profile, then the first of ~/.bash_profile,
 //   ~/.bash_login and ~/.profile, unless --noprofile; as an interactive shell that is no
 //   login shell, its build's system bashrc, which a build may not have (Debian's and
 //   Arch's /etc/bash.bashrc, NixOS's /etc/bashrc), then ~/.bashrc or the --rcfile file,
-//   unless --norc; with no terminal, after them, the file BASH_ENV names. Privileged, it
-//   reads neither BASH_ENV nor ENV.
+//   unless --norc; with no terminal, after them, the file BASH_ENV names. Privileged (-p,
+//   or SHELLOPTS naming privileged), it reads neither BASH_ENV nor ENV (probed: `env
+//   SHELLOPTS=privileged BASH_ENV=f bash -c`).
 // - sh, bash or dash, as a login shell reads /etc/profile and ~/.profile, and where it is
-//   interactive the file ENV names; no non-interactive sh reads ENV.
+//   interactive the file ENV names; no non-interactive sh reads ENV. sh with another name
+//   may be bash that does not act like sh: the walk does not know its files.
 // - zsh reads its build's global zshenv (see ZSHENV_PATHS), then, where rcs is still on
 //   and it is not privileged, its zshenv in ZDOTDIR or HOME, each path as the file before
 //   it left the variables; as a login or interactive shell it reads more, which the walk
@@ -5012,6 +5091,10 @@ function readsAtStart(
   const { login, interactive } = starts;
   if (shell === 'login' || login === null || interactive === null)
     return UNKNOWN_FILES;
+  const options = flagged(
+    startOptions(starts.variant, start.environment),
+    flags.options,
+  );
   const notFollowed = fixedFile({ kind: 'not-followed' });
   const files = (...each: StartupFile[]): StartupFiles => ({
     kind: 'files',
@@ -5023,8 +5106,9 @@ function readsAtStart(
       : [];
   // A file a privileged shell skips, unknown where it may be privileged and names one.
   const unprivileged = (file: StartupFile): StartupFile[] => {
-    if (!('privileged' in starts) || starts.privileged === false) return [file];
-    if (starts.privileged) return [];
+    if (options.variant === 'mksh' || options.privileged === false)
+      return [file];
+    if (options.privileged) return [];
     return [namedUnknown(file)];
   };
   switch (starts.variant) {
@@ -5042,6 +5126,7 @@ function readsAtStart(
       );
     }
     case 'posix':
+      if (starts.actsLikeSh !== true) return UNKNOWN_FILES;
       return files(
         ...profiles(starts.noprofile, '.profile'),
         ...(interactive ? unprivileged(variableFile('ENV', 'unknown')) : []),
@@ -5049,11 +5134,17 @@ function readsAtStart(
     case 'bash':
       break;
   }
-  const options = flagged(
-    startOptions('bash', start.environment),
-    flags.options,
-  );
   const posix = isBashOptions(options) ? options.posix : null;
+  // A name the walk does not know may also start with `-` (see argv0): the shell may be a
+  // login one of either name.
+  if (starts.actsLikeSh === null) return UNKNOWN_FILES;
+  if (starts.actsLikeSh) {
+    if (posix === null && login) return UNKNOWN_FILES;
+    return files(
+      ...(posix === false ? profiles(starts.noprofile, '.profile') : []),
+      ...(interactive ? unprivileged(variableFile('ENV', 'home')) : []),
+    );
+  }
   if (posix === null) {
     if (login || interactive) return UNKNOWN_FILES;
     // Out of POSIX mode it reads BASH_ENV, in it none: a file BASH_ENV names is not known.

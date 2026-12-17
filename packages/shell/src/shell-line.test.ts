@@ -12395,6 +12395,232 @@ suite('files the host reads', () => {
         {},
         ['0 /start bash -c git push', '1 /start git push'],
       ],
+      // #8943: bash named sh acts like sh (probes in /tmp/pkg-survey-2026-12-16/impl-8943,
+      // p1.sh to p3.sh and pair.mts on w2.json, bash 5.3.9, zsh 5.9.1, dash 0.5.13).
+      // bash: script (p2.sh C0b)
+      [
+        'a bash that exec -a names sh, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh exec -a sh bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash: script (p1.sh P6c)
+      [
+        'a bash that env -a names sh, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh env -a sh bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      [
+        'a bash that env --argv0 names sh, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh env --argv0=sh bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash: posix on (p1.sh P1b)
+      [
+        'a bash that exec -a names a path to sh, which acts like sh by its base name',
+        'bash',
+        `BASH_ENV=/start/env.sh exec -a /x/sh bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash: posix off (p1.sh P1d)
+      [
+        'a bash that exec -a names shx, which reads BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh exec -a shx bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a bash that exec -a names with a word the walk does not know, which may read BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh exec -a "$n" bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+        ],
+      ],
+      // bash named sh: dot-profile, named bash: bash-login (p1.sh P4b, P6b)
+      [
+        'a bash -l that exec -a names with a word the walk does not know, which may read either login file',
+        'bash',
+        `exec -a "$n" bash -l -c 'git push'`,
+        {},
+        [
+          '0 /start bash -l -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+        ],
+      ],
+      // bash: PROFILE|script (p1.sh P4)
+      [
+        'a bash that exec -a names -sh, a login sh that reads ~/.profile',
+        'bash',
+        `exec -a -sh bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo dot-profile',
+          '1 /start git push',
+        ],
+      ],
+      // bash: PROFILE|script (p1.sh P4b)
+      [
+        'a bash -l that exec -a names sh, which reads ~/.profile',
+        'bash',
+        `exec -a sh bash -l -c 'git push'`,
+        {},
+        [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo dot-profile',
+          '1 /start git push',
+        ],
+      ],
+      // bash: script (p1.sh P4d)
+      [
+        'a bash --noprofile -l that exec -a names sh, which reads no file',
+        'bash',
+        `exec -a sh bash --noprofile -l -c 'git push'`,
+        {},
+        ['0 /start bash --noprofile -l -c git push', '1 /start git push'],
+      ],
+      // bash: script (p1.sh P4c)
+      [
+        'a bash --posix -l that exec -a names sh, which reads no file',
+        'bash',
+        `exec -a sh bash --posix -l -c 'git push'`,
+        {},
+        ['0 /start bash --posix -l -c git push', '1 /start git push'],
+      ],
+      // bash: ENVFILE|script (p1.sh P5, P5b)
+      [
+        'a bash -i --norc that exec -a names sh, which reads ENV and no bashrc',
+        'bash',
+        `ENV=/start/env.sh exec -a sh bash --norc -i -c 'git push'`,
+        {},
+        [
+          '0 /start bash --norc -i -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // bash: script (p1.sh P5d)
+      [
+        'a bash -p -i that exec -a names sh, which reads no ENV',
+        'bash',
+        `ENV=/start/env.sh exec -a sh bash -p -i -c 'git push'`,
+        {},
+        ['0 /start bash -p -i -c git push', '1 /start git push'],
+      ],
+      // bash: pro=/home/me/y|of=~/x (pair w2.json; p3.sh Q5)
+      [
+        'a login bash that exec -a names sh, in POSIX mode after its startup files',
+        'bash',
+        `exec -a sh bash -l -c 'echo of=~/x'`,
+        { '/home/me/.profile': 'echo pro=~/y\n' },
+        [
+          '0 /start bash -l -c echo of=~/x',
+          '1 /start echo etc-profile',
+          '1 /start echo pro=/home/me/y',
+          '1 /start echo of=~/x',
+        ],
+      ],
+      // bash: script|privileged on (p2.sh P7)
+      [
+        'a bash whose SHELLOPTS names privileged, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh env SHELLOPTS=privileged bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash: noG, without SHELLOPTS G=1 (p3.sh Q1c: lastpipe off)
+      [
+        'a bash whose SHELLOPTS names privileged, which ignores BASHOPTS',
+        'bash',
+        `env SHELLOPTS=privileged BASHOPTS=lastpipe bash -c 'true | export G=1; git push'`,
+        {},
+        [
+          '0 /start bash -c true | export G=1; git push',
+          '1 /start true',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a bash whose BASHOPTS names lastpipe',
+        'bash',
+        `env BASHOPTS=lastpipe bash -c 'true | export G=1; git push'`,
+        {},
+        [
+          '0 /start bash -c true | export G=1; git push',
+          '1 /start true',
+          '1 /start git push G=1',
+        ],
+      ],
+      // bash: /start after cd's error (pair w2.json)
+      [
+        'a bash -p, which ignores the errexit SHELLOPTS names',
+        'bash',
+        `env SHELLOPTS=errexit bash -p -c 'cd /nope; git push'`,
+        {},
+        [
+          '0 /start bash -p -c cd /nope; git push',
+          '1 /start cd /nope',
+          '1 null git push',
+        ],
+      ],
+      // zsh: sh, no ZSHENV (p3.sh Q3)
+      [
+        'a zsh that exec -a names sh, which emulates sh',
+        'bash',
+        `exec -a sh zsh -c 'git push'`,
+        {},
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+        ],
+      ],
+      // zsh: ZSHENV|zsh (p3.sh Q3d)
+      [
+        'a zsh that exec -a names foo, which reads ~/.zshenv',
+        'bash',
+        `exec -a foo zsh -c 'git push'`,
+        {},
+        ['0 /start zsh -c git push', '1 /start git fetch', '1 /start git push'],
+      ],
+      // bash named bash: /a, dash: none
+      [
+        'an sh that exec -a names bash, which may be bash that reads BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh exec -a bash sh -c 'git push'`,
+        {},
+        ['0 /start sh -c git push', 'unwalked unknown-text', '1 null git push'],
+      ],
+      // dash: ENVFILE|script, sh as bash: script (p3.sh Q2b, Q2c)
+      [
+        'an sh -i whose SHELLOPTS names privileged, which dash ignores',
+        'bash',
+        `ENV=/start/env.sh env SHELLOPTS=privileged sh -i -c 'git push'`,
+        {},
+        [
+          '0 /start sh -i -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+        ],
+      ],
       // bash --posix: no after (review real1.out)
       [
         'a failing builtin . in POSIX mode, which ends the shell',

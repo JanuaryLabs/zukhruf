@@ -462,14 +462,15 @@ export interface ShellFlags {
   readonly options: (start: ShellOptions) => ShellOptions;
 }
 
-// What a shell's flags say of the startup files it reads, by variant: whether it is a
-// login shell (-l, --login, zsh's -o login) and whether it is interactive (-i, zsh's -o
-// interactive); in bash, sh and zsh whether it runs privileged (-p, -o privileged), which
-// skips bash's BASH_ENV and ENV and zsh's files in ZDOTDIR or HOME (probed: `bash -p`,
-// `zsh -p`); bash's and sh's --noprofile, which skips the login files; and bash's --norc,
-// which skips the bashrc files, and --rcfile FILE (or --init-file FILE), read in place of
-// ~/.bashrc. Each is null where a word the walk does not know may set it (bash(1)
-// INVOCATION; probed on bash 5.3.9 and zsh 5.9.1).
+// What a shell's flags and name say of the startup files it reads, by variant: whether
+// it is a login shell (-l, --login, zsh's -o login) and whether it is interactive (-i,
+// zsh's -o interactive); bash's and sh's --noprofile, which skips the login files; bash's
+// --norc, which skips the bashrc files, and --rcfile FILE (or --init-file FILE), read in
+// place of ~/.bashrc; and in bash and sh whether the shell acts like sh, as bash does when
+// the name it is started with is `sh` (see argv0 in walk.ts), which sh as dash always
+// does. Each is null where a word the walk does not know may set it (bash(1) INVOCATION;
+// probed on bash 5.3.9 and zsh 5.9.1). Whether it runs privileged is an option (see
+// options.ts).
 export type Starts = BashStarts | ShStarts | ZshStarts | MkshStarts;
 
 interface ShellStarts {
@@ -479,7 +480,7 @@ interface ShellStarts {
 
 export interface BashStarts extends ShellStarts {
   readonly variant: 'bash';
-  readonly privileged: boolean | null;
+  readonly actsLikeSh: boolean | null;
   readonly noprofile: boolean;
   readonly norc: boolean;
   readonly rcfile: string | null | undefined;
@@ -487,13 +488,12 @@ export interface BashStarts extends ShellStarts {
 
 export interface ShStarts extends ShellStarts {
   readonly variant: 'posix';
-  readonly privileged: boolean | null;
+  readonly actsLikeSh: boolean | null;
   readonly noprofile: boolean;
 }
 
 export interface ZshStarts extends ShellStarts {
   readonly variant: 'zsh';
-  readonly privileged: boolean | null;
 }
 
 export interface MkshStarts extends ShellStarts {
@@ -506,16 +506,20 @@ type Change = (options: ShellOptions) => ShellOptions;
 function starts(
   variant: ShellVariant,
   shell: ShellStarts,
-  privileged: boolean | null,
   bash: Pick<BashStarts, 'noprofile' | 'norc' | 'rcfile'>,
 ): Starts {
   switch (variant) {
     case 'bash':
-      return { variant, ...shell, privileged, ...bash };
+      return { variant, ...shell, actsLikeSh: false, ...bash };
     case 'posix':
-      return { variant, ...shell, privileged, noprofile: bash.noprofile };
+      return {
+        variant,
+        ...shell,
+        actsLikeSh: true,
+        noprofile: bash.noprofile,
+      };
     case 'zsh':
-      return { variant, ...shell, privileged };
+      return { variant, ...shell };
     case 'mksh':
       return { variant, ...shell };
   }
@@ -558,31 +562,24 @@ export function shellFlags(
   let unknown = false;
   let login: boolean | null = false;
   let interactive: boolean | null = false;
-  let privileged: boolean | null = false;
   let noprofile = false;
   let norc = false;
   let rcfile: string | null | undefined;
   let operand: number | undefined;
   let emulation: string | null = 'zsh';
   let i = 1;
-  // The option names of login and interactive in zsh, and of privileged in bash and zsh,
-  // which -o and zsh's long options name (zsh(1) INVOCATION); a name the walk does not know
-  // may be any of them.
+  // The option names of login and interactive in zsh, which -o and its long options name
+  // (zsh(1) INVOCATION); a name the walk does not know may be either.
   const named = (name: string | null | undefined, on: boolean): void => {
-    if (name === undefined) return;
-    const zshOn = on && variant === 'zsh';
+    if (name === undefined || !on || variant !== 'zsh') return;
     if (name === null) {
-      privileged = null;
-      if (zshOn) {
-        login = null;
-        interactive = null;
-      }
+      login = null;
+      interactive = null;
       return;
     }
     const plain = name.toLowerCase().replaceAll('_', '');
-    if (plain === 'privileged') privileged = on;
-    if (zshOn && plain === 'login') login = true;
-    if (zshOn && plain === 'interactive') interactive = true;
+    if (plain === 'login') login = true;
+    if (plain === 'interactive') interactive = true;
   };
   if (variant === 'zsh' && words[1] === '--emulate') {
     const mode = words[2];
@@ -606,10 +603,9 @@ export function shellFlags(
         break;
       }
       unknown = true;
-      // It may be -l, -i or -p in each variant.
+      // It may be -l or -i in each variant.
       login = null;
       interactive = null;
-      privileged = null;
       readsStdin = true;
       emulation = null;
       changes.push(forgetOptions);
@@ -666,11 +662,9 @@ export function shellFlags(
             setNamed(options, name, on, letter === 'O' ? 'shopt' : 'set'),
           );
       } else {
-        // -l and -i make a login and an interactive shell in each variant, and -p a
-        // privileged one.
+        // -l and -i make a login and an interactive shell in each variant.
         if (letter === 'l' && on) login = true;
         if (letter === 'i' && on) interactive = true;
-        if (letter === 'p') privileged = on;
         changes.push((options) => setLetter(options, letter, on));
       }
     }
@@ -682,11 +676,15 @@ export function shellFlags(
     operand,
     emulation,
     unknown,
-    starts: starts(variant, { login, interactive }, privileged, {
-      noprofile,
-      norc,
-      rcfile,
-    }),
+    starts: starts(
+      variant,
+      { login, interactive },
+      {
+        noprofile,
+        norc,
+        rcfile,
+      },
+    ),
     options: (start) =>
       changes.reduce((options, change) => change(options), start),
   };
