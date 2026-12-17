@@ -1,6 +1,6 @@
 # LM Studio is read through its REST API, not its SDK
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Proposed 2026-12-17 (backlog #8876). Amended in unit 3: a `<publisher>/<repo>/` folder gives a model per GGUF quantization, `<publisher>/<repo>:<QUANT>`, with its `mmproj` GGUF as a `projector`, as the Hugging Face cache groups a revision (ADR 0006), and one model `<publisher>/<repo>` of its other model files; a served id joins a stored model only when it equals that model's id ([README, Departure 19](../../README.md#departures-from-8876)).
 
 Decision-makers: the zukhruf session 1b97a075, from the probe below.
 
@@ -28,4 +28,4 @@ LM Studio keeps its models in folders (`~/.lmstudio/models/<publisher>/<repo>/`,
 - Probe 2026-12-17 (`@lmstudio/sdk` 2.1.0, no server): the process ended in `triggerUncaughtException`.
 - `@lmstudio/sdk` finds the daemon by `/lmstudio-greeting` on ports 41343, 52993, 16141, 39414 and 22931 (`dist/index.cjs:6801`, `:21486-21500`).
 - `opencode-local-provider` 0.1.8 reads LM Studio's `/api/v0/models` on port 1234 (`dist/index.js:583-590`).
-- Tests to write: a fixed endpoint on a closed port yields `server-unreachable`, and the process lives; a fake server that lists one loaded and one not-loaded model yields one `Served`.
+- Tests in `src/stored.test.ts` (unit 3): "LM Studio gives a model per GGUF quantization of a publisher's repo folder, and its loaded models from /api/v0/models" (two quantizations and an `mmproj` give two `Stored`; an in-process server lists two loaded models and one `not-loaded`: two `Served`, one that runs a quantization's `Stored`, one `unknown`), "LM Studio skips hidden publisher and repo folders and a repo folder with no model file", and "LmStudio: a models folder that is not there and a refused server give only a server-unreachable problem" (`ECONNREFUSED`, the process lives). The read is `servedFindings` of `src/server-lists.ts`, whose timeout, reset and non-HTTP cases `src/served.test.ts` proves.

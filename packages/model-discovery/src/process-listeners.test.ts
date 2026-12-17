@@ -13,7 +13,7 @@ import { type Listener, type Platform, ProcessListeners } from './index.ts';
 /**
  * Stand-ins for `lsof`, `ss` and `ps`, first on the PATH of the `env` that
  * `ProcessListeners` takes. `ss` prints `output` and exits with `exitCode`.
- * `lsof` does too when it is asked for listening sockets in `-Fpcn`, else it
+ * `lsof` does too when it is asked for listening sockets in `-Fpcnt`, else it
  * exits with 3; as macOS lsof, it cuts each command to 9 characters unless it
  * is given `+c 0`. `ps -o pid=,ppid= -p` prints the parent of each pid of
  * `parents` that it is asked for and exits with 1 when one is missing, as
@@ -36,7 +36,7 @@ async function standIns(
 process.exitCode = ${input.exitCode ?? 0};
 `;
   const lsof = `const args = process.argv.slice(2);
-if (args.includes('-sTCP:LISTEN') && args.includes('-Fpcn')) {
+if (args.includes('-sTCP:LISTEN') && args.includes('-Fpcnt')) {
   const full = args.some((arg, index) => arg === '+c' && args[index + 1] === '0');
   const lines = ${JSON.stringify(input.output)}.split('\\n');
   process.stdout.write(lines.map((line) => (line.startsWith('c') && !full ? line.slice(0, 10) : line)).join('\\n'));
@@ -233,7 +233,7 @@ void test.each(
   [
     {
       name: 'a socket of a process',
-      output: 'p8123\ncllama-server\nf3\nn127.0.0.1:9931\n',
+      output: 'p8123\ncllama-server\nf3\ntIPv4\nn127.0.0.1:9931\n',
       listeners: [
         {
           program: 'llama-server',
@@ -245,15 +245,20 @@ void test.each(
     },
     {
       name: 'two sockets of one process, IPv4 and IPv6',
-      output: 'p8123\ncllama\nf3\nn*:9931\nf4\nn[::1]:9932\n',
+      output: 'p8123\ncllama\nf3\ntIPv4\nn*:9931\nf4\ntIPv6\nn[::1]:9932\n',
       listeners: [
         { program: 'llama', address: '*', port: 9931, pid: 8123 },
         { program: 'llama', address: '[::1]', port: 9932, pid: 8123 },
       ],
     },
     {
+      name: 'an IPv6 wildcard, which lsof prints as *, is [::]',
+      output: 'p8123\ncllama\nf3\ntIPv6\nn*:9931\n',
+      listeners: [{ program: 'llama', address: '[::]', port: 9931, pid: 8123 }],
+    },
+    {
       name: 'a program whose name has a space and passes 9 characters, in full by +c 0',
-      output: 'p901\ncLM Studio Helper\nf40\nn127.0.0.1:1234\n',
+      output: 'p901\ncLM Studio Helper\nf40\ntIPv4\nn127.0.0.1:1234\n',
       listeners: [
         {
           program: 'LM Studio Helper',
@@ -269,7 +274,7 @@ void test.each(
     listeners: Listener[];
   }[],
   ({ name, output, listeners }) =>
-    test(`lsof -Fpcn: ${name}`, async (t) => {
+    test(`lsof -Fpcnt: ${name}`, async (t) => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('lsof-');
       const env = await standIns(folder.path, { output });

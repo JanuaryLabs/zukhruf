@@ -6,7 +6,7 @@ export type Platform = 'darwin' | 'linux';
 /** A process that listens on a TCP port of this machine. */
 export interface Listener {
   readonly program: string;
-  /** The local address as the listing prints it, with no zone: `127.0.0.1`, `*`, `0.0.0.0`, `[::1]`, `[::]`. */
+  /** The local address as the listing prints it, with no zone: `127.0.0.1`, `*`, `0.0.0.0`, `[::1]`, `[::]`; lsof's IPv6 `*` is `[::]`. */
   readonly address: string;
   readonly port: number;
   readonly pid: number;
@@ -57,7 +57,7 @@ export class ProcessListeners {
     if (this.#platform === 'darwin') {
       const run = await this.#run(
         'lsof',
-        ['-nP', '-iTCP', '-sTCP:LISTEN', '+c', '0', '-Fpcn'],
+        ['-nP', '-iTCP', '-sTCP:LISTEN', '+c', '0', '-Fpcnt'],
         signal,
       );
       // lsof exits with 1 when no socket matches.
@@ -112,16 +112,30 @@ function localAddress(text: string): Pick<Listener, 'address' | 'port'> {
   };
 }
 
-/** `lsof -F pcn`: a `p<pid>` line, then `c<command>`, then for each socket `f<fd>` and `n<address>`. */
+/**
+ * `lsof -F pcnt`: a `p<pid>` line, then `c<command>`, then for each socket
+ * `f<fd>`, `t<type>` and `n<address>`. lsof prints the wildcard of both
+ * families as `*`; the type `IPv6` makes it `[::]`, as `ss` prints it.
+ */
 function lsofListeners(output: string): Listener[] {
   const listeners: Listener[] = [];
   let program = '';
   let pid = 0;
+  let type = '';
   for (const line of output.split('\n')) {
     if (line.startsWith('p')) pid = Number(line.slice(1));
     if (line.startsWith('c')) program = line.slice(1);
-    if (line.startsWith('n'))
-      listeners.push({ program, ...localAddress(line.slice(1)), pid });
+    if (line.startsWith('t')) type = line.slice(1);
+    if (line.startsWith('n')) {
+      const local = localAddress(line.slice(1));
+      listeners.push({
+        program,
+        address:
+          local.address === '*' && type === 'IPv6' ? '[::]' : local.address,
+        port: local.port,
+        pid,
+      });
+    }
   }
   return listeners;
 }

@@ -89,5 +89,5 @@ A served model whose runs is `unknown`. It lives in `Inventory.unattached` and n
 _Avoid_: Orphan, unlinked
 
 **Listener**:
-A process that listens on a TCP port of this machine, with its program name, port and pid. `ProcessListeners` lists them.
+A process that listens on a TCP port of this machine, with its program name, local address, port and pid. `ProcessListeners` lists them; a `listening` endpoint builds a server's origin from the address (a wildcard at loopback).
 _Avoid_: Socket, server (a server is a listener that serves models)

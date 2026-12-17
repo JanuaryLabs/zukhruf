@@ -1,0 +1,1095 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { chmod, mkdir, symlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
+import { dirname, join } from 'node:path';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
+
+import {
+  AppFolders,
+  type Discoverer,
+  type Finding,
+  HuggingFaceCache,
+  LmStudio,
+  ModelInventory,
+  Ollama,
+} from './index.ts';
+
+function discover(discoverer: Discoverer, signal: AbortSignal) {
+  return Array.fromAsync(discoverer.discover(signal));
+}
+
+/**
+ * An HTTP server on a free loopback port that answers a GET of each path of
+ * `routes` with its JSON body, and 404 to any other request.
+ */
+async function jsonServer(
+  routes: Readonly<Record<string, unknown>>,
+): Promise<AsyncDisposable & { readonly origin: string }> {
+  const server = createServer((request, response) => {
+    const body = request.url === undefined ? undefined : routes[request.url];
+    response.statusCode = body === undefined ? 404 : 200;
+    response.setHeader('content-type', 'application/json');
+    response.end(body === undefined ? '' : JSON.stringify(body));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    async [Symbol.asyncDispose]() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+
+/** The 16 first bytes of a safetensors file: a header length of 8, then `{`. */
+const safetensors = Buffer.concat([
+  Buffer.from([8, 0, 0, 0, 0, 0, 0, 0]),
+  Buffer.from('{"a":1}  '),
+]);
+
+const commits = {
+  main: 'a'.repeat(40),
+  old: 'b'.repeat(40),
+  audio: 'c'.repeat(40),
+};
+
+/** Links each snapshot file to a blob of its own, as the hub cache does. */
+async function snapshot(
+  repo: string,
+  commit: string,
+  names: readonly string[],
+): Promise<(name: string) => string> {
+  const at = (name: string) => join(repo, 'snapshots', commit, name);
+  for (const [index, name] of names.entries()) {
+    await mkdir(dirname(at(name)), { recursive: true });
+    await symlink(
+      join(repo, 'blobs', `${commit.slice(0, 1)}${index}`),
+      at(name),
+    );
+  }
+  return at;
+}
+
+test('the Hugging Face cache gives a model per revision and GGUF quantization, with a revision that no ref names by its commit', async (t) => {
+  // Arrange
+  await using cache = await new TemporaryFiles().directory('hub-', {
+    files: {
+      [`models--org--repo/refs/main`]: commits.main,
+      'models--org--repo/blobs/a0': 'x',
+    },
+  });
+  const repo = join(cache.path, 'models--org--repo');
+  const audio = join(cache.path, 'models--org--audio');
+  const main = await snapshot(repo, commits.main, [
+    'config.json',
+    'mmproj-model-f16.gguf',
+    'model-Q4_K_M.gguf',
+    'model-Q8_0.gguf',
+    'onnx/model.onnx',
+  ]);
+  const old = await snapshot(repo, commits.old, ['model-Q4_K_M.gguf']);
+  const lfm = await snapshot(audio, commits.audio, [
+    'LFM2.5-Audio-Q4_0.gguf',
+    'mmproj-LFM2.5-Audio-Q4_0.gguf',
+    'tokenizer-LFM2.5-Audio-Q4_0.gguf',
+    'vocoder-LFM2.5-Audio-Q4_0.gguf',
+  ]);
+
+  // Act
+  const findings = await discover(
+    new HuggingFaceCache({ cacheDir: cache.path }),
+    t.signal,
+  );
+
+  // Assert
+  const owner = {
+    kind: 'stored',
+    source: 'Hugging Face',
+    claim: 'owner',
+  } as const;
+  assert.deepEqual(findings, [
+    {
+      ...owner,
+      id: 'org/audio@ccccccc:Q4_0',
+      parts: [
+        { path: lfm('LFM2.5-Audio-Q4_0.gguf'), role: 'model' },
+        { path: lfm('mmproj-LFM2.5-Audio-Q4_0.gguf'), role: 'projector' },
+        { path: lfm('tokenizer-LFM2.5-Audio-Q4_0.gguf'), role: 'tokenizer' },
+        { path: lfm('vocoder-LFM2.5-Audio-Q4_0.gguf'), role: 'vocoder' },
+      ],
+    },
+    {
+      ...owner,
+      id: 'org/repo:Q4_K_M',
+      parts: [
+        { path: main('model-Q4_K_M.gguf'), role: 'model' },
+        { path: main('mmproj-model-f16.gguf'), role: 'projector' },
+      ],
+    },
+    {
+      ...owner,
+      id: 'org/repo:Q8_0',
+      parts: [{ path: main('model-Q8_0.gguf'), role: 'model' }],
+    },
+    {
+      ...owner,
+      id: 'org/repo',
+      parts: [
+        { path: main('config.json'), role: 'model' },
+        { path: main('onnx/model.onnx'), role: 'model' },
+      ],
+    },
+    {
+      ...owner,
+      id: 'org/repo@bbbbbbb:Q4_K_M',
+      parts: [{ path: old('model-Q4_K_M.gguf'), role: 'model' }],
+    },
+  ] satisfies Finding[]);
+});
+
+test('a Hugging Face cache folder that is not there gives no finding', async (t) => {
+  // Arrange
+  await using home = await new TemporaryFiles().directory('home-');
+
+  // Act
+  const findings = await discover(
+    new HuggingFaceCache({ cacheDir: join(home.path, 'hub') }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, []);
+});
+
+/** An Ollama models folder with a manifest that names its blobs, as `ollama pull` writes it. */
+function ollamaManifest(layers: ReadonlyArray<readonly [string, string]>) {
+  return JSON.stringify({
+    schemaVersion: 2,
+    mediaType: 'application/vnd.docker.distribution.manifest.v2+json',
+    config: {
+      mediaType: 'application/vnd.docker.container.image.v1+json',
+      digest: `sha256:${'0'.repeat(64)}`,
+      size: 1,
+    },
+    layers: layers.map(([mediaType, digest]) => ({
+      mediaType,
+      digest: `sha256:${digest}`,
+      size: 1,
+    })),
+  });
+}
+
+const digests = {
+  model: '1'.repeat(64),
+  projector: '2'.repeat(64),
+  license: '3'.repeat(64),
+  other: '4'.repeat(64),
+};
+
+test('Ollama gives a model per manifest, its layers as parts, named as ollama list names it', async (t) => {
+  // Arrange
+  await using models = await new TemporaryFiles().directory('ollama-', {
+    files: {
+      'manifests/registry.ollama.ai/library/llava/latest': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.model],
+        ['application/vnd.ollama.image.projector', digests.projector],
+        ['application/vnd.ollama.image.license', digests.license],
+      ]),
+      'manifests/hf.co/org/repo/Q4_K_M': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.other],
+      ]),
+      'manifests/registry.ollama.ai/library/broken/latest': '{',
+    },
+  });
+  const blob = (digest: string) =>
+    join(models.path, 'blobs', `sha256-${digest}`);
+  const port = await closedPort();
+
+  // Act
+  const findings = await discover(
+    new Ollama({
+      modelsDir: models.path,
+      endpoint: { kind: 'fixed', origin: `http://127.0.0.1:${port}` },
+      clock: globalThis,
+    }),
+    t.signal,
+  );
+
+  // Assert
+  const owner = { kind: 'stored', source: 'Ollama', claim: 'owner' } as const;
+  assert.deepEqual(findings, [
+    {
+      ...owner,
+      id: 'hf.co/org/repo:Q4_K_M',
+      parts: [{ path: blob(digests.other), role: 'model' }],
+    },
+    {
+      ...owner,
+      id: 'llava:latest',
+      parts: [
+        { path: blob(digests.model), role: 'model' },
+        { path: blob(digests.projector), role: 'projector' },
+      ],
+    },
+    {
+      kind: 'server-unreachable',
+      discoverer: 'ollama',
+      origin: `http://127.0.0.1:${port}`,
+      code: 'ECONNREFUSED',
+    },
+  ] satisfies Finding[]);
+});
+
+/** A port that nothing listens on: a server's, after it closed. */
+async function closedPort(): Promise<number> {
+  const server = createTcpServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  server.close();
+  await once(server, 'close');
+  return address.port;
+}
+
+test("Ollama's loaded model joins its own stored model, and a loose claim of the same blob gives way to it", async (t) => {
+  // Arrange
+  await using models = await new TemporaryFiles().directory('ollama-', {
+    files: {
+      'manifests/registry.ollama.ai/library/qwen3/8b': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.model],
+      ]),
+      [`blobs/sha256-${digests.model}`]: safetensors,
+    },
+  });
+  const blob = join(models.path, 'blobs', `sha256-${digests.model}`);
+  await using server = await jsonServer({
+    '/api/ps': {
+      models: [
+        {
+          name: 'qwen3:8b',
+          model: 'qwen3:8b',
+          size: 1,
+          digest: digests.model,
+          expires_at: '2026-12-17T12:00:00Z',
+          size_vram: 1,
+        },
+      ],
+    },
+  });
+  const walk: Discoverer = {
+    name: 'disk-walk',
+    async *discover() {
+      yield {
+        kind: 'stored',
+        source: 'disk walk',
+        id: `sha256-${digests.model}`,
+        claim: 'loose',
+        parts: [{ path: blob, role: 'model' }],
+      };
+    },
+  };
+  const ollama = new Ollama({
+    modelsDir: models.path,
+    endpoint: { kind: 'fixed', origin: server.origin },
+    clock: globalThis,
+  });
+
+  // Act
+  const inventory = await new ModelInventory([walk, ollama]).list(t.signal);
+
+  // Assert
+  assert.deepEqual(
+    inventory.models.map((model) => ({
+      names: model.names,
+      servedBy: model.servedBy.map(({ name, origin }) => ({ name, origin })),
+    })),
+    [
+      {
+        names: [{ source: 'Ollama', id: 'qwen3:8b', claim: 'owner' }],
+        servedBy: [{ name: 'qwen3:8b', origin: server.origin }],
+      },
+    ],
+  );
+  assert.deepEqual(inventory.problems, []);
+});
+
+test("LM Studio gives a model per GGUF quantization of a publisher's repo folder, and its loaded models from /api/v0/models", async (t) => {
+  // Arrange
+  await using models = await new TemporaryFiles().directory('lmstudio-', {
+    files: {
+      'lmstudio-community/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf': 'x',
+      'lmstudio-community/Qwen3-8B-GGUF/Qwen3-8B-Q8_0.gguf': 'x',
+      'lmstudio-community/Qwen3-8B-GGUF/mmproj-Qwen3-8B-F16.gguf': 'x',
+      'lmstudio-community/Qwen3-8B-GGUF/README.md': 'x',
+    },
+  });
+  const folder = join(models.path, 'lmstudio-community/Qwen3-8B-GGUF');
+  await using server = await jsonServer({
+    '/api/v0/models': {
+      object: 'list',
+      data: [
+        { id: 'lmstudio-community/Qwen3-8B-GGUF:Q8_0', state: 'loaded' },
+        { id: 'text-embedding-nomic', state: 'loaded' },
+        { id: 'gemma-3', state: 'not-loaded' },
+      ],
+    },
+  });
+
+  // Act
+  const findings = await discover(
+    new LmStudio({
+      modelsDir: models.path,
+      endpoint: { kind: 'fixed', origin: server.origin },
+      clock: globalThis,
+    }),
+    t.signal,
+  );
+
+  // Assert
+  const owner = {
+    kind: 'stored',
+    source: 'LM Studio',
+    claim: 'owner',
+  } as const;
+  const served = {
+    kind: 'served',
+    source: 'LM Studio',
+    origin: server.origin,
+    status: 'loaded',
+  } as const;
+  assert.deepEqual(findings, [
+    {
+      ...owner,
+      id: 'lmstudio-community/Qwen3-8B-GGUF:Q4_K_M',
+      parts: [
+        { path: join(folder, 'Qwen3-8B-Q4_K_M.gguf'), role: 'model' },
+        { path: join(folder, 'mmproj-Qwen3-8B-F16.gguf'), role: 'projector' },
+      ],
+    },
+    {
+      ...owner,
+      id: 'lmstudio-community/Qwen3-8B-GGUF:Q8_0',
+      parts: [{ path: join(folder, 'Qwen3-8B-Q8_0.gguf'), role: 'model' }],
+    },
+    {
+      ...served,
+      name: 'lmstudio-community/Qwen3-8B-GGUF:Q8_0',
+      runs: {
+        kind: 'stored',
+        source: 'LM Studio',
+        id: 'lmstudio-community/Qwen3-8B-GGUF:Q8_0',
+      },
+    },
+    { ...served, name: 'text-embedding-nomic', runs: { kind: 'unknown' } },
+  ] satisfies Finding[]);
+});
+
+void test.each(
+  [
+    {
+      name: 'Ollama',
+      problem: 'ollama',
+      of: (modelsDir: string, origin: string): Discoverer =>
+        new Ollama({
+          modelsDir,
+          endpoint: { kind: 'fixed', origin },
+          clock: globalThis,
+        }),
+    },
+    {
+      name: 'LmStudio',
+      problem: 'lm-studio',
+      of: (modelsDir: string, origin: string): Discoverer =>
+        new LmStudio({
+          modelsDir,
+          endpoint: { kind: 'fixed', origin },
+          clock: globalThis,
+        }),
+    },
+  ],
+  ({ name, problem, of }) =>
+    test(`${name}: a models folder that is not there and a refused server give only a server-unreachable problem`, async (t) => {
+      // Arrange
+      await using home = await new TemporaryFiles().directory('home-');
+      const origin = `http://127.0.0.1:${await closedPort()}`;
+
+      // Act
+      const findings = await discover(
+        of(join(home.path, 'models'), origin),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(findings, [
+        {
+          kind: 'server-unreachable',
+          discoverer: problem,
+          origin,
+          code: 'ECONNREFUSED',
+        },
+      ] satisfies Finding[]);
+    }),
+);
+
+test('app folders give an owner model of each app for its folders and its bundle, and skip the folders that are not there', async (t) => {
+  // Arrange
+  const megabyte = new Uint8Array(1024 * 1024);
+  await using home = await new TemporaryFiles().directory('home-', {
+    files: {
+      'Library/Application Support/Dia/optimization_guide/model.tflite': 'x',
+      'Library/Application Support/Dia/notes.txt': 'x',
+      'Library/Application Support/com.pais.handy/models/whisper-small.bin':
+        megabyte,
+      'Library/Application Support/Voice/models/ggml-base.bin': megabyte,
+      'Library/Application Support/Voice/models/tiny.bin': 'x',
+      '.agent-browser/profiles/work/segmenter.onnx': 'x',
+      '.agent-browser/profiles/work/segmenter.onnx_data': 'x',
+      '.cache/huggingface/transformers-js/onnx-community/whisper/config.json':
+        '{}',
+      '.cache/huggingface/transformers-js/onnx-community/whisper/onnx/model.onnx':
+        'x',
+      'Applications/Notes.app/Contents/Resources/ocr.mlmodelc/coremldata.bin':
+        'x',
+    },
+  });
+  const at = (path: string) => join(home.path, path);
+
+  // Act
+  const findings = await discover(
+    new AppFolders({
+      home: home.path,
+      applications: [at('Applications'), at('Missing Applications')],
+    }),
+    t.signal,
+  );
+
+  // Assert
+  const owner = { kind: 'stored', claim: 'owner' } as const;
+  assert.deepEqual(findings, [
+    {
+      ...owner,
+      source: 'Handy',
+      id: 'whisper-small',
+      parts: [
+        {
+          path: at(
+            'Library/Application Support/com.pais.handy/models/whisper-small.bin',
+          ),
+          role: 'model',
+        },
+      ],
+    },
+    {
+      ...owner,
+      source: 'transformers.js',
+      id: 'onnx-community/whisper',
+      parts: [
+        {
+          path: at(
+            '.cache/huggingface/transformers-js/onnx-community/whisper/onnx/model.onnx',
+          ),
+          role: 'model',
+        },
+      ],
+    },
+    {
+      ...owner,
+      source: 'Dia',
+      id: 'model',
+      parts: [
+        {
+          path: at(
+            'Library/Application Support/Dia/optimization_guide/model.tflite',
+          ),
+          role: 'model',
+        },
+      ],
+    },
+    {
+      ...owner,
+      source: 'agent-browser',
+      id: 'segmenter',
+      parts: [
+        {
+          path: at('.agent-browser/profiles/work/segmenter.onnx'),
+          role: 'model',
+        },
+        {
+          path: at('.agent-browser/profiles/work/segmenter.onnx_data'),
+          role: 'model',
+        },
+      ],
+    },
+    {
+      ...owner,
+      source: 'Voice',
+      id: 'ggml-base',
+      parts: [
+        {
+          path: at('Library/Application Support/Voice/models/ggml-base.bin'),
+          role: 'model',
+        },
+      ],
+    },
+    {
+      ...owner,
+      source: 'Notes',
+      id: 'ocr',
+      parts: [
+        {
+          path: at('Applications/Notes.app/Contents/Resources/ocr.mlmodelc'),
+          role: 'model',
+        },
+      ],
+    },
+  ] satisfies Finding[]);
+});
+
+test('an app folder that refuses its read is a folder-unreadable problem, and the models beside it are still found', async (t) => {
+  // Arrange
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder of mode 000');
+    return;
+  }
+  await using home = await new TemporaryFiles().directory('home-', {
+    files: {
+      'Library/Application Support/Dia/model.tflite': 'x',
+      'Library/Application Support/Dia/locked/hidden.tflite': 'x',
+    },
+  });
+  const locked = join(home.path, 'Library/Application Support/Dia/locked');
+  await chmod(locked, 0o000);
+  try {
+    // Act
+    const findings = await discover(
+      new AppFolders({ home: home.path, applications: [] }),
+      t.signal,
+    );
+
+    // Assert
+    assert.deepEqual(findings, [
+      {
+        kind: 'folder-unreadable',
+        discoverer: 'app-folders',
+        path: locked,
+        code: 'EACCES',
+      },
+      {
+        kind: 'stored',
+        source: 'Dia',
+        id: 'model',
+        claim: 'owner',
+        parts: [
+          {
+            path: join(
+              home.path,
+              'Library/Application Support/Dia/model.tflite',
+            ),
+            role: 'model',
+          },
+        ],
+      },
+    ] satisfies Finding[]);
+  } finally {
+    await chmod(locked, 0o755);
+  }
+});
+
+test('a Hugging Face revision that refs/main names has the repo id, and one that only other refs name has the first of them by code units', async (t) => {
+  // Arrange
+  const pr = { one: 'd'.repeat(40), many: 'e'.repeat(40) };
+  await using cache = await new TemporaryFiles().directory('hub-', {
+    files: {
+      'models--org--repo/refs/main': commits.main,
+      'models--org--repo/refs/refs/pr/1': pr.one,
+      'models--org--repo/refs/refs/pr/3': pr.many,
+      'models--org--repo/refs/refs/pr/12': pr.many,
+    },
+  });
+  const repo = join(cache.path, 'models--org--repo');
+  const main = await snapshot(repo, commits.main, ['model-Q4_K_M.gguf']);
+  const one = await snapshot(repo, pr.one, ['model-Q4_K_M.gguf']);
+  const many = await snapshot(repo, pr.many, ['model-Q4_K_M.gguf']);
+
+  // Act
+  const findings = await discover(
+    new HuggingFaceCache({ cacheDir: cache.path }),
+    t.signal,
+  );
+
+  // Assert
+  const owner = {
+    kind: 'stored',
+    source: 'Hugging Face',
+    claim: 'owner',
+  } as const;
+  assert.deepEqual(findings, [
+    {
+      ...owner,
+      id: 'org/repo:Q4_K_M',
+      parts: [{ path: main('model-Q4_K_M.gguf'), role: 'model' }],
+    },
+    {
+      ...owner,
+      id: 'org/repo@refs/pr/1:Q4_K_M',
+      parts: [{ path: one('model-Q4_K_M.gguf'), role: 'model' }],
+    },
+    {
+      ...owner,
+      id: 'org/repo@refs/pr/12:Q4_K_M',
+      parts: [{ path: many('model-Q4_K_M.gguf'), role: 'model' }],
+    },
+  ] satisfies Finding[]);
+});
+
+test('a Hugging Face repo folder that is a link is read, and a datasets folder and a repo with no snapshots give nothing', async (t) => {
+  // Arrange
+  await using cache = await new TemporaryFiles().directory('hub-', {
+    files: {
+      'models--org--empty/refs/main': commits.main,
+      'datasets--org--data/refs/main': commits.main,
+    },
+  });
+  await using disk = await new TemporaryFiles().directory('disk-');
+  const moved = join(disk.path, 'models--org--moved');
+  await snapshot(moved, commits.main, ['model-Q4_K_M.gguf']);
+  await snapshot(join(cache.path, 'datasets--org--data'), commits.main, [
+    'model-Q4_K_M.gguf',
+  ]);
+  await symlink(moved, join(cache.path, 'models--org--moved'));
+
+  // Act
+  const findings = await discover(
+    new HuggingFaceCache({ cacheDir: cache.path }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'stored',
+      source: 'Hugging Face',
+      id: 'org/moved@aaaaaaa:Q4_K_M',
+      claim: 'owner',
+      parts: [
+        {
+          path: join(
+            cache.path,
+            'models--org--moved/snapshots',
+            commits.main,
+            'model-Q4_K_M.gguf',
+          ),
+          role: 'model',
+        },
+      ],
+    },
+  ] satisfies Finding[]);
+});
+
+void test.each(
+  [
+    { files: ['model-BF16.gguf'], quantization: 'BF16' },
+    { files: ['model-f16.gguf'], quantization: 'F16' },
+    { files: ['model.F32.gguf'], quantization: 'F32' },
+    { files: ['model_FP16.gguf'], quantization: 'FP16' },
+    { files: ['model-MXFP4.gguf'], quantization: 'MXFP4' },
+    {
+      files: [
+        'model-Q4_K_M-00001-of-00002.gguf',
+        'model-Q4_K_M-00002-of-00002.gguf',
+      ],
+      quantization: 'Q4_K_M',
+    },
+  ],
+  ({ files, quantization }) =>
+    test(`the Hugging Face GGUFs ${files.join(', ')} are the quantization ${quantization}`, async (t) => {
+      // Arrange
+      await using cache = await new TemporaryFiles().directory('hub-', {
+        files: { 'models--org--repo/refs/main': commits.main },
+      });
+      const at = await snapshot(
+        join(cache.path, 'models--org--repo'),
+        commits.main,
+        files,
+      );
+
+      // Act
+      const findings = await discover(
+        new HuggingFaceCache({ cacheDir: cache.path }),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(findings, [
+        {
+          kind: 'stored',
+          source: 'Hugging Face',
+          id: `org/repo:${quantization}`,
+          claim: 'owner',
+          parts: files.map((name) => ({ path: at(name), role: 'model' })),
+        },
+      ]);
+    }),
+);
+
+test("Ollama names a model of another namespace with it, gives an adapter layer as a part, and lists ps's models as loaded", async (t) => {
+  // Arrange
+  await using models = await new TemporaryFiles().directory('ollama-', {
+    files: {
+      'manifests/registry.ollama.ai/user/model/tag': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.model],
+        ['application/vnd.ollama.image.adapter', digests.other],
+      ]),
+    },
+  });
+  const blob = (digest: string) =>
+    join(models.path, 'blobs', `sha256-${digest}`);
+  await using server = await jsonServer({
+    '/api/ps': {
+      models: [
+        {
+          name: 'user/model:tag',
+          model: 'user/model:tag',
+          size: 1,
+          digest: digests.model,
+          expires_at: '2026-12-17T12:00:00Z',
+          size_vram: 1,
+        },
+      ],
+    },
+  });
+
+  // Act
+  const findings = await discover(
+    new Ollama({
+      modelsDir: models.path,
+      endpoint: { kind: 'fixed', origin: server.origin },
+      clock: globalThis,
+    }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'stored',
+      source: 'Ollama',
+      id: 'user/model:tag',
+      claim: 'owner',
+      parts: [
+        { path: blob(digests.model), role: 'model' },
+        { path: blob(digests.other), role: 'adapter' },
+      ],
+    },
+    {
+      kind: 'served',
+      source: 'Ollama',
+      origin: server.origin,
+      name: 'user/model:tag',
+      status: 'loaded',
+      runs: { kind: 'stored', source: 'Ollama', id: 'user/model:tag' },
+    },
+  ] satisfies Finding[]);
+});
+
+void test.each(
+  [
+    { name: 'fails the schema', manifest: JSON.stringify({ layers: 'x' }) },
+    {
+      name: 'has no model layer',
+      manifest: ollamaManifest([
+        ['application/vnd.ollama.image.license', digests.license],
+      ]),
+    },
+  ],
+  ({ name, manifest }) =>
+    test(`Ollama skips a manifest that ${name}, and a ps answer that is not a 2xx lists nothing`, async (t) => {
+      // Arrange
+      await using models = await new TemporaryFiles().directory('ollama-', {
+        files: { 'manifests/registry.ollama.ai/library/odd/latest': manifest },
+      });
+      await using server = await jsonServer({});
+
+      // Act
+      const findings = await discover(
+        new Ollama({
+          modelsDir: models.path,
+          endpoint: { kind: 'fixed', origin: server.origin },
+          clock: globalThis,
+        }),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(findings, []);
+    }),
+);
+
+test('an Ollama manifests folder that refuses its read is a folder-unreadable problem, and the manifests beside it are still read', async (t) => {
+  // Arrange
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder of mode 000');
+    return;
+  }
+  await using models = await new TemporaryFiles().directory('ollama-', {
+    files: {
+      'manifests/registry.ollama.ai/library/llava/latest': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.model],
+      ]),
+      'manifests/hf.co/org/repo/Q4_K_M': ollamaManifest([
+        ['application/vnd.ollama.image.model', digests.other],
+      ]),
+    },
+  });
+  const locked = join(models.path, 'manifests/registry.ollama.ai');
+  const port = await closedPort();
+  await chmod(locked, 0o000);
+  try {
+    // Act
+    const findings = await discover(
+      new Ollama({
+        modelsDir: models.path,
+        endpoint: { kind: 'fixed', origin: `http://127.0.0.1:${port}` },
+        clock: globalThis,
+      }),
+      t.signal,
+    );
+
+    // Assert
+    assert.deepEqual(findings, [
+      {
+        kind: 'folder-unreadable',
+        discoverer: 'ollama',
+        path: locked,
+        code: 'EACCES',
+      },
+      {
+        kind: 'stored',
+        source: 'Ollama',
+        id: 'hf.co/org/repo:Q4_K_M',
+        claim: 'owner',
+        parts: [
+          {
+            path: join(models.path, 'blobs', `sha256-${digests.other}`),
+            role: 'model',
+          },
+        ],
+      },
+      {
+        kind: 'server-unreachable',
+        discoverer: 'ollama',
+        origin: `http://127.0.0.1:${port}`,
+        code: 'ECONNREFUSED',
+      },
+    ] satisfies Finding[]);
+  } finally {
+    await chmod(locked, 0o755);
+  }
+});
+
+test('LM Studio skips hidden publisher and repo folders and a repo folder with no model file', async (t) => {
+  // Arrange
+  await using models = await new TemporaryFiles().directory('lmstudio-', {
+    files: {
+      '.cache/repo/model-Q4_K_M.gguf': 'x',
+      'publisher/.hidden/model-Q4_K_M.gguf': 'x',
+      'publisher/empty/README.md': 'x',
+    },
+  });
+  const origin = `http://127.0.0.1:${await closedPort()}`;
+
+  // Act
+  const findings = await discover(
+    new LmStudio({
+      modelsDir: models.path,
+      endpoint: { kind: 'fixed', origin },
+      clock: globalThis,
+    }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'server-unreachable',
+      discoverer: 'lm-studio',
+      origin,
+      code: 'ECONNREFUSED',
+    },
+  ] satisfies Finding[]);
+});
+
+void test.each(
+  [
+    { folder: '.omlx', source: 'oMLX' },
+    { folder: 'Library/Application Support/hex', source: 'Hex' },
+    { folder: 'models/handy', source: 'Handy' },
+    {
+      folder: 'Library/Application Support/com.pais.handy/models',
+      source: 'Handy',
+    },
+    { folder: '.cache/huggingface/transformers-js', source: 'transformers.js' },
+    { folder: '.cache/memory-curator', source: 'memory-curator' },
+    { folder: 'Library/Application Support/Dia', source: 'Dia' },
+    { folder: 'Library/Application Support/Google', source: 'Google Chrome' },
+    { folder: '.agent-browser/profiles/work', source: 'agent-browser' },
+    {
+      folder: 'Library/Group Containers/group.com.apple.notes',
+      source: 'macOS',
+    },
+    { folder: 'Library/Trial', source: 'macOS' },
+    { folder: 'Library/Caches/com.apple.siri', source: 'macOS' },
+    { folder: 'Library/Application Support/Codex', source: 'Codex' },
+    { folder: 'Library/Application Support/Voice/models', source: 'Voice' },
+  ],
+  ({ folder, source }) =>
+    test(`a model in ${folder} is an owner model of ${source}`, async (t) => {
+      // Arrange
+      await using home = await new TemporaryFiles().directory('home-', {
+        files: { [`${folder}/model.gguf`]: 'x' },
+      });
+
+      // Act
+      const findings = await discover(
+        new AppFolders({ home: home.path, applications: [] }),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(findings, [
+        {
+          kind: 'stored',
+          source,
+          id: 'model',
+          claim: 'owner',
+          parts: [
+            { path: join(home.path, folder, 'model.gguf'), role: 'model' },
+          ],
+        },
+      ] satisfies Finding[]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a folder with config.json is one model of the files beside it',
+      files: {
+        'config.json': '{}',
+        'model.safetensors': 'x',
+        'model.onnx': 'x',
+      },
+      links: {},
+      models: [{ id: 'Dia', parts: ['model.onnx', 'model.safetensors'] }],
+    },
+    {
+      name: 'single files come out by name, not in the order of the listing',
+      files: { 'z.gguf': 'x', 'a.gguf': 'x', 'm.gguf': 'x' },
+      links: {},
+      models: [
+        { id: 'a', parts: ['a.gguf'] },
+        { id: 'm', parts: ['m.gguf'] },
+        { id: 'z', parts: ['z.gguf'] },
+      ],
+    },
+    {
+      name: 'a .git folder is not walked',
+      files: { '.git/lfs/objects/model.gguf': 'x', 'model.gguf': 'x' },
+      links: {},
+      models: [{ id: 'model', parts: ['model.gguf'] }],
+    },
+    {
+      name: 'a link that leads nowhere is no model',
+      files: { 'model.gguf': 'x' },
+      links: { 'broken.gguf': 'gone.gguf' },
+      models: [{ id: 'model', parts: ['model.gguf'] }],
+    },
+    {
+      name: 'an upper-case extension is a model extension',
+      files: { 'MODEL.GGUF': 'x' },
+      links: {},
+      models: [{ id: 'MODEL', parts: ['MODEL.GGUF'] }],
+    },
+    {
+      name: 'an AppleDouble file does not join an ONNX graph',
+      files: { 'seg.onnx': 'x', '._seg.onnx_data': 'x' },
+      links: {},
+      models: [
+        { id: '._seg', parts: ['._seg.onnx_data'] },
+        { id: 'seg', parts: ['seg.onnx'] },
+      ],
+    },
+  ],
+  ({ name, files, links, models }) =>
+    test(`app folders: ${name}`, async (t) => {
+      // Arrange
+      const dia = 'Library/Application Support/Dia';
+      await using home = await new TemporaryFiles().directory('home-', {
+        files: Object.fromEntries(
+          Object.entries(files).map(([path, body]) => [`${dia}/${path}`, body]),
+        ),
+      });
+      const at = (path: string) => join(home.path, dia, path);
+      for (const [path, target] of Object.entries(links))
+        await symlink(at(target), at(path));
+
+      // Act
+      const findings = await discover(
+        new AppFolders({ home: home.path, applications: [] }),
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(
+        findings,
+        models.map(({ id, parts }) => ({
+          kind: 'stored',
+          source: 'Dia',
+          id,
+          claim: 'owner',
+          parts: parts.map((path) => ({ path: at(path), role: 'model' })),
+        })),
+      );
+    }),
+);
+
+test('an app folder of a wildcard row whose parent refuses its read is a folder-unreadable problem', async (t) => {
+  // Arrange
+  if (process.getuid?.() === 0) {
+    t.skip('root reads a folder of mode 000');
+    return;
+  }
+  await using home = await new TemporaryFiles().directory('home-', {
+    files: { '.agent-browser/profiles/work/segmenter.onnx': 'x' },
+  });
+  const locked = join(home.path, '.agent-browser/profiles');
+  await chmod(locked, 0o000);
+  try {
+    // Act
+    const findings = await discover(
+      new AppFolders({ home: home.path, applications: [] }),
+      t.signal,
+    );
+
+    // Assert
+    assert.deepEqual(findings, [
+      {
+        kind: 'folder-unreadable',
+        discoverer: 'app-folders',
+        path: locked,
+        code: 'EACCES',
+      },
+    ] satisfies Finding[]);
+  } finally {
+    await chmod(locked, 0o755);
+  }
+});

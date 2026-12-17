@@ -1,4 +1,5 @@
 import { open, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:os';
 import { basename, join } from 'node:path';
 
 import { isErrno } from '@zukhruf/fs';
@@ -23,8 +24,21 @@ export type Classified =
   | { readonly kind: 'gone' }
   | { readonly kind: 'problem'; readonly problem: InventoryProblem };
 
-/** The codes of a file that is still there but refuses the read; `EDEADLK` is a dataless File Provider file. */
-const refusals = ['EACCES', 'EPERM', 'EDEADLK'] as const;
+/** The codes of a file that is still there but refuses the read. */
+const refusals = ['EACCES', 'EPERM'] as const;
+
+/**
+ * Whether the error is `EDEADLK`, which macOS gives for a dataless File
+ * Provider item it does not download: libuv has no name for that errno, so it
+ * is matched by number (the same function is in `folder-problem.ts`).
+ */
+function isDeadlock(error: unknown): boolean {
+  return (
+    Error.isError(error) &&
+    'errno' in error &&
+    error.errno === -constants.errno.EDEADLK
+  );
+}
 
 /** The codes of a path that no longer names a file; `ELOOP` is a dangling link loop. */
 const absences = ['ENOENT', 'ENOTDIR', 'ELOOP'];
@@ -38,7 +52,9 @@ export function unreached(
   path: string,
 ): Extract<Classified, { kind: 'gone' | 'problem' }> {
   if (absences.some((code) => isErrno(error, code))) return { kind: 'gone' };
-  const code = refusals.find((each) => isErrno(error, each));
+  const code = isDeadlock(error)
+    ? 'EDEADLK'
+    : refusals.find((each) => isErrno(error, each));
   if (code === undefined) throw error;
   return {
     kind: 'problem',
@@ -71,6 +87,14 @@ async function read(path: string): Promise<Classified> {
   // A FIFO, a socket or a device is no model, and the open of a FIFO with no
   // writer never returns.
   if (!stats.isFile()) return { kind: 'no-model' };
+  // A dataless File Provider file (iCloud evicted it): a read would download
+  // it, so it is not read (`dataless` of today's `walk.ts`).
+  if (process.platform === 'darwin' && stats.blocks === 0n && stats.size > 0n) {
+    return {
+      kind: 'problem',
+      problem: { kind: 'file-unreadable', path, code: 'EDEADLK' },
+    };
+  }
   const format = sniff(await head(path), name);
   if (format === undefined) return { kind: 'no-model' };
   const realPath = await realpath(path);

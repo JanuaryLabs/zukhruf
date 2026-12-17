@@ -1,12 +1,12 @@
 # Classification reads the bytes, and stores never declare a format
 
-Superseded in part on 2026-12-17 (#8876) for the GGUF errors, the kinds of file read and the AppleDouble guard. Every error that `@huggingface/gguf` throws with no errno `code` (its plain `Error`s, and the `RangeError` of a header above 50 MB) is `gguf-unparsed` with the library's message, or with the package's own `general.architecture is missing from the header`; no message prefix is matched. Only a regular file is opened: a FIFO, a socket or a device is no model. The `._` guard holds for every rule that reads only the name, Core ML as well as ONNX external data. `EDEADLK` joins `EACCES` and `EPERM` as `file-unreadable` ([README, Departure 15](../../README.md#departures-from-8876)).
+Superseded in part on 2026-12-17 (#8876) for the GGUF errors, the kinds of file read and the AppleDouble guard. Every error that `@huggingface/gguf` throws with no errno `code` (its plain `Error`s, and the `RangeError` of a header above 50 MB) is `gguf-unparsed` with the library's message, or with the package's own `general.architecture is missing from the header`; no message prefix is matched. Only a regular file is opened: a FIFO, a socket or a device is no model. The `._` guard holds for every rule that reads only the name, Core ML as well as ONNX external data. `EDEADLK` joins `EACCES` and `EPERM` as `file-unreadable` ([README, Departure 15](../../README.md#departures-from-8876)). Amended in unit 3: `EDEADLK` is matched by its errno number, since libuv gives it no `code`; and on macOS a regular file with no blocks and a size above 0 (a dataless File Provider file) is not read, so the read of its head does not download it: it is `file-unreadable` with the code `EDEADLK` ([README, Departure 19](../../README.md#departures-from-8876)).
 
 Status: Proposed 2026-12-17 (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075. The house-rules audit of 2026-12-17 (#8876, R1, R3, R12) removed the classifier parameter and set the result type.
 
-The two copies disagree (#8876, LEDGER). `tools/models` reads the first 16 bytes of each file (`formats/registry.ts:46`). `SpeechModels` trusts the `.gguf` or `.bin` extension, then the GGUF parser, and catches the parser's "not a valid gguf file" message (`speech-models.ts:87`). A Hugging Face blob has no extension, and a `.bin` file can be anything.
+The two copies disagree (#8876, LEDGER). agent-plugin `apps/personal/cli/models` reads the first 16 bytes of each file (`formats/registry.ts:46`). `SpeechModels` trusts the `.gguf` or `.bin` extension, then the GGUF parser, and catches the parser's "not a valid gguf file" message (`speech-models.ts:87`). A Hugging Face blob has no extension, and a `.bin` file can be anything.
 
 ## Decision
 

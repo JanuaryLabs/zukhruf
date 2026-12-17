@@ -720,6 +720,37 @@ test('a listening endpoint asks a server bound only to ::1 at [::1]', async (t) 
   ]);
 });
 
+test('a listening endpoint asks a lone IPv6 wildcard listener at [::1]', async (t) => {
+  // Arrange
+  await using server = await modelServer(
+    { data: [{ id: 'gemma' }] },
+    { host: '::1' },
+  );
+  await using folder = await new TemporaryFiles().directory('listening-');
+  const env = await listeningEnv(folder.path, [
+    ssLine('llama-server', server.port, 8124, '[::]'),
+  ]);
+  const router = new LlamaCppRouter({
+    endpoint: listening(env),
+    clock: globalThis,
+  });
+
+  // Act
+  const findings = await discover(router, t.signal);
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'served',
+      source: 'llama.cpp',
+      origin: `http://[::1]:${server.port}`,
+      name: 'gemma',
+      status: 'loaded',
+      runs: { kind: 'unknown' },
+    },
+  ]);
+});
+
 test('a listening endpoint with no listener of its programs finds nothing and no problem', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('listening-');

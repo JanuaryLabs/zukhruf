@@ -4,7 +4,7 @@ Status: Proposed 2026-12-17 (backlog #8876).
 
 Decision-makers: Ezz, on 2026-12-17 (#8876, DESIGN AGREED): one list of sources with one interface; he rejected two lists (stores and servers), because Ollama and LM Studio are both a store and a server. The zukhruf session 1b97a075 chose the pattern and the names from the leaders below.
 
-Two places search this machine for local models today (#8876, LEDGER): agent-plugin `tools/models` (a disk walk, magic bytes, four layouts, an owner table, the listening model servers) and elt `SpeechModels` (`speech-models.ts:29`: the Hugging Face cache, app folders, `~/Models` and Spotlight). Each source of models has its own way to list them. Ollama reads its manifests, the Hugging Face cache has its own folder layout, LM Studio and llama.cpp answer over HTTP, a disk walk and Spotlight see files with no owner. Some sources are only a store (the Hugging Face cache), one is only a server (the llama.cpp router), and two are both (Ollama, LM Studio).
+Two places search this machine for local models today (#8876, LEDGER): agent-plugin `apps/personal/cli/models` (a disk walk, magic bytes, four layouts, an owner table, the listening model servers) and elt `SpeechModels` (`speech-models.ts:29`: the Hugging Face cache, app folders, `~/Models` and Spotlight). Each source of models has its own way to list them. Ollama reads its manifests, the Hugging Face cache has its own folder layout, LM Studio and llama.cpp answer over HTTP, a disk walk and Spotlight see files with no owner. Some sources are only a store (the Hugging Face cache), one is only a server (the llama.cpp router), and two are both (Ollama, LM Studio).
 
 ## Decision
 
