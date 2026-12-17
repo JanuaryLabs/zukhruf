@@ -5,8 +5,9 @@ import { forgetAll } from './variable-writes.ts';
 import { type Ends, type Reach, type Walker, readyNow } from './walker.ts';
 
 // The scope after a script the walk did not read ran in this shell, or once the passes of
-// a loop or the calls one in another run out: the folder, each variable, nameref target,
-// integer attribute, what `local` hid and each shell option are unknown, each variable
+// a loop or the calls one in another run out: the folder, the positional parameters,
+// each variable, nameref target, integer attribute, what `local` hid and each shell
+// option are unknown, each variable
 // may be unset or exported (through the rest where no export took it by name), one the
 // scope holds no fact of too, and each export and exported function may be taken back.
 // Each function keeps the body the walk read, which the script may have declared again
@@ -21,6 +22,7 @@ export function unread(walker: Walker, scope: Scope): Scope {
 // The scope after a script the walk did not read, which ran at `now` (see Ready).
 export function unreadFrom(now: Ready, scope: Scope): Scope {
   scope.cwd = null;
+  scope.positional = null;
   forgetAll(scope);
   for (const [name, alias] of scope.aliases)
     scope.aliases.set(name, {

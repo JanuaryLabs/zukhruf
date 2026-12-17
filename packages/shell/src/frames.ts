@@ -55,8 +55,8 @@ export function hidden(
     : joinHidden(now, frame.unnamed.get(name) ?? UNSET);
 }
 
-// The scope `at` once a call returns: what its `local` hid is the caller's again, unless
-// the path exits the shell, whose EXIT traps run inside the call. Once it hid a name the
+// The scope `at` once a call returns: what its `local` hid and the positional parameters
+// are the caller's again, unless the path exits the shell, whose EXIT traps run inside the call. Once it hid a name the
 // walk does not know, each variable it did not hide by name is what it was then or what
 // it is now: the join of the two. The options it saved (see Frame) are given back where
 // it saved them on every path and, in zsh, local_options holds; where either may not
@@ -65,6 +65,7 @@ export function returned(at: Scope, gives: boolean): Scope {
   const scope = clone(at);
   const frame = scope.locals.pop();
   if (!gives || frame === undefined) return scope;
+  scope.positional = frame.positional;
   if (frame.restores !== null) {
     const { saved, paths } = frame.restores;
     const { options } = scope;

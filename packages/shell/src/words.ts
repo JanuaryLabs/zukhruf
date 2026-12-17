@@ -8,18 +8,25 @@ import type {
 } from 'sh-syntax/sync';
 import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
-import type { ShellOptions } from './options.ts';
+import type { OptionState, ShellOptions } from './options.ts';
 import type { Word } from './reached.ts';
 import type { Variables } from './variables.ts';
 
 // What a word's value depends on: the folder (null once a `cd` goes where the text does
-// not say), the variables assigned so far, and the shell's variant and options (see
-// options.ts), which decide where a `~` expands.
+// not say), the variables assigned so far, the positional parameters, and the shell's
+// variant and options (see options.ts), which decide where a `~` expands and whether zsh
+// splits and matches an unquoted parameter.
 export interface Known {
   readonly cwd: string | null;
   readonly variables: Variables;
+  readonly positional: Positional;
   readonly options: ShellOptions;
 }
+
+// The positional parameters `$1`, `$2`, …: each one's value (null where the walk does not
+// know it), or null where the walk does not know how many there are. A function's call, a
+// `.` with words, a nested shell's operands, `set --` and `shift` give them (ADR 0009).
+export type Positional = readonly (string | null)[] | null;
 
 // Where a word stands, which decides where a `~` after its start expands: the value of an
 // assignment (`x=a:~/b`, `export x=…`), an element of an array assignment (`a=(…)`), a
@@ -220,19 +227,56 @@ export const unescapeAnsiC = (text: string): string =>
     // An argument is a C string: bash cuts it at a decoded NUL, `$'a\0b'` is `a`.
     .split('\0')[0]!;
 
+// The parameter a plain expansion names: `$NAME`, `${NAME}`, `$1`, `${10}`, `$#`, `$@`,
+// `$*`, with zsh's `=` and `~` flags (`${=NAME}`, `${~NAME}`) and no other operator.
+// Null for any other expansion.
+function parameterName(source: Buffer, part: WordPart): string | null {
+  const name =
+    /^\$(?:([A-Za-z_]\w*|[1-9#@*])|\{[=~]*([A-Za-z_]\w*|\d+|[#@*])\})$/.exec(
+      nodeText(source, part),
+    );
+  return name?.[1] ?? name?.[2] ?? null;
+}
+
+// What joins the positional parameters in `"$*"`: the first character of IFS, a space
+// where IFS is unset, nothing where it is empty (probed in bash 5.3.9, zsh 5.9.1 and
+// dash: `IFS=:; set -- a b; echo "$*"` prints a:b). Null where the walk does not know IFS.
+function joiner(known: Known): string | null {
+  const ifs = known.variables.value('IFS');
+  if (ifs === undefined) return ' ';
+  if (ifs === null) return null;
+  const first = ifs.codePointAt(0);
+  return first === undefined ? '' : String.fromCodePoint(first);
+}
+
+// The value of a positional parameter, `$#`, `$*` and `$@` as one text: `$@` has one
+// only where there is one parameter, and a parameter past the last is empty. `$0` is the
+// shell's name, which the walk does not know.
+function positionalValue(key: string, known: Known): string | null {
+  const { positional } = known;
+  if (positional === null) return null;
+  if (key === '#') return String(positional.length);
+  if (key === '@') return positional.length === 1 ? positional[0]! : null;
+  if (key === '*') {
+    const between = joiner(known);
+    return between === null || positional.includes(null)
+      ? null
+      : positional.join(between);
+  }
+  const at = Number(key);
+  if (at === 0) return null;
+  return at > positional.length ? '' : positional[at - 1]!;
+}
+
 function paramValue(
   source: Buffer,
   part: WordPart,
   known: Known,
 ): string | null {
-  const name = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(
-    nodeText(source, part),
-  );
-  const key = name?.[1] ?? name?.[2];
-  if (key === undefined) return null;
-  const value = known.variables.value(key);
-  if (value !== undefined) return value;
-  return null;
+  const key = parameterName(source, part);
+  if (key === null) return null;
+  if (!/^[A-Za-z_]/.test(key)) return positionalValue(key, known);
+  return known.variables.value(key) ?? null;
 }
 
 // A decimal integer as bash's arithmetic reads it: a leading 0 would make it octal.
@@ -388,66 +432,164 @@ function splitOnIfs(
   return pieces;
 }
 
-// The fields a shell makes of an unquoted word: each unquoted expansion splits on IFS
-// (the default one, space, tab and newline, until the line sets it), and a word with no
-// quoted part that expands to nothing makes no field. Null when the walk cannot know them:
-// an expansion it cannot resolve, an IFS whose value it does not know (or any IFS the line
-// sets in zsh, whose options decide whether it splits), a brace expansion, or a pattern
-// that the files would resolve (the package never reads the machine, ADR 0004). zsh splits
-// no unquoted parameter unless its SH_WORD_SPLIT option is set, which the walk cannot
-// know, so a parameter whose value holds a blank is not known there.
+// The IFS that splits an unquoted expansion: the default one, space, tab and newline,
+// until the line sets it. Null where the walk does not know it, and for any IFS the line
+// sets in zsh, which the walk has not probed.
+function separators(known: Known): string | null {
+  const set = known.variables.value('IFS');
+  if (set === undefined) return DEFAULT_IFS;
+  return known.options.variant === 'zsh' && set !== DEFAULT_IFS ? null : set;
+}
+
+// Whether an expansion inside "…" may make more than one field: an array's or the
+// positional parameters' `@` other than a plain `"$@"` (`"${a[@]}"`, `"${@:2}"`), or a
+// zsh flag (`"${(f)x}"`, `"${=x}"`).
+const quotedMany = (source: Buffer, part: WordPart): boolean =>
+  part.type === 'ParamExp' &&
+  (part.flags !== null ||
+    part.split === 1 ||
+    nodeText(source, part).includes('@'));
+
+// Whether zsh applies an expansion's splitting or matching: the option decides unless the
+// word's `${=NAME}` or `${~NAME}` flag (0 where it has none) says so.
+const zshSetting = (flag: number, option: OptionState): OptionState =>
+  flag === 0 ? option : flag === 1;
+
+// The fields a shell makes of a word of a command (POSIX XCU 2.6.5 and 2.6.6), each with
+// its value, or null where the walk does not know the value of a field it knows is there
+// (`"$x"` is one field). An unquoted expansion splits on IFS, and where a field it gives
+// holds a pattern, the shell matches it against the files, which the walk never reads (ADR
+// 0004), so the fields are not known; `"$@"` makes one field of each positional parameter,
+// joined to the text around it, and none where there is none; a word with no quoted part
+// that expands to nothing makes no field. A pattern or a brace expansion written in the
+// word stays as written (see wordFields). zsh splits an unquoted parameter only under
+// sh_word_split or with `${=NAME}`, and matches its fields only under glob_subst or with
+// `${~NAME}` (zshexpn(1); probed: `P='a b'; printf '<%s>' $P ${=P}` prints <a b><a><b>).
+// An unquoted `$@` or `$*` makes each parameter its own fields. Null where the walk does
+// not know how many fields the word makes: an unquoted expansion it cannot resolve, a
+// command substitution, an IFS it does not know, a pattern in a field, or positional
+// parameters it does not know. An empty parameter in an unquoted `$@` makes no field, as an
+// empty value does (probed in bash, dash and zsh: `set -- a '' b; printf '<%s>' x$@y`
+// prints <xa><by>).
+export function argumentFields(
+  source: Buffer,
+  word: { readonly parts: readonly WordPart[] },
+  known: Known,
+  role: WordRole,
+): readonly (string | null)[] | null {
+  const { options, positional } = known;
+  const tilde = tildes(word, known, role);
+  const ifs = separators(known);
+  const fields: (string | null)[] = [];
+  let field: string | null = '';
+  let open = false;
+  const add = (value: string | null) => {
+    field = field === null || value === null ? null : field + value;
+  };
+  const end = () => {
+    fields.push(field);
+    field = '';
+    open = false;
+  };
+  for (const [i, part] of word.parts.entries()) {
+    const last = i === word.parts.length - 1;
+    if (part.type === 'DblQuoted') {
+      open = true;
+      for (const inner of part.parts) {
+        if (inner.type === 'ParamExp' && parameterName(source, inner) === '@') {
+          if (positional === null) return null;
+          if (positional.length === 0 && part.parts.length === 1) open = false;
+          for (const [k, value] of positional.entries()) {
+            if (k > 0) end();
+            add(value);
+            open = true;
+          }
+          continue;
+        }
+        if (quotedMany(source, inner)) return null;
+        add(partValue(source, inner, i, last, known, 'quoted'));
+      }
+      continue;
+    }
+    if (part.type === 'Lit' || part.type === 'SglQuoted') {
+      add(partValue(source, part, i, last, known, tilde));
+      open = true;
+      continue;
+    }
+    if (
+      part.type !== 'ParamExp' &&
+      !(part.type === 'ArithmExp' && !part.unsigned)
+    )
+      return null;
+    const name = part.type === 'ParamExp' ? parameterName(source, part) : null;
+    const values =
+      name === '@' || name === '*'
+        ? positional
+        : [partValue(source, part, i, last, known, tilde)];
+    if (values === null) return null;
+    let splits: OptionState = true;
+    let globs: OptionState = true;
+    if (options.variant === 'zsh' && part.type === 'ParamExp') {
+      splits = zshSetting(part.split, options.shWordSplit);
+      globs = zshSetting(part.globSubst, options.globSubst);
+    }
+    for (const [k, value] of values.entries()) {
+      if (value === null) return null;
+      if (k > 0 && open) end();
+      let pieces = [{ piece: value, hard: false }];
+      if (splits !== false) {
+        if (ifs === null) return null;
+        const split = splitOnIfs(value, ifs);
+        if (splits === null && split.length > 1) return null;
+        if (splits === true) pieces = split;
+      }
+      for (const [j, { piece, hard }] of pieces.entries()) {
+        if (globs !== false && PATTERN.test(piece)) return null;
+        if (j > 0 && (open || hard)) end();
+        add(piece);
+        if (piece !== '') open = true;
+      }
+    }
+  }
+  if (open) fields.push(field);
+  return fields;
+}
+
+// The fields of a word as argumentFields makes them, where the walk knows each one; null
+// where it does not, and for a pattern or a brace expansion written in the word, which
+// the files and bash's brace expansion would make into other words.
 export function wordFields(
   source: Buffer,
   word: { readonly parts: readonly WordPart[] },
   known: Known,
   role: WordRole,
 ): readonly string[] | null {
-  const { variant } = known.options;
-  const tilde = tildes(word, known, role);
   const unquoted = word.parts
     .map((part) =>
       part.type === 'Lit' ? part.value.replaceAll(/\\./gs, '_') : '_',
     )
     .join('');
   if (BRACES.test(unquoted) || PATTERN.test(unquoted)) return null;
-  let ifs: string | null = DEFAULT_IFS;
-  const set = known.variables.value('IFS');
-  if (set !== undefined) {
-    ifs = variant === 'zsh' && set !== DEFAULT_IFS ? null : set;
+  const fields = argumentFields(source, word, known, role);
+  return fields?.every((value): value is string => value !== null)
+    ? fields
+    : null;
+}
+
+// The positional parameters that a call's words give its body: the fields of each word
+// (see argumentFields), or null where the walk does not know how many one makes.
+export function positionalFrom(
+  source: Buffer,
+  words: readonly { readonly parts: readonly WordPart[] }[],
+  known: Known,
+): Positional {
+  const all: (string | null)[] = [];
+  for (const word of words) {
+    const fields = argumentFields(source, word, known, 'word');
+    if (fields === null) return null;
+    all.push(...fields);
   }
-  const fields: string[] = [];
-  let field = '';
-  let open = false;
-  for (const [i, part] of word.parts.entries()) {
-    const expands =
-      part.type === 'ParamExp' || (part.type === 'ArithmExp' && !part.unsigned);
-    const last = i === word.parts.length - 1;
-    const value = partValue(source, part, i, last, known, tilde);
-    if (value === null) return null;
-    if (!expands) {
-      field += value;
-      open = true;
-      continue;
-    }
-    if (ifs === null || PATTERN.test(value)) return null;
-    if (variant === 'zsh' && part.type === 'ParamExp') {
-      if (/[ \t\n]/.test(value)) return null;
-      field += value;
-      if (value !== '') open = true;
-      continue;
-    }
-    for (const [k, { piece, hard }] of splitOnIfs(value, ifs).entries()) {
-      if (k > 0 && (open || hard)) {
-        fields.push(field);
-        field = '';
-        open = false;
-      }
-      field += piece;
-      if (piece !== '') open = true;
-    }
-  }
-  if (open) fields.push(field);
-  return fields;
+  return all;
 }
 
 // The text after quote removal with expansions kept as written: a Word's `text`.
@@ -462,6 +604,24 @@ export function scriptText(source: Buffer, word: SyntaxWord): string {
       return nodeText(source, part);
     })
     .join('');
+}
+
+// The Words of one word of a command, after field splitting and `"$@"` (see
+// argumentFields): each field is a Word with the node and text of the word it came from.
+// A word whose fields the walk does not know is one unknown Word.
+export function commandWords(
+  source: Buffer,
+  node: SyntaxWord,
+  known: Known,
+): Word[] {
+  const fields = argumentFields(source, node, known, 'word');
+  const text = scriptText(source, node);
+  if (fields === null) return [{ kind: 'unknown', text, node }];
+  return fields.map((value) =>
+    value === null
+      ? { kind: 'unknown', text, node }
+      : { kind: 'known', value, text, node },
+  );
 }
 
 export function toWord(

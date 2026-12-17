@@ -91,6 +91,7 @@ import {
   clone,
   exportedName,
   join,
+  joinPositional,
   same,
   startScope,
 } from './scope.ts';
@@ -141,9 +142,12 @@ import {
   DEFAULT_IFS,
   type Fed,
   type Known,
+  type Positional,
   arithmValue,
   assignedWord,
+  commandWords,
   nodeText,
+  positionalFrom,
   scriptText,
   stdinFed,
   stdinText,
@@ -277,6 +281,7 @@ function* walkScript(
   const known: Known = {
     cwd: scope.cwd,
     variables: scope.variables.clone(),
+    positional: scope.positional,
     options: scope.options,
   };
   const script: Script = {
@@ -876,8 +881,7 @@ function* command(
         ),
       };
       if (isAnonymous(cmd)) {
-        // Its arguments, the positional parameters of the body, which the walk does not
-        // know in any call, expand before it runs.
+        // Its arguments, the positional parameters of the body, expand before it runs.
         yield* substitutions(walker, stmt, cmd.args, scope);
         return yield* functionBody(
           walker,
@@ -887,6 +891,7 @@ function* command(
           scope,
           filtered,
           walker.calls,
+          positionalFrom(walker.source, cmd.args, scope),
         );
       }
       // Under `set -a` bash exports each function it declares, to bash and sh.
@@ -1316,9 +1321,9 @@ function* arithmetic(
 }
 
 // The variables of `for NAME in WORD…` and the value each round of the loop gives them:
-// the fields of the words when the walk knows them all, else null, as for `for NAME` (the
-// positional parameters), `select` (the user's choice) and zsh, which splits no unquoted
-// expansion and reads `for a b in …` two at a time. Null for a C-style loop.
+// the fields of the words when the walk knows them all, and for `for NAME` the positional
+// parameters where it knows each, else null, as for `select` (the user's choice) and zsh's
+// `in`, which reads `for a b in …` two at a time. Null for a C-style loop.
 function loopValues(
   walker: Walker,
   cmd: ForClause,
@@ -1330,6 +1335,15 @@ function loopValues(
   const loop = cmd.loop;
   if (loop?.type !== 'WordIter' || loop.name === null) return null;
   const names = [loop.name, ...loop.names].map(({ value }) => value);
+  if (loop.inPos.line === 0 && !cmd.select && names.length === 1) {
+    const { positional } = scope;
+    return {
+      names,
+      values: positional?.every((value): value is string => value !== null)
+        ? positional
+        : null,
+    };
+  }
   const fields =
     loop.inPos.line === 0 || cmd.select || scope.options.variant === 'zsh'
       ? null
@@ -1776,7 +1790,9 @@ function simpleCommand(
     place: walker.remote ?? localPlace(found.cwd, environment, scope),
     assignments,
     wrappers,
-    args: words.slice(found.at + 1).map(word),
+    args: words
+      .slice(found.at + 1)
+      .flatMap(({ node }) => commandWords(walker.source, node, scope)),
     redirects: stmt.redirs.map((node) => redirection(walker, node, scope)),
     stdin: stdinText(walker.source, stmt),
     stdout: filtered ? 'redirected' : 'inherited',
@@ -2045,6 +2061,11 @@ function* programCall(
     assigns,
     scope,
     filtered,
+    positionalFrom(
+      walker.source,
+      words.slice(lookup.found.at + 1).map(({ node }) => node),
+      scope,
+    ),
   );
   if (called.kind === 'declared') return ran;
   // Where the function may not be declared, the builtin or program of the name runs.
@@ -2255,6 +2276,7 @@ function* functionRuns(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
+  positional: Positional,
 ): Steps<Ends> {
   if (called.kind === 'unknown') return yield* unknownCall(walker, by, scope);
   return yield* functionCall(
@@ -2265,6 +2287,7 @@ function* functionRuns(
     assigns,
     scope,
     filtered,
+    positional,
   );
 }
 
@@ -2367,6 +2390,7 @@ function* clauseCall(
           assigns,
           scope,
           filtered,
+          positionalFrom(walker.source, args.slice(1), scope),
         )
       : unreadEnds(walker, scope, walker.reach);
   if (called.kind === 'declared') return ran;
@@ -2452,7 +2476,8 @@ const CALL_DEPTH = 8;
 // A call of the function `declaration` declares, walked where it is called, ShellCheck's
 // rule (CFGAnalysis.hs): its body runs in this shell, with the caller's folder, variables
 // and traps, read in the script that holds it as bash read it there, and with the stdin
-// of the call. A `return` leaves it, and what its `local` hid is the caller's again.
+// of the call, its words as the positional parameters. A `return` leaves it, and what its
+// `local` hid and the positional parameters are the caller's again.
 function* functionCall(
   walker: Walker,
   stmt: Stmt,
@@ -2461,6 +2486,7 @@ function* functionCall(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
+  positional: Positional,
 ): Steps<Ends> {
   if (walker.calls >= CALL_DEPTH) {
     yield { kind: 'unwalked', reason: 'depth', by };
@@ -2474,6 +2500,7 @@ function* functionCall(
     scope,
     filtered,
     walker.calls + 1,
+    positional,
   );
 }
 
@@ -2487,6 +2514,7 @@ function* functionBody(
   scope: Scope,
   filtered: boolean,
   calls: number,
+  positional: Positional,
 ): Steps<Ends> {
   const stdin = stdinScript(walker, stmt, scope);
   const body: Walker = {
@@ -2523,6 +2551,7 @@ function* functionBody(
   // as a `local -x` would (bash 5.3, and sh).
   // zsh saves the options of each call (Src/exec.c doshfunc), see Frame.
   const frame: Frame = {
+    positional: scope.positional,
     hidden: new Map(),
     unnamed: null,
     restores:
@@ -2531,6 +2560,7 @@ function* functionBody(
         : null,
   };
   scope.locals.push(frame);
+  scope.positional = positional;
   for (const assign of assigns) {
     const name = assign.name === null ? null : target(scope, assign.name.value);
     if (name === null) {
@@ -2723,7 +2753,9 @@ function* builtinRuns(
   else if (name === 'set') {
     setShellOptions(scope, setCommand(scope.options, values(builtin)));
     writeArraySet(scope, arraySet(scope.options.variant, values(builtin)));
-  }
+    const given = setPositional(walker, builtin, scope);
+    if (given !== undefined) scope.positional = given;
+  } else if (name === 'shift') scope.positional = shifted(builtin, scope);
   // A `local` of sh that the walk does not read as a declaration (`command local -`, see
   // posixDeclaration).
   else if (name === 'local' && scope.options.variant === 'posix')
@@ -2796,6 +2828,61 @@ function* builtinRuns(
 // `unset NAME` removes the variable NAME, with its export and attributes, or, when it has
 // no variable of that name, its function; -f names functions only and -v variables only.
 // A name the walk does not know may be any. An unset IFS splits as the default one does.
+// The positional parameters `set` gives (POSIX XCU `set`; bash 5.3 set.def; zsh bin_set):
+// the words after its options, from `--` or the first word that is no option on, none
+// where `--` ends the words; undefined where no word follows the options (`set -e`),
+// which leaves them as they were. `-` ends the options too in bash and dash, and with no
+// word after it leaves them. An `-o` or `+o` takes the next word as its name, zsh's -A
+// and +A set an array instead, and its -s sorts them, which the walk does not do. Null
+// where an option word is one the walk does not know.
+function setPositional(
+  walker: Walker,
+  builtin: readonly Lexeme[],
+  scope: Scope,
+): Positional | undefined {
+  const zsh = scope.options.variant === 'zsh';
+  let sorted = false;
+  for (let at = 1; at < builtin.length; at += 1) {
+    const word = builtin[at]!.value;
+    if (word === null) return null;
+    const ends = word === '--' || word === '-';
+    if (ends || !/^[-+]./.test(word)) {
+      const from = ends ? at + 1 : at;
+      if (word === '-' && from === builtin.length) return undefined;
+      if (sorted) return null;
+      return positionalFrom(
+        walker.source,
+        builtin.slice(from).map(({ node }) => node),
+        scope,
+      );
+    }
+    const letters = word.slice(1);
+    if (zsh && letters.includes('A')) return undefined;
+    if (zsh && letters.includes('s')) sorted = true;
+    if (letters.endsWith('o')) at += 1;
+  }
+  return undefined;
+}
+
+// The positional parameters after `shift [N]`: the first N gone (1 with no N), or as they
+// were where N is more than there are, which bash and zsh refuse and dash ends the shell
+// on (probed: `set -- a b c; shift 5`). zsh's -p shifts from the end, and a name after N
+// shifts that array instead. Null where the walk does not know N.
+function shifted(builtin: readonly Lexeme[], scope: Scope): Positional {
+  const { positional } = scope;
+  const words = builtin.slice(1).map(({ value }) => value);
+  const zsh = scope.options.variant === 'zsh';
+  const fromEnd = zsh && words[0] === '-p';
+  const [count, ...names] = fromEnd ? words.slice(1) : words;
+  if (zsh && names.length > 0) return positional;
+  if (count === null || positional === null) return null;
+  const n = count === undefined ? 1 : DECIMAL.test(count) ? Number(count) : -1;
+  if (n < 0 || n > positional.length) return positional;
+  return fromEnd
+    ? positional.slice(0, positional.length - n)
+    : positional.slice(n);
+}
+
 function unset(words: readonly Lexeme[], scope: Scope): void {
   let at = 1;
   let only = '';
@@ -3523,6 +3610,17 @@ interface SourceTry {
 // with it off reads NAME from the folder (bash 5.3 source.def; each probed). An empty entry
 // is the folder; bash out of POSIX mode reads an entry that starts with `~` as HOME's
 // (probed: `PATH='~/bin'; . bare.sh`), and dash and zsh as written.
+// Where the file word of `.` or `source` stands: past bash's `-p PATH` and a `--`.
+function sourceOperand(
+  words: readonly (string | null)[],
+  options: ShellOptions,
+): number {
+  let at = 1;
+  if (options.variant === 'bash' && words[at] === '-p') at += 2;
+  if (words[at] === '--') at += 1;
+  return at;
+}
+
 function sourceTries(
   builtin: readonly Lexeme[],
   scope: Scope,
@@ -3530,14 +3628,11 @@ function sourceTries(
   const { options } = scope;
   const words = builtin.map(({ value }) => value);
   const unknown = [{ path: null, searched: false }];
-  let at = 1;
-  let list: string | null | undefined;
-  if (options.variant === 'bash' && words[at] === '-p') {
-    list = words[at + 1] ?? null;
-    at += 2;
-  }
-  if (words[at] === '--') at += 1;
-  const name = words[at];
+  const list =
+    options.variant === 'bash' && words[1] === '-p'
+      ? (words[2] ?? null)
+      : undefined;
+  const name = words[sourceOperand(words, options)];
   if (
     name === undefined ||
     name === null ||
@@ -3636,8 +3731,8 @@ function fileTree(
   }
 }
 
-// `. FILE` and `source FILE` read FILE and run it in this shell, at this depth, with its
-// arguments as the positional parameters, which the walk does not know in any script. A
+// `. FILE` and `source FILE` read FILE and run it in this shell, at this depth (see
+// sourcePositional for the positional parameters its other words give it). A
 // `return` in it ends the file, and the shell runs on after the command; in zsh a `break`
 // or `continue` in it does not reach a loop around the command (probed). The shell reads
 // the first file it tries that the host's reader gives (see sourceTries): a search skips a
@@ -3688,12 +3783,15 @@ function* sourceFile(
     }
     if (fileTree(walker, path, read.text, options.variant) === null)
       return yield* unwalked();
+    const back = sourcePositional(walker, builtin, scope);
     const ends = yield* within(walker, reach, () =>
       reread(walker, read.text, scope, filtered, command, path),
     );
     const out: Ends = new Map();
-    for (const [edge, at] of ends)
+    for (const [edge, at] of ends) {
+      at.positional = back(at.positional);
       add(out, edge === 'return' ? 'next' : edge, at);
+    }
     return after(out);
   }
   if (folder)
@@ -3701,6 +3799,42 @@ function* sourceFile(
       options.variant === 'bash' ? new Map([['failed', scope]]) : next(scope),
     );
   return after(sourceFailed(walker, name, scope, wrappers));
+}
+
+// The words after the file of a `.` or `source` are the positional parameters of the file
+// in bash and zsh, and dash passes none (probed: `set -- o; . ./s.sh a b` with s.sh `echo
+// $#:$1` prints 2:a, and 1:o in dash). As the file ends, zsh gives the caller's back,
+// and bash too unless `set` ran in the file, whose parameters it then keeps (a file that
+// runs `set -- z` leaves z); dash keeps what the file left. sh may be either, so each is
+// the join of the two. With no words after the file it runs with the caller's and they
+// stay as it leaves them. Sets the file's parameters in `scope` and gives the function
+// that makes those the file leaves the ones after the command.
+function sourcePositional(
+  walker: Walker,
+  builtin: readonly Lexeme[],
+  scope: Scope,
+): (left: Positional) => Positional {
+  const { options } = scope;
+  const given = builtin.slice(sourceOperand(values(builtin), options) + 1);
+  if (given.length === 0) return (left) => left;
+  const caller = scope.positional;
+  const words = positionalFrom(
+    walker.source,
+    given.map(({ node }) => node),
+    scope,
+  );
+  if (options.variant === 'zsh') {
+    scope.positional = words;
+    return () => caller;
+  }
+  if (options.variant !== 'bash') {
+    scope.positional = joinPositional(caller, words);
+    return (left) => joinPositional(caller, left);
+  }
+  scope.positional = words;
+  // The walk tells a file that ran no `set` by the parameters it leaves: the same list.
+  return (left) =>
+    words !== null && left === words ? caller : joinPositional(caller, left);
 }
 
 // The paths out of a `.` or `source` that reads no file. bash's and zsh's go on where it
@@ -3913,9 +4047,12 @@ const fixedFile =
   () =>
     tries;
 
-// What a shell does as it starts, before its script: run its startup files, and take the
-// options its flags give (see shellFlags) over the ones its environment gives.
+// What a shell does as it starts, before its script: run its startup files, take the
+// options its flags give (see shellFlags) over the ones its environment gives, and take
+// the positional parameters its operands give (`bash -c TEXT NAME WORD…`, `bash -s WORD…`;
+// none for a `-c` with no words after its name).
 interface Startup {
+  readonly positional: Positional;
   readonly files: StartupFiles;
   readonly options: (start: ShellOptions) => ShellOptions;
   readonly interactive: boolean | null;
@@ -3931,7 +4068,12 @@ function* nested(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
-  startup: Startup = { files: NO_FILES, options: NO_FLAGS, interactive: false },
+  startup: Startup = {
+    positional: [],
+    files: NO_FILES,
+    options: NO_FLAGS,
+    interactive: false,
+  },
 ): Steps<void> {
   // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
   if (walker.silent) return;
@@ -3940,6 +4082,7 @@ function* nested(
     return;
   }
   const scope = startScope(start.cwd, start.environment, variant);
+  scope.positional = startup.positional;
   // A shell that its environment gives no PWD sets it from getcwd, the path by the links
   // on disk, where the parent's folder is its own path, which may hold a link (bash 5.3
   // and zsh 5.9.1, after `unset PWD`; probed).
@@ -4252,7 +4395,12 @@ function* runs(
         shellStart(walker, by),
         filtered,
         by,
-        { files: UNKNOWN_FILES, options: NO_FLAGS, interactive: false },
+        {
+          positional: [],
+          files: UNKNOWN_FILES,
+          options: NO_FLAGS,
+          interactive: false,
+        },
       );
     }
     const remote = {
@@ -4329,6 +4477,7 @@ function* runs(
     else if (after.kind === 'call' && after.script !== null) {
       // The user's login shell, which the walk does not name, may read a startup file.
       yield* nested(walker, after.script, 'posix', user, filtered, by, {
+        positional: [],
         files: UNKNOWN_FILES,
         options: NO_FLAGS,
         interactive: false,
@@ -4615,8 +4764,16 @@ function* nestedShell(
   const flags = argv0(shellFlags(variant, values(words)), by);
   const { runsString, readsStdin } = flags;
   if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };
-  const operand =
-    flags.operand === undefined ? undefined : words[flags.operand];
+  const at = flags.operand ?? words.length;
+  const operand = words[at];
+  // The words after an operand: a `-c` script's name and positional parameters, or those
+  // of `-s`.
+  const after = (from: number): Positional =>
+    positionalFrom(
+      walker.source,
+      words.slice(from).map(({ node }) => node),
+      known,
+    );
   if (runsString) {
     if (operand === undefined) return;
     const fields = wordFields(walker.source, operand.node, known, 'word');
@@ -4634,6 +4791,7 @@ function* nestedShell(
       filtered,
       by,
       {
+        positional: after(at + 2),
         files: readsAtStart(start, flags, shell),
         options: flags.options,
         interactive: flags.starts.interactive,
@@ -4650,6 +4808,7 @@ function* nestedShell(
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text') {
     yield* nested(walker, script.text, variant, start, filtered, by, {
+      positional: after(at),
       files: readsAtStart(start, flags, shell),
       options: flags.options,
       interactive: flags.starts.interactive,

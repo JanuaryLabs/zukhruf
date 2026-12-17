@@ -30,7 +30,7 @@ import {
   joinVariable,
   sameVariable,
 } from './variables.ts';
-import { DEFAULT_IFS, type Known } from './words.ts';
+import { DEFAULT_IFS, type Known, type Positional } from './words.ts';
 
 // Where an alias takes effect. bash reads a line, or a compound command, in full before it
 // runs any of it, and expands an alias as it reads (bash(1) ALIASES). So a definition
@@ -87,8 +87,10 @@ export type ShellFunction =
 // where the paths differ), as any of them may be the one it hid; `unnamed` is null while
 // every name it hid is known. `restores` holds the options its return may give back: bash's
 // and dash's `local -` saves those that hold as it runs, and zsh saves those of the call,
-// which its return gives back where local_options holds then.
+// which its return gives back where local_options holds then. `positional` holds the
+// caller's positional parameters, which the return gives back.
 export interface Frame {
+  readonly positional: Positional;
   readonly hidden: Map<string, Variable | null>;
   unnamed: ReadonlyMap<string, Variable | null> | null;
   restores: Restores | null;
@@ -110,7 +112,8 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // What the walk knows at a statement on the paths that reach it: its variables (see
 // Variable), the aliases, and the functions declared so far, with those that `export -f`
 // gave to the shells it starts, on every path or on some. `exit` holds each EXIT trap the
-// shell may run as it exits. `locals` holds a frame for each function call being walked
+// shell may run as it exits. `positional` holds the positional parameters (see
+// Positional). `locals` holds a frame for each function call being walked
 // (the innermost last). `shadowed` names the builtins a word may not run. `unaliased`
 // gives, for each alias that `unalias` removed, when its removal counts (see Ready).
 // `unknownAliases` says from when any word may be an alias whose text the walk cannot
@@ -126,6 +129,7 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // exports its own.
 export interface Scope extends Known {
   cwd: string | null;
+  positional: Positional;
   options: ShellOptions;
   readonly variables: Variables;
   readonly aliases: Map<string, Alias>;
@@ -394,6 +398,7 @@ export function startScope(
     }));
   return {
     cwd,
+    positional: null,
     variables,
     aliases: new Map(),
     functions: new Map(
@@ -421,6 +426,7 @@ export function startScope(
 // A copy of `scope` that one path changes on its own.
 export const clone = (scope: Scope): Scope => ({
   cwd: scope.cwd,
+  positional: scope.positional,
   variables: scope.variables.clone(),
   aliases: new Map(scope.aliases),
   functions: new Map(scope.functions),
@@ -430,6 +436,7 @@ export const clone = (scope: Scope): Scope => ({
     hidden: new Map(frame.hidden),
     unnamed: frame.unnamed,
     restores: frame.restores,
+    positional: frame.positional,
   })),
   shadowed: scope.shadowed,
   unaliased: new Map(scope.unaliased),
@@ -494,6 +501,7 @@ const sameRestores = (a: Restores | null, b: Restores | null): boolean =>
     : a.paths === b.paths && sameOptions(a.saved, b.saved);
 
 const sameFrame = (a: Frame, b: Frame): boolean =>
+  samePositional(a.positional, b.positional) &&
   sameRestores(a.restores, b.restores) &&
   sameEach(a.hidden, b.hidden, sameHidden) &&
   (a.unnamed === null || b.unnamed === null
@@ -509,8 +517,23 @@ const sameTraps = (
 
 // Whether `a` and `b` hold the same facts: a loop whose pass leaves the scope at its head
 // the same has reached its fixpoint.
+const samePositional = (a: Positional, b: Positional): boolean =>
+  a === null || b === null
+    ? a === b
+    : a.length === b.length && a.every((value, i) => value === b[i]);
+
+// The positional parameters where two paths meet: as many as both give, each the value
+// both give it or unknown, or unknown in number where the paths give two numbers.
+export const joinPositional = (a: Positional, b: Positional): Positional =>
+  a === null || b === null || a.length !== b.length
+    ? null
+    : samePositional(a, b)
+      ? a
+      : a.map((value, i) => (value === b[i] ? value : null));
+
 export const same = (a: Scope, b: Scope): boolean =>
   a.cwd === b.cwd &&
+  samePositional(a.positional, b.positional) &&
   a.variables.same(b.variables) &&
   sameEach(a.aliases, b.aliases, sameAlias) &&
   sameEach(a.functions, b.functions, sameFunction) &&
@@ -587,6 +610,10 @@ function joinFrame(a: Frame, b: Frame | undefined): Frame {
     hidden: joinEach(a.hidden, b?.hidden ?? new Map(), sameHidden, () => null),
     unnamed,
     restores: joinRestores(a.restores, b?.restores ?? null),
+    positional:
+      b === undefined
+        ? a.positional
+        : joinPositional(a.positional, b.positional),
   };
 }
 
@@ -684,6 +711,7 @@ export function join(
   if (b === undefined) return a;
   return {
     cwd: a.cwd === b.cwd ? a.cwd : null,
+    positional: joinPositional(a.positional, b.positional),
     variables: a.variables.join(b.variables),
     aliases: joinEach(a.aliases, b.aliases, sameAlias, (x, y) =>
       x === undefined || y === undefined

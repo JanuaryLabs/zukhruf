@@ -45,7 +45,10 @@ export interface BashOptions {
 // zsh's, under which a word that starts with an unquoted `=` is the path of the command it
 // names (zshexpn(1) `=` expansion; probed: `print -r -- =ls` prints
 // /run/current-system/sw/bin/ls, and `=ls` after `emulate sh`, `emulate csh` or `setopt
-// no_equals`).
+// no_equals`). sh_word_split splits an unquoted parameter's value on IFS, and glob_subst
+// matches it as a pattern (zshoptions(1); both off as zsh starts, on in sh and ksh
+// emulation, and glob_subst in csh's; probed: `P='a b'; setopt shwordsplit; printf
+// '<%s>' $P` prints <a><b>).
 export interface ZshOptions {
   readonly variant: 'zsh';
   readonly allexport: OptionState;
@@ -59,6 +62,8 @@ export interface ZshOptions {
   readonly posixBuiltins: OptionState;
   readonly pathDirs: OptionState;
   readonly equals: OptionState;
+  readonly shWordSplit: OptionState;
+  readonly globSubst: OptionState;
 }
 
 // mksh R59c: allexport (set -a) and physical (set -o physical). Not probed.
@@ -100,6 +105,8 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'posixBuiltins',
   'pathDirs',
   'equals',
+  'shWordSplit',
+  'globSubst',
 ];
 const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'physical'];
 
@@ -182,6 +189,8 @@ export const ZSH_DEFAULTS: ZshOptions = {
   posixBuiltins: false,
   pathDirs: false,
   equals: true,
+  shWordSplit: false,
+  globSubst: false,
 };
 
 function defaults(variant: ShellVariant): ShellOptions {
@@ -302,6 +311,7 @@ const LETTERS: Readonly<
     T: 'cdableVars',
     f: 'rcs',
     Q: 'pathDirs',
+    y: 'shWordSplit',
   },
   'zsh-sh': { a: 'allexport' },
 };
@@ -359,6 +369,8 @@ const ZSH_NAMES: Readonly<Record<string, Field>> = {
   posixbuiltins: 'posixBuiltins',
   pathdirs: 'pathDirs',
   equals: 'equals',
+  shwordsplit: 'shWordSplit',
+  globsubst: 'globSubst',
 };
 
 // The options after a `set -LETTER` (on) or `set +LETTER` (off).

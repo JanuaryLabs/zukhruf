@@ -1066,10 +1066,11 @@ suite('walk', () => {
         [['unknown', '$x']],
       ],
       [
+        // zsh -f: command not found: git,push
         'an IFS set in zsh, which splits no unquoted value by default',
         'IFS=,; x="git,push"; $x',
         'zsh',
-        [['unknown', '$x']],
+        [['git,push']],
       ],
       [
         'a read of a here-string',
@@ -1325,10 +1326,11 @@ suite('walk', () => {
         [['f'], ['git', 'push']],
       ],
       [
+        // zsh -f: command not found: git push
         'a value with a blank in zsh, which splits no unquoted parameter by default',
         'x="git push"; $x',
         'zsh',
-        [['unknown', '$x']],
+        [['git push']],
       ],
       [
         'a value with no blank in zsh',
@@ -1369,6 +1371,457 @@ suite('walk', () => {
             item.kind === 'unknown-program'
               ? ['unknown', item.program.text]
               : [item.program, ...item.args].map(wordText),
+          );
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
+  // #9060: a call gives its body its words as the positional parameters (ADR 0009), and an
+  // unquoted expansion splits into fields as each shell splits it.
+  void test.each(
+    [
+      // bash: <reset><--hard>
+      [
+        'a function\'s "$@"',
+        `f() { printf '<%s>' "$@"; }; f reset --hard`,
+        'bash',
+        [['reset', '--hard']],
+      ],
+      // bash: <a><10><j><c>
+      [
+        "a function's $1, $#, ${10} and $3",
+        `f() { printf '<%s>' "$1" $# "\${10}" "$3"; }; f a b c d e f g h i j`,
+        'bash',
+        [['a', '10', 'j', 'c']],
+      ],
+      // bash: <b><c>
+      [
+        'shift in a function',
+        `f() { shift; printf '<%s>' "$@"; }; f a b c`,
+        'bash',
+        [['b', 'c']],
+      ],
+      // bash: <a><b>
+      [
+        'shift past the count, which keeps them in bash',
+        `f() { shift 5; printf '<%s>' "$@"; }; f a b`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // zsh: <a><b>
+      [
+        "zsh's shift -p",
+        `set -- a b c; shift -p; printf '<%s>' "$@"`,
+        'zsh',
+        [['a', 'b']],
+      ],
+      // bash: <o>
+      [
+        "set -- in a function, whose return gives the caller's back",
+        `f() { set -- x; }; set -- o; f a; printf '<%s>' "$@"`,
+        'bash',
+        [['o']],
+      ],
+      // bash: <a><b>
+      [
+        'set with an option before its words',
+        `set -e a b; printf '<%s>' "$@"`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // dash: <1>; sh as bash: <1>
+      [
+        'set with only an option, which keeps them',
+        `set -- a; set -e; printf '<%s>' $#`,
+        'posix',
+        [['1']],
+      ],
+      // bash: <a:b>
+      [
+        '"$*" under IFS=:',
+        `IFS=:; set -- a b; printf '<%s>' "$*"`,
+        'bash',
+        [['a:b']],
+      ],
+      // bash: <xa><by>
+      [
+        '"$@" inside a word',
+        `set -- a b; printf '<%s>' x"$@"y`,
+        'bash',
+        [['xa', 'by']],
+      ],
+      // bash: <>
+      ['"$@" with no parameters', `set --; printf '<%s>' "$@"`, 'bash', [[]]],
+      // bash: <a><b><c>
+      [
+        'an unquoted $@ in bash, which splits each parameter',
+        `set -- 'a b' c; printf '<%s>' $@`,
+        'bash',
+        [['a', 'b', 'c']],
+      ],
+      // zsh: <a b><c>
+      [
+        'an unquoted $@ in zsh, which splits none',
+        `set -- 'a b' c; printf '<%s>' $@`,
+        'zsh',
+        [['a b', 'c']],
+      ],
+      // bash: <>
+      [
+        'a call whose word may make any number of fields',
+        `f() { printf '<%s>' "$1"; }; f $x`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <b>
+      [
+        'a call whose quoted word the walk does not know',
+        `f() { printf '<%s>' "$2"; }; f "$x" b`,
+        'bash',
+        [['b']],
+      ],
+      // bash: <a><b>
+      [
+        "a nested shell's operands",
+        `bash -c 'printf "<%s>" "$@"' n a b`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // bash: <0>
+      ['sh -c with no operands', `sh -c 'printf "<%s>" $#'`, 'bash', [['0']]],
+      // bash: <>
+      [
+        "the line's own start, whose parameters the walk does not know",
+        `printf '<%s>' "$1"`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <--><a.ts><b.md>
+      [
+        'an unquoted value with a blank in bash',
+        `P='a.ts b.md'; printf '<%s>' -- $P`,
+        'bash',
+        [['--', 'a.ts', 'b.md']],
+      ],
+      // dash: <--><a.ts><b.md>; sh as bash: <--><a.ts><b.md>
+      [
+        'an unquoted value with a blank in sh',
+        `P='a.ts b.md'; printf '<%s>' -- $P`,
+        'posix',
+        [['--', 'a.ts', 'b.md']],
+      ],
+      // zsh: <--><a.ts b.md>
+      [
+        'an unquoted value with a blank in zsh',
+        `P='a.ts b.md'; printf '<%s>' -- $P`,
+        'zsh',
+        [['--', 'a.ts b.md']],
+      ],
+      // zsh: <a.ts><b.md>
+      [
+        "zsh's ${=P}",
+        `P='a.ts b.md'; printf '<%s>' \${=P}`,
+        'zsh',
+        [['a.ts', 'b.md']],
+      ],
+      // zsh: <a><b>
+      [
+        "zsh's sh_word_split",
+        `setopt shwordsplit; P='a b'; printf '<%s>' $P`,
+        'zsh',
+        [['a', 'b']],
+      ],
+      // zsh: <a><b>
+      [
+        "zsh's sh emulation",
+        `emulate sh; P='a b'; printf '<%s>' $P`,
+        'zsh',
+        [['a', 'b']],
+      ],
+      // zsh: nohashdirs | norcs | <a b>
+      [
+        'zsh options the walk does not know',
+        `setopt $o; P='a b'; printf '<%s>' $P`,
+        'zsh',
+        [['<$P>']],
+      ],
+      // bash: <*.ts><*.ts>
+      [
+        'a value with a pattern in bash, which the files match',
+        `P='*.ts'; printf '<%s>' $P "$P"`,
+        'bash',
+        [['<$P>', '*.ts']],
+      ],
+      // zsh: <*.ts>
+      [
+        'a value with a pattern in zsh, which matches none without glob_subst',
+        `P='*.ts'; printf '<%s>' $P`,
+        'zsh',
+        [['*.ts']],
+      ],
+      // bash: <a><b>
+      [
+        'an IFS of a comma',
+        `IFS=,; P=a,b; printf '<%s>' $P`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // bash: <a><b>
+      [
+        'an empty unquoted value, which makes no field',
+        `P=; printf '<%s>' a $P b`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // bash: <a b>
+      [
+        'an IFS the walk does not know',
+        `IFS=$y; P='a b'; printf '<%s>' $P`,
+        'bash',
+        [['<$P>']],
+      ],
+      // zsh: <a><b><c>
+      [
+        "zsh's shift N NAME, which shifts the array",
+        `set -- a b c; arr=(x y); shift 1 arr; printf '<%s>' "$@"`,
+        'zsh',
+        [['a', 'b', 'c']],
+      ],
+      // bash: <b>
+      [
+        'shift by a count the walk does not know',
+        `f() { shift $n; printf '<%s>' "$1"; }; f a b`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <1>; dash: <1>
+      [
+        'set - with no word after it, which keeps them',
+        `set -- a; set -; printf '<%s>' $#`,
+        'bash',
+        [['1']],
+      ],
+      // zsh: <a>
+      [
+        "zsh's set -A, which sets an array",
+        `set -- a; set -A arr x y; printf '<%s>' "$@"`,
+        'zsh',
+        [['a']],
+      ],
+      // zsh: <a><b>
+      [
+        "zsh's set -s, which sorts them",
+        `set -s -- b a; printf '<%s>' "$@"`,
+        'zsh',
+        [['<$@>']],
+      ],
+      // bash: <a><b>
+      [
+        'set -o and its name before the words',
+        `set -o errexit a b; printf '<%s>' "$@"`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // bash: <1>
+      [
+        'set with a word the walk does not know',
+        `set -- a; set $o b; printf '<%s>' $#`,
+        'bash',
+        [['<$#>']],
+      ],
+      // bash: <a b>; dash: <a b>
+      [
+        '"$@" assigned where there are two parameters',
+        `set -- a b; x="$@"; printf '<%s>' "$x"`,
+        'bash',
+        [['<$x>']],
+      ],
+      // bash: <a b>; dash: <a b>
+      [
+        '"$*" under the default IFS',
+        `set -- a b; printf '<%s>' "$*"`,
+        'bash',
+        [['a b']],
+      ],
+      // bash: <ab>; dash: <ab>
+      [
+        '"$*" under an empty IFS',
+        `IFS=; set -- a b; printf '<%s>' "$*"`,
+        'bash',
+        [['ab']],
+      ],
+      // bash: <a b>; dash: <a b>; zsh: <a b>
+      [
+        '"$*" once IFS is unset',
+        `unset IFS; set -- a b; printf '<%s>' "$*"`,
+        'bash',
+        [['a b']],
+      ],
+      // bash: <>
+      [
+        'a parameter past the last',
+        `set -- a; printf '<%s>' "$2"`,
+        'bash',
+        [['']],
+      ],
+      // bash: <bash>
+      ['$0', `set -- a; printf '<%s>' "$0"`, 'bash', [['<$0>']]],
+      // bash: <a><b>
+      [
+        'an unquoted $@ with an empty parameter in bash, which makes no field of it',
+        `set -- a '' b; printf '<%s>' $@`,
+        'bash',
+        [['a', 'b']],
+      ],
+      // dash: <a><b>; sh as bash: <a><b>
+      [
+        'an unquoted $@ with an empty parameter in sh',
+        `set -- a '' b; printf '<%s>' $@`,
+        'posix',
+        [['a', 'b']],
+      ],
+      // zsh: <a><b>
+      [
+        'an unquoted $@ with an empty parameter in zsh',
+        `set -- a '' b; printf '<%s>' $@`,
+        'zsh',
+        [['a', 'b']],
+      ],
+      // bash: <xa><by>; dash: <xa><by>; zsh: <xa><by>
+      [
+        'an unquoted $@ with an empty parameter inside a word',
+        `set -- a '' b; printf '<%s>' x$@y`,
+        'bash',
+        [['xa', 'by']],
+      ],
+      // bash: <x><b>; dash: <x><b>
+      [
+        'an unquoted $@ whose first parameter is empty, after text',
+        `set -- '' b; printf '<%s>' x$@`,
+        'bash',
+        [['x', 'b']],
+      ],
+      // zsh: no matches found: *.ts
+      ["zsh's ${~P}", `P='*.ts'; printf '<%s>' \${~P}`, 'zsh', [['<${~P}>']]],
+      // zsh: no matches found: *.ts
+      [
+        "zsh's glob_subst",
+        `setopt globsubst; P='*.ts'; printf '<%s>' $P`,
+        'zsh',
+        [['<$P>']],
+      ],
+      // zsh: <*.ts> (no file matches, and sh emulation leaves the pattern)
+      [
+        "zsh's sh emulation, which matches a value against the files",
+        `emulate sh; P='*.ts'; printf '<%s>' $P`,
+        'zsh',
+        [['<$P>']],
+      ],
+      // zsh: <a><b>
+      [
+        "zsh's set -y",
+        `set -y; P='a b'; printf '<%s>' $P`,
+        'zsh',
+        [['a', 'b']],
+      ],
+      // zsh: <a><><b><>; bash: <a><><b>
+      [
+        'an IFS the line sets in zsh, whose fields differ from bash',
+        `setopt shwordsplit; IFS=,; P='a,,b,'; printf '<%s>' $P`,
+        'zsh',
+        [['<$P>']],
+      ],
+      // bash: <y>
+      [
+        'a call with "${a[@]}", which may make any number of fields',
+        `a=(x y); f() { printf '<%s>' "$2"; }; f "\${a[@]}" b`,
+        'bash',
+        [['<$2>']],
+      ],
+      // bash: <a>
+      [
+        'text the walk does not read',
+        `set -- a; eval "$x"; printf '<%s>' "$1"`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <a>
+      [
+        'a branch that leaves them',
+        `set -- a; if [ -n "$x" ]; then :; fi; printf '<%s>' "$1"`,
+        'bash',
+        [['a']],
+      ],
+      // bash: <a><c><2>
+      [
+        'two paths that set two lists',
+        `if [ -n "$x" ]; then set -- a b; else set -- a c; fi; printf '<%s>' "$1" "$2" $#`,
+        'bash',
+        [['a', '<$2>', '2']],
+      ],
+      // bash: <2>
+      [
+        'two paths that set lists of two lengths',
+        `if [ -n "$x" ]; then set -- a; else set -- a b; fi; printf '<%s>' $#`,
+        'bash',
+        [['<$#>']],
+      ],
+      // bash: <3>
+      [
+        'a loop that shifts',
+        `set -- a b c; while [ -n "$x" ]; do shift; done; printf '<%s>' $#`,
+        'bash',
+        [['<$#>']],
+      ],
+      // bash: <a><b>
+      [
+        'bash -s and its words',
+        "bash -s a b <<'EOF'\nprintf '<%s>' \"$@\"\nEOF",
+        'bash',
+        [['a', 'b']],
+      ],
+      // zsh: <a>
+      [
+        "a zsh anonymous function's words",
+        `() { printf '<%s>' "$1"; } a`,
+        'zsh',
+        [['a']],
+      ],
+      // bash: <a>
+      [
+        'a function named as a declaration builtin',
+        `function export { printf '<%s>' "$1"; }; export a`,
+        'bash',
+        [['a']],
+      ],
+      // bash: <a><b>
+      [
+        'for NAME with no in, which goes over them',
+        `set -- a b; for x; do printf '<%s>' "$x"; done`,
+        'bash',
+        [['a'], ['b']],
+      ],
+    ] as const,
+    ([shape, text, variant, expected]) =>
+      test(`the words of each printf after ${shape} are the fields the shell gives it`, async () => {
+        // Act
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, variant).walk(START),
+          )
+        )
+          .filter(
+            (item): item is ProgramCommand =>
+              item.kind === 'program' && item.name === 'printf',
+          )
+          .map((item) =>
+            item.args
+              .slice(1)
+              .map((word) =>
+                word.kind === 'known' ? word.value : `<${word.text}>`,
+              ),
           );
 
         // Assert
@@ -9496,6 +9949,7 @@ suite('files the host reads', () => {
     ['/start/r.sh', 'echo before\nreturn\ngit push\n'],
     ['/start/b.sh', '. /start/a.sh\n'],
     ['/start/args.sh', '"$1" push\n'],
+    ['/start/sets.sh', 'set -- z\n'],
     ['/start/env.sh', 'git fetch\n'],
     ['/start/self.sh', '. /start/self.sh\n'],
     ['/etc/zshenv', ''],
@@ -9899,16 +10353,79 @@ suite('files the host reads', () => {
       ],
       // bash: one=x; zsh: one=q; dash passes no arguments: one=
       [
-        '. with arguments, whose positional parameters the walk does not know',
+        '. with arguments, which are the positional parameters of the file',
         'bash',
         '. ./args.sh git',
-        ['0 /start . ./args.sh git', '0 /start $1 push'],
+        ['0 /start . ./args.sh git', '0 /start git push'],
       ],
       [
         'zsh source past --',
         'zsh',
         'source -- ./args.sh git',
-        ['0 /start source -- ./args.sh git', '0 /start $1 push'],
+        ['0 /start source -- ./args.sh git', '0 /start git push'],
+      ],
+      // bash: o (the file ran no set)
+      [
+        ". with arguments in bash, which gives the caller's parameters back",
+        'bash',
+        'set -- o; . ./args.sh git; echo $1',
+        [
+          '0 /start set -- o',
+          '0 /start . ./args.sh git',
+          '0 /start git push',
+          '0 /start echo o',
+        ],
+      ],
+      // bash: z; the walk joins the caller's parameters with those of a file that may have
+      // run set
+      [
+        '. with arguments in bash of a file that runs set, whose parameters bash keeps',
+        'bash',
+        'set -- o; . ./sets.sh a; echo $1',
+        [
+          '0 /start set -- o',
+          '0 /start . ./sets.sh a',
+          '0 /start set -- z',
+          '0 /start echo $1',
+        ],
+      ],
+      // zsh: o
+      [
+        ". with arguments in zsh of a file that runs set, whose return gives the caller's back",
+        'zsh',
+        'set -- o; . ./sets.sh a; echo $1',
+        [
+          '0 /start set -- o',
+          '0 /start . ./sets.sh a',
+          '0 /start set -- z',
+          '0 /start echo o',
+        ],
+      ],
+      // dash: z (it passes no arguments); sh as bash: z
+      [
+        '. with arguments in sh, where dash and bash differ',
+        'posix',
+        'set -- o; . ./sets.sh a; echo $1',
+        [
+          '0 /start set -- o',
+          '0 /start . ./sets.sh a',
+          '0 /start set -- z',
+          '0 /start echo $1',
+        ],
+      ],
+      // dash passes no words: o push; sh as bash: git push
+      [
+        ". with arguments in sh, whose file may get them or the caller's",
+        'posix',
+        'set -- o; . ./args.sh git',
+        ['0 /start set -- o', '0 /start . ./args.sh git', '0 /start $1 push'],
+      ],
+      // bash: o push (a . with no words runs the file with the caller's)
+      [
+        ". with no arguments, whose file gets the caller's",
+        'bash',
+        'set -- o; . ./args.sh',
+        ['0 /start set -- o', '0 /start . ./args.sh', '0 /start o push'],
       ],
       // bash: missing.sh: No such file or directory, st=1
       [

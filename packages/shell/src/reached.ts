@@ -44,14 +44,17 @@ export type Reached =
 export interface KnownWord {
   /** Tells a known word from an unknown word. */
   readonly kind: 'known';
-  /** The word after quote removal, with `~`, `$HOME` and each variable the walk knows filled in. */
+  /** The field after quote removal, with `~`, `$HOME`, each variable and each positional parameter the walk knows filled in. */
   readonly value: string;
   /** The word after quote removal, with each expansion as written: `"$x/a"` is `$x/a`. */
   readonly text: string;
   /** The sh-syntax node of the word. */
   readonly node: SyntaxWord;
 }
-/** A word that holds an expansion the walk cannot resolve. */
+/**
+ * A word that holds an expansion the walk cannot resolve: one field whose value it does not
+ * know (`"$x"`), or, unquoted, any number of fields (`$x`).
+ */
 export interface UnknownWord {
   /** Tells an unknown word from a known word. */
   readonly kind: 'unknown';
@@ -60,7 +63,10 @@ export interface UnknownWord {
   /** The sh-syntax node of the word. */
   readonly node: SyntaxWord;
 }
-/** One word of a simple command (ADR 0002). */
+/**
+ * One field of a simple command (ADR 0002): a word of the text, or one of the fields an
+ * unquoted expansion or `"$@"` makes of it, each with that word's `text` and `node`.
+ */
 export type Word = KnownWord | UnknownWord;
 
 /** A text that one shell runs: the line, or a script that a command runs in turn. */
@@ -229,7 +235,15 @@ interface SimpleCommand {
   readonly assignments: readonly Assignment[];
   /** The wrappers in front of the program word, in order. */
   readonly wrappers: readonly Wrapped[];
-  /** The words after the program word, as the wrappers pass them: npm drops its own options and the `--` that ends them. */
+  /**
+   * The words after the program word, as the wrappers pass them: npm drops its own options and
+   * the `--` that ends them. One Word per field the shell makes: an unquoted expansion splits on
+   * IFS (in zsh only under sh_word_split or with `${=P}`) and `"$@"` makes one field per
+   * positional parameter, so several Words may share one `node` and `text` (`$P`, `"$@"`), and an
+   * unquoted expansion that is empty leaves no Word. A word whose fields the walk does not know is
+   * one UnknownWord, and so is a field of an expanded value that holds a pattern where the shell
+   * matches it against the files (bash and sh; zsh under glob_subst or with `${~P}`).
+   */
   readonly args: readonly Word[];
   /** The redirections of the statement. */
   readonly redirects: readonly Redirection[];

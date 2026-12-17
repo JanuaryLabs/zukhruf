@@ -309,7 +309,8 @@ export function setoptCommand(
 // mode sh, ksh, csh or zsh turns off each option held here, as none is on by default in
 // any emulation (the <C> <K> <S> <Z> defaults of zshoptions(1); probed with and without
 // -R), but sh and ksh turn sh_option_letters on, ksh and -L turn local_options on, and zsh
-// turns equals on (<Z>; probed: `emulate csh; echo =ls` prints =ls).
+// turns equals on (<Z>; probed: `emulate csh; echo =ls` prints =ls); sh and ksh turn
+// sh_word_split on, and every mode but zsh glob_subst (<K> <S>, <C> <K> <S>).
 // After the mode come options as setopt takes them, and -c, whose command runs in the
 // mode, after which every option is what it was before the emulate (zshbuiltins(1)
 // `emulate`; probed: `emulate zsh -c 'setopt chaselinks'` leaves chase_links off). A flag
@@ -396,6 +397,8 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
     shOptionLetters: mode === 'sh' || mode === 'ksh',
     posixBuiltins: mode === 'sh' || mode === 'ksh',
     equals: mode === 'zsh',
+    shWordSplit: mode === 'sh' || mode === 'ksh',
+    globSubst: mode !== 'zsh',
     // Without -R emulate changes only the options of portability, not rcs; with -R it
     // resets the rest too, which the walk has not probed for rcs.
     rcs: has('-R') ? null : options.rcs,
