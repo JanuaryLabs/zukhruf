@@ -270,6 +270,76 @@ void test.each(strategies, (strategy) =>
 );
 
 void test.each(strategies, (strategy) =>
+  test(`${strategy.name}: a rescan puts only the keys whose fingerprint or expiry changed, and a key it does not put keeps its entry`, async () => {
+    // The fingerprint is the version, so a new until changes only the expiry.
+    type Event = {
+      readonly id: string;
+      readonly version: string;
+      readonly until: string;
+    };
+    const events = new SnapshotDifferential<Event>({
+      name: 'events',
+      primaryKey: ['id'],
+      key: (record) => [record.id],
+      fingerprint: (record) => record.version,
+      expiresBy: 'until',
+      policy: new ClosedWorld(),
+    });
+    const january = '2027-01-01T00:00:00.000Z';
+    const february = '2027-02-01T00:00:00.000Z';
+    const puts: string[] = [];
+    await using index = await strategy.plain();
+    const counted = new Proxy(index, {
+      get(target, property) {
+        if (property === 'put')
+          return (key: string, entry: Parameters<SnapshotIndex['put']>[1]) => {
+            puts.push(key);
+            target.put(key, entry);
+          };
+        const member: unknown = Reflect.get(target, property);
+        return typeof member === 'function' ? member.bind(target) : member;
+      },
+    });
+    const diff = async (scan: readonly Event[]) => {
+      puts.length = 0;
+      const changed = [];
+      for await (const change of events.diff(scan, counted))
+        if (change.type === 'insert' || change.type === 'update')
+          changed.push(`${change.type} ${change.record.id}`);
+      return { changed, puts: puts.toSorted() };
+    };
+    await diff([
+      { id: 'a', version: '1', until: january },
+      { id: 'b', version: '1', until: january },
+      { id: 'c', version: '1', until: january },
+    ]);
+
+    const rescan = await diff([
+      { id: 'a', version: '1', until: january },
+      { id: 'b', version: '2', until: january },
+      { id: 'c', version: '1', until: february },
+    ]);
+    const unchanged = await diff([
+      { id: 'a', version: '1', until: january },
+      { id: 'b', version: '2', until: january },
+      { id: 'c', version: '1', until: february },
+    ]);
+    const kept = await diff([
+      { id: 'a', version: '2', until: january },
+      { id: 'b', version: '2', until: january },
+      { id: 'c', version: '1', until: february },
+    ]);
+
+    assert.deepEqual(rescan, {
+      changed: ['update b'],
+      puts: ['["b"]', '["c"]'],
+    });
+    assert.deepEqual(unchanged, { changed: [], puts: [] });
+    assert.deepEqual(kept, { changed: ['update a'], puts: ['["a"]'] });
+  }),
+);
+
+void test.each(strategies, (strategy) =>
   test(`${strategy.name}: under the closed-world assumption a key the scan does not list is deleted and leaves the snapshot`, async () => {
     const policy = new ClosedWorld();
     await using index = await strategy.plain();
@@ -3000,6 +3070,81 @@ test('a SQLite index writes no named file, so a process killed in the middle of 
   assert.equal(run.signal, 'SIGKILL');
   assert.deepEqual(await readdir(folder.path), []);
 });
+
+// A store gives what it saved in an order of its own, such as the hash of
+// each key. On 2026-12-17 a fill that wrote each entry into its B-tree as the
+// store gave it took about three times the CPU time for a million keys in a
+// random order as for the same keys in key order. The keys here are as long
+// as the keys of a calendar's events, and the random order sorts them by a
+// rank from the Park–Miller generator, the same at each run. Each index fills
+// in a process of its own, whose CPU time leaves out the tests that run beside
+// it and the time it waits for a core on a busy machine; the best of two fills
+// of each order keeps the rest of the noise out of the ratio.
+void test.each(
+  [
+    {
+      index: 'SqliteSnapshotIndex',
+      saved: `(keys) => ({ snapshot: keys.map((key) => [JSON.stringify([key]), 'f ' + key]), listed: [] })`,
+    },
+    {
+      index: 'SqliteGroupedSnapshotIndex',
+      saved: `(keys) => ({
+        groups: keys.map((key) => ['group ' + key, { fingerprint: null, snapshot: { [JSON.stringify([key])]: 'f' } }]),
+        unknown: [],
+        listed: [],
+      })`,
+    },
+  ],
+  ({ index, saved }) =>
+    test(`${index}: a fill of a million keys in a random order takes less than twice the CPU time of a fill of the same keys in key order`, async (t) => {
+      const program = `
+        const { ${index} } = await import(${JSON.stringify(import.meta.resolve('./sqlite.ts'))});
+        const inOrder = Array.from({ length: 1_000_000 }, (_, i) => 'event ' + String(i).padStart(8, '0') + ' ' + 'x'.repeat(40));
+        let seed = 1;
+        const random = inOrder
+          .map((key) => { seed = (seed * 48_271) % 2_147_483_647; return { key, rank: seed }; })
+          .toSorted((a, b) => a.rank - b.rank)
+          .map(({ key }) => key);
+        const saved = ${saved};
+        async function fill(keys) {
+          await using index = new ${index}();
+          const entries = saved(keys);
+          const before = process.cpuUsage();
+          await index.fill(entries);
+          const { user, system } = process.cpuUsage(before);
+          return user + system;
+        }
+        const times = { inOrder: Infinity, random: Infinity };
+        for (let round = 0; round < 2; round++) {
+          times.inOrder = Math.min(times.inOrder, await fill(inOrder));
+          times.random = Math.min(times.random, await fill(random));
+        }
+        process.stdout.write(JSON.stringify(times));
+      `;
+
+      const run = await new Command(
+        process.execPath,
+        ['--input-type=module', '--eval', program],
+        { env: process.env, clock: globalThis },
+      ).run({ signal: t.signal });
+
+      if (run.exitCode !== 0) throw new ExitError(`the ${index} program`, run);
+      const times: unknown = JSON.parse(run.stdout);
+      assert.ok(
+        typeof times === 'object' &&
+          times !== null &&
+          'inOrder' in times &&
+          'random' in times &&
+          typeof times.inOrder === 'number' &&
+          typeof times.random === 'number',
+        run.stdout,
+      );
+      assert.ok(
+        times.random < 2 * times.inOrder,
+        `random order ${Math.round(times.random / 1000)} ms of CPU, key order ${Math.round(times.inOrder / 1000)} ms`,
+      );
+    }),
+);
 
 test('a SQLite index fills before its first diff, and a fill that fails leaves it as it was', async () => {
   await using index = new SqliteGroupedSnapshotIndex();

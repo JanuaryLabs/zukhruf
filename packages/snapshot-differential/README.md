@@ -634,8 +634,9 @@ Save each entry of the snapshot changes as the diff gives it, and give it back u
 - [ADR 0009: A vanished key names the group that held it](./docs/adr/0009-a-vanished-key-names-the-group-that-held-it.md)
 - [ADR 0010: A scan keeps a group that it failed to read](./docs/adr/0010-a-scan-keeps-a-group-that-it-failed-to-read.md)
 - [ADR 0011: A grouped diff gives what changed in each keyed collection](./docs/adr/0011-a-grouped-diff-gives-what-changed-in-each-keyed-collection.md) (superseded in part by ADR 0012)
-- [ADR 0012: The snapshot is in a snapshot index](./docs/adr/0012-the-snapshot-is-in-a-snapshot-index.md)
+- [ADR 0012: The snapshot is in a snapshot index](./docs/adr/0012-the-snapshot-is-in-a-snapshot-index.md) (superseded in part by ADR 0014)
 - [ADR 0013: A diff can yield its state in pieces](./docs/adr/0013-a-diff-can-yield-its-state-in-pieces.md)
+- [ADR 0014: A fill sorts what the store saved into key order, and a diff puts only a changed entry](./docs/adr/0014-a-fill-sorts-what-the-store-saved-into-key-order-and-a-diff-puts-only-a-changed-entry.md)
 
 **Copied code**
 

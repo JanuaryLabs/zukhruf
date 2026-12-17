@@ -18,6 +18,7 @@ import {
   fingerprintIn,
   keyOf,
   keyValuesOf,
+  sameEntry,
   sorted,
 } from './snapshot-state.ts';
 import { isTimestamp } from './timestamp.ts';
@@ -153,9 +154,13 @@ export class SnapshotDifferential<Data extends Record<string, unknown>> {
       const key = this.#claim(index, record);
       const fingerprint = this.#fingerprintOf(record, key);
       const before = index.saved(key);
-      if (rereads?.(record) ?? true)
-        index.put(key, this.#entry(record, fingerprint));
-      else index.drop(key);
+      if (rereads?.(record) ?? true) {
+        // A key the diff does not put keeps its entry, so an unchanged
+        // record writes nothing.
+        const entry = this.#entry(record, fingerprint);
+        if (before === undefined || !sameEntry(before, entry))
+          index.put(key, entry);
+      } else index.drop(key);
       if (before === undefined) yield { type: 'insert', record };
       else if (fingerprintIn(before) !== fingerprint)
         yield {

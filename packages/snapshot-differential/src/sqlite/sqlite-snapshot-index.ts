@@ -16,13 +16,16 @@ import {
   savedEntryOf,
 } from '../snapshot-state.ts';
 
-// The snapshot and its listed keys; the edits of the diff that runs; and
+// The snapshot and its listed keys; what a fill gives, in the order the
+// store gave it; the edits of the diff that runs; and
 // what the last state of a diff changed, which its changes read. Each table is
 // TEMP, so SQLite keeps it in an anonymous temporary file that the system
 // removes when the connection closes or the process dies.
 const schema = `
   CREATE TEMP TABLE saved (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT) WITHOUT ROWID;
   CREATE TEMP TABLE listed (key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE filled (key TEXT NOT NULL, fingerprint TEXT NOT NULL, expires_by TEXT);
+  CREATE TEMP TABLE filled_listed (key TEXT NOT NULL);
   CREATE TEMP TABLE seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TEMP TABLE put (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT) WITHOUT ROWID;
   CREATE TEMP TABLE dropped (key TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -55,8 +58,11 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
     this.#statements = new Statements(this.#database);
   }
 
-  // Writes what a store saved, one entry at a time, in one transaction: a
-  // fill that fails leaves the index as it was.
+  // Writes what a store saved in one transaction: a fill that fails leaves
+  // the index as it was. A store gives its entries in an order of its own,
+  // and a B-tree that takes its keys in a random order on disk writes a page
+  // for most keys, so the entries go to tables with no key first, and
+  // SQLite's sorter, which spills to temporary files, puts them in key order.
   async fill(saved: SavedSnapshot<StoredEntries>): Promise<void> {
     if (this.#diffs > 0)
       throw new TypeError('A SqliteSnapshotIndex fills before its first diff');
@@ -65,17 +71,26 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
     try {
       for await (const [key, value] of saved.snapshot) {
         const entry = readEntry('snapshot', key, value);
-        if (
-          statements.fill.run(key, fingerprintIn(entry), expiryIn(entry))
-            .changes === 0
-        )
-          throw invalid('snapshot', key);
+        statements.fill.run(key, fingerprintIn(entry), expiryIn(entry));
       }
       for await (const [key, value] of saved.listed) {
         readListed(key, value);
         statements.fillListed.run(key);
       }
-      this.#database.exec('COMMIT');
+      try {
+        statements.saveFilled.run();
+      } catch (error) {
+        if (!isPrimaryKeyConflict(error)) throw error;
+        const twice = statements.filledTwice.get();
+        if (twice === undefined) throw error;
+        throw invalid('snapshot', text(twice.key));
+      }
+      this.#database.exec(`
+        INSERT OR IGNORE INTO listed SELECT key FROM filled_listed ORDER BY key;
+        DELETE FROM filled;
+        DELETE FROM filled_listed;
+        COMMIT;
+      `);
     } catch (error) {
       this.#database.exec('ROLLBACK');
       throw error;
@@ -233,6 +248,8 @@ type Row = Record<string, unknown>;
 class Statements {
   readonly fill: StatementSync;
   readonly fillListed: StatementSync;
+  readonly saveFilled: StatementSync;
+  readonly filledTwice: StatementSync;
   readonly saved: StatementSync;
   readonly see: StatementSync;
   readonly put: StatementSync;
@@ -245,11 +262,19 @@ class Statements {
 
   constructor(database: DatabaseSync) {
     this.fill = database.prepare(
-      'INSERT INTO saved (key, fingerprint, expires_by) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+      'INSERT INTO filled (key, fingerprint, expires_by) VALUES (?, ?, ?)',
     );
     this.fillListed = database.prepare(
-      'INSERT INTO listed (key) VALUES (?) ON CONFLICT DO NOTHING',
+      'INSERT INTO filled_listed (key) VALUES (?)',
     );
+    this.saveFilled = database.prepare(
+      'INSERT INTO saved SELECT key, fingerprint, expires_by FROM filled ORDER BY key',
+    );
+    // A key that a fill gave twice, or that an earlier fill gave.
+    this.filledTwice = database.prepare(`
+      SELECT key FROM (SELECT key FROM filled UNION ALL SELECT key FROM saved)
+      GROUP BY key HAVING count(*) > 1 ORDER BY key LIMIT 1
+    `);
     this.saved = database.prepare(
       'SELECT fingerprint, expires_by FROM saved WHERE key = ?',
     );
@@ -289,6 +314,11 @@ function entryOf(row: Row): SavedEntry {
     text(row.fingerprint),
     row.expires_by === null ? null : text(row.expires_by),
   );
+}
+
+// SQLITE_CONSTRAINT_PRIMARYKEY, which node:sqlite gives as errcode.
+function isPrimaryKeyConflict(error: unknown): boolean {
+  return Error.isError(error) && 'errcode' in error && error.errcode === 1555;
 }
 
 function text(value: unknown): string {

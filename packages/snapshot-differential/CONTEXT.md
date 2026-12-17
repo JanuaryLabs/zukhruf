@@ -33,7 +33,7 @@ The Strategy that holds the snapshot which a diff compares a scan with: `Snapsho
 _Avoid_: Store (a store saves the snapshot changes between runs), cache, state
 
 **Fill**:
-What a SQLite index does with what a store saved, before its first diff: it writes each saved entry into its tables, one at a time. A memory index takes the saved entries in its constructor.
+What a SQLite index does with what a store saved, before its first diff: it takes each saved entry, one at a time, in the order the store gives, and SQLite then sorts them into its tables in key order ([ADR 0014](./docs/adr/0014-a-fill-sorts-what-the-store-saved-into-key-order-and-a-diff-puts-only-a-changed-entry.md)). A memory index takes the saved entries in its constructor.
 _Avoid_: Load (an ELT pipeline loads records into a destination), restore
 
 **Saved entry**:

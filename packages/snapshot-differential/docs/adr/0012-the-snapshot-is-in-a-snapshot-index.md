@@ -1,5 +1,7 @@
 # The snapshot is in a snapshot index
 
+Superseded in part on 2026-12-17 (#9085) for decisions 3, 6 and 7, and for the consequence that each key of a scan is written at each pass. A diff puts only a key whose fingerprint or expiry changed; a fill stages what the store saved in tables with no key and sorts it into key order; and the index of the records of a group is a plain index that a fill builds after the entries ([ADR 0014](./0014-a-fill-sorts-what-the-store-saved-into-key-order-and-a-diff-puts-only-a-changed-entry.md)).
+
 Status: Accepted 2026-12-10 (backlog #7611).
 
 Decision-makers: Ezz, on the Strategy pattern and its shape ("ain't this invites strategy pattern?", "I hate static method"); the zukhruf session that built step 1 of #7611, on the signatures, from the evidence below.

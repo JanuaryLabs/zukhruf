@@ -27,22 +27,30 @@ import {
 } from '../snapshot-state.ts';
 
 // The grouped snapshot: a key has one row in saved_entries, in a group, or in
-// no group with its holder. Then the edits of the diff that runs: the groups
+// no group with its holder. Then what a fill gives, in the order the store
+// gave it. Then the edits of the diff that runs: the groups
 // it lists, puts with their records, and drops, and every key that waits in
 // no group. Last, what the last state of a diff changed in each collection;
 // a group it put is read from the snapshot.
 // Each table is TEMP, so SQLite keeps it in an anonymous temporary file that
-// the system removes when the connection closes or the process dies. A UNIQUE
-// constraint gives the index of the records of a group.
+// the system removes when the connection closes or the process dies.
+// entries_of_group is the index of the records of a group; the primary key
+// keeps each of its pairs unique.
 const schema = `
   CREATE TEMP TABLE saved_groups (group_key TEXT PRIMARY KEY, fingerprint TEXT) WITHOUT ROWID;
   CREATE TEMP TABLE saved_entries (
     key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, expires_by TEXT,
     group_key TEXT, holder TEXT,
-    CHECK (group_key IS NULL OR holder IS NULL),
-    UNIQUE (group_key, key)
+    CHECK (group_key IS NULL OR holder IS NULL)
   ) WITHOUT ROWID;
+  CREATE INDEX temp.entries_of_group ON saved_entries (group_key, key);
   CREATE TEMP TABLE saved_listed (group_key TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TABLE filled_groups (group_key TEXT NOT NULL, fingerprint TEXT);
+  CREATE TEMP TABLE filled_entries (
+    key TEXT NOT NULL, fingerprint TEXT NOT NULL, expires_by TEXT,
+    group_key TEXT, holder TEXT
+  );
+  CREATE TEMP TABLE filled_listed (group_key TEXT NOT NULL);
   CREATE TEMP TABLE seen (key TEXT PRIMARY KEY) WITHOUT ROWID;
   CREATE TEMP TABLE listed (group_key TEXT PRIMARY KEY, failed INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TEMP TABLE put (group_key TEXT PRIMARY KEY, fingerprint TEXT) WITHOUT ROWID;
@@ -87,8 +95,12 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     this.#statements = new Statements(this.#database);
   }
 
-  // Writes what a store saved, one entry at a time, in one transaction: a
-  // fill that fails leaves the index as it was.
+  // Writes what a store saved in one transaction: a fill that fails leaves
+  // the index as it was. A store gives its groups in an order of its own, and
+  // a B-tree that takes its keys in a random order on disk writes a page for
+  // most keys, so the entries go to tables with no key first, in the order
+  // the store gave them, and SQLite's sorter, which spills to temporary files,
+  // puts them in key order.
   async fill(saved: SavedGroupedSnapshot<StoredEntries>): Promise<void> {
     if (this.#diffs > 0)
       throw new TypeError(
@@ -99,37 +111,62 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     try {
       for await (const [key, value] of saved.groups) {
         const group = readGroup(key, value);
-        if (statements.fillGroup.run(key, group.fingerprint).changes === 0)
-          throw invalid('groups', key);
+        statements.fillGroup.run(key, group.fingerprint);
         for (const [record, entry] of Object.entries(group.snapshot))
-          if (
-            statements.fillEntry.run(
-              record,
-              fingerprintIn(entry),
-              expiryIn(entry),
-              key,
-              null,
-            ).changes === 0
-          )
-            throw invalid('groups', key);
+          statements.fillEntry.run(
+            record,
+            fingerprintIn(entry),
+            expiryIn(entry),
+            key,
+            null,
+          );
       }
       for await (const [key, value] of saved.unknown) {
         const { saved: entry, holder = null } = readUnknown(key, value);
-        if (
-          statements.fillEntry.run(
-            key,
-            fingerprintIn(entry),
-            expiryIn(entry),
-            null,
-            holder,
-          ).changes === 0
-        )
-          throw invalid('unknown', key);
+        statements.fillEntry.run(
+          key,
+          fingerprintIn(entry),
+          expiryIn(entry),
+          null,
+          holder,
+        );
       }
       for await (const [key, value] of saved.listed) {
         readListed(key, value);
         statements.fillListed.run(key);
       }
+      try {
+        statements.saveFilledGroups.run();
+      } catch (error) {
+        if (!isPrimaryKeyConflict(error)) throw error;
+        const twice = statements.filledGroupTwice.get();
+        if (twice === undefined) throw error;
+        throw invalid('groups', text(twice.group_key));
+      }
+      // A fill builds the index of the records of a group after its entries,
+      // with the sorter, where the entries in key order would reach it in a
+      // random order.
+      this.#database.exec('DROP INDEX temp.entries_of_group');
+      try {
+        statements.saveFilledEntries.run();
+      } catch (error) {
+        if (!isPrimaryKeyConflict(error)) throw error;
+        // The key's last entry in the store's order is the one that met the
+        // key again: a group's names the group, an unknown key's the key.
+        const twice = statements.filledEntryTwice.get();
+        if (twice === undefined) throw error;
+        throw twice.group_key === null
+          ? invalid('unknown', text(twice.key))
+          : invalid('groups', text(twice.group_key));
+      }
+      this.#database.exec(`
+        CREATE INDEX temp.entries_of_group ON saved_entries (group_key, key);
+        INSERT OR IGNORE INTO saved_listed
+          SELECT group_key FROM filled_listed ORDER BY group_key;
+        DELETE FROM filled_groups;
+        DELETE FROM filled_entries;
+        DELETE FROM filled_listed;
+      `);
       // A holder names a group of the snapshot, since an open scan keeps
       // every group until its last part.
       const orphan = statements.orphan.get();
@@ -423,6 +460,10 @@ type Row = Record<string, unknown>;
 
 class Statements {
   readonly fillGroup: StatementSync;
+  readonly saveFilledGroups: StatementSync;
+  readonly saveFilledEntries: StatementSync;
+  readonly filledGroupTwice: StatementSync;
+  readonly filledEntryTwice: StatementSync;
   readonly fillEntry: StatementSync;
   readonly fillListed: StatementSync;
   readonly orphan: StatementSync;
@@ -448,14 +489,38 @@ class Statements {
 
   constructor(database: DatabaseSync) {
     this.fillGroup = database.prepare(
-      'INSERT INTO saved_groups (group_key, fingerprint) VALUES (?, ?) ON CONFLICT DO NOTHING',
+      'INSERT INTO filled_groups (group_key, fingerprint) VALUES (?, ?)',
     );
     this.fillEntry = database.prepare(`
+      INSERT INTO filled_entries (key, fingerprint, expires_by, group_key, holder)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    this.saveFilledGroups = database.prepare(
+      'INSERT INTO saved_groups SELECT group_key, fingerprint FROM filled_groups ORDER BY group_key',
+    );
+    this.saveFilledEntries = database.prepare(`
       INSERT INTO saved_entries (key, fingerprint, expires_by, group_key, holder)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+      SELECT key, fingerprint, expires_by, group_key, holder FROM filled_entries ORDER BY key
+    `);
+    // A group that a fill gave twice, or that an earlier fill gave.
+    this.filledGroupTwice = database.prepare(`
+      SELECT group_key FROM (
+        SELECT group_key FROM filled_groups UNION ALL SELECT group_key FROM saved_groups
+      )
+      GROUP BY group_key HAVING count(*) > 1 ORDER BY group_key LIMIT 1
+    `);
+    // The last entry, in the store's order, of a key that a fill gave twice
+    // or that an earlier fill gave.
+    this.filledEntryTwice = database.prepare(`
+      SELECT f.key, f.group_key FROM filled_entries f
+      WHERE f.key = (
+        SELECT key FROM (SELECT key FROM filled_entries UNION ALL SELECT key FROM saved_entries)
+        GROUP BY key HAVING count(*) > 1 ORDER BY key LIMIT 1
+      )
+      ORDER BY f.rowid DESC LIMIT 1
     `);
     this.fillListed = database.prepare(
-      'INSERT INTO saved_listed (group_key) VALUES (?) ON CONFLICT DO NOTHING',
+      'INSERT INTO filled_listed (group_key) VALUES (?)',
     );
     this.orphan = database.prepare(`
       SELECT e.key FROM saved_entries e
@@ -568,6 +633,11 @@ function entryOf(row: Row): SavedEntry {
 
 function nullableText(value: unknown): string | null {
   return value === null ? null : text(value);
+}
+
+// SQLITE_CONSTRAINT_PRIMARYKEY, which node:sqlite gives as errcode.
+function isPrimaryKeyConflict(error: unknown): boolean {
+  return Error.isError(error) && 'errcode' in error && error.errcode === 1555;
 }
 
 function text(value: unknown): string {
