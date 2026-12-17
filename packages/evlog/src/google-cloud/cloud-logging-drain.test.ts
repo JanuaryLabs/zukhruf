@@ -157,6 +157,24 @@ describe('createCloudLoggingDrain', () => {
     assert.equal('spanId' in entry, false);
   });
 
+  test("an event's timestamp is Cloud Logging's time of the entry", async () => {
+    const output = capture();
+    const drain = createCloudLoggingDrain({
+      projectId: 'acme-prod',
+      stream: output.stream,
+    });
+
+    await drain({ event: event('info') });
+
+    const entries = output.entries();
+    assert.partialDeepStrictEqual(entries, [
+      { time: '2026-12-17T10:00:00.000Z' },
+    ]);
+    const [entry] = entries;
+    assert.ok(typeof entry === 'object' && entry !== null);
+    assert.equal('timestamp' in entry, false);
+  });
+
   test("a bare log event given to the config's drain has its own text as the message", async () => {
     const output = capture();
     try {

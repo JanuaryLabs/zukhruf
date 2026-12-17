@@ -31,7 +31,7 @@ _Avoid_: Aborted request, cancelled request
 ### The rules
 
 **Level from status**:
-The rule that sets the level of a request's wide event from its HTTP status: 5xx is `error`, a thrown 4xx is `warn`, a returned 4xx keeps the level of its log calls. ADR 0002.
+The rule that sets the level of a request's wide event from its HTTP status: a 5xx raises it to `error` (a `fatal` event stays `fatal`), and a 4xx event at `error` becomes `warn`, thrown or returned. A `withWideEvent()` event (method `INTERNAL`) is outside the rule. ADR 0002.
 _Avoid_: Severity promotion, promote server errors
 
 **Server preset**:

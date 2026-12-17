@@ -83,6 +83,25 @@ describe('requestLogging', () => {
     }
   });
 
+  test('a request that no route answered has no route template', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.get('/users/:id', (c) => c.text('ok'));
+      });
+
+      const response = await app.request('/nope/123');
+
+      assert.equal(response.status, 404);
+      assert.equal(events.length, 1);
+      assert.partialDeepStrictEqual(events, [
+        { path: '/nope/123', status: 404 },
+      ]);
+      assert.equal(events[0]?.route, undefined);
+    } finally {
+      initLogger();
+    }
+  });
+
   test('a route that the handler set is kept', async () => {
     try {
       const { app, events } = serve((app) => {
@@ -248,6 +267,35 @@ describe('wideEventRoute', () => {
       await app.request('/users/42');
 
       assert.deepEqual(seen, [undefined, '/users/:id']);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('gives nothing after a request that no route answered', async () => {
+    try {
+      const seen: (string | undefined)[] = [];
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono<EvlogVariables>();
+      app.use(
+        contextStorage(),
+        async (_c, next) => {
+          await next();
+          seen.push(wideEventRoute());
+        },
+        requestLogging(config),
+      );
+      app.get('/users/:id', (c) => c.text('ok'));
+
+      const response = await app.request('/nope/123');
+
+      assert.equal(response.status, 404);
+      assert.deepEqual(seen, [undefined]);
     } finally {
       initLogger();
     }

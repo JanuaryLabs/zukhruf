@@ -39,22 +39,34 @@ async function afterHandler(
   c: Context<EvlogVariables>,
   next: Next,
 ): Promise<void> {
-  const answered = watchAnsweringRoute(c);
-  try {
-    await next();
-  } finally {
-    answered[Symbol.dispose]();
-  }
+  // When no route answers, Hono's compose writes notFound's response while
+  // c.req.routeIndex still points at the last matched middleware, which called
+  // next(). When that is this one, the request has no route.
+  const own = c.req.routeIndex;
+  const index = await answeringRouteIndex(c, next);
   const log = c.var.log;
   // A route that a handler set wins, such as an auth operation behind a
   // catch-all route.
-  if (log.getContext().route === undefined && answered.index !== undefined) {
-    const route = routePath(c, answered.index);
+  if (
+    log.getContext().route === undefined &&
+    index !== undefined &&
+    index !== own
+  ) {
+    const route = routePath(c, index);
     if (route !== '') log.set({ route });
   }
   // The client left: @hono/node-server aborts the request's signal. nginx
   // names this 499 (client closed request); the level rule logs a 4xx at warn.
   if (c.req.raw.signal.aborted) c.res = new Response(null, { status: 499 });
+}
+
+async function answeringRouteIndex(
+  c: Context,
+  next: Next,
+): Promise<number | undefined> {
+  using answered = watchAnsweringRoute(c);
+  await next();
+  return answered.index;
 }
 
 // Hono 5 restores c.req.routeIndex when next() returns (honojs/hono#4424), so

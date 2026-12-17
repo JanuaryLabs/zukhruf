@@ -22,11 +22,16 @@ function summaryOfBareEvent(event: WideEvent): string {
 // The special fields of Cloud Logging's structured logging: the agent moves
 // them out of jsonPayload into the LogEntry. A trace links to Cloud Trace only
 // as its resource name, projects/<id>/traces/<trace id>, so the drain takes
-// the project id.
+// the project id. The agent reads the time of the entry from an RFC 3339
+// `time`, or from a `timestamp` only as an object of seconds and nanos
+// (https://cloud.google.com/logging/docs/structured-logging); evlog's ISO
+// string `timestamp` would be left in the payload, and the entry would get the
+// time the agent read the line, so a batch would lose its order.
 function toLogEntry(projectId: string, event: WideEvent): string {
-  const { level, traceId, spanId, ...payload } = event;
+  const { level, traceId, spanId, timestamp, ...payload } = event;
   return JSON.stringify({
     ...payload,
+    time: timestamp,
     severity: SEVERITY[level],
     message: formatEventSummary(event) || summaryOfBareEvent(event),
     ...(typeof traceId === 'string' && {

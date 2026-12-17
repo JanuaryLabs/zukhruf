@@ -12,7 +12,7 @@ Nine Node servers set up evlog with their own copy of the same rules: Meddit, th
 
 The package is built only on evlog 2.40.1's own extension points: a config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`, with the hooks `setup`, `enrich`, `drain`, `keep`, `onRequestStart`, `onRequestFinish`, `onClientLog`, `extendLogger`), evlog's adapters, and evlog's toolkit (`createMiddlewareLogger`, `createLoggerStorage`). Where evlog has no extension point, ADR 0006 applies.
 
-The shape follows `@zukhruf/authentication`: the root export imports only evlog and `@zukhruf/async`; each framework is a subpath (`./hono`, `./opentelemetry`, `./better-auth`, `./google-cloud`) whose dependency is an optional peer. A daemon with no Hono imports only the root. The Hono parts read the request with Hono's `getContext()` and `tryGetContext()`: every app registers `contextStorage()`.
+The shape follows `@zukhruf/authentication`: the root export imports only evlog (`@zukhruf/async` stays a dependency because the `./hono` declarations name its `Clock`); each framework is a subpath (`./hono`, `./opentelemetry`, `./better-auth`, `./google-cloud`) whose dependency is an optional peer. A daemon with no Hono imports only the root. The Hono parts read the request with Hono's `getContext()` and `tryGetContext()`: every app registers `contextStorage()`.
 
 The preset of `@zukhruf/nx` keeps the app-owned wiring (the service name, the env reading, the middleware registration, the `onError` shape, the shutdown) and imports the package for the logic. An nx migration (nx ADR 0017) moves the apps that the generator made before.
 

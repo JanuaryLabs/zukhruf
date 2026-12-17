@@ -102,6 +102,46 @@ describe('serverPreset', () => {
     }
   });
 
+  test('a returned 400 after a logged error is logged at warn without its stack', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.post('/payments', (c) => {
+          c.var.log.error(new Error('card number has 15 digits'));
+          return c.json({ error: 'invalid card' }, 400);
+        });
+      });
+
+      const response = await app.request('/payments', { method: 'POST' });
+
+      assert.equal(response.status, 400);
+      const error = events[0]?.error;
+      assert.ok(isRecord(error));
+      assert.equal(events[0]?.level, 'warn');
+      assert.equal(error.message, 'card number has 15 digits');
+      assert.equal(error.stack, undefined);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a returned 500 after a logged fatal stays at fatal', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.post('/uploads', (c) => {
+          c.var.log.fatal('disk full');
+          return c.text('failed', 500);
+        });
+      });
+
+      const response = await app.request('/uploads', { method: 'POST' });
+
+      assert.equal(response.status, 500);
+      assert.partialDeepStrictEqual(events, [{ level: 'fatal', status: 500 }]);
+    } finally {
+      initLogger();
+    }
+  });
+
   test('a returned 404 with no log call stays at info', async () => {
     try {
       const { app, events } = serve((app) => {

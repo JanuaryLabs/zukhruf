@@ -65,6 +65,32 @@ describe('withWideEvent', () => {
     }
   });
 
+  test('a work that throws an error with a 4xx status is logged at error with its stack', async () => {
+    try {
+      const events = capture();
+      // The shape of an Octokit RequestError or a GaxiosError: a job's upstream
+      // answered 404, so the job failed; no client of the job sent a bad request.
+      const upstream = Object.assign(new Error('upstream said not found'), {
+        status: 404,
+      });
+
+      const outcome = withWideEvent('repository.sync', async () => {
+        throw upstream;
+      });
+
+      await assert.rejects(outcome, (error) => error === upstream);
+      const error = events[0]?.error;
+      assert.ok(typeof error === 'object' && error !== null);
+      assert.equal(events[0]?.level, 'error');
+      assert.match(
+        String(Reflect.get(error, 'stack')),
+        /upstream said not found\n\s*at /,
+      );
+    } finally {
+      initLogger();
+    }
+  });
+
   test('a successful work returns its result and logs one event at info with its fields', async () => {
     try {
       const events = capture();
