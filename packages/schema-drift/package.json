@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/schema-drift",
   "version": "0.8.70",
-  "description": "Declarative schema management for SQLite, Postgres and SQL Server: a package exports the CREATE statements of its objects, the host applies them, and the package checks and throws SchemaDriftError for each missing or stale object.",
+  "description": "Declarative schema management for SQLite, Postgres and SQL Server: a declaration holds a package's CREATE statements, applies or checks them, and throws SchemaDriftError for each missing or stale object.",
   "license": "MIT",
   "repository": {
     "type": "git",
