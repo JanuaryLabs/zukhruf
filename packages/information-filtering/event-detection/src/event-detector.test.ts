@@ -470,12 +470,18 @@ describe('EventDetector', () => {
     await events.add([report('far', 'Far', day(2))]);
     const after = everything(events);
 
-    const idOf = (list: readonly Event[], id: string) =>
-      list.find((event) => event.members.includes(id))?.id;
+    const eventIds = (list: readonly Event[]) =>
+      new Map(
+        list.flatMap((event) =>
+          event.members.map((member) => [member, event.id] as const),
+        ),
+      );
+    const idsBefore = eventIds(before);
+    const idsAfter = eventIds(after);
     assert.deepEqual(partition(before), [['p1', 'p2'], ['q']]);
-    assert.ok((idOf(before, 'q') ?? 0) < (idOf(before, 'p1') ?? 0));
+    assert.ok((idsBefore.get('q') ?? 0) < (idsBefore.get('p1') ?? 0));
     assert.deepEqual(partition(after), [['far'], ['p1', 'p2', 'q']]);
-    assert.equal(idOf(after, 'q'), idOf(before, 'p1'));
+    assert.equal(idsAfter.get('q'), idsBefore.get('p1'));
   });
 
   test('one add gives its reports their events in the order of their publish dates, with the same ids every time', async () => {

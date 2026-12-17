@@ -11,8 +11,7 @@ import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
 import { EventDetector, design3152b } from './index.ts';
-import { leadOf } from './lead.ts';
-import { numbersOf } from './numbers.ts';
+import { LeadRule } from './lead.ts';
 
 // The bundles of research rounds #3130 and #3152 on the maintainer's Mac.
 // Round #3130 holds the Gun Violence Corpus, its vectors and its metric code.
@@ -162,15 +161,16 @@ async function replicaGroups(
     sd: terms.map((term) => term.sd),
     weights: [design.model.intercept, ...terms.map((term) => term.weight)],
   };
+  const rule = new LeadRule(design3152b.lead);
   const docs = order.map((row, index): Doc => {
     // The 'frozen' lead and number rules of the replica (its scripts/lead.ts):
     // the lead and the numbers of the package.
-    const lead = leadOf(row.title ?? '', row.body, design3152b.lead);
+    const lead = rule.lead(row.title ?? '', row.body);
     const text =
       lead.title === null || lead.sentences.length === 0
         ? null
         : `title: ${lead.title} | text: ${lead.title}\n${lead.sentences.join(' ')}`;
-    const numbers = numbersOf(`${lead.title ?? ''}\n${row.body}`);
+    const numbers = rule.numbers(lead.title ?? '', row.body);
     const vector = text === null ? undefined : vectors.get(text);
     const length = Math.hypot(...(vector ?? []));
     const publishedAt = Date.parse(row.published);

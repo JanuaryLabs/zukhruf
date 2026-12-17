@@ -55,7 +55,7 @@ export function recluster(
 // id left gets a new id.
 function carryIds(clusters: readonly string[][], table: EventTable): void {
   const overlaps = clusters.flatMap((cluster, index) =>
-    [...Map.groupBy(cluster, (id) => table.eventOf(id)).entries()].map(
+    [...Map.groupBy(cluster, (id) => table.report(id).event).entries()].map(
       ([event, members]) => ({ index, event, size: members.length }),
     ),
   );

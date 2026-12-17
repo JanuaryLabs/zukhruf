@@ -2,26 +2,22 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
-import { open } from '@zukhruf/sqlite-open';
-
 import { DAY_MS } from '../src/day.ts';
 import type { Design } from '../src/index.ts';
 import { readMetadata, readSet, sha256 } from './answer-key.ts';
 import { changeOfMainScore } from './bootstrap.ts';
-import { embeddingModel, vectorCache } from './embedding-model.ts';
-import { reportsOf } from './feed.ts';
+import { EmbeddingModels } from './embedding-model.ts';
+import { Corpus } from './feed.ts';
 import { analysedAsFed } from './fit/analysed.ts';
 import { type Evaluation, evaluate } from './fit/candidate.ts';
-import { type Fold, type LoadedSet, foldsOf } from './fit/folds.ts';
+import { LoadedSets } from './fit/folds.ts';
 import type { SelectionRule } from './fit/rule.ts';
 import { crossValidatedChange } from './fit/selection.ts';
 import { Stream } from './fit/stream.ts';
 import { mainScore } from './metrics/metrics.ts';
 import { type Role, decide } from './roles.ts';
 import { partitions, score } from './score.ts';
-import { Scoreboard } from './scoreboard.ts';
+import { ScoreboardFile } from './scoreboard.ts';
 import { textSources } from './texts/sources.ts';
 
 // Builds the designs of a research round from its selection rule and the
@@ -35,8 +31,6 @@ const USAGE = `Usage: nx run event-detection:fit -- <round>
 Environment:
   EVAL_EMBEDDING_URL_<MODEL>  The OpenAI-compatible base URL of the llama.cpp
                               server of each embedding model of the rule.`;
-
-type VectorDesign = Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -52,45 +46,34 @@ const sources = textSources(process.env);
 const folder = join(import.meta.dirname, 'rounds', round);
 const ruleBytes = readFileSync(join(folder, 'selection-rule.json'));
 const rule: SelectionRule = JSON.parse(ruleBytes.toString('utf8'));
-const entry = Scoreboard.read().entries.find(
-  (candidate) => candidate.design === rule.reference.design,
-);
+const entry = new ScoreboardFile()
+  .read()
+  .entries.find((candidate) => candidate.design === rule.reference.design);
 if (entry === undefined)
   throw new Error(`The scoreboard has no design ${rule.reference.design}.`);
 const reference = entry.pin.design;
 
-// The checked model of each embedding model of the rule.
-const models = new Map<string, CollectionOptions['model']>();
+// Each embedding model of the rule, checked before the fit starts.
+const models = new EmbeddingModels(process.env);
 for (const design of [
   ...rule.candidates.map((candidate) => candidate.recipe),
   reference,
 ])
-  if (!models.has(design.embeddingModel))
-    models.set(
-      design.embeddingModel,
-      await embeddingModel(design, process.env),
-    );
-const modelOf = (design: VectorDesign) => models.get(design.embeddingModel)!;
+  await models.model(design);
 
 const training = await load(rule.data.training, 'training');
 const regression = await load(rule.data.regression, 'regression');
-const folds = foldsOf(rule.folds, training);
-const setsOf = (fold: Fold) =>
-  rule.folds.find((folds) => folds.family === fold.family)!.sets;
-// The streams of the folds with the vectors of a design.
-const streamsOf = (design: VectorDesign) =>
-  folds.map((fold) => Stream.open(fold, setsOf(fold), design, modelOf(design)));
+const folds = training.folds(rule.folds);
 // The events of a design on each regression set.
 async function regressionEvents(
   design: Design,
 ): Promise<Map<string, ReadonlyMap<string, string>>> {
   const events = new Map<string, ReadonlyMap<string, string>>();
   for (const set of regression.values()) {
-    using stream = Stream.open(
-      { ...set, family: 'regression' },
-      [set.name],
+    using stream = new Stream(
+      { ...set, family: 'regression', sets: [set.name] },
       design,
-      modelOf(design),
+      await models.model(design),
     );
     events.set(set.name, await stream.run(design));
   }
@@ -102,7 +85,10 @@ const evaluations: Evaluation[] = [];
 const records: Record<string, Record<string, unknown>> = {};
 const eligible = new Map<string, boolean>();
 for (const candidate of rule.candidates) {
-  const streams = streamsOf(candidate.recipe);
+  const model = await models.model(candidate.recipe);
+  const streams = folds.map(
+    (fold) => new Stream(fold, candidate.recipe, model),
+  );
   const evaluation = await evaluate(candidate, streams);
   for (const stream of streams) stream[Symbol.dispose]();
   evaluations.push(evaluation);
@@ -237,12 +223,7 @@ function byName(name: string): Evaluation {
 async function referenceScore(name: string): Promise<number> {
   const scores: number[] = [];
   for (const fold of folds.filter((fold) => fold.family === name)) {
-    using stream = Stream.open(
-      fold,
-      setsOf(fold),
-      reference,
-      modelOf(reference),
-    );
+    using stream = new Stream(fold, reference, await models.model(reference));
     const { gold, predicted } = partitions(
       fold.rows,
       await stream.run(reference),
@@ -258,11 +239,8 @@ async function referenceScore(name: string): Promise<number> {
 // an exam set that was never scored is refused. Each
 // lead of each design goes into the vector cache of the design for the set,
 // as the runner puts it there.
-async function load(
-  names: readonly string[],
-  role: Role,
-): Promise<Map<string, LoadedSet>> {
-  const sets = new Map<string, LoadedSet>();
+async function load(names: readonly string[], role: Role): Promise<LoadedSets> {
+  const sets = new LoadedSets();
   for (const name of names) {
     const metadata = readMetadata(name);
     const decision = decide(metadata, false);
@@ -283,15 +261,18 @@ async function load(
       ...rule.candidates.map((candidate) => candidate.recipe),
       reference,
     ]) {
-      using cache = open(vectorCache(design, name));
-      await new Collection(new SqliteDatabase(cache), {
-        model: modelOf(design),
-      }).upsert(
-        [...analysedAsFed(reportsOf(set.rows, texts), design).values()].flatMap(
-          ({ id, text, day }) =>
-            text === null
-              ? []
-              : [{ id, text, publishedAt: new Date(day * DAY_MS) }],
+      using caches = new DisposableStack();
+      const vectors = await models.vectors(design, name, caches);
+      await vectors.upsert(
+        [
+          ...analysedAsFed(
+            new Corpus(set.rows, texts).reports,
+            design,
+          ).values(),
+        ].flatMap(({ id, text, day }) =>
+          text === null
+            ? []
+            : [{ id, text, publishedAt: new Date(day * DAY_MS) }],
         ),
       );
     }

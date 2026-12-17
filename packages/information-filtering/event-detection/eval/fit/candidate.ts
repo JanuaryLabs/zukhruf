@@ -44,16 +44,11 @@ export async function evaluate(
   const flat = await cv.flat();
   const final = best(flat);
   const outer = await cv.nested();
-  const foldOf = (name: string) =>
-    streams.find((stream) => stream.fold.name === name)!.fold;
   const objective = cv.objective(
     new Map(
-      outer.map((fold) => {
-        const { gold, predicted } = partitions(
-          foldOf(fold.fold).rows,
-          fold.eventOf,
-        );
-        return [fold.fold, mainScore(gold, predicted)];
+      outer.map(({ fold, eventOf }) => {
+        const { gold, predicted } = partitions(fold.rows, eventOf);
+        return [fold.name, mainScore(gold, predicted)];
       }),
     ),
   );
@@ -61,13 +56,16 @@ export async function evaluate(
   const design = cv.design(model, final.threshold);
 
   // The mean of each score over the outer folds of each family.
-  const scored = outer.map((fold) => {
-    const { rows, texts } = foldOf(fold.fold);
-    return { ...fold, score: score(rows, texts, fold.eventOf, []) };
+  const scored = outer.map((outerFold) => {
+    const { rows, texts } = outerFold.fold;
+    return {
+      ...outerFold,
+      score: score(rows, texts, outerFold.eventOf, []),
+    };
   });
   const families = Object.fromEntries(
-    [...new Set(outer.map((fold) => fold.family))].map((family) => {
-      const folds = scored.filter((fold) => fold.family === family);
+    [...new Set(outer.map(({ fold }) => fold.family))].map((family) => {
+      const folds = scored.filter(({ fold }) => fold.family === family);
       const mean = (value: (fold: (typeof folds)[number]) => number) =>
         folds.reduce((sum, fold) => sum + value(fold), 0) / folds.length;
       return [
@@ -105,7 +103,7 @@ export async function evaluate(
     candidate,
     design,
     objective,
-    outer: new Map(outer.map((fold) => [fold.fold, fold.eventOf])),
+    outer: new Map(outer.map(({ fold, eventOf }) => [fold.name, eventOf])),
     families,
     record: {
       design: fitted,
@@ -119,9 +117,9 @@ export async function evaluate(
       crossValidation: {
         objective,
         families,
-        outer: outer.map(({ fold, family, threshold, innerObjective }) => ({
-          fold,
-          family,
+        outer: outer.map(({ fold, threshold, innerObjective }) => ({
+          fold: fold.name,
+          family: fold.family,
           threshold,
           innerObjective,
         })),

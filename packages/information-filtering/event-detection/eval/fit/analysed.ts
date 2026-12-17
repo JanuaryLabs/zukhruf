@@ -7,10 +7,10 @@ import type { AnalysedReport } from '../../src/event-table.ts';
 import type { Design, Report } from '../../src/index.ts';
 import { Templates } from '../../src/templates.ts';
 
-// The reports as the detector reads them when feed (eval/feed.ts) gives them
-// to it: one add for each publish day, in the order of the publish dates. The
-// template segments of a publisher (src/templates.ts) come from the reports
-// of the days before and of the same day, as in the detector.
+// The reports as the detector reads them when Corpus.feed (eval/feed.ts)
+// gives them to it: one add for each publish day, in the order of the publish
+// dates. The template segments of a publisher (src/templates.ts) come from
+// the reports of the days before and of the same day, as in the detector.
 export function analysedAsFed(
   reports: readonly Report[],
   design: Pick<Design, 'lead' | 'vectorText'>,

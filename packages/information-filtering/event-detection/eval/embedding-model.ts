@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { cosineSimilarity, embed } from 'ai';
 
-import type { CollectionOptions } from '@zukhruf/embeddings';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
+import { open } from '@zukhruf/sqlite-open';
 
 import type { Design } from '../src/index.ts';
 import { CACHE_FOLDER } from './texts/text-source.ts';
@@ -22,7 +24,7 @@ function endpointVariable(model: string): string {
 // environment names.
 // The server must serve the model that the design was fitted for: its vector
 // of the probe text must be the vector in probes/<model>.json.
-export async function embeddingModel(
+async function embeddingModel(
   design: Pick<Design, 'embeddingModel'>,
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<CollectionOptions['model']> {
@@ -49,6 +51,42 @@ export async function embeddingModel(
       `${baseURL} does not serve the ${design.embeddingModel} model of probes/${design.embeddingModel}.json (probe cosine ${agreement}).`,
     );
   return model;
+}
+
+// The embedding models of the designs of a run, each on the server that its
+// variable in the environment names. Each model is checked once.
+export class EmbeddingModels {
+  readonly #environment: Readonly<Record<string, string | undefined>>;
+  readonly #models = new Map<string, CollectionOptions['model']>();
+
+  constructor(environment: Readonly<Record<string, string | undefined>>) {
+    this.#environment = environment;
+  }
+
+  async model(
+    design: Pick<Design, 'embeddingModel'>,
+  ): Promise<CollectionOptions['model']> {
+    let model = this.#models.get(design.embeddingModel);
+    if (model === undefined) {
+      model = await embeddingModel(design, this.#environment);
+      this.#models.set(design.embeddingModel, model);
+    }
+    return model;
+  }
+
+  // The vectors of a design for a set: a collection over the vector cache of
+  // the design for the set, with the model of the design. The stack closes
+  // the cache.
+  async vectors(
+    design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
+    set: string,
+    stack: DisposableStack,
+  ): Promise<Collection> {
+    return new Collection(
+      new SqliteDatabase(stack.use(open(vectorCache(design, set)))),
+      { model: await this.model(design) },
+    );
+  }
 }
 
 // The vector cache of a design for a set. A collection keeps one vector for

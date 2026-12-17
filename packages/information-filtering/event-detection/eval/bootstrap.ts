@@ -67,32 +67,20 @@ export function pairedBootstrap(options: {
   readonly seed: number;
 }): Interval {
   const { gold, run, latest, statistic, replicates, seed } = options;
-  const blocks = blocksOf(gold, [run, latest]);
+  const blocks = new Blocks(gold, [run, latest]);
   const random = mulberry32(seed);
   const differences: number[] = [];
   for (let replicate = 0; replicate < replicates; replicate++) {
-    const draws = new Array<number>(blocks.length).fill(0);
-    for (let draw = 0; draw < blocks.length; draw++)
-      draws[Math.floor(random() * blocks.length)]!++;
-    const key = new Map<string, string>();
-    const runCopy = new Map<string, string>();
-    const latestCopy = new Map<string, string>();
-    for (const [index, reports] of blocks.entries())
-      for (let copy = 1; copy <= draws[index]!; copy++)
-        for (const id of reports) {
-          const mention = `${id}\u0000${copy}`;
-          key.set(mention, `${gold.get(id)}\u0000${copy}`);
-          runCopy.set(mention, `${run.get(id)}\u0000${copy}`);
-          latestCopy.set(mention, `${latest.get(id)}\u0000${copy}`);
-        }
-    differences.push(statistic(key, runCopy) - statistic(key, latestCopy));
+    const copy = blocks.draw(random);
+    const key = copy(gold);
+    differences.push(statistic(key, copy(run)) - statistic(key, copy(latest)));
   }
   const { low, high } = NEAREST_RANK.of(differences);
   return new Interval({
     observed: statistic(gold, run) - statistic(gold, latest),
     low,
     high,
-    blocks: blocks.length,
+    blocks: blocks.count,
     replicates,
     seed,
   });
@@ -118,26 +106,55 @@ export function changeOfMainScore(
   });
 }
 
-// The reports of each block: the connected components of the reports, where
-// two reports connect when one partition puts them in one group.
-function blocksOf(gold: Partition, others: readonly Partition[]): string[][] {
-  const parent = new Map([...gold.keys()].map((id) => [id, id]));
-  const root = (id: string): string => {
-    let top = id;
-    while (parent.get(top) !== top) top = parent.get(top)!;
-    parent.set(id, top);
-    return top;
-  };
-  for (const partition of [gold, ...others]) {
-    const first = new Map<string, string>();
-    for (const id of gold.keys()) {
-      const group = partition.get(id)!;
-      const seen = first.get(group);
-      if (seen === undefined) first.set(group, id);
-      else parent.set(root(id), root(seen));
+// The units of the bootstrap. The reports of each block are a connected
+// component of the reports, where two reports connect when one partition
+// puts them in one group.
+class Blocks {
+  readonly #reports: string[][];
+
+  constructor(gold: Partition, others: readonly Partition[]) {
+    const parent = new Map([...gold.keys()].map((id) => [id, id]));
+    const root = (id: string): string => {
+      let top = id;
+      while (parent.get(top) !== top) top = parent.get(top)!;
+      parent.set(id, top);
+      return top;
+    };
+    for (const partition of [gold, ...others]) {
+      const first = new Map<string, string>();
+      for (const id of gold.keys()) {
+        const group = partition.get(id)!;
+        const seen = first.get(group);
+        if (seen === undefined) first.set(group, id);
+        else parent.set(root(id), root(seen));
+      }
     }
+    this.#reports = [...Map.groupBy(gold.keys(), root).values()];
   }
-  return [...Map.groupBy(gold.keys(), root).values()];
+
+  get count(): number {
+    return this.#reports.length;
+  }
+
+  // One replicate: as many blocks as there are, drawn with replacement. It
+  // copies a partition onto the drawn blocks: each copy of a report is a
+  // mention of its own, and each copy of a group an entity of its own.
+  draw(random: () => number): (partition: Partition) => Partition {
+    const draws = new Array<number>(this.count).fill(0);
+    for (let draw = 0; draw < this.count; draw++)
+      draws[Math.floor(random() * this.count)]!++;
+    return (partition) => {
+      const copied = new Map<string, string>();
+      for (const [index, reports] of this.#reports.entries())
+        for (let copy = 1; copy <= draws[index]!; copy++)
+          for (const id of reports)
+            copied.set(
+              `${id}\u0000${copy}`,
+              `${partition.get(id)}\u0000${copy}`,
+            );
+      return copied;
+    };
+  }
 }
 
 // Mulberry32 (Tommy Ettinger, 2017): a seeded 32-bit generator, so that a

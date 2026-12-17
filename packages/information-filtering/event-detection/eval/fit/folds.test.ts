@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { AnswerRow } from '../answer-key.ts';
-import { type LoadedSet, foldsOf } from './folds.ts';
+import { type Fold, type LoadedSet, LoadedSets } from './folds.ts';
 
 function row(id: string, event: string, publishedAt: string | null): AnswerRow {
   return {
@@ -22,7 +22,7 @@ function set(name: string, rows: readonly AnswerRow[]): LoadedSet {
   };
 }
 
-function members(folds: ReturnType<typeof foldsOf>): string[][] {
+function members(folds: readonly Fold[]): string[][] {
   return folds.map((fold) => fold.rows.map((r) => r.id).toSorted());
 }
 
@@ -41,10 +41,9 @@ test('time folds hold whole gold events, in the order of their first publish dat
     row('d2', 'D', '2026-01-05T00:00:00Z'),
   ];
 
-  const folds = foldsOf(
-    [{ family: 'outlets', sets: ['outlets'], split: 'time', count: 2 }],
-    new Map([['outlets', set('outlets', rows)]]),
-  );
+  const folds = new LoadedSets([['outlets', set('outlets', rows)]]).folds([
+    { family: 'outlets', sets: ['outlets'], split: 'time', count: 2 },
+  ]);
 
   assert.deepEqual(
     folds.map((fold) => [fold.name, fold.family]),
@@ -68,10 +67,9 @@ test('topic folds go by the rank of the topic number, not of its text, mod count
     row('ecb-3_4ecbplus', 'three', null),
   ];
 
-  const folds = foldsOf(
-    [{ family: 'ecb', sets: ['ecb'], split: 'topic', count: 2 }],
-    new Map([['ecb', set('ecb', rows)]]),
-  );
+  const folds = new LoadedSets([['ecb', set('ecb', rows)]]).folds([
+    { family: 'ecb', sets: ['ecb'], split: 'topic', count: 2 },
+  ]);
 
   assert.deepEqual(members(folds), [
     ['ecb-10_1ecb', 'ecb-3_1ecb', 'ecb-3_4ecbplus'],
@@ -83,13 +81,12 @@ test('a fold of no split holds every report of its sets, with the texts of each 
   const first = set('first', [row('f1', 'X', null)]);
   const second = set('second', [row('s1', 'Y', '2026-01-01T00:00:00Z')]);
 
-  const [fold, ...rest] = foldsOf(
-    [{ family: 'small', sets: ['first', 'second'], split: 'none', count: 1 }],
-    new Map([
-      ['first', first],
-      ['second', second],
-    ]),
-  );
+  const [fold, ...rest] = new LoadedSets([
+    ['first', first],
+    ['second', second],
+  ]).folds([
+    { family: 'small', sets: ['first', 'second'], split: 'none', count: 1 },
+  ]);
 
   assert.equal(rest.length, 0);
   assert.deepEqual(
@@ -105,26 +102,23 @@ test('a set that the fit did not load, a time fold row with no date and an id wi
 
   assert.throws(
     () =>
-      foldsOf(
-        [{ family: 'x', sets: ['missing'], split: 'none', count: 1 }],
-        new Map(),
-      ),
+      new LoadedSets().folds([
+        { family: 'x', sets: ['missing'], split: 'none', count: 1 },
+      ]),
     /The fit loaded no set missing/u,
   );
   assert.throws(
     () =>
-      foldsOf(
-        [{ family: 'x', sets: ['outlets'], split: 'time', count: 1 }],
-        new Map([['outlets', dated]]),
-      ),
+      new LoadedSets([['outlets', dated]]).folds([
+        { family: 'x', sets: ['outlets'], split: 'time', count: 1 },
+      ]),
     /a1 has no date for a time fold/u,
   );
   assert.throws(
     () =>
-      foldsOf(
-        [{ family: 'x', sets: ['ecb'], split: 'topic', count: 1 }],
-        new Map([['ecb', ecb]]),
-      ),
+      new LoadedSets([['ecb', ecb]]).folds([
+        { family: 'x', sets: ['ecb'], split: 'topic', count: 1 },
+      ]),
     /wcep-1 names no ECB\+ topic/u,
   );
 });

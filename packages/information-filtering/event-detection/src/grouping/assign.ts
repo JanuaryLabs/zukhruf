@@ -18,7 +18,9 @@ export function assign(
   if (report.text !== null) {
     scores.remember(report.id, report);
     const candidates = [
-      ...new Set(shortlist.of(report.id).map(({ id }) => table.eventOf(id))),
+      ...new Set(
+        shortlist.of(report.id).map(({ id }) => table.report(id).event),
+      ),
     ].toSorted((a, b) => a - b);
     for (const event of candidates) {
       const members = table.members(event);

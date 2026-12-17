@@ -28,68 +28,71 @@ export type Feed = {
   readonly adds: readonly Add[];
 };
 
-// Feeds the reports to a detector as a host does: one add for each publish
-// day, in the order of the publish dates. Equal dates keep the order of the
-// answer key. The detector state is new for each feed; the vectors and the
-// design are those of the caller. After the last day, one headline-only report of the
-// next day makes the detector cluster the last window again, so the events
-// of the last day are final. That report never joins an event (ADR 0003).
-export async function feed(
-  rows: readonly AnswerRow[],
-  texts: ReadonlyMap<string, Text>,
-  vectors: Vectors,
-  design: Design,
-): Promise<Feed> {
-  const sorted = reportsOf(rows, texts).toSorted(
-    (a, b) => a.publishedAt.getTime() - b.publishedAt.getTime(),
-  );
-  using database = open(':memory:');
-  const detector = new EventDetector(new SqliteDatabase(database), {
-    vectors,
-    design,
-  });
-  const adds: Add[] = [];
-  for (const [day, batch] of Map.groupBy(sorted, (report) =>
-    report.publishedAt.toISOString().slice(0, 10),
-  )) {
-    const started = performance.now();
-    await detector.add(batch);
-    adds.push({ day, reports: batch.length, ms: performance.now() - started });
-  }
-  const last = sorted.at(-1)?.publishedAt.getTime() ?? 0;
-  await detector.add([
-    {
-      id: FLUSH,
-      title: 'Flush',
-      body: '',
-      publishedAt: new Date(Math.floor(last / DAY_MS + 1) * DAY_MS),
-    },
-  ]);
-  const eventOf = new Map<string, string>();
-  for (const event of detector.events({ since: new Date(0) }))
-    for (const member of event.members)
-      if (member !== FLUSH) eventOf.set(member, String(event.id));
-  return { eventOf, adds };
-}
+// The labelled rows of a set that have a text, as the reports that a host
+// gives the detector.
+export class Corpus {
+  // The report of each row that has a text, in the order of the rows.
+  readonly reports: readonly Report[];
 
-// The report of each row that has a text, in the order of the rows.
-export function reportsOf(
-  rows: readonly AnswerRow[],
-  texts: ReadonlyMap<string, Text>,
-): Report[] {
-  return rows.flatMap((row) => {
-    const text = texts.get(row.id);
-    return text === undefined
-      ? []
-      : [
-          {
-            id: row.id,
-            title: text.title,
-            body: text.body,
-            publishedAt:
-              row.publishedAt === null ? UNDATED : new Date(row.publishedAt),
-            ...(row.publisher !== undefined && { publisher: row.publisher }),
-          },
-        ];
-  });
+  constructor(rows: readonly AnswerRow[], texts: ReadonlyMap<string, Text>) {
+    this.reports = rows.flatMap((row) => {
+      const text = texts.get(row.id);
+      return text === undefined
+        ? []
+        : [
+            {
+              id: row.id,
+              title: text.title,
+              body: text.body,
+              publishedAt:
+                row.publishedAt === null ? UNDATED : new Date(row.publishedAt),
+              ...(row.publisher !== undefined && { publisher: row.publisher }),
+            },
+          ];
+    });
+  }
+
+  // Feeds the reports to a detector as a host does: one add for each publish
+  // day, in the order of the publish dates. Equal dates keep the order of the
+  // answer key. The detector state is new for each feed; the vectors and the
+  // design are those of the caller. After the last day, one headline-only
+  // report of the next day makes the detector cluster the last window again,
+  // so the events of the last day are final. That report never joins an
+  // event (ADR 0003).
+  async feed(vectors: Vectors, design: Design): Promise<Feed> {
+    const sorted = this.reports.toSorted(
+      (a, b) => a.publishedAt.getTime() - b.publishedAt.getTime(),
+    );
+    using database = open(':memory:');
+    const detector = new EventDetector(new SqliteDatabase(database), {
+      vectors,
+      design,
+    });
+    const adds: Add[] = [];
+    for (const [day, batch] of Map.groupBy(sorted, (report) =>
+      report.publishedAt.toISOString().slice(0, 10),
+    )) {
+      const started = performance.now();
+      await detector.add(batch);
+      adds.push({
+        day,
+        reports: batch.length,
+        ms: performance.now() - started,
+      });
+    }
+    const last = sorted.at(-1)?.publishedAt.getTime() ?? 0;
+    await detector.add([
+      {
+        id: FLUSH,
+        title: 'Flush',
+        body: '',
+        publishedAt: new Date(Math.floor(last / DAY_MS + 1) * DAY_MS),
+      },
+    ]);
+    const eventOf = new Map<string, string>();
+    for (const event of detector.events({ since: new Date(0) }))
+      for (const member of event.members)
+        if (member !== FLUSH) eventOf.set(member, String(event.id));
+    return { eventOf, adds };
+  }
 }

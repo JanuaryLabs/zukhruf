@@ -2,8 +2,7 @@ import { DAY_MS } from './day.ts';
 import type { Design } from './design.ts';
 import type { Report } from './event-detector.ts';
 import type { AnalysedReport } from './event-table.ts';
-import { type IsTemplate, leadOf, numberText } from './lead.ts';
-import { numbersOf } from './numbers.ts';
+import { type IsTemplate, LeadRule } from './lead.ts';
 
 // A report as a design reads it: its publish day, its vector text and the
 // evidence of its pair score. The detector and the fitter (eval/fit) read
@@ -14,7 +13,8 @@ export function analyse(
   design: Pick<Design, 'lead' | 'vectorText'>,
   isTemplate?: IsTemplate,
 ): AnalysedReport {
-  const lead = leadOf(report.title, report.body, design.lead, isTemplate);
+  const rule = new LeadRule(design.lead);
+  const lead = rule.lead(report.title, report.body, isTemplate);
   const publishedAt = report.publishedAt.getTime();
   return {
     id: report.id,
@@ -24,9 +24,7 @@ export function analyse(
       lead.title === null || lead.sentences.length === 0
         ? null
         : vectorText(design.vectorText, lead.title, lead.sentences.join(' ')),
-    numbers: numbersOf(
-      numberText(lead.title ?? '', report.body, design.lead, isTemplate),
-    ),
+    numbers: rule.numbers(lead.title ?? '', report.body, isTemplate),
     publisher: report.publisher ?? null,
   };
 }

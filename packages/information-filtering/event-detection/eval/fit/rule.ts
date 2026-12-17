@@ -48,10 +48,6 @@ export const FOUR_FEATURES: readonly PairFeature[] = [
   'samePublisher',
 ];
 
-export function featuresOf(candidate: Candidate): readonly PairFeature[] {
-  return candidate.features ?? FOUR_FEATURES;
-}
-
 export type FoldRule = {
   readonly family: string;
   readonly sets: readonly string[];

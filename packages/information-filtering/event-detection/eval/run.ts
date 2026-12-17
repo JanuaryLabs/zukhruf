@@ -2,23 +2,19 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { Collection } from '@zukhruf/embeddings';
-import { open } from '@zukhruf/sqlite-open';
-
-import { type Design, design3152b } from '../src/index.ts';
+import { design3152b } from '../src/index.ts';
 import { readEvents, writeEvents } from './accepted.ts';
 import { type EvalSet, readMetadata, readSet, setNames } from './answer-key.ts';
 import { type Interval, changeOfMainScore } from './bootstrap.ts';
-import { embeddingModel, vectorCache } from './embedding-model.ts';
-import { feed } from './feed.ts';
+import { EmbeddingModels } from './embedding-model.ts';
+import { Corpus } from './feed.ts';
 import type { Partition } from './metrics/contingency.ts';
 import type { Score } from './metrics/f-measure.ts';
 import { METRICS_VERSION } from './metrics/metrics.ts';
 import { committed, currentPin } from './pin.ts';
 import { decide } from './roles.ts';
 import { type SetScore, score } from './score.ts';
-import { type Entry, Scoreboard, type SetEntry } from './scoreboard.ts';
+import { type Entry, ScoreboardFile, type SetEntry } from './scoreboard.ts';
 import { textSources } from './texts/sources.ts';
 import { verdict } from './verdict.ts';
 
@@ -61,7 +57,8 @@ if (values.exam && positionals.length > 0)
     '--exam gives a verdict that needs every regression set in the same run: name no set.',
   );
 
-const scoreboard = Scoreboard.read();
+const scoreboardFile = new ScoreboardFile();
+const scoreboard = scoreboardFile.read();
 const sources = textSources(process.env);
 const pin = await currentPin(DESIGN, process.env);
 if (values.accept !== undefined) {
@@ -72,7 +69,7 @@ if (values.accept !== undefined) {
   // Refuses a name that the scoreboard has, before the run.
   scoreboard.with({ ...draft(values.accept), sets: {} });
 }
-const holds = scoreboard.designOf(DESIGN);
+const holds = scoreboard.entry(DESIGN);
 console.log(
   holds === null
     ? `Design ${DESIGN.name} is not accepted.`
@@ -80,16 +77,8 @@ console.log(
 );
 
 // The model of each design that the run uses, checked against its probe once.
-const models = new Map<string, ReturnType<typeof embeddingModel>>();
-function modelOf(design: Design): ReturnType<typeof embeddingModel> {
-  let model = models.get(design.embeddingModel);
-  if (model === undefined) {
-    model = embeddingModel(design, process.env);
-    models.set(design.embeddingModel, model);
-  }
-  return model;
-}
-await modelOf(DESIGN);
+const models = new EmbeddingModels(process.env);
+await models.model(DESIGN);
 
 const accepted: Record<string, SetEntry> = {};
 const events: { set: EvalSet; eventOf: Partition }[] = [];
@@ -112,16 +101,9 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
   const set = readSet(name);
   const texts = await sources[set.metadata.text].texts(set, values.refresh);
   using caches = new DisposableStack();
-  // The vectors of a design: the cache of its model for the set.
-  const vectorsOf = async (design: Design) =>
-    new Collection(
-      new SqliteDatabase(caches.use(open(vectorCache(design, name)))),
-      { model: await modelOf(design) },
-    );
-  const fed = await feed(
-    set.rows,
-    texts.texts,
-    await vectorsOf(DESIGN),
+  const corpus = new Corpus(set.rows, texts.texts);
+  const fed = await corpus.feed(
+    await models.vectors(DESIGN, name, caches),
     DESIGN,
   );
   const result = score(set.rows, texts.texts, fed.eventOf, fed.adds);
@@ -136,10 +118,8 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
     against === null || stored !== null
       ? null
       : (
-          await feed(
-            set.rows,
-            texts.texts,
-            await vectorsOf(against.pin.design),
+          await corpus.feed(
+            await models.vectors(against.pin.design, name, caches),
             against.pin.design,
           )
         ).eventOf;
@@ -285,7 +265,9 @@ if (values.accept !== undefined) {
     throw new Error(
       `Design ${values.accept} is not accepted:\n${refusals.join('\n')}`,
     );
-  scoreboard.with({ ...draft(values.accept), sets: accepted }).write();
+  scoreboardFile.write(
+    scoreboard.with({ ...draft(values.accept), sets: accepted }),
+  );
   writeEvents(values.accept, events);
   console.log(`\nDesign ${values.accept} is accepted in scoreboard.json.`);
 }

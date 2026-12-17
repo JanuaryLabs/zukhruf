@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { Design } from './design.ts';
 import type { Report } from './event-detector.ts';
-import { type IsTemplate, segmentsOf } from './lead.ts';
+import { type IsTemplate, LeadRule } from './lead.ts';
 
 const none: IsTemplate = () => false;
 
@@ -17,10 +17,12 @@ const none: IsTemplate = () => false;
 export class Templates {
   readonly #database: DatabaseSync;
   readonly #rule: Design['lead'];
+  readonly #lead: LeadRule;
 
   constructor(database: DatabaseSync, rule: Design['lead']) {
     this.#database = database;
     this.#rule = rule;
+    this.#lead = new LeadRule(rule);
   }
 
   // Keeps the segments of each report with a publisher. Call it for all the
@@ -34,7 +36,7 @@ export class Templates {
     for (const report of reports)
       if (report.publisher !== undefined)
         for (const key of new Set(
-          segmentsOf(report.body, this.#rule).map(({ key }) => key),
+          this.#lead.segments(report.body).map(({ key }) => key),
         ))
           insert.run(report.publisher, shortHash(key), report.id);
   }

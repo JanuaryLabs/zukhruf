@@ -6,8 +6,6 @@ import type { Interval } from './bootstrap.ts';
 import { METRICS_VERSION } from './metrics/metrics.ts';
 import type { Role } from './roles.ts';
 
-export const SCOREBOARD_FILE = join(import.meta.dirname, 'scoreboard.json');
-
 type Rounded = {
   readonly precision: number;
   readonly recall: number;
@@ -57,13 +55,6 @@ export class Scoreboard {
     this.entries = entries;
   }
 
-  static read(): Scoreboard {
-    const { entries }: { entries: Entry[] } = JSON.parse(
-      readFileSync(SCOREBOARD_FILE, 'utf8'),
-    );
-    return new Scoreboard(entries);
-  }
-
   // The latest accepted entry that scored the set. Its scores must be of
   // this metric version, or no change can be computed against them.
   latest(
@@ -110,17 +101,29 @@ export class Scoreboard {
   }
 
   // The accepted entry of the design, or null.
-  designOf(design: Design): Entry | null {
+  entry(design: Design): Entry | null {
     return (
       this.entries.findLast((entry) => sameDesign(entry.pin.design, design)) ??
       null
     );
   }
+}
 
-  write(): void {
+// eval/scoreboard.json, which holds the scoreboard.
+export class ScoreboardFile {
+  readonly #path = join(import.meta.dirname, 'scoreboard.json');
+
+  read(): Scoreboard {
+    const { entries }: { entries: Entry[] } = JSON.parse(
+      readFileSync(this.#path, 'utf8'),
+    );
+    return new Scoreboard(entries);
+  }
+
+  write(scoreboard: Scoreboard): void {
     writeFileSync(
-      SCOREBOARD_FILE,
-      `${JSON.stringify({ entries: this.entries }, null, 2)}\n`,
+      this.#path,
+      `${JSON.stringify({ entries: scoreboard.entries }, null, 2)}\n`,
     );
   }
 }

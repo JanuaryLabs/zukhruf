@@ -8,7 +8,7 @@ import { DAY_MS } from '../../src/day.ts';
 import type { Design } from '../../src/index.ts';
 import { type PairFeature, pairFeatures } from '../../src/pair-score.ts';
 import { vectorCache } from '../embedding-model.ts';
-import { feed, reportsOf } from '../feed.ts';
+import { Corpus } from '../feed.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { analysedAsFed } from './analysed.ts';
 import type { Fold } from './folds.ts';
@@ -27,41 +27,38 @@ export type TrainingPair = {
 // nothing then: each lead of the fold is in the copy.
 export class Stream {
   readonly fold: Fold;
+  readonly #corpus: Corpus;
   readonly #database: DatabaseSync;
   readonly #vectors: Collection;
 
-  private constructor(fold: Fold, database: DatabaseSync, vectors: Collection) {
-    this.fold = fold;
-    this.#database = database;
-    this.#vectors = vectors;
-  }
-
-  static open(
+  constructor(
     fold: Fold,
-    sets: readonly string[],
     design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
     model: CollectionOptions['model'],
-  ): Stream {
-    const database = open(':memory:');
-    const vectors = new Collection(new SqliteDatabase(database), { model });
+  ) {
+    this.fold = fold;
+    this.#corpus = new Corpus(fold.rows, fold.texts);
+    this.#database = open(':memory:');
+    this.#vectors = new Collection(new SqliteDatabase(this.#database), {
+      model,
+    });
     // Every call of a collection provisions its documents first, so the copy
     // below has a table to fill.
-    vectors.count();
+    this.#vectors.count();
     const ids = JSON.stringify(fold.rows.map((row) => row.id));
-    for (const set of sets) {
-      database
+    for (const set of fold.sets) {
+      this.#database
         .prepare('ATTACH DATABASE ? AS "cache"')
         .run(vectorCache(design, set));
-      database
+      this.#database
         .prepare(
           `INSERT INTO "embedding_document" ("id", "published_at", "vector")
           SELECT "id", "published_at", "vector" FROM "cache"."embedding_document"
           WHERE "id" IN (SELECT "value" FROM json_each(?))`,
         )
         .run(ids);
-      database.exec('DETACH DATABASE "cache"');
+      this.#database.exec('DETACH DATABASE "cache"');
     }
-    return new Stream(fold, database, vectors);
   }
 
   // The batch shortlist pairs: for each report with a lead, its nearest
@@ -75,10 +72,7 @@ export class Stream {
     >,
     features: readonly PairFeature[],
   ): TrainingPair[] {
-    const reports = analysedAsFed(
-      reportsOf(this.fold.rows, this.fold.texts),
-      design,
-    );
+    const reports = analysedAsFed(this.#corpus.reports, design);
     const eventOf = new Map(this.fold.rows.map((row) => [row.id, row.event]));
     const days = [...reports.values()].map((report) => report.day);
     const seen = new Set<string>();
@@ -109,8 +103,7 @@ export class Stream {
   // The events that the detector gives the reports of the fold with the
   // design, fed as a host feeds it.
   async run(design: Design): Promise<Partition> {
-    return (await feed(this.fold.rows, this.fold.texts, this.#vectors, design))
-      .eventOf;
+    return (await this.#corpus.feed(this.#vectors, design)).eventOf;
   }
 
   [Symbol.dispose](): void {

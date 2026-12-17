@@ -32,21 +32,12 @@ export class PairScores {
         this.#model,
         pairFeatures(
           similarity ?? this.#vectors.similarity(a, b),
-          this.#evidenceOf(a),
-          this.#evidenceOf(b),
+          this.#evidence.getOrInsertComputed(a, (id) => this.#table.report(id)),
+          this.#evidence.getOrInsertComputed(b, (id) => this.#table.report(id)),
         ),
       );
       this.#scores.set(key, score);
     }
     return score;
-  }
-
-  #evidenceOf(id: string): Evidence {
-    let evidence = this.#evidence.get(id);
-    if (evidence === undefined) {
-      evidence = this.#table.evidenceOf(id);
-      this.#evidence.set(id, evidence);
-    }
-    return evidence;
   }
 }

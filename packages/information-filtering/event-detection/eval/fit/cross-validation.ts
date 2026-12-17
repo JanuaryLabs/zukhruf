@@ -3,14 +3,14 @@ import type { PairFeature } from '../../src/pair-score.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { mainScore } from '../metrics/metrics.ts';
 import { partitions } from '../score.ts';
+import type { Fold } from './folds.ts';
 import { type Fitted, fit } from './irls.ts';
-import { type Candidate, featuresOf } from './rule.ts';
+import { type Candidate, FOUR_FEATURES } from './rule.ts';
 import { best, objective } from './selection.ts';
 import type { Stream, TrainingPair } from './stream.ts';
 
 export type Outer = {
-  readonly fold: string;
-  readonly family: string;
+  readonly fold: Fold;
   // The threshold that the inner folds chose, and their objective.
   readonly threshold: number;
   readonly innerObjective: number;
@@ -26,16 +26,19 @@ export class CrossValidation {
   readonly #streams: readonly Stream[];
   readonly #pairs: ReadonlyMap<string, readonly TrainingPair[]>;
   readonly #candidate: Candidate;
+  // The terms of the pair score that the fit gives weights.
+  readonly #features: readonly PairFeature[];
   readonly #families: ReadonlyMap<string, string>;
   readonly #models = new Map<string, Fitted>();
 
   constructor(streams: readonly Stream[], candidate: Candidate) {
     this.#streams = streams;
     this.#candidate = candidate;
+    this.#features = candidate.features ?? FOUR_FEATURES;
     this.#pairs = new Map(
       streams.map((stream) => [
         stream.fold.name,
-        stream.trainingPairs(candidate.recipe, featuresOf(candidate)),
+        stream.trainingPairs(candidate.recipe, this.#features),
       ]),
     );
     this.#families = new Map(
@@ -68,7 +71,7 @@ export class CrossValidation {
   // The design of the candidate with the model and the threshold. A fitted
   // design has no plan yet: the plan.json of the fit is its record.
   design(model: Fitted, threshold: number): Design {
-    const features = featuresOf(this.#candidate);
+    const features = this.#features;
     const term = (feature: PairFeature) => {
       const index = features.indexOf(feature);
       return {
@@ -136,8 +139,7 @@ export class CrossValidation {
         })),
       );
       outer.push({
-        fold: name,
-        family: stream.fold.family,
+        fold: stream.fold,
         threshold: chosen.threshold,
         innerObjective: chosen.value,
         eventOf: await stream.run(

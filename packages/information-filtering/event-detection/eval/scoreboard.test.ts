@@ -192,8 +192,8 @@ test('the design that the package holds is the accepted entry with the same desi
     entry('3152', { gvc: setEntry('regression', 'labels-1') }, 0.6),
   ]);
 
-  assert.equal(accepted.designOf(pin(0.5).design)?.design, '3130');
-  assert.equal(accepted.designOf(pin(0.7).design), null);
+  assert.equal(accepted.entry(pin(0.5).design)?.design, '3130');
+  assert.equal(accepted.entry(pin(0.7).design), null);
 });
 
 test('the change cannot be computed against a design whose scores are of another metric version', () => {
@@ -218,7 +218,7 @@ test('the package holds no accepted design when one nested value of its design d
   ]);
 
   assert.equal(
-    accepted.designOf({
+    accepted.entry({
       ...design3152b,
       threshold: 0.5,
       lead: { ...design3152b.lead, minWords: 6 },

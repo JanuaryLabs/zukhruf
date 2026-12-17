@@ -11,6 +11,9 @@ export type AnalysedReport = Evidence & {
   readonly text: string | null;
 };
 
+// A report in the table: its event and the evidence of its pair score.
+export type StoredReport = Evidence & { readonly event: number };
+
 // The rows of the detector in the caller's database.
 export class EventTable {
   readonly #database: DatabaseSync;
@@ -27,12 +30,19 @@ export class EventTable {
     );
   }
 
-  eventOf(id: string): number {
+  report(id: string): StoredReport {
     const row = this.#database
-      .prepare('SELECT "event" FROM "event_report" WHERE "id" = ?')
+      .prepare(
+        'SELECT "event", "numbers", "publisher" FROM "event_report" WHERE "id" = ?',
+      )
       .get(id);
     if (row === undefined) throw new Error(`No report has the id ${id}.`);
-    return Number(row.event);
+    const numbers = String(row.numbers);
+    return {
+      event: Number(row.event),
+      numbers: new Set(numbers === '' ? [] : numbers.split(' ')),
+      publisher: row.publisher === null ? null : String(row.publisher),
+    };
   }
 
   members(event: number): string[] {
@@ -42,20 +52,6 @@ export class EventTable {
       )
       .all(event)
       .map((row) => String(row.id));
-  }
-
-  evidenceOf(id: string): Evidence {
-    const row = this.#database
-      .prepare(
-        'SELECT "numbers", "publisher" FROM "event_report" WHERE "id" = ?',
-      )
-      .get(id);
-    if (row === undefined) throw new Error(`No report has the id ${id}.`);
-    const numbers = String(row.numbers);
-    return {
-      numbers: new Set(numbers === '' ? [] : numbers.split(' ')),
-      publisher: row.publisher === null ? null : String(row.publisher),
-    };
   }
 
   // The reports with a lead, published on the day or later, in the order of

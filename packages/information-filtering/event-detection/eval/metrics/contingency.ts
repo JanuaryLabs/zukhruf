@@ -17,10 +17,10 @@ export class Contingency {
   }[];
 
   constructor(key: Partition, response: Partition) {
-    const keyIndex = indexOf(key);
-    const responseIndex = indexOf(response);
-    this.keySizes = sizes(key, keyIndex);
-    this.responseSizes = sizes(response, responseIndex);
+    const keyEntities = new Entities(key);
+    const responseEntities = new Entities(response);
+    this.keySizes = keyEntities.sizes;
+    this.responseSizes = responseEntities.sizes;
     const counts = new Map<
       string,
       { key: number; response: number; count: number }
@@ -28,8 +28,8 @@ export class Contingency {
     for (const [mention, entity] of key) {
       const other = response.get(mention);
       if (other === undefined) continue;
-      const keyEntity = keyIndex.get(entity)!;
-      const responseEntity = responseIndex.get(other)!;
+      const keyEntity = keyEntities.number(entity);
+      const responseEntity = responseEntities.number(other);
       const id = `${keyEntity} ${responseEntity}`;
       const cell = counts.get(id);
       if (cell === undefined)
@@ -50,20 +50,23 @@ export class Contingency {
   }
 }
 
-function indexOf(partition: Partition): Map<string, number> {
-  const index = new Map<string, number>();
-  for (const entity of partition.values())
-    if (!index.has(entity)) index.set(entity, index.size);
-  return index;
-}
+// The entities of a partition, numbered in the order of their first
+// mention, each with its size.
+class Entities {
+  readonly sizes: number[] = [];
+  readonly #numbers = new Map<string, number>();
 
-function sizes(
-  partition: Partition,
-  index: ReadonlyMap<string, number>,
-): number[] {
-  const counts = new Array<number>(index.size).fill(0);
-  for (const entity of partition.values()) counts[index.get(entity)!]!++;
-  return counts;
+  constructor(partition: Partition) {
+    for (const entity of partition.values()) {
+      const number = this.#numbers.getOrInsert(entity, this.sizes.length);
+      if (number === this.sizes.length) this.sizes.push(0);
+      this.sizes[number]!++;
+    }
+  }
+
+  number(entity: string): number {
+    return this.#numbers.get(entity)!;
+  }
 }
 
 function sum(
