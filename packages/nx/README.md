@@ -1035,10 +1035,10 @@ The project roots are the same as for the other areas, so a mod with no `project
 
 ### Who uses the mod area
 
-| Consumer      | How                                                               | Record |
-| ------------- | ----------------------------------------------------------------- | ------ |
-| agent-plugin  | not yet: `coding-mods` and `personal-mods` copy the targets (C18) | #8921  |
-| agent-backlog | not yet: `backlog-tickets` is no project                          | #8921  |
+| Consumer      | How                                                                   | Record |
+| ------------- | --------------------------------------------------------------------- | ------ |
+| agent-plugin  | `coding-mods` and `personal-mods` (agent-plugin 7a58e71; C18 deleted) | #8959  |
+| agent-backlog | not yet: `backlog-tickets` is no project                              | #8921  |
 
 The backlog item of the area is #8921.
 
