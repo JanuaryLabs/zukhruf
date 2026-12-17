@@ -663,3 +663,60 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
       changes.reduce((options, change) => change(options), start),
   };
 }
+
+// The array that zsh's and mksh's `set -A NAME WORD…` writes: NAME holds the words after
+// it, and with `+A` they replace only its first elements (see ElementsWrite); an -s
+// before it sorts them, in an order the walk leaves unknown (zsh 5.9.1 bin_set, mksh R59c
+// c_set; probed: `set -sA x c b a` holds a b c). zsh's -A ends the options, so each word
+// after NAME is an element (probed: `set -A x -e b` holds -e b and leaves -e off); mksh
+// reads options up to `--` or the first word that is none (probed: `set -A x -e b` holds
+// b and turns -e on, `set -A x -- -a b` holds -a b).
+export interface ArraySet {
+  readonly name: string;
+  readonly how: 'replace' | 'initial';
+  readonly values: Words;
+}
+
+// The array a `set` writes, null where it writes none, or 'unknown' where a word the walk
+// does not know may be -A or its NAME.
+export function arraySet(
+  variant: ShellVariant,
+  words: Words,
+): ArraySet | 'unknown' | null {
+  if (variant !== 'zsh' && variant !== 'mksh') return null;
+  let array: { name: string | null; how: ArraySet['how'] } | null = null;
+  let sorted = false;
+  let at = 1;
+  for (; at < words.length; at += 1) {
+    const word = words[at] ?? null;
+    if (array !== null && variant === 'zsh') break;
+    if (word === null) return 'unknown';
+    if (word === '--' && variant === 'mksh') {
+      at += 1;
+      break;
+    }
+    if (!/^[-+]./.test(word)) break;
+    for (let i = 1; i < word.length; i += 1) {
+      const letter = word[i]!;
+      if (letter === 's') sorted = true;
+      else if (letter === 'o') {
+        if (i + 1 === word.length) at += 1;
+        break;
+      } else if (letter === 'A') {
+        const rest = word.slice(i + 1);
+        const name = rest === '' ? words[(at += 1)] : rest;
+        if (name === undefined) return null;
+        array = { name, how: word.startsWith('-') ? 'replace' : 'initial' };
+        break;
+      }
+    }
+  }
+  if (array === null) return null;
+  if (array.name === null) return 'unknown';
+  const values = words.slice(at);
+  return {
+    name: array.name,
+    how: array.how,
+    values: sorted ? values.map(() => null) : values,
+  };
+}

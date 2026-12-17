@@ -427,7 +427,9 @@ function exportFunctions(
 }
 
 // `local NAME`, and `declare` or `typeset` without -g, in a function make NAME a variable
-// of the call, with no integer attribute or nameref of the caller's (bash 5.3): its value
+// of the call, as zsh's `readonly`, its `typeset -r`, does too (zsh 5.9.1, probed:
+// `x=/etc; f() { readonly x=/tmp; }; f; echo $x` prints /etc; bash and mksh write the
+// caller's), with no integer attribute or nameref of the caller's (bash 5.3): its value
 // is the caller's again once the call returns. In bash `local NAME` with no value leaves
 // it unset in the shell (probed: `x=1; f() { local x; echo ${x-u}; }` prints u, and
 // POSIXLY_CORRECT so made turns POSIX mode off for the call), with the caller's export
@@ -448,9 +450,13 @@ function localize(
   const frame = scope.locals.at(-1);
   const variant = cmd.variant?.value;
   const flags = declFlags(walker, cmd, scope);
+  const zsh = scope.options.variant === 'zsh';
   if (
     frame === undefined ||
-    (variant !== 'local' && variant !== 'declare' && variant !== 'typeset') ||
+    (variant !== 'local' &&
+      variant !== 'declare' &&
+      variant !== 'typeset' &&
+      !(zsh && variant === 'readonly')) ||
     flags.some((flag) => /^-\w*[gpF]/.test(flag))
   )
     return;
@@ -463,7 +469,6 @@ function localize(
     ),
   ]);
   const bash = scope.options.variant === 'bash';
-  const zsh = scope.options.variant === 'zsh';
   // A word the walk does not know may name any variable.
   if (written === null)
     frame.unnamed ??= new Map(

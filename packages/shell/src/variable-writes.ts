@@ -259,6 +259,86 @@ function appendedTo(
   return variables.unlisted === 'unset' ? [] : undefined;
 }
 
+// How a write of elements treats those the array held: `replace` drops them (`a=(…)`,
+// `set -A a …`), `append` adds the new ones after them (`a+=(…)`), and `initial`
+// replaces only the first of them (`set +A a …`; zsh 5.9.1 and mksh R59c, probed:
+// `x=(a b c); set +A x z` holds z b c).
+export type ElementsWrite = 'replace' | 'append' | 'initial';
+
+// Writes the elements `values` (each null where the walk does not know it) to the array
+// that a write to `name` changes, as `how` says; the array is kept only where the walk
+// knows every element. `$NAME` reads element 0 of an array, which its text holds; the
+// value of one the shell replaces (see maintained.ts) is not known after it.
+export function assignElements(
+  scope: Scope,
+  name: string,
+  values: readonly (string | null)[],
+  how: ElementsWrite,
+): void {
+  const variable = target(scope, name);
+  if (variable === null) {
+    forgetAll(scope);
+    return;
+  }
+  markWritten(scope, variable);
+  writeElements(
+    scope,
+    variable,
+    values.map((value) =>
+      writtenValue(scope, variable, value, undefined, false),
+    ),
+    how,
+  );
+  forgetReplaced(scope, variable);
+}
+
+// Writes the elements `stored`, each as the array stores it (see writtenValue).
+function writeElements(
+  scope: Scope,
+  name: string,
+  stored: readonly (string | null)[],
+  how: ElementsWrite,
+): void {
+  const { variables } = scope;
+  const held = how === 'replace' ? [] : appendedTo(variables, name);
+  const elements =
+    held !== undefined && stored.every((value) => value !== null)
+      ? how === 'append'
+        ? [...held, ...stored]
+        : [...stored, ...held.slice(stored.length)]
+      : undefined;
+  variables.update(name, (variable) => {
+    const set: Setting =
+      how === 'append' && variable.set !== undefined
+        ? variable.set
+        : { paths: 'all', text: null, elements: undefined };
+    return { ...variable, set: { ...set, elements } };
+  });
+}
+
+// Each write sets the variable, on every path, and `set -a` exports it.
+function markWritten(scope: Scope, name: string): void {
+  scope.variables.update(name, (variable) => ({
+    ...variable,
+    set: variable.set && { ...variable.set, paths: 'all' },
+    exported: writtenExport(
+      variable.exported,
+      scope.options.allexport,
+      scope.variables.unlisted,
+    ),
+  }));
+}
+
+// The shell replaces the value of some variables (see maintained.ts): the walk does not
+// know what one holds after a write.
+function forgetReplaced(scope: Scope, name: string): void {
+  if (replaced(scope.options.variant, name))
+    scope.variables.update(name, (variable) => ({
+      ...variable,
+      set: variable.set && { ...variable.set, text: null, elements: undefined },
+    }));
+}
+
 // `NAME=v`, `NAME+=v`, `NAME[i]=v` and `NAME=(…)` write NAME, or the variable a nameref
 // NAME names. `$NAME` reads element 0 of an array, which its text holds. The value of one
 // the shell replaces (see maintained.ts) is not known after it.
@@ -273,12 +353,9 @@ export function assignVariable(
     forgetAll(scope);
     return;
   }
+  markWritten(scope, name);
   writeVariable(walker, assign, scope, name);
-  if (replaced(scope.options.variant, name))
-    scope.variables.update(name, (variable) => ({
-      ...variable,
-      set: variable.set && { ...variable.set, text: null, elements: undefined },
-    }));
+  forgetReplaced(scope, name);
 }
 
 function writeVariable(
@@ -288,43 +365,26 @@ function writeVariable(
   name: string,
 ): void {
   const { variables } = scope;
-  // Each write sets the variable, on every path.
-  variables.update(name, (variable) => ({
-    ...variable,
-    set: variable.set && { ...variable.set, paths: 'all' },
-    exported: writtenExport(
-      variable.exported,
-      scope.options.allexport,
-      scope.variables.unlisted,
-    ),
-  }));
   if (assign.array !== null) {
-    // `a=(git reset --hard)`: an array with an index (`[2]=x`) or an element the walk does
+    // `a=(git reset --hard)`: an element with an index (`[2]=x`) or one the walk does
     // not know is not kept. `a+=(…)` adds elements after the last and keeps element 0.
-    const values = assign.array.elems.map((element) => {
-      const value = writtenValue(
-        scope,
-        name,
-        element.value
-          ? wordValue(walker.source, element.value, scope, 'element')
-          : '',
-        undefined,
-        false,
-      );
-      return element.index === null ? value : null;
-    });
-    const before = assign.append ? appendedTo(variables, name) : [];
-    const elements =
-      before !== undefined && values.every((value) => value !== null)
-        ? [...before, ...values]
-        : undefined;
-    variables.update(name, (variable) => {
-      const set: Setting =
-        assign.append && variable.set !== undefined
-          ? variable.set
-          : { paths: 'all', text: null, elements: undefined };
-      return { ...variable, set: { ...set, elements } };
-    });
+    writeElements(
+      scope,
+      name,
+      assign.array.elems.map((element) => {
+        const value = writtenValue(
+          scope,
+          name,
+          element.value
+            ? wordValue(walker.source, element.value, scope, 'element')
+            : '',
+          undefined,
+          false,
+        );
+        return element.index === null ? value : null;
+      }),
+      assign.append ? 'append' : 'replace',
+    );
     return;
   }
   const text = assign.value

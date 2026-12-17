@@ -9393,6 +9393,161 @@ suite('files the host reads', () => {
       }),
   );
 
+  // zsh's and mksh's `set -A NAME WORD…` writes an array as `NAME=(…)` does, and a
+  // `readonly` in a zsh function makes a local (#8908, #8910). Each comment is the real
+  // shell's output in bwrap with `rm -rf *` run as `echo RM $PWD` (zsh 5.9.1 -f, mksh R59c;
+  // rows in /tmp/pkg-survey-2026-12-16/impl-8908/).
+  void test.each(
+    [
+      // zsh: RM /tmp
+      [
+        'a zsh set -A that writes the array a cd reads',
+        'zsh',
+        'x=/etc; set -A x /tmp; cd $x && rm -rf *',
+        ['0 /start set -A x /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: cd: string not in pwd: -e (x holds -e /tmp)
+      [
+        'a zsh set -A whose words after the name are elements, options too',
+        'zsh',
+        'x=/etc; set -A x -e /tmp; cd $x && rm -rf *',
+        ['0 /start set -A x -e /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: RM /tmp
+      [
+        'a zsh set -A after an -o and its name',
+        'zsh',
+        'x=/etc; set -o errexit -A x /tmp; cd $x && rm -rf *',
+        [
+          '0 /start set -o errexit -A x /tmp',
+          '0 /start cd $x',
+          '0 null rm -rf *',
+        ],
+      ],
+      // zsh: RM /tmp (-s sorts the elements)
+      [
+        'a zsh set -sA that writes the array',
+        'zsh',
+        'x=/etc; set -sA x /tmp; cd $x && rm -rf *',
+        ['0 /start set -sA x /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: RM /tmp
+      [
+        'a zsh set +A that replaces the first element',
+        'zsh',
+        'x=(/etc /usr); set +A x /tmp; cd $x[1] && rm -rf *',
+        ['0 /start set +A x /tmp', '0 /start cd $x[1]', '0 null rm -rf *'],
+      ],
+      // zsh: RM /etc; a word the walk does not know may be -A and a name
+      [
+        'a zsh set of a word the walk does not know',
+        'zsh',
+        'x=/etc; set $y /tmp; cd $x && rm -rf *',
+        ['0 /start set $y /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: RM /etc (x holds -A y)
+      [
+        'a zsh set -A whose second -A is an element',
+        'zsh',
+        'y=/etc; set -A x -A y; cd $y && rm -rf *',
+        ['0 /start set -A x -A y', '0 /start cd /etc', '0 /etc rm -rf *'],
+      ],
+      // zsh: not an identifier: /tmp, with $n unset; a NAME the walk does not know may
+      // name any variable
+      [
+        'a zsh set -A of a name the walk does not know',
+        'zsh',
+        'x=/etc; set -A $n /tmp; cd $x && rm -rf *',
+        ['0 /start set -A $n /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: RM /a/b
+      [
+        'a zsh set -A of the cdpath array a cd reads',
+        'zsh',
+        'set -A cdpath /a; cd b && rm -rf *',
+        ['0 /start set -A cdpath /a', '0 /start cd b', '0 null rm -rf *'],
+      ],
+      // zsh: cd: no such file or directory: b (cdpath is empty)
+      [
+        'a zsh set -A with no words, which empties cdpath',
+        'zsh',
+        'cdpath=(/a); set -A cdpath; cd b && rm -rf *',
+        ['0 /start set -A cdpath', '0 /start cd b', '0 /start/b rm -rf *'],
+      ],
+      // zsh: cd: no such file or directory: b
+      [
+        'a zsh set +A with no words, which keeps an empty cdpath',
+        'zsh',
+        'set +A cdpath; cd b && rm -rf *',
+        ['0 /start set +A cdpath', '0 /start cd b', '0 /start/b rm -rf *'],
+      ],
+      // zsh: RM /a/b
+      [
+        'a zsh set +A with no words, which keeps the elements of cdpath',
+        'zsh',
+        'cdpath=(/a); set +A cdpath; cd b && rm -rf *',
+        ['0 /start set +A cdpath', '0 /start cd b', '0 null rm -rf *'],
+      ],
+      // mksh: RM /tmp
+      [
+        'an mksh set -A that writes the array a cd reads',
+        'mksh',
+        'x=/etc; set -A x /tmp; cd $x && rm -rf *',
+        ['0 /start set -A x /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // mksh: RM /tmp
+      [
+        'an mksh set +A that replaces the first element of a scalar',
+        'mksh',
+        'x=/etc; set +A x /tmp; cd $x && rm -rf *',
+        ['0 /start set +A x /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // mksh: RM /etc (x holds -A y)
+      [
+        'an mksh set -A whose -- ends the options before a second -A',
+        'mksh',
+        'y=/etc; set -A x -- -A y; cd $y && rm -rf *',
+        ['0 /start set -A x -- -A y', '0 /start cd /etc', '0 /etc rm -rf *'],
+      ],
+      // mksh: RM /tmp (x holds -a /tmp)
+      [
+        'an mksh set -A whose -- ends the options',
+        'mksh',
+        'x=/etc; set -A x -- -a /tmp; cd $x && rm -rf *',
+        ['0 /start set -A x -- -a /tmp', '0 /start cd $x', '0 null rm -rf *'],
+      ],
+      // zsh: RM /etc
+      [
+        'a readonly in a zsh function, which makes a local',
+        'zsh',
+        'x=/etc; f() { readonly x=/tmp; }; f; cd "$x" && rm -rf *',
+        ['0 /start f', '0 /start cd /etc', '0 /etc rm -rf *'],
+      ],
+      // zsh: RM /tmp
+      [
+        'a readonly -g in a zsh function, which writes the caller',
+        'zsh',
+        'x=/etc; f() { readonly -g x=/tmp; }; f; cd "$x" && rm -rf *',
+        ['0 /start f', '0 /start cd /tmp', '0 /tmp rm -rf *'],
+      ],
+      // bash: RM /tmp; bash and mksh write the caller's
+      [
+        'a readonly in a bash function, which writes the caller',
+        'bash',
+        'x=/etc; f() { readonly x=/tmp; }; f; cd "$x" && rm -rf *',
+        ['0 /start f', '0 /start cd /tmp', '0 /tmp rm -rf *'],
+      ],
+    ] as const,
+    ([shape, variant, text, expected]) =>
+      test(`walks ${shape}`, async () => {
+        // Act
+        const items = await walked(text, variant);
+
+        // Assert
+        assert.deepEqual(items, expected);
+      }),
+  );
+
   // Each row's real-shell output is in /tmp/pkg-survey-2026-12-16/impl-8849-read2/rows.out
   // (bash 5.3.9, dash 0.5.13, zsh 5.9.1); `files` adds to FILES, or takes a file away (null).
   void test.each(

@@ -49,8 +49,10 @@ import {
   PROGRAM_KEYS,
 } from './npm-exec.ts';
 import {
+  type ArraySet,
   type ShellFlags,
   type Starts,
+  arraySet,
   emulateCommand,
   setCommand,
   setoptCommand,
@@ -96,6 +98,7 @@ import type { ShellVariant } from './shell-variant.ts';
 import { unread, unreadEnds, unreadFrom } from './unread.ts';
 import {
   type KeptPrefix,
+  assignElements,
   assignVariable,
   elementName,
   exportVariable,
@@ -2615,8 +2618,10 @@ function* builtinRuns(
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
   else if (name === 'alias') defineAliases(walker, builtin, scope);
   else if (name === 'unalias') unalias(walker, builtin, scope);
-  else if (name === 'set')
+  else if (name === 'set') {
     setShellOptions(scope, setCommand(scope.options, values(builtin)));
+    writeArraySet(scope, arraySet(scope.options.variant, values(builtin)));
+  }
   // A `local` of sh that the walk does not read as a declaration (`command local -`, see
   // posixDeclaration).
   else if (name === 'local' && scope.options.variant === 'posix')
@@ -2747,6 +2752,16 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
       integer: undefined,
     }));
   }
+}
+
+// zsh's and mksh's `set -A NAME WORD…` writes the array NAME as `NAME=(WORD…)` does (see
+// ArraySet), the arrays zsh ties to PATH and CDPATH too. With no word mksh unsets NAME
+// (probed: `x=/etc; set -A x; echo ${x-u}` prints u), which the walk, reading no
+// element of an mksh array, leaves as an empty one.
+function writeArraySet(scope: Scope, array: ArraySet | 'unknown' | null): void {
+  if (array === null) return;
+  if (array === 'unknown') forgetAll(scope);
+  else assignElements(scope, array.name, array.values, array.how);
 }
 
 // The functions of `names` may have been unset: each is declared, and exported, on some
