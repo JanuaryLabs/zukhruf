@@ -21,7 +21,7 @@ export class SqliteDatabase {
         readonly rows: Rows;
         readonly signal?: AbortSignal;
     }): void;
-    transaction<T>(work: (transaction: SqliteDatabase) => T): T;
+    transaction<T>(work: (transaction: SqliteDatabase) => T extends PromiseLike<unknown> ? never : T): T;
 }
 
 // (No @packageDocumentation comment for this package)
