@@ -59,12 +59,12 @@ The `@zukhruf/nx` node-app generator writes these two files. The app owns them a
 
 `requestLogging(config)` is one middleware. Inside it, the order is fixed: evlog's Hono middleware, then Hono's `requestId()`, then the route template, then the status of a request that the client left. An app cannot put these parts in the wrong order ([ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)).
 
-| Part               | What it does                                                                                                                                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| evlog's middleware | Starts the wide event. It reads an incoming `x-request-id`, or makes one. It logs the error that the app's `onError` handled (`evlog/hono` `index.mjs:55`), so `onError` never logs it again.      |
-| request id         | Hono's `requestId()` with a generator that returns evlog's id. The `X-Request-Id` that a client reads finds the wide event.                                                                        |
-| route template     | After the handler, sets `route` to the matched route (`routePath()`), the OpenTelemetry `http.route`. A route that a handler set earlier wins, such as an auth operation behind a catch-all route. |
-| client left        | When the request's signal is aborted, the response is 499 (client closed request), and the level rule logs it at `warn`.                                                                           |
+| Part               | What it does                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| evlog's middleware | Starts the wide event. It reads an incoming `x-request-id`, or makes one. It logs the error that the app's `onError` handled (`evlog/hono` `index.mjs:55`), so `onError` never logs it again.                                                                                                                                                  |
+| request id         | Hono's `requestId()` with a generator that returns evlog's id. The `X-Request-Id` that a client reads finds the wide event. An incoming `x-request-id` that Hono's check refuses (more than 255 characters, or a character outside `[\w\-=]`) is replaced by a new id on the response and on the wide event: evlog takes the header unchecked. |
+| route template     | After the handler, sets `route` to the matched route (`routePath()`), the OpenTelemetry `http.route`. A route that a handler set earlier wins, such as an auth operation behind a catch-all route.                                                                                                                                             |
+| client left        | When the request's signal is aborted, the response is 499 (client closed request). When the work threw, the level rule logs it at `warn`; when the handler returned, the event keeps the level of its log calls, as any 4xx without an error does ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)).             |
 
 The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
 
@@ -181,16 +181,16 @@ The event names the work as evlog's own `eve` integration names a turn: `method`
 
 ## Take logs from the browser
 
-`clientLogs({ budget, clock })` is a Hono route that takes events from the app's own pages ([ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)):
+`clientLogs({ config, budget, clock })` is a Hono route that takes events from the app's own pages ([ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)). It takes the app's config, as `requestLogging(config)` does, and runs each event through that config's plugins, redaction and drain:
 
 ```ts
 app.route(
   '/api/client-logs',
-  clientLogs({ budget: { events: 500, windowMs: 60_000 }, clock }),
+  clientLogs({ config, budget: { events: 500, windowMs: 60_000 }, clock }),
 );
 ```
 
-It follows the contract of evlog's own ingest route for Nuxt (`runtime/server/routes/_evlog/ingest.post.mjs`): it refuses a request whose `sec-fetch-site` is not `same-origin` (403), checks the payload and its level, emits each event with `source: 'client'`, and calls the `onClientLog` hook of each plugin. It adds a budget of events for each time window (429 past it), because a broken page can send without end. The clock is an input (root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)).
+The body is evlog/http's batch: a JSON array of `{ event }`, which `createHttpLogDrain()` of `evlog/browser` sends. Each `event` is evlog's `IngestPayload`: a `timestamp`, a `level` and the event's fields. The route follows the rest of the contract of evlog's own ingest route for Nuxt (`runtime/server/routes/_evlog/ingest.post.mjs`): it refuses a request whose `sec-fetch-site` is not `same-origin` (403), checks each event and its level (400), emits each event with `source: 'client'`, and calls the `onClientLog` hook of each plugin. The `timestamp` must be an ISO 8601 string, such as `2026-12-17T09:30:00.000Z` (400 otherwise): evlog's route also takes a number, which it checks against the wall clock. A body over 256 KiB is refused with 413. The route adds a budget of events for each time window (429 past it), because a broken page can send without end. The clock is an input (root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)).
 
 ## Link logs to traces
 
@@ -227,11 +227,11 @@ A library that logs declares `evlog` as a peer dependency of the host's major ve
 
 Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
 
-| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                                                                                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)). |
-| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                                                                                                                                                    |
-| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                                                                                                                                                  |
+| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).                                                                                                                                                                                                                                             |
+| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                                                                                                                                                                                                                                                                                                                                                                                                |
+| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain({ projectId, stream? })` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines (`severity`, `logging.googleapis.com/trace`, `logging.googleapis.com/spanId`) to `stream`, `process.stdout` by default. `projectId` is required: Cloud Logging links a line to its trace only through the trace's resource name, `projects/<projectId>/traces/<trace id>`. Set evlog's `silent: true` with it, as evlog documents for platforms that read stdout, so evlog's own console line does not write each event twice. |
 
 ## Errors
 
@@ -331,6 +331,7 @@ export function withWideEvent<T>(
 export function requestLogging(config: EvlogConfig): MiddlewareHandler;
 export function wideEventRoute(): string | undefined;
 export function clientLogs(options: {
+  config: EvlogConfig;
   budget: { events: number; windowMs: number };
   clock: Clock;
 }): Hono;
@@ -339,11 +340,19 @@ export function clientLogs(options: {
 export function traceContext(): EvlogPlugin;
 
 // @zukhruf/evlog/better-auth: better-auth is an optional peer
-export function nameAuthOperation(ctx: AuthMiddlewareContext): void;
-export function betterAuthLogger(): BetterAuthOptions['logger'];
+export type AuthOperationContext = Pick<
+  HookEndpointContext,
+  'path' | 'request'
+> & { context: Pick<AuthContext, 'baseURL'> };
+export function nameAuthOperation(ctx: AuthOperationContext): void;
+export function betterAuthLogger(): Logger; // better-auth's Logger
 
-// @zukhruf/evlog/google-cloud: until evlog has a Cloud Logging adapter (ADR 0006)
-export function createCloudLoggingDrain(): DrainFn;
+// @zukhruf/evlog/google-cloud: until evlog has a Cloud Logging adapter (ADR 0006);
+// set evlog's silent: true with it
+export function createCloudLoggingDrain(options: {
+  projectId: string; // Cloud Logging links a line to its trace only through projects/<projectId>/traces/<trace id>
+  stream?: Writable; // process.stdout by default
+}): DrainFn;
 ```
 
 ## Documentation

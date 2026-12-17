@@ -1,0 +1,108 @@
+import { type EvlogConfig, toMiddlewareOptions } from 'evlog';
+import { type EvlogVariables, evlog } from 'evlog/hono';
+import type { Context, MiddlewareHandler, Next } from 'hono';
+import { requestId } from 'hono/request-id';
+import { routePath } from 'hono/route';
+
+// One middleware for the four steps of request logging, in a fixed order
+// (ADR 0004): evlog's middleware, Hono's requestId() echoing evlog's id, then,
+// after the handler, the route template and the status of a client that left.
+// The calls are nested, not composed with hono/combine's every(): every()
+// runs its own compose, which writes the indexes of its own list into
+// c.req.routeIndex.
+export function requestLogging(config: EvlogConfig): MiddlewareHandler {
+  const logging = evlog(toMiddlewareOptions(config));
+  const echoId = requestId({ generator: evlogRequestId });
+  return (c, next) =>
+    logging(c, async () => {
+      await echoId(c, () => afterHandler(c, next));
+    });
+}
+
+// Hono's requestId() calls the generator only when the incoming X-Request-Id
+// is missing or fails its own check (at most 255 characters of [\w\-=]).
+// evlog takes that header unchecked (evlog/hono index.mjs:12), so an id equal
+// to the header is one Hono refused: it is replaced on the wide event too.
+// An excluded route gets evlog's no-op logger, whose context is empty
+// (evlog/hono index.mjs:46-49, noopLogger.getContext()), so it gets an id of
+// its own.
+function evlogRequestId(c: Context<EvlogVariables>): string {
+  const log = c.var.log;
+  const id = log.getContext().requestId;
+  if (typeof id === 'string' && id !== c.req.header('x-request-id')) return id;
+  const fresh = crypto.randomUUID();
+  log.set({ requestId: fresh });
+  return fresh;
+}
+
+async function afterHandler(
+  c: Context<EvlogVariables>,
+  next: Next,
+): Promise<void> {
+  const answered = watchAnsweringRoute(c);
+  try {
+    await next();
+  } finally {
+    answered[Symbol.dispose]();
+  }
+  const log = c.var.log;
+  // A route that a handler set wins, such as an auth operation behind a
+  // catch-all route.
+  if (log.getContext().route === undefined && answered.index !== undefined) {
+    const route = routePath(c, answered.index);
+    if (route !== '') log.set({ route });
+  }
+  // The client left: @hono/node-server aborts the request's signal. nginx
+  // names this 499 (client closed request); the level rule logs a 4xx at warn.
+  if (c.req.raw.signal.aborted) c.res = new Response(null, { status: 499 });
+}
+
+// Hono 5 restores c.req.routeIndex when next() returns (honojs/hono#4424), so
+// routePath(c) after next() names this middleware's own route, and
+// routePath(c, -1) names the last matched route, such as a catch-all after
+// the handlers. #4424 closed honojs/hono#4196 with that routePath(c, -1),
+// so Hono still has no API for the route that answered.
+// Its compose sets c.res right after the answering handler returns, or after
+// onError handled its throw, while c.req.routeIndex still points at that
+// handler; a middleware that sets c.res after its next() comes later. So the
+// index at the first write of c.res is the answering route's.
+function watchAnsweringRoute(c: Context): {
+  readonly index: number | undefined;
+  [Symbol.dispose](): void;
+} {
+  const { get, set } = resAccessor(c);
+  let index: number | undefined;
+  const unwatch = () => Reflect.deleteProperty(c, 'res');
+  Object.defineProperty(c, 'res', {
+    configurable: true,
+    get: () => get.call(c),
+    set: (response: Response) => {
+      index = c.req.routeIndex;
+      unwatch();
+      set.call(c, response);
+    },
+  });
+  return {
+    get index() {
+      return index;
+    },
+    [Symbol.dispose]: unwatch,
+  };
+}
+
+function resAccessor(c: Context): {
+  get: (this: Context) => Response;
+  set: (this: Context, response: Response) => void;
+} {
+  const prototype: unknown = Object.getPrototypeOf(c);
+  const descriptor =
+    typeof prototype === 'object' && prototype !== null
+      ? Object.getOwnPropertyDescriptor(prototype, 'res')
+      : undefined;
+  if (descriptor?.get === undefined || descriptor.set === undefined) {
+    throw new TypeError(
+      "Hono's Context has no res accessor on its prototype: this version of Hono is not supported",
+    );
+  }
+  return { get: descriptor.get, set: descriptor.set };
+}
