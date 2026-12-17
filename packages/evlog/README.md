@@ -197,11 +197,11 @@ A library that logs declares `evlog` as a peer dependency of the host's major ve
 
 Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
 
-| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `serverPreset({ fields })` adds the fields in an enricher (request and `withWideEvent()` events), and `LogSinks` adds them to each event that it delivers (bare `log.*` events). |
-| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                  |
-| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                |
+| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `new LogSinks({ fields })` adds the fields in an enricher of `sinks.plugins()` (request and `withWideEvent()` events), and adds them to each event that it delivers (bare `log.*` events), so the fields exist in one place ([ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md)). |
+| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                                                                                                                                           |
+| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                                                                                                                                         |
 
 ## Errors
 
@@ -224,7 +224,7 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
 | Meddit backend                                                | Every part: sinks with OTLP and file, `traceContext()`, `nameAuthOperation()`                        | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `serverPreset({ fields })`, OTLP sink, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
+| text2sql (`@stdlib/logging`)                                  | `LogSinks({ fields })`, OTLP sink, `clientLogs()`, `betterAuthLogger()`                              | text2sql #6707                    |
 | semantic-layer server                                         | Better Stack and Sentry sinks                                                                        | semantic-layer #9018              |
 | virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
 | factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
@@ -252,12 +252,11 @@ datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
 ```ts
 // @zukhruf/evlog: imports evlog and @zukhruf/async only
-export function serverPreset(options?: {
-  fields?: Readonly<Record<string, string>>;
-}): EvlogConfig;
+export function serverPreset(): EvlogConfig;
 
 export class LogSinks implements AsyncDisposable {
   constructor(options: {
+    fields?: Readonly<Record<string, string>>;
     file?: { directory: string; maxFiles: number; maxBytesPerFile: number };
     remote?: Readonly<
       Record<string, { send: DrainFn; fields?: AllowedFields }>
@@ -313,3 +312,4 @@ export function createCloudLoggingDrain(): DrainFn;
 - [ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md): a unit of work outside a request is one wide event on evlog's toolkit.
 - [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md): three gaps of evlog are worked around here until evlog fixes them.
 - [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app.
+- [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks`.

@@ -1,5 +1,7 @@
 # Three gaps of evlog are worked around here until evlog fixes them
 
+Superseded in part on 2026-12-17 (#6717) for the home of the fields. The fields on every event are an option of `LogSinks`, not of `serverPreset()` ([ADR 0008](./0008-the-fields-on-every-event-live-on-log-sinks.md)).
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz ("Inside our package and document that this is till the upstream work is merged", 2026-12-17).
