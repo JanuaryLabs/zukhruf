@@ -1,8 +1,10 @@
-# The test runner runs the tests that failed in the last run first, then the rest, each test once
+# The test runner runs the tests that failed in the last run first, then every other test
 
 Status: Accepted 2026-12-03 (backlog #7062).
 
 Changed in part on 2026-12-03 (#7062): a run with `--test-randomize` or `--test-random-seed` is one run of every test, and the state waits for the next run. Node refuses a random order beside `--test-rerun-failures` (`ERR_INVALID_ARG_VALUE`, v26.13.1), so with b4fc73ed every randomized run of a test target failed before its first test. Of the 15 test flags probed beside `--test-rerun-failures`, only these two are refused.
+
+Changed in part on 2026-12-17 (#9098): the state only orders. A red first run no longer ends the run: the second run follows it, pass or fail, and runs every test that did not pass in the first. A red first run used to be the whole run, and its spec summary and JUnit report counted every test that the state held as passed: in agent-plugin's shell-guard, a run after a red run of another session ran 1 test and reported 660 that never ran as passed (backlog #9098). The state is shared by every session of a checkout, so one session's red run decided which tests another session's gate ran. Jest (`@jest/test-sequencer` `sort`), Vitest (`BaseSequencer`) and pytest's `--ff` order the last failures first and run every test; only an option the caller names (Jest `--onlyFailures`, pytest `--lf`) runs the failures alone, and pytest reports the others as deselected, never as passed. The cost: a test that still fails runs in both parts, and a red loop runs every test again, as point 2 of this decision avoided.
 
 Decision-makers: the owner, who asked for a search over Node's own test flags before any package of our own (2026-12-03: "try a combination of them and see if actually there is a way to fix this without having us to hand roll another package yet"), then chose this design in `@zukhruf/nx` over a new package `@zukhruf/test-runner`, a state for every project over a state that a repo turns on, and a refusal of `--test-rerun-failures` over passing it to Node (2026-12-03); the zukhruf session c0ef1e38, which ran the search and found the key fault of the blank suite.
 
@@ -34,8 +36,8 @@ The search found one more fault, in the preload. The blank suite of a batch took
 The test runner takes `--failed-first=<file>`, and the plugin gives each project its own file, `{workspaceRoot}/node_modules/.cache/@zukhruf/nx/test/<project root>/failed-first.json`.
 
 1. **No file, or a file that is not a state that Node wrote:** one run of every test, with `--test-rerun-failures` on a copy of its own.
-2. **A file:** the first run runs the tests that did not pass in it, with `--test-rerun-failures` on a copy of it. When that run fails, the runner ends with it.
-3. **When the first run passes,** a second run gets a state of only the tests (not the suites) that passed in the first run, so it runs every other test. Its exit code is the one of the run.
+2. **A file:** the first run runs the tests that did not pass in it, with `--test-rerun-failures` on a copy of it. A signal that the runner passes on during that run ends the runner with it.
+3. **Then, pass or fail,** a second run gets a state of only the tests (not the suites) that passed in the first run, so it runs every other test. Its exit code is the one of the run, unless it passes after a red first run: then the first run's (#9098).
 4. **A red run keeps its passes in the file,** as one attempt, by a rename. **A green run deletes the file,** so the run after it is one run of every test.
 5. Each run reads and writes copies of its own, named by its process id, beside the file. Two runs of one project at the same time change only the order of each other.
 6. **The runner refuses `--test-rerun-failures`** in either form, with exit code 2 and a message that names `--failed-first`.
@@ -51,8 +53,8 @@ The test runner takes `--failed-first=<file>`, and the plugin gives each project
 
 ## Consequences
 
-- A red loop runs the failures alone. The run where they pass runs them, then the rest, each test once.
-- A run with a state prints two spec summaries. The summary and the JUnit report of each run list every test, also the ones that it skipped, as passed, so `test-results.xml` is whole.
+- Each run runs every selected test. A test that passes in the first run runs once; a test that fails in it runs again in the second (#9098).
+- A run with a state prints two spec summaries. The first lists the tests it has not run yet as passed on attempt 0; the second and its JUnit report hold each test's result of this run, so `test-results.xml` is whole.
 - A test that your change breaks elsewhere fails in the second run, not the first.
 - A run with a state starts one more test process. For `mutex` (43 test files, the Docker global setup), a run with no test selected took 2 s and 3 s.
 - The report of a blank suite names the column after its first test's.

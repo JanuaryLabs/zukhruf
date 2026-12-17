@@ -16,12 +16,13 @@
 //
 // With `--failed-first=<file>`, a run after a red run first runs only the
 // tests that did not pass in it, through Node's `--test-rerun-failures` on a
-// copy of that file. When they pass, a second run runs every other test. Its
-// state holds only the tests, not the suites, that passed in the first run:
-// Node skips every test of a suite that passed, and the preload puts each
-// test in a suite (ADR 0026). So each test runs once, and a green run ran
-// every test. A green run deletes the file, so the run after it is one run of
-// every test (ADR 0027).
+// copy of that file. Pass or fail, a second run then runs every test that did
+// not pass in the first: the state only orders, so every selected test runs
+// and the second run's summary and JUnit report hold each test's own result
+// (#9098). Its state holds only the tests, not the suites, that passed in the
+// first run: Node skips every test of a suite that passed, and the preload
+// puts each test in a suite (ADR 0026). A green run deletes the file, so the
+// run after it is one run of every test (ADR 0027).
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { availableParallelism, tmpdir, userInfo } from 'node:os';
@@ -124,6 +125,9 @@ const asFirstAttempt = (entries: [string, Passed][]) => [
 // (process ADR 0004), so the Ctrl-C of a terminal reaches only this process,
 // which passes it on, as it passes on SIGTERM and SIGHUP (process ADR 0011).
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+// A run that the runner passed a signal on to ends the runner's work: no
+// second run starts after it.
+const interrupted = new AbortController();
 
 // A test file's process connects to the pipe of its run and waits for one
 // byte before its tests load, so no test timer runs while it waits (ADR 0030).
@@ -207,7 +211,10 @@ async function nodeTest(rerun: readonly string[]): Promise<End> {
       clock: globalThis,
     },
   ).start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
-  const forward = (signal: NodeJS.Signals) => node.signal(signal);
+  const forward = (signal: NodeJS.Signals) => {
+    interrupted.abort(signal);
+    node.signal(signal);
+  };
   for (const signal of signals) process.on(signal, forward);
   try {
     return await node.ended;
@@ -253,8 +260,11 @@ async function failedFirst(kept: string): Promise<End> {
       first,
       JSON.stringify(asFirstAttempt(Object.entries(previous.attempt))),
     );
+    process.stdout.write(
+      'The tests that did not pass in the last run run first. Node lists every other test as passed on attempt 0 here: it runs next.\n',
+    );
     const failed = await nodeTest([`--test-rerun-failures=${first}`]);
-    if (failed.exitCode !== 0) return await keep(failed, first, kept);
+    if (interrupted.signal.aborted) return await keep(failed, first, kept);
     const ran = await lastAttempt(first);
     await writeFile(
       rest,
@@ -271,13 +281,12 @@ async function failedFirst(kept: string): Promise<End> {
       ),
     );
     process.stdout.write(
-      'The tests that did not pass in the last run pass now. The other tests run next.\n',
+      'Every test that did not pass above runs next, and its summary holds the result of every test of this run.\n',
     );
-    return await keep(
-      await nodeTest([`--test-rerun-failures=${rest}`]),
-      rest,
-      kept,
-    );
+    // A test that failed first and passes in the second run still fails the
+    // run.
+    const end = await nodeTest([`--test-rerun-failures=${rest}`]);
+    return await keep(end.exitCode === 0 ? failed : end, rest, kept);
   } finally {
     await rm(first, { force: true });
     await rm(rest, { force: true });

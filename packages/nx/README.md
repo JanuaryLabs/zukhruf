@@ -377,11 +377,11 @@ A glob that matches no file gives exit code 0. Thus a wrong narrowing passes wit
 
 ### Run the tests that failed first
 
-After a red run, the next run of the target starts with the tests that did not pass. When they still fail, the run ends there. When they pass, the run goes on with every other test. Each test runs once, so a green run ran every test.
+After a red run, the next run of the target starts with the tests that did not pass, then runs every other test (#9098). The state only orders, as Jest, Vitest and pytest `--ff` do: every selected test runs in each run, so the exit code, the last spec summary and `test-results.xml` hold the result of each test. A test that still fails runs in both parts.
 
 ```sh
 nx run mutex:test   # red
-nx run mutex:test   # the failed tests run first and fail again: the run ends after them
+nx run mutex:test   # the failed tests run first and fail again, then every other test runs: red
 nx run mutex:test   # they pass: every other test runs next, each once
 nx run mutex:test   # the last run was green: one run of every test
 ```
@@ -390,14 +390,14 @@ The target gives `run.js` the word `--failed-first="<state>"`. The state is `{wo
 
 `run.js` uses Node's own `--test-rerun-failures` in two runs:
 
-1. The first run gets a copy of the state, so it runs only the tests that did not pass.
-2. When the first run passes, the second run gets a state of only the tests, not the suites, that passed in the first run. Node skips every test of a suite that passed, so a state with a suite in it would skip a broken test beside a fixed one.
+1. The first run gets a copy of the state, so it runs only the tests that did not pass. Its spec output lists every other test as passed on attempt 0: those have not run yet.
+2. Whether the first run passes or fails, the second run gets a state of only the tests, not the suites, that passed in the first run, so it runs every other test. Node skips every test of a suite that passed, so a state with a suite in it would skip a broken test beside a fixed one.
 
-A run with a state prints two spec summaries. The summary and the JUnit report of each run list every test, also the ones that it skipped, as passed, so `test-results.xml` is whole. A state that is not one Node wrote counts as no state. A run with `--test-randomize` or `--test-random-seed` is one run of every test, because Node refuses a random order beside a rerun state, and the state waits for the next run. Two runs of one project at the same time use copies of their own, so they change only the order of each other.
+A run with a state prints two spec summaries; the second one counts each test of the run once, by its result in this run. The run fails when either part fails, also when a test fails first and passes in the second part. The JUnit report of the second run replaces the first one's, so `test-results.xml` is whole. A Ctrl-C (SIGINT), SIGTERM or SIGHUP during the first part ends the run there. A state that is not one Node wrote counts as no state. A run with `--test-randomize` or `--test-random-seed` is one run of every test, because Node refuses a random order beside a rerun state, and the state waits for the next run. Two runs of one project at the same time use copies of their own, so they change only the order of each other.
 
 `run.js` refuses `--test-rerun-failures` from you, and exits with code 2. Alone, Node keys a test by its file, line and column, so a test that you edit or move can take the pass of another test, and the run passes without running it.
 
-See [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-the-rest-each-test-once.md).
+See [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-every-other-test.md).
 
 ### Docker tests
 
@@ -1931,7 +1931,7 @@ Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release
 - [ADR 0024](./docs/adr/0024-the-local-nx-cache-is-capped-at-1-gb.md): the local Nx cache is capped at 1 GB.
 - [ADR 0025](./docs/adr/0025-a-migration-and-the-dokploy-template-wire-ci-to-the-shared-nx-remote-cache.md): a migration and the dokploy template wire CI to the shared Nx remote cache.
 - [ADR 0026](./docs/adr/0026-the-test-runner-starts-every-file-at-once-and-runs-the-tests-of-a-file-at-the-same-time.md): the test runner starts every file at once and runs the tests of a file at the same time.
-- [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-the-rest-each-test-once.md): the test runner runs the tests that failed in the last run first, then the rest, each test once.
+- [ADR 0027](./docs/adr/0027-the-test-runner-runs-the-tests-that-failed-in-the-last-run-first-then-every-other-test.md): the test runner runs the tests that failed in the last run first, then every other test.
 - [ADR 0028](./docs/adr/0028-the-library-generator-writes-a-node-package-whose-own-tsconfig-adds-what-node-needs.md): the library generator writes a Node package whose own tsconfig adds what Node needs.
 - [ADR 0029](./docs/adr/0029-the-preset-asks-for-the-license-and-its-holder-and-init-writes-the-push-switch-only-when-asked.md): the preset asks for the license and its holder, and init writes the push switch only when asked.
 - [ADR 0030](./docs/adr/0030-a-test-file-runs-on-a-permit-of-the-machine-that-its-run-lends-it.md): a test file runs on a permit of the machine that its run lends it.
