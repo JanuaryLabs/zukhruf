@@ -21,7 +21,7 @@ An event of `log.info()`, `log.warn()` or `log.error()` outside a request and ou
 _Avoid_: Plain log
 
 **Route template**:
-The matched route of a request, such as `/patients/:id`, set as the `route` field. OpenTelemetry's `http.route`.
+The route that answered a request, such as `/patients/:id`, set as the `route` field. OpenTelemetry's `http.route`. A request that no route answered (Hono's `notFound`) has none.
 _Avoid_: Path (the path holds the ids), log path
 
 **Client closed request**:
