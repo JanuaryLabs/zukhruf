@@ -15,12 +15,13 @@ import type { ShellVariant } from './shell-variant.ts';
 
 // Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
 // function (`return`), or out of the loop that many loops up (`break N`, `continue N`);
-// or to the next one where the command is known to have failed (`failed`), which a
-// command gives and `statement` folds into `next` for each caller but an `&&` or `||`
-// list, which runs the part after it by that status.
+// or to the next one where the command is known to have failed (`failed`) or passed
+// (`passed`), which a command gives and `statement` folds into `next` for each caller but
+// an `&&` or `||` list or a condition, which runs the part after it by that status.
 export type Edge =
   | 'next'
   | 'failed'
+  | 'passed'
   | 'exit'
   | 'return'
   | `break ${number}`
@@ -45,11 +46,12 @@ export function merge(ends: Ends, more: Ends): Ends {
   return ends;
 }
 
-// Takes the paths that fall through to the next statement out of `ends`, leaving its jumps.
-export function takeNext(ends: Ends): Scope | undefined {
-  const fallen = ends.get('next');
-  ends.delete('next');
-  return fallen;
+// Takes the paths that leave on `edge` out of `ends`, leaving the others: on `next`, the
+// paths that fall through to the next statement, leaving its jumps.
+export function take(ends: Ends, edge: Edge): Scope | undefined {
+  const taken = ends.get(edge);
+  ends.delete(edge);
+  return taken;
 }
 
 // The scope of every path out of a statement, whatever edge it leaves on; undefined when
@@ -142,6 +144,9 @@ export interface Walker {
   top: Stmt | null;
   // The host of ssh or the container of docker, for a script that runs there.
   readonly remote: RemotePlace | null;
+  // Whether an image's ENTRYPOINT, which the walk cannot read, stands in front of the
+  // commands of this script: `docker run img sh -c '…'` passes `sh -c '…'` to it.
+  readonly entrypoint: boolean;
   readonly repeated: boolean;
   readonly script: Script;
   // The statements a `time` keyword holds, whose words begin with time's options.

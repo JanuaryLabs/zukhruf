@@ -65,6 +65,7 @@ export type Place = LocalPlace | RemotePlace;
 // @public
 export interface ProgramCommand extends SimpleCommand {
     readonly kind: 'program';
+    readonly mayBeShadowed: boolean;
     readonly name: string;
     readonly program: KnownWord;
 }

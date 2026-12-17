@@ -242,6 +242,21 @@ export interface ProgramCommand extends SimpleCommand {
   readonly program: KnownWord;
   /** The base name: /usr/bin/git is git. */
   readonly name: string;
+  /**
+   * Whether the program word, or the wrapper word the shell looks up in front of it
+   * (`sudo` of `sudo git push`), may not run the program it names, because a layer the
+   * walk cannot read may stand in front of it (ADR 0014): a function the environment may
+   * give, as a start or a remote place whose rest is `unknown` may in bash and sh; a
+   * function or an alias a script the walk did not read may have defined (`source` of a
+   * file it cannot read, `eval "$x"`, a startup file); or the image's ENTRYPOINT, to
+   * which `docker run` and `docker compose run` with no `--entrypoint` pass the words.
+   * The walk reads the program the words name, and the host's policy decides. Where a
+   * function it cannot read is surely given (`export -f`, an environment's
+   * `BASH_FUNC_name%%`, two bodies on two paths), the item is the function's word and an
+   * `unknown-text` item follows. False where no such layer may stand there: a declared
+   * function is walked at the call.
+   */
+  readonly mayBeShadowed: boolean;
 }
 /** A simple command whose program word holds an expansion the walk cannot resolve. */
 export interface UnknownProgramCommand extends SimpleCommand {
@@ -264,7 +279,7 @@ export interface UnwalkedScript {
    * synopsis does not have, so the walk cannot tell the command after it.
    * `npm-environment`: npx or npm exec, whose environment may set a key of npm's config
    * that names a program or code it reaches besides its command (`npm_config_*` or
-   * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor, node-gyp, git),
+   * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor),
    * or `call` with no command (ADR 0006).
    */
   readonly reason:

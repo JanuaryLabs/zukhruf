@@ -598,6 +598,7 @@ export type Unwrapped =
       readonly at: number;
       readonly folders: readonly (string | null)[];
       readonly words: readonly Lexeme[];
+      readonly edits: readonly EnvironmentEdit[];
     }
   | { readonly kind: 'stdin'; readonly folders: readonly (string | null)[] }
   | {
@@ -677,6 +678,11 @@ export function npmRunner(
       ...own,
       ...exec.words.map((i) => given[i]!),
     ],
+    // npm exports a key its command line gives as npm_config_* (@npmcli/config
+    // set-envs.js).
+    edits: exec.nodeGyp
+      ? [{ kind: 'vary', names: ['npm_config_node_gyp'] }]
+      : [],
   };
 }
 
@@ -1368,37 +1374,58 @@ const COMPOSE_COMMANDS = new Map<string, Grammar>([
   ],
 ]);
 
-// Where the command of `docker [container] run|exec … <image|container> <command>`, or of
-// `docker compose exec|run … <service> <command>` (also `docker-compose`), starts; an
-// option docker's synopsis does not have, after which the walk cannot tell the image from
-// a value; or null when the words are no such call.
-export function dockerCommand(
-  words: readonly string[],
-):
-  | { readonly kind: 'command'; readonly at: number }
-  | { readonly kind: 'unknown-option'; readonly option: string }
-  | null {
-  const tokens: Token[] = words.map((word) => ({ written: word, value: word }));
-  const compose = baseName(words[0] ?? '') === 'docker-compose';
+// What `docker [container] run|exec … <image|container> [command]`, or `docker compose
+// exec|run … <service> [command]` (also `docker-compose`), starts from the words at `at`
+// on: exec runs them as a program with no shell ("The command must be an executable",
+// docs.docker.com docker container exec); run passes them to the image's ENTRYPOINT, or
+// with none runs them in place of its CMD, and with no words runs the image's CMD
+// (docs.docker.com "Dockerfile reference", ENTRYPOINT and CMD), all of which the walk
+// cannot read; run --entrypoint runs the program it names with them, and its CMD with
+// no words (docs.docker.com docker container run --entrypoint: it "clears out any default
+// command"). Or an option docker's synopsis does not have, after which the walk cannot
+// tell the image from a value; or null when the words are no such call.
+export type DockerStart =
+  | { readonly kind: 'exec'; readonly at: number }
+  | { readonly kind: 'image'; readonly at: number }
+  | {
+      readonly kind: 'entrypoint';
+      readonly entrypoint: Option;
+      readonly at: number;
+    }
+  | { readonly kind: 'unknown-option'; readonly option: string };
+
+export function dockerCommand(words: readonly Token[]): DockerStart | null {
+  const written = (at: number) => words[at]!.written;
+  const compose = baseName(words[0]?.written ?? '') === 'docker-compose';
   let i = 1;
   if (!compose) {
-    const global = meant(DOCKER_GLOBAL, tokens, 1, (at) => words[at]!);
+    const global = meant(DOCKER_GLOBAL, words, 1, written);
     if (global.kind === 'unknown-option') return global;
     if (global.kind !== 'options') return null;
     i = global.at;
   }
   let grammar: Grammar | undefined = DOCKER_RUN;
-  if (compose || words[i] === 'compose') {
-    const end = readOptions(COMPOSE, tokens, compose ? i : i + 1);
+  if (compose || words[i]?.written === 'compose') {
+    const end = readOptions(COMPOSE, words, compose ? i : i + 1);
     if (end.kind === 'unknown-option') return end;
     i = end.at;
-    grammar = COMPOSE_COMMANDS.get(words[i] ?? '');
+    grammar = COMPOSE_COMMANDS.get(words[i]?.written ?? '');
   } else {
-    if (words[i] === 'container') i += 1;
-    if (words[i] !== 'run' && words[i] !== 'exec') grammar = undefined;
+    if (words[i]?.written === 'container') i += 1;
+    const verb = words[i]?.written;
+    if (verb !== 'run' && verb !== 'exec') grammar = undefined;
   }
   if (grammar === undefined) return null;
-  const end = readOptions(grammar, tokens, i + 1);
+  const end = readOptions(grammar, words, i + 1);
   if (end.kind === 'unknown-option') return end;
-  return end.at + 1 < words.length ? { kind: 'command', at: end.at + 1 } : null;
+  const at = end.at + 1;
+  if (words[i]?.written === 'exec')
+    return at < words.length ? { kind: 'exec', at } : null;
+  if (end.at >= words.length) return null;
+  const entrypoint = end.options.findLast(
+    ({ name }) => name === '--entrypoint',
+  );
+  return entrypoint === undefined
+    ? { kind: 'image', at }
+    : { kind: 'entrypoint', entrypoint, at };
 }

@@ -87,6 +87,7 @@ function literalValue(
   tildes: Tildes,
   known: Known,
 ): string | null {
+  if (equalsExpands(raw, i, last, tildes, known.options)) return null;
   const marks: number[] = [];
   for (const { index } of raw.matchAll(/~/g)) {
     if (index === 0) {
@@ -118,6 +119,34 @@ function literalValue(
     from = mark + 1;
   }
   return out + unescape(raw.slice(from));
+}
+
+// Whether zsh may expand an `=` of an unquoted literal into the path of the command the
+// rest names, a PATH search the walk cannot do, or fail on a name no command has (see
+// options.ts equals): at the start of a word, and after a `:` or `=` where a `~` there
+// expands or may (probed: `a==ls` and `b=x:=ls` hold the path, `print -r -- ==` fails
+// with "= not found"). An `=` alone stays as it is.
+function equalsExpands(
+  raw: string,
+  i: number,
+  last: boolean,
+  tildes: Tildes,
+  options: ShellOptions,
+): boolean {
+  if (options.variant !== 'zsh' || options.equals === false) return false;
+  for (const { index } of raw.matchAll(/=/g)) {
+    const named = index + 1 < raw.length || !last;
+    if (!named) continue;
+    if (index === 0) {
+      if (i === 0) return true;
+      continue;
+    }
+    const before = raw[index - 1];
+    if (before !== ':' && before !== '=') continue;
+    if (tildes === 'unknown' || (before === ':' && tildes === 'colons'))
+      return true;
+  }
+  return false;
 }
 
 // The folder `~` names: the HOME variable where every path sets it to a text the walk

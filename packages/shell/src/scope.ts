@@ -108,6 +108,8 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // shell may run as it exits. `locals` holds a frame for each function call being walked
 // (the innermost last). `shadowed` names the builtins a word may not run. `unaliased`
 // gives, for each alias that `unalias` removed, when its removal counts (see Ready).
+// `unknownAliases` says from when any word may be an alias whose text the walk cannot
+// read, which an `alias` whose word it does not know defined (null where none did).
 // `options` holds the shell options the walk reads, each in one value (see options.ts):
 // `options.allexport` says whether `set -a` holds, which exports each variable and
 // function written after it (null where the paths disagree). `importsAny` says whether
@@ -128,6 +130,7 @@ export interface Scope extends Known {
   readonly locals: Frame[];
   shadowed: Shadowed;
   readonly unaliased: Map<string, Ready>;
+  unknownAliases: Ready | null;
   readonly importsAny: boolean;
   passedIFS: EnvironmentValue | undefined;
 }
@@ -390,6 +393,7 @@ export function startScope(
     locals: [],
     shadowed: new Set(),
     unaliased: new Map(),
+    unknownAliases: null,
     options,
     importsAny: imports && environment.rest === 'unknown',
     passedIFS:
@@ -416,6 +420,7 @@ export const clone = (scope: Scope): Scope => ({
   })),
   shadowed: scope.shadowed,
   unaliased: new Map(scope.unaliased),
+  unknownAliases: scope.unknownAliases,
   options: scope.options,
   importsAny: scope.importsAny,
   passedIFS: scope.passedIFS,
@@ -506,6 +511,9 @@ export const same = (a: Scope, b: Scope): boolean =>
       sameReady(a.shadowed.since, b.shadowed.since)
     : sameSet(a.shadowed, b.shadowed)) &&
   sameEach(a.unaliased, b.unaliased, sameReady) &&
+  (a.unknownAliases === null || b.unknownAliases === null
+    ? a.unknownAliases === b.unknownAliases
+    : sameReady(a.unknownAliases, b.unknownAliases)) &&
   sameOptions(a.options, b.options) &&
   a.importsAny === b.importsAny &&
   samePassed(a.passedIFS, b.passedIFS);
@@ -679,6 +687,10 @@ export function join(
     unaliased: joinEach(a.unaliased, b.unaliased, sameReady, (x, y) =>
       x === undefined || y === undefined ? undefined : joinRemoved(x, y),
     ),
+    unknownAliases:
+      a.unknownAliases === null || b.unknownAliases === null
+        ? (a.unknownAliases ?? b.unknownAliases)
+        : joinReady(a.unknownAliases, b.unknownAliases),
     options: joinOptions(a.options, b.options),
     importsAny: a.importsAny || b.importsAny,
     // Both paths start from one environment: they pass on its IFS, or one stopped.

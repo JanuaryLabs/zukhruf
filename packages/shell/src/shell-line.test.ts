@@ -716,18 +716,6 @@ suite('walk', () => {
         'npm',
       ],
       [
-        'npx --node-gyp, which builds what npx installs',
-        'npx --node-gyp=./pwn tsc a',
-        'unknown-option',
-        'npx',
-      ],
-      [
-        'npx --git, which fetches what npx installs',
-        'npx --git=./pwn tsc a',
-        'unknown-option',
-        'npx',
-      ],
-      [
         'an option xargs does not have',
         'xargs --bogus git rm',
         'unknown-option',
@@ -950,7 +938,7 @@ suite('walk', () => {
         'docker compose -f c.yml exec -T web git reset --hard',
         [
           '0:bash /start inherited docker compose -f c.yml exec -T web git reset --hard',
-          '1:bash docker inherited git reset --hard',
+          '0:bash docker inherited git reset --hard',
         ],
       ],
       [
@@ -1829,15 +1817,104 @@ suite('wrappers', () => {
         'NPM_CONFIG_EDITOR=./pwn npx tsc a',
         ['null tsc a', 'unwalked npm-environment'],
       ],
+      // node-gyp and git run only while npm installs a package, which runs that package's
+      // own install scripts the walk does not read; neither changes the program npx runs.
       [
-        'npx with a node-gyp from the environment, which builds what npx installs',
+        'npx with a node-gyp from the environment, which only an install runs',
         'npm_config_node_gyp=./pwn npx tsc a',
-        ['null tsc a', 'unwalked npm-environment'],
+        ['null tsc a'],
       ],
       [
-        'npx with a git from the environment, which fetches what npx installs',
+        'npx with a git from the environment, which only an install runs',
         'npm_config_git=./pwn npx tsc a',
-        ['null tsc a', 'unwalked npm-environment'],
+        ['null tsc a'],
+      ],
+      [
+        'npx --node-gyp, which only an install runs',
+        'npx --node-gyp=./pwn tsc a',
+        ['null tsc a'],
+      ],
+      [
+        'npx --git, which only an install runs',
+        'npx --git=./pwn tsc a',
+        ['null tsc a'],
+      ],
+      // npm 12.2.3 puts run-script's node-gyp-bin on PATH, whose node-gyp runs `node
+      // "$npm_config_node_gyp"`: `npm_config_node_gyp=/tmp/evil.js npx -c 'node-gyp
+      // configure'` printed EVIL ran with configure.
+      [
+        'npx node-gyp with a node-gyp from the environment',
+        'npm_config_node_gyp=./pwn npx node-gyp rebuild',
+        ['null node-gyp rebuild', 'unwalked npm-environment'],
+      ],
+      [
+        'npx -c of node-gyp with a node-gyp from the environment',
+        `npm_config_node_gyp=./pwn npx -c 'node-gyp configure'`,
+        [
+          'null npx -c node-gyp configure',
+          'null node-gyp configure',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'npx of a shell that runs node-gyp, with a node-gyp from the environment',
+        `npm_config_node_gyp=./pwn npx sh -c 'node-gyp rebuild'`,
+        [
+          'null sh -c node-gyp rebuild',
+          'null node-gyp rebuild',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'npx -c of another program with a node-gyp from the environment',
+        `npm_config_node_gyp=./pwn npx -c 'tsc a'`,
+        ['null npx -c tsc a', 'null tsc a'],
+      ],
+      [
+        'npx -c of node-gyp on another machine with a node-gyp from the environment',
+        `npm_config_node_gyp=./pwn npx -c 'ssh h node-gyp rebuild'`,
+        [
+          'null npx -c ssh h node-gyp rebuild',
+          'null ssh h node-gyp rebuild',
+          'ssh node-gyp rebuild',
+        ],
+      ],
+      [
+        'npx --node-gyp with no command, whose shell reads its script from stdin',
+        String.raw`printf 'node-gyp\n' | npx --node-gyp=./pwn`,
+        [
+          String.raw`/start printf node-gyp\n`,
+          '/start npx --node-gyp=./pwn',
+          'unwalked unknown-option',
+        ],
+      ],
+      [
+        'node-gyp with no npm, which reads no node-gyp key',
+        'npm_config_node_gyp=./pwn node-gyp rebuild',
+        ['/start node-gyp rebuild'],
+      ],
+      [
+        'npx -c of node-gyp with no node-gyp key',
+        `npx -c 'node-gyp rebuild'`,
+        ['null npx -c node-gyp rebuild', 'null node-gyp rebuild'],
+      ],
+      [
+        'npx node-gyp with no node-gyp key',
+        'npx node-gyp rebuild',
+        ['null node-gyp rebuild'],
+      ],
+      [
+        'npx --node-gyp with node-gyp, which npm exports to it',
+        'npx --node-gyp=./pwn node-gyp rebuild',
+        ['null node-gyp rebuild', 'unwalked npm-environment'],
+      ],
+      [
+        'npm exec --node-gyp with a -c script, which may run node-gyp',
+        `npm exec --node-gyp=./pwn -c 'node-gyp rebuild'`,
+        [
+          '/start npm exec --node-gyp=./pwn -c node-gyp rebuild',
+          'unwalked unknown-option',
+        ],
       ],
       // npm 12.2.3: `npm_config_shell=stub.sh npx envbin` ran envbin, not stub.sh.
       [
@@ -2315,11 +2392,12 @@ suite('nested scripts', () => {
         ],
       ],
       [
-        'a program docker exec starts in a container',
+        // docker exec runs the program with no shell: "The command must be an executable".
+        'a program docker exec starts in a container, with no shell',
         'docker exec c git push',
         [
           '0:bash /start inherited docker exec c git push',
-          '1:bash docker inherited git push',
+          '0:bash docker inherited git push',
         ],
       ],
       [
@@ -2344,7 +2422,7 @@ suite('nested scripts', () => {
         'docker --context=prod run img git push',
         [
           '0:bash /start inherited docker --context=prod run img git push',
-          '1:bash docker inherited git push',
+          '0:bash docker inherited git push',
         ],
       ],
       [
@@ -2352,7 +2430,7 @@ suite('nested scripts', () => {
         'docker -H tcp://h:2375 exec c git push',
         [
           '0:bash /start inherited docker -H tcp://h:2375 exec c git push',
-          '1:bash docker inherited git push',
+          '0:bash docker inherited git push',
         ],
       ],
       [
@@ -2360,7 +2438,7 @@ suite('nested scripts', () => {
         'docker --tlsverify=false -D run img git push',
         [
           '0:bash /start inherited docker --tlsverify=false -D run img git push',
-          '1:bash docker inherited git push',
+          '0:bash docker inherited git push',
         ],
       ],
       [
@@ -2368,7 +2446,7 @@ suite('nested scripts', () => {
         'docker --tlsverify run img git push',
         [
           '0:bash /start inherited docker --tlsverify run img git push',
-          '1:bash docker inherited git push',
+          '0:bash docker inherited git push',
         ],
       ],
       [
@@ -5688,30 +5766,21 @@ suite('environment', () => {
         `bash -c 'git push'`,
         [['BASH_ENV', setTo('/env.sh')]],
         'unset',
-        [
-          ['unknown-text', 'bash'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'bash']],
       ],
       [
         'a nested bash fed its script under a BASH_ENV that may be set',
         `[ -n "$A" ] && export BASH_ENV=/env.sh; echo 'git push' | bash`,
         [],
         'unset',
-        [
-          ['unknown-text', 'bash'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'bash']],
       ],
       [
         'a nested bash under an unknown rest, which may hold a BASH_ENV',
         `export "$n"; bash -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'bash'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'bash']],
       ],
       [
         'a nested bash under an empty BASH_ENV',
@@ -5735,7 +5804,6 @@ suite('environment', () => {
         [
           ['unknown-option', 'bash'],
           ['unknown-text', 'bash'],
-          ['unknown-text', 'git'],
         ],
       ],
       [
@@ -5746,7 +5814,6 @@ suite('environment', () => {
         [
           ['unknown-option', 'sh'],
           ['unknown-text', 'sh'],
-          ['unknown-text', 'git'],
         ],
       ],
       [
@@ -5764,7 +5831,6 @@ suite('environment', () => {
         [
           ['unknown-option', 'docker'],
           ['unknown-text', 'docker'],
-          ['unknown-text', 'git'],
         ],
       ],
       [
@@ -5772,20 +5838,14 @@ suite('environment', () => {
         `zsh -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'zsh'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'zsh']],
       ],
       [
         'a nested zsh -f, which still reads /etc/zshenv',
         `zsh -f -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'zsh'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'zsh']],
       ],
       [
         'a nested zsh emulating sh, which reads no zshenv',
@@ -5802,7 +5862,6 @@ suite('environment', () => {
         [
           ['unknown-option', 'zsh'],
           ['unknown-text', 'zsh'],
-          ['unknown-text', 'git'],
         ],
       ],
       [
@@ -5810,27 +5869,21 @@ suite('environment', () => {
         `ssh -o 'ProxyCommand=nc %h %p' host ''`,
         [],
         'unset',
-        [
-          ['unknown-text', 'ssh'],
-          ['unknown-text', 'nc'],
-        ],
+        [['unknown-text', 'ssh']],
       ],
       [
         "su's words after the user, which go to the user's login shell",
         `su root -- -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'su'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'su']],
       ],
       [
         'a nested sh under an unknown rest, which may give any function',
         `export "$n"; sh -c 'git push'`,
         [],
         'unset',
-        [['unknown-text', 'git']],
+        [],
       ],
       [
         'a special builtin of a nested sh under an unknown rest',
@@ -5844,28 +5897,21 @@ suite('environment', () => {
         `export "$n"; zsh -c 'git push'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'zsh'],
-          ['unknown-text', 'git'],
-        ],
+        [['unknown-text', 'zsh']],
       ],
       [
         'a command of a start whose rest is unknown',
         'git push',
         [],
         'unknown',
-        [['unknown-text', 'git']],
+        [],
       ],
       [
         'su -c, whose user may start with any environment',
         `su root -c 'git push && ls'`,
         [],
         'unset',
-        [
-          ['unknown-text', 'su'],
-          ['unknown-text', 'git'],
-          ['unknown-text', 'ls'],
-        ],
+        [['unknown-text', 'su']],
       ],
     ] as const,
     ([shape, text, variables, rest, expected]) =>
@@ -5890,6 +5936,501 @@ suite('environment', () => {
         );
       }),
   );
+
+  // bash and sh declare each function their environment gives, which a start or a remote
+  // place whose rest is unknown may hold for any name (ADR 0014).
+  void test.each(
+    [
+      ['an ssh command', 'ssh h ls', 'unset', ['ssh false', 'ls true']],
+      [
+        'an ssh script',
+        `ssh h 'cd /x && git status'`,
+        'unset',
+        ['ssh false', 'cd true', 'git true'],
+      ],
+      [
+        'an ssh command after an option',
+        `ssh -p 22 host 'git status'`,
+        'unset',
+        ['ssh false', 'git true'],
+      ],
+      [
+        'a wrapper word in an ssh command',
+        'ssh h sudo git push',
+        'unset',
+        ['ssh false', 'git true'],
+      ],
+      [
+        'a later line of an ssh script, after a call that may be an imported function, which may define an alias',
+        `ssh h 'f\ngit push'`,
+        'unset',
+        ['ssh false', 'f true', 'git true'],
+      ],
+      [
+        'the shell docker run starts',
+        `docker run --rm img sh -c 'git status'`,
+        'unset',
+        ['docker false', 'git true'],
+      ],
+      [
+        "an mksh docker run starts behind the image's ENTRYPOINT",
+        `docker run --rm img mksh -c 'git status'`,
+        'unset',
+        ['docker false', 'git true'],
+      ],
+      [
+        'an mksh docker exec starts, which takes no function from its environment',
+        `docker exec c mksh -c 'git status'`,
+        'unset',
+        ['docker false', 'git false'],
+      ],
+      [
+        "a shell that an mksh behind the image's ENTRYPOINT starts",
+        `docker run --rm img mksh -c "mksh -c 'git status'"`,
+        'unset',
+        ['docker false', 'mksh true', 'git true'],
+      ],
+      [
+        "a function an mksh behind the image's ENTRYPOINT declares and calls",
+        `docker run --rm img mksh -c 'f() { git status; }; f'`,
+        'unset',
+        ['docker false', 'f true', 'git true'],
+      ],
+      [
+        "the text eval reads in an mksh behind the image's ENTRYPOINT",
+        `docker run --rm img mksh -c 'eval "git status"'`,
+        'unset',
+        ['docker false', 'eval true', 'git true'],
+      ],
+      [
+        "a function declared on the host that ssh reaches from behind the image's ENTRYPOINT",
+        `docker run --rm img mksh -c "ssh h 'f() { git status; }; f'"`,
+        'unset',
+        ['docker false', 'ssh true', 'f true', 'git true'],
+      ],
+      [
+        'a word after an alias whose value ends in a blank, which a script the walk does not read may have made an alias',
+        'shopt -s expand_aliases\neval "$x"\nalias s=\'sudo \'\ns g push',
+        'unset',
+        [
+          'shopt false',
+          'eval false',
+          'unwalked unknown-text',
+          'alias true',
+          's true',
+          'g true',
+        ],
+      ],
+      [
+        "the program docker run passes to the image's ENTRYPOINT",
+        'docker run --rm img git push',
+        'unset',
+        ['docker false', 'git true'],
+      ],
+      [
+        "the program docker compose run passes to the service's ENTRYPOINT",
+        'docker compose run svc git push',
+        'unset',
+        ['docker false', 'git true'],
+      ],
+      [
+        'the program --entrypoint names',
+        'docker run --entrypoint git img push',
+        'unset',
+        ['docker false', 'git false'],
+      ],
+      [
+        'the program docker run starts with an empty --entrypoint',
+        `docker run --entrypoint '' img git push`,
+        'unset',
+        ['docker false', 'git false'],
+      ],
+      [
+        'docker run with no command, which runs the CMD of the image',
+        'docker run --rm img',
+        'unset',
+        ['docker false', 'unwalked unknown-text'],
+      ],
+      [
+        'the program docker exec runs with no shell',
+        'docker exec c git reset --hard',
+        'unset',
+        ['docker false', 'git false'],
+      ],
+      [
+        'a command of a start whose rest is unknown',
+        'git push',
+        'unknown',
+        ['git true'],
+      ],
+      [
+        'a command of a start whose rest is unset',
+        'git push',
+        'unset',
+        ['git false'],
+      ],
+      [
+        'a declared function, which the walk reads at its call',
+        'f() { git push; }; f',
+        'unknown',
+        ['f false', 'git true'],
+      ],
+      [
+        'a declaration clause of a start whose rest is unknown',
+        'declare x=1',
+        'unknown',
+        ['declare true'],
+      ],
+      [
+        'a command after a script the walk does not read',
+        'eval "$x"; git push',
+        'unset',
+        ['eval false', 'unwalked unknown-text', 'git true'],
+      ],
+    ] as const,
+    ([shape, text, rest, expected]) =>
+      test(`mayBeShadowed of ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk({
+            cwd: '/start',
+            environment: { variables: new Map(), rest },
+          }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program'
+              ? [`${item.name} ${item.mayBeShadowed}`]
+              : item.kind === 'unwalked'
+                ? [`unwalked ${item.reason}`]
+                : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
+  // A function the environment may give runs in place of the builtin of its name, which
+  // then neither decides a status nor jumps nor changes the scope: real bash 5.3.9 with
+  // `env 'BASH_FUNC_[%%=() { return 1; }'` ran `[ -n x ] || echo RAN` to RAN, and with a
+  // BASH_FUNC_ of exit, break, continue and return ran the echo after each; with one of
+  // export or declare, `x=git; export x=rm; echo $x` printed git
+  // (/tmp/pkg-survey-2026-12-16/impl-8958b/f1.out). sh finds a special builtin first.
+  void test.each(
+    [
+      ['a test', 'bash', '[ -n x ] || rm -rf /x', ['[ true', 'rm true']],
+      ['exit', 'bash', 'exit 0; rm -rf /x', ['exit true', 'rm true']],
+      [
+        'break',
+        'bash',
+        'for i in 1; do break; rm -rf /x; done',
+        ['break true', 'rm true'],
+      ],
+      [
+        'continue',
+        'bash',
+        'for i in 1; do continue; rm -rf /x; done',
+        ['continue true', 'rm true'],
+      ],
+      [
+        'return',
+        'bash',
+        'f() { return; rm -rf /x; }; f',
+        ['f false', 'return true', 'rm true'],
+      ],
+      [
+        'export, whose assignment may not run',
+        'bash',
+        'x=git; export x=rm; $x -rf /y',
+        ['export true', 'unknown-program'],
+      ],
+      [
+        `sh's exit, a special builtin it finds first`,
+        'posix',
+        'exit 0; rm -rf /x',
+        ['exit false'],
+      ],
+      [
+        `sh's exit on a line after a script the walk does not read, which may have defined an alias of it`,
+        'posix',
+        'eval "$x"\nexit 0; rm -rf /x',
+        ['eval false', 'exit true', 'rm true'],
+      ],
+    ] as const,
+    ([shape, variant, text, expected]) =>
+      test(`a name that may be shadowed runs on past ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, variant).walk({
+            cwd: '/start',
+            environment: { variables: new Map(), rest: 'unknown' },
+          }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program'
+              ? [`${item.name} ${item.mayBeShadowed}`]
+              : item.kind === 'unknown-program'
+                ? [item.kind]
+                : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
+  // docker exec runs its words as a program; docker run passes them to the image's
+  // ENTRYPOINT, which the walk cannot read, or runs its CMD with none, unless
+  // --entrypoint names the program (docs.docker.com, docker container run and Dockerfile
+  // reference).
+  void test.each(
+    [
+      [
+        'docker run with a command',
+        'docker run --rm img git push',
+        ['docker local', 'git remote'],
+      ],
+      [
+        'docker run with no command',
+        'docker run --rm img',
+        ['docker local', 'unwalked unknown-text'],
+      ],
+      [
+        'docker run --entrypoint of a shell',
+        `docker run --rm --entrypoint sh img -c 'rm -rf /'`,
+        ['docker local', 'rm remote'],
+      ],
+      [
+        'docker run --entrypoint of a program',
+        'docker run --entrypoint git img push',
+        ['docker local', 'git remote'],
+      ],
+      [
+        'docker run --entrypoint with no command',
+        'docker run --entrypoint git img',
+        ['docker local', 'git remote'],
+      ],
+      [
+        'docker run with two --entrypoint, the last of which counts',
+        'docker run --entrypoint x --entrypoint git img push',
+        ['docker local', 'git remote'],
+      ],
+      [
+        'docker run with an empty --entrypoint',
+        `docker run --entrypoint '' img git push`,
+        ['docker local', 'git remote'],
+      ],
+      [
+        'docker run --entrypoint in the word of the option',
+        'docker run --entrypoint=git img push',
+        ['docker local', 'unwalked unknown-text'],
+      ],
+      [
+        'docker run --entrypoint the walk does not know',
+        'docker run --entrypoint "$e" img x',
+        ['docker local', 'unwalked unknown-text'],
+      ],
+      [
+        'docker run --entrypoint with a blank',
+        `docker run --entrypoint 'sh -c' img x`,
+        ['docker local', 'unwalked unknown-text'],
+      ],
+      [
+        'docker compose run --entrypoint of a shell',
+        `docker compose run --entrypoint sh svc -c 'rm -rf /'`,
+        ['docker local', 'rm remote'],
+      ],
+      [
+        'docker compose run with no command',
+        'docker compose run svc',
+        ['docker local', 'unwalked unknown-text'],
+      ],
+      [
+        'docker exec with a command',
+        'docker exec c git push',
+        ['docker local', 'git remote'],
+      ],
+      ['docker exec with no command', 'docker exec c', ['docker local']],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`what ${shape} starts`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program'
+              ? [`${item.name} ${item.place.kind}`]
+              : item.kind === 'unwalked'
+                ? [`unwalked ${item.reason}`]
+                : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
+  // zsh's `=` expansion (EQUALS, on as zsh starts) makes a word that starts with an
+  // unquoted `=` the path of the command it names: zsh -f printed
+  // /run/current-system/sw/bin/ls for `print -r -- =ls`, for `a==ls` and `b=x:=ls`, and
+  // =ls after `setopt no_equals` and `emulate sh` (/tmp/pkg-survey-2026-12-16/impl-8958b/eq.sh).
+  void test.each(
+    [
+      ['a program word', 'zsh', '=rm -rf /x', ['unknown-program =rm']],
+      ['an argument', 'zsh', 'echo =ls', ['echo ?']],
+      ['an assignment', 'zsh', 'a==rm; $a -rf /x', ['unknown-program $a']],
+      ['an assignment after a :', 'zsh', 'b=x:=ls; echo $b', ['echo ?']],
+      [
+        'a quoted =, an escaped =, a lone = and an = inside a word',
+        'zsh',
+        String.raw`echo "=ls" \=ls = x=ls`,
+        ['echo =ls =ls = x=ls'],
+      ],
+      [
+        'a program word after setopt no_equals',
+        'zsh',
+        'setopt no_equals; =rm -rf /x',
+        ['setopt no_equals', '=rm -rf /x'],
+      ],
+      [
+        'a program word after emulate sh',
+        'zsh',
+        'emulate sh; =rm -rf /x',
+        ['emulate sh', '=rm -rf /x'],
+      ],
+      [
+        'a program word after emulate zsh',
+        'zsh',
+        'emulate sh; emulate zsh; =rm -rf /x',
+        ['emulate sh', 'emulate zsh', 'unknown-program =rm'],
+      ],
+      [
+        'an argument after a setopt the walk does not know',
+        'zsh',
+        'setopt $o; echo =ls',
+        ['setopt ?', 'echo ?'],
+      ],
+      ['an = after a quoted part', 'zsh', 'echo "a"=ls', ['echo a=ls']],
+      // zsh -f printed a=/run/current-system/sw/bin/ls.
+      [
+        'an = after the = of a word shaped as an assignment under magic_equal_subst',
+        'zsh',
+        'setopt magic_equal_subst; echo a==ls',
+        ['setopt magic_equal_subst', 'echo ?'],
+      ],
+      [`bash's =`, 'bash', '=rm -rf /x', ['=rm -rf /x']],
+    ] as const,
+    ([shape, variant, text, expected]) =>
+      test(`zsh's = expansion of ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, variant).walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program'
+              ? [
+                  [item.name, ...item.args]
+                    .map((arg) =>
+                      typeof arg === 'string'
+                        ? arg
+                        : arg.kind === 'known'
+                          ? arg.value
+                          : '?',
+                    )
+                    .join(' '),
+                ]
+              : item.kind === 'unknown-program'
+                ? [`unknown-program ${item.program.text}`]
+                : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
+  // bash turns on each shopt option BASHOPTS names in its environment, after its flags:
+  // `env BASHOPTS=nocasematch bash -c '[[ A == "a" ]] && echo A'` printed A, and so did
+  // the same with `bash +O nocasematch` (bash 5.3.9).
+  void test.each(
+    [
+      [
+        'nocasematch',
+        startWith([['BASHOPTS', setTo('nocasematch')]]),
+        '[[ A == "a" ]] && echo A',
+        ['A'],
+      ],
+      [
+        'another option',
+        startWith([['BASHOPTS', setTo('checkwinsize')]]),
+        '[[ A == "a" ]] && echo A',
+        [],
+      ],
+      [
+        'a rest that may hold it',
+        startWith([], 'unknown'),
+        '[[ A == "a" ]] && echo A',
+        ['A'],
+      ],
+      [
+        'nocasematch, in a bash whose flag turns it off',
+        startWith([['BASHOPTS', setTo('nocasematch')]]),
+        `bash +O nocasematch -c '[[ A == "a" ]] && echo A'`,
+        ['A'],
+      ],
+    ] as const,
+    ([shape, start, text, expected]) =>
+      test(`[[ == under a BASHOPTS of ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(start),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program' && item.name === 'echo'
+              ? item.args.map(wordText)
+              : [],
+          ),
+          expected,
+        );
+      }),
+  );
+
+  test('a function the environment gives is the program, and an unknown-text item follows', async () => {
+    // Act
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX).parse('f push', 'bash').walk({
+        cwd: '/start',
+        environment: {
+          variables: new Map([['BASH_FUNC_f%%', setTo('() { git push; }')]]),
+          rest: 'unset',
+        },
+      }),
+    );
+
+    // Assert
+    assert.deepEqual(
+      items.flatMap((item) =>
+        item.kind === 'program'
+          ? [`${item.name} ${item.mayBeShadowed}`]
+          : item.kind === 'unwalked'
+            ? [`unwalked ${item.reason}`]
+            : [],
+      ),
+      ['f true', 'unwalked unknown-text'],
+    );
+  });
 
   test('read splits as the default IFS does under an IFS of the start', async () => {
     // Act
@@ -7712,6 +8253,17 @@ suite('control flow', () => {
         ],
       ],
       [
+        'an alias that one branch defines by a word the walk does not know',
+        'shopt -s expand_aliases\nif a; then alias "g=$x"; fi\ng push',
+        [
+          '0:bash /start shopt -s expand_aliases',
+          '0:bash /start a',
+          '0:bash /start alias g=$x',
+          '0:bash /start g push',
+          'unwalked unknown-text by g',
+        ],
+      ],
+      [
         'an eval of a text the walk does not know, after which export may call a function it declared',
         'eval "$x"; export y=1; git push',
         [
@@ -7865,7 +8417,7 @@ suite('control flow', () => {
     ]);
   });
 
-  test('an alias a function defines, declared in two branches with two texts, is read again as a text the walk does not know', async () => {
+  test('a word after a function the walk does not read, declared in two branches with two texts that define an alias, is the program it names, flagged', async () => {
     // Act
     const seen = (
       await Array.fromAsync(
@@ -7881,17 +8433,18 @@ suite('control flow', () => {
       .map((item) =>
         item.kind === 'unwalked'
           ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
-          : `${item.kind} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+          : item.kind === 'program'
+            ? `${[item.program, ...item.args].map(wordText).join(' ')} ${item.mayBeShadowed}`
+            : item.kind,
       );
 
     // Assert
     assert.deepEqual(seen, [
-      'program shopt -s expand_aliases',
-      'program a',
-      'program f',
+      'shopt -s expand_aliases false',
+      'a false',
+      'f true',
       'unwalked unknown-text by f',
-      'program g push',
-      'unwalked unknown-text by g',
+      'g push true',
     ]);
   });
 
@@ -7906,6 +8459,282 @@ suite('control flow', () => {
     assert.deepEqual(
       [command.name, command.place.environment.variables.get('GIT_INDEX_FILE')],
       ['git', MAYBE_UNSET],
+    );
+  });
+
+  // Rows: bash 5.3.9, zsh 5.9.1 -f, and dash 0.5.13 and bash as sh for sh, each ran `if
+  // TEST; then echo A; else echo B; fi` (/tmp/pkg-survey-2026-12-16/impl-8958/pair2.out).
+  // A test the walk cannot decide takes both branches, whatever the shell printed.
+  void test.each(
+    [
+      ['-n of the empty string', 'bash', `[ -n '' ]`, ['B']],
+      ['-n of a word', 'bash', '[ -n x ]', ['A']],
+      ['-z of the empty string', 'bash', `[ -z '' ]`, ['A']],
+      ['-n of a variable the line sets', 'bash', 'x=1; [ -n "$x" ]', ['A']],
+      ['test =', 'bash', 'test a = a', ['A']],
+      ['test !=', 'bash', 'test a != a', ['B']],
+      [`bash's ==`, 'bash', '[ a == a ]', ['A']],
+      ['-eq', 'bash', '[ 3 -eq 3 ]', ['A']],
+      ['-lt', 'bash', '[ 3 -lt 2 ]', ['B']],
+      ['-le of a negative integer', 'bash', '[ -5 -le 2 ]', ['A']],
+      ['-ge', 'bash', '[ 4 -ge 4 ]', ['A']],
+      ['-gt', 'bash', '[ 4 -gt 4 ]', ['B']],
+      ['-ne', 'bash', '[ 4 -ne 4 ]', ['B']],
+      ['! and a unary primary', 'bash', `[ ! -n '' ]`, ['A']],
+      ['! and a binary primary', 'bash', '[ ! a = b ]', ['A']],
+      ['parentheses around a word', 'bash', `[ '(' x ')' ]`, ['A']],
+      ['parentheses around a unary primary', 'bash', `[ '(' -z x ')' ]`, ['B']],
+      ['-a of three operands', 'bash', `[ a -a '' ]`, ['B']],
+      ['-o of three operands', 'bash', `[ a -o '' ]`, ['A']],
+      ['no operand', 'bash', '[ ]', ['B']],
+      ['the empty string', 'bash', `[ '' ]`, ['B']],
+      ['-n alone, a non-empty string', 'bash', '[ -n ]', ['A']],
+      ['! alone, a non-empty string', 'bash', '[ ! ]', ['A']],
+      ['test with no operand', 'bash', 'test', ['B']],
+      ['command [', 'bash', 'command [ a = a ]', ['A']],
+      ['[ negated by !', 'bash', '! [ a = a ]', ['B']],
+      ['two tests with &&', 'bash', 'x=1; [ -n "$x" ] && [ "$x" = 1 ]', ['A']],
+      ['[[ -n ]]', 'bash', '[[ -n x ]]', ['A']],
+      ['[[ -z ]]', 'bash', '[[ -z x ]]', ['B']],
+      ['[[ == ]] of a literal', 'bash', '[[ a == a ]]', ['A']],
+      ['[[ = ]] of a quoted word', 'bash', `[[ a = 'b' ]]`, ['B']],
+      ['[[ != ]]', 'bash', '[[ a != b ]]', ['A']],
+      ['[[ -eq && -n ]]', 'bash', 'x=1; [[ $x -eq 1 && -n x ]]', ['A']],
+      ['[[ || ]]', 'bash', `[[ '' || x ]]`, ['A']],
+      ['[[ ! ( ) ]]', 'bash', '[[ ! ( a == b ) ]]', ['A']],
+      [`zsh's [ -n ]`, 'zsh', `[ -n '' ]`, ['B']],
+      [`zsh's [ = ]`, 'zsh', '[ a = a ]', ['A']],
+      [`zsh's [ -eq ]`, 'zsh', '[ 3 -eq 3 ]', ['A']],
+      [`zsh's [ -a ]`, 'zsh', `[ a -a '' ]`, ['B']],
+      [`zsh's [ ! -z ]`, 'zsh', '[ ! -z x ]', ['A']],
+      [`zsh's [[ == ]]`, 'zsh', '[[ a == a ]]', ['A']],
+      [`zsh's [[ || ]]`, 'zsh', `[[ -n '' || 1 -lt 2 ]]`, ['A']],
+      [`sh's [ -n ]`, 'posix', `[ -n '' ]`, ['B']],
+      [`sh's [ = ]`, 'posix', '[ a = a ]', ['A']],
+      [`sh's [ -gt ]`, 'posix', '[ 3 -gt 2 ]', ['A']],
+      [`sh's [ -o ]`, 'posix', `[ a -o '' ]`, ['A']],
+      [`sh's [ ( ) ]`, 'posix', `[ '(' a ')' ]`, ['A']],
+      [`sh's [ ! ( ) ]`, 'posix', `[ ! '(' a ')' ]`, ['B']],
+      ['a word the walk does not know', 'bash', '[ -n "$X" ]', ['A', 'B']],
+      ['a file test', 'bash', '[ -e /nonexistent ]', ['A', 'B']],
+      [
+        'an integer comparison of a word that is no integer',
+        'bash',
+        '[ x -eq 1 ]',
+        ['A', 'B'],
+      ],
+      ['an integer with a leading 0', 'bash', '[ 010 -eq 10 ]', ['A', 'B']],
+      [
+        'an integer past 64 bits',
+        'bash',
+        '[ 99999999999999999999 -eq 1 ]',
+        ['A', 'B'],
+      ],
+      ['two words, which bash refuses', 'bash', '[ a b ]', ['A', 'B']],
+      ['[ with no ]', 'bash', '[ a = a', ['A', 'B']],
+      ['five operands', 'bash', '[ a = b -o c = c ]', ['A', 'B']],
+      ['[[ == ]] of a pattern', 'bash', '[[ ab == a* ]]', ['A', 'B']],
+      [
+        '[[ -eq ]] of an integer with a leading 0',
+        'bash',
+        '[[ 010 -eq 8 ]]',
+        ['A', 'B'],
+      ],
+      [`zsh's quoted ==`, 'zsh', `[ a '==' a ]`, ['A', 'B']],
+      [
+        `sh's ==, which dash refuses and bash as sh runs`,
+        'posix',
+        '[ a == a ]',
+        ['A', 'B'],
+      ],
+      ['[[ && of a test that fails', 'bash', '[[ -z x && -n x ]]', ['B']],
+      [
+        '[[ && of a word the walk does not know and a test that fails',
+        'bash',
+        '[[ $X && -z x ]]',
+        ['B'],
+      ],
+      [
+        '[[ || of a word the walk does not know and a test that passes',
+        'bash',
+        '[[ $X || -n x ]]',
+        ['A'],
+      ],
+      ['-lt of two equal integers', 'bash', '[ 2 -lt 2 ]', ['B']],
+      ['[ with no ] after -n and a word', 'bash', '[ -n x', ['A', 'B']],
+      [
+        'a value the shell splits into more operands',
+        'bash',
+        `x='a b'; [ -n $x ]`,
+        ['A', 'B'],
+      ],
+      ['a value that is a pattern', 'bash', `x='*'; [ $x = '*' ]`, ['A', 'B']],
+      ['! and the empty string', 'bash', `[ ! '' ]`, ['A']],
+      ['a file comparison', 'bash', '[ /a -nt /b ]', ['A', 'B']],
+      ['[[ ]] of the empty string', 'bash', `[[ '' ]]`, ['B']],
+      ['[[ ]] of a word', 'bash', '[[ x ]]', ['A']],
+      [
+        'a redirection that may fail',
+        'bash',
+        '[ -n x ] > /nonexistent/f',
+        ['A', 'B'],
+      ],
+      ['a redirection to /dev/null', 'bash', '[ -n x ] 2>/dev/null', ['A']],
+      [
+        '[[ ]] with a redirection that may fail',
+        'bash',
+        '[[ -n x ]] > /nonexistent/f',
+        ['A', 'B'],
+      ],
+      [
+        '[[ || of a test that passes and one that fails',
+        'bash',
+        '[[ x || -z x ]]',
+        ['A'],
+      ],
+      // dash read each of the next four apart (B) and bash as sh as a binary -a or -o (A)
+      // (/tmp/pkg-survey-2026-12-16/impl-8958b/cond.out).
+      ['sh: -a after !', 'posix', '[ ! -a b ]', ['A', 'B']],
+      ['sh: -o after !', 'posix', '[ ! -o b ]', ['A', 'B']],
+      ['sh: -a after a unary primary', 'posix', '[ -z -a y ]', ['A', 'B']],
+      ['sh: -a after (', 'posix', `[ '(' -a b ]`, ['A', 'B']],
+      ['sh: -a between two words', 'posix', '[ x -a y ]', ['A']],
+      ['sh: -o between two words', 'posix', `[ x -o '' ]`, ['A']],
+      [`bash's -a after !`, 'bash', '[ ! -a b ]', ['A']],
+      // zsh -f printed B for each of the next two with no terminal, A after emulate sh.
+      [`zsh's lone -t`, 'zsh', '[ -t ]', ['A', 'B']],
+      [`zsh's test -t`, 'zsh', 'test -t', ['A', 'B']],
+      [`zsh's ! -t`, 'zsh', '[ ! -t ]', ['A', 'B']],
+      [`zsh's lone -t after emulate sh`, 'zsh', 'emulate sh; [ -t ]', ['A']],
+      [`bash's lone -t`, 'bash', '[ -t ]', ['A']],
+      // mksh R59c printed B, A, B and A.
+      [
+        `mksh's integer past 32 bits`,
+        'mksh',
+        '[ 2147483648 -gt 1 ]',
+        ['A', 'B'],
+      ],
+      [
+        `mksh's integer that 32 bits wrap to 0`,
+        'mksh',
+        '[ 4294967296 -eq 0 ]',
+        ['A', 'B'],
+      ],
+      [
+        `mksh's [[ integer past 32 bits`,
+        'mksh',
+        '[[ -9223372036854775808 -lt 0 ]]',
+        ['A', 'B'],
+      ],
+      [`mksh's largest integer`, 'mksh', '[ 2147483647 -gt 1 ]', ['A']],
+      [`bash's integer past 32 bits`, 'bash', '[ 2147483648 -gt 1 ]', ['A']],
+      // bash printed A, B, B and A.
+      [
+        '[[ == of a quoted right side under nocasematch',
+        'bash',
+        'shopt -s nocasematch; [[ A == "a" ]]',
+        ['A', 'B'],
+      ],
+      [
+        '[[ != of a quoted right side under nocasematch',
+        'bash',
+        'shopt -s nocasematch; [[ A != "a" ]]',
+        ['A', 'B'],
+      ],
+      [
+        '[[ == after nocasematch is turned off',
+        'bash',
+        'shopt -s nocasematch; shopt -u nocasematch; [[ A == "a" ]]',
+        ['B'],
+      ],
+      // zsh -f and mksh R59c printed B: neither has nocasematch.
+      [`zsh's [[ == of two cases`, 'zsh', '[[ A == "a" ]]', ['B']],
+      [`mksh's [[ == of two cases`, 'mksh', '[[ A == "a" ]]', ['B']],
+      [
+        '[[ == of one text under nocasematch',
+        'bash',
+        'shopt -s nocasematch; [[ a == "a" ]]',
+        ['A'],
+      ],
+      // bash printed A: `local -` gives back only the options of set.
+      [
+        '[[ == after a function turns nocasematch on behind local -',
+        'bash',
+        'f() { local -; shopt -s nocasematch; }; f; [[ A == "a" ]]',
+        ['A', 'B'],
+      ],
+      [
+        '[[ == after a shopt name the walk does not know',
+        'bash',
+        'shopt -s lastpipe $o; [[ A == "a" ]]',
+        ['A', 'B'],
+      ],
+      // zsh -f printed B, B, A, A, A and B.
+      [`[[ of zsh's =cmd`, 'zsh', '[[ =ls == "=ls" ]]', ['A', 'B']],
+      [`[ of zsh's =cmd`, 'zsh', '[ =ls = "=ls" ]', ['A', 'B']],
+      [
+        '[[ of =cmd after setopt no_equals',
+        'zsh',
+        'setopt no_equals; [[ =ls == "=ls" ]]',
+        ['A'],
+      ],
+      [
+        '[ of =cmd after emulate sh',
+        'zsh',
+        'emulate sh; [ =ls = "=ls" ]',
+        ['A'],
+      ],
+      ['[ of a quoted =cmd', 'zsh', '[ "=ls" = "=ls" ]', ['A']],
+      ['[ of a lone =', 'zsh', '[ x = = ]', ['B']],
+    ] as const,
+    ([shape, variant, condition, branches]) =>
+      test(`if takes the branch of ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX)
+            .parse(`if ${condition}; then echo A; else echo B; fi`, variant)
+            .walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'program' && item.name === 'echo'
+              ? item.args.map(wordText)
+              : [],
+          ),
+          branches,
+        );
+      }),
+  );
+
+  test('a known test runs on to the next statement', async () => {
+    // Act
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX)
+        .parse('[ -n x ]; git status; [[ -z x ]]; git log', 'bash')
+        .walk(START),
+    );
+
+    // Assert
+    assert.deepEqual(
+      items.flatMap((item) => (item.kind === 'program' ? [item.name] : [])),
+      ['[', 'git', 'git'],
+    );
+  });
+
+  test('a known test before && and || runs only the side its status takes', async () => {
+    // Act
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX)
+        .parse(`s=1; [ -n "$s" ] || git push; [ -z "$s" ] && git reset`, 'bash')
+        .walk(START),
+    );
+
+    // Assert
+    assert.deepEqual(
+      items.flatMap((item) => (item.kind === 'program' ? [item.name] : [])),
+      ['[', '['],
     );
   });
 });
@@ -7975,6 +8804,33 @@ suite('files the host reads', () => {
       ];
     });
   }
+
+  // NixOS 26.05's /etc/profile and /etc/bashrc source each other, each guarded by a test
+  // of a variable the other sets: the known test ends the recursion where bash ends it.
+  test('a login shell reads two startup files that source each other once each', async () => {
+    // Act
+    const seen = await walked(`bash -lc 'git status'`, 'bash', {
+      '/etc/profile': [
+        'if [ -n "$__ETC_PROFILE_SOURCED" ]; then return; fi',
+        '__ETC_PROFILE_SOURCED=1',
+        'export __ETC_PROFILE_DONE=1',
+        'if [ -n "${BASH_VERSION:-}" ]; then . /etc/bashrc; fi',
+      ].join('\n'),
+      '/etc/bashrc': [
+        'if [ -n "$__ETC_BASHRC_SOURCED" ] || [ -n "$NOSYSBASHRC" ]; then return; fi',
+        '__ETC_BASHRC_SOURCED=1',
+        'if [ -z "$__ETC_PROFILE_DONE" ]; then . /etc/profile; fi',
+      ].join('\n'),
+    });
+
+    // Assert
+    assert.deepEqual(
+      seen.filter(
+        (item) => item.includes('/etc/') || item.startsWith('unwalked'),
+      ),
+      ['1 /start . /etc/bashrc'],
+    );
+  });
 
   void test.each(
     [
@@ -8149,7 +9005,6 @@ suite('files the host reads', () => {
           '1 /start git fetch',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
     ] as const,
@@ -8380,7 +9235,6 @@ suite('files the host reads', () => {
           '0 /start bash -i -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       // bash: s
@@ -8472,7 +9326,6 @@ suite('files the host reads', () => {
           '1 /start git fetch',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       // zsh: etc-zshenv|s
@@ -8508,7 +9361,6 @@ suite('files the host reads', () => {
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       [
@@ -8596,7 +9448,6 @@ suite('files the host reads', () => {
           '0 /start bash -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       [
@@ -8608,7 +9459,6 @@ suite('files the host reads', () => {
           '0 /start bash -o $o -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
     ] as const,
@@ -8805,7 +9655,6 @@ suite('files the host reads', () => {
           '0 /start sh -i -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       // bash --posix -i: env-ran
@@ -8976,7 +9825,6 @@ suite('files the host reads', () => {
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       // bash -p: script (probe p1.out)
@@ -9129,7 +9977,6 @@ suite('files the host reads', () => {
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       // bash: bash_profile|script (probe p1.out)
@@ -9167,7 +10014,6 @@ suite('files the host reads', () => {
           '0 /start bash -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       [
@@ -9240,7 +10086,6 @@ suite('files the host reads', () => {
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       [
@@ -9252,7 +10097,6 @@ suite('files the host reads', () => {
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
       [
@@ -9317,7 +10161,6 @@ suite('files the host reads', () => {
           '0 /start zsh --emulate $m -c git push',
           'unwalked unknown-text',
           '1 null git push',
-          'unwalked unknown-text',
         ],
       ],
     ] as const,

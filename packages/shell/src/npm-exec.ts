@@ -126,22 +126,16 @@ function unknownKey(npm: NpmParser, key: string): boolean {
  * - `node-options`: @npmcli/config's set-envs.js exports it as NODE_OPTIONS to the
  *   command, whose `--require` runs a file in each node it starts.
  * - `editor`: set-envs.js exports it as EDITOR to the command.
- * - `node-gyp`: set-envs.js exports it, and npm runs it to build a package with native
- *   code that npx installs.
- * - `git`: pacote runs it to fetch a package from a git spec that npx installs.
  *
  * Not in the list: `shell` (only `npm explore`), `browser` and `viewer` (only npm's docs,
  * help and fund), `ignore-scripts` (npm exec still runs the command through the
- * script-shell), and the config files (`userconfig`, `globalconfig`, `prefix`), which the
- * walk does not read (ADR 0006).
+ * script-shell), the install-only keys `node-gyp` (npm runs it to build a package with
+ * native code that npx installs) and `git` (pacote runs it to fetch a package from a git
+ * spec): an install already runs the package's own install scripts, which the walk does
+ * not read, and neither changes the program npx runs or how it runs; and the config files
+ * (`userconfig`, `globalconfig`, `prefix`), which the walk does not read (ADR 0006).
  */
-export const PROGRAM_KEYS = [
-  'script-shell',
-  'node-options',
-  'editor',
-  'node-gyp',
-  'git',
-] as const;
+export const PROGRAM_KEYS = ['script-shell', 'node-options', 'editor'] as const;
 
 /**
  * The mark in front of a word whose value the walk does not know. No option of npm starts
@@ -157,7 +151,11 @@ export const UNKNOWN = '\0';
  * an option whose effect the walk cannot tell, nothing it can name.
  */
 export type NpmExec =
-  | { readonly kind: 'command'; readonly words: readonly number[] }
+  | {
+      readonly kind: 'command';
+      readonly words: readonly number[];
+      readonly nodeGyp: boolean;
+    }
   | { readonly kind: 'call'; readonly script: string }
   | { readonly kind: 'stdin' }
   | { readonly kind: 'unknown-option'; readonly option: string };
@@ -243,6 +241,10 @@ export function npmExec(
   if (parsed['versions'] || parsed['version'] || parsed['usage']) return null;
   const program = PROGRAM_KEYS.find((name) => parsed[name] !== undefined);
   if (program !== undefined) return unknown(`--${program}`);
+  // node-gyp names what run-script's node-gyp shim runs (see walk.ts npmShimmed): npm
+  // exports it to the command, whose node-gyp words the walk then reads under it, while a
+  // script of --call or stdin may run node-gyp where the walk does not see the option.
+  const nodeGyp = parsed['node-gyp'] !== undefined;
   const call = parsed['call'];
   if (typeof call === 'string' && call !== '') {
     // npm's exec.js: `if (call && args.length) throw this.usageError()`.
@@ -250,12 +252,14 @@ export function npmExec(
     // option, and the command after it may run.
     if (rest.length > 0)
       return call.startsWith(UNKNOWN) ? unknown('--call') : null;
-    return { kind: 'call', script: call };
+    return nodeGyp ? unknown('--node-gyp') : { kind: 'call', script: call };
   }
-  if (rest.length === 0) return { kind: 'stdin' };
+  if (rest.length === 0)
+    return nodeGyp ? unknown('--node-gyp') : { kind: 'stdin' };
   return {
     kind: 'command',
     words: positional.slice(1).map((i) => origins[i]!),
+    nodeGyp,
   };
 }
 

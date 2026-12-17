@@ -17,7 +17,9 @@ export type OptionState = boolean | null;
 // `sourcepath` (shopt sourcepath, on as bash starts) makes `.` and `source` look a name
 // without a `/` up in PATH, where off they read it from the folder; dash and bash in POSIX
 // mode always look it up in PATH (probed: `shopt -u sourcepath; set -o posix; . x.sh`
-// finds no x.sh of the folder).
+// finds no x.sh of the folder); `nocasematch` (shopt nocasematch) makes the = == and !=
+// of `[[ ]]` and the patterns of `case` match with case ignored, a quoted right side too
+// (bash(1) shopt; probed: `shopt -s nocasematch; [[ A == "a" ]]` passes).
 export interface BashOptions {
   readonly variant: 'bash' | 'posix';
   readonly allexport: OptionState;
@@ -26,6 +28,7 @@ export interface BashOptions {
   readonly cdableVars: OptionState;
   readonly lastpipe: OptionState;
   readonly sourcepath: OptionState;
+  readonly nocasematch: OptionState;
 }
 
 // zsh 5.9.1: all_export, chase_links (cd goes by the links), chase_dots (a `..` goes by
@@ -38,7 +41,11 @@ export interface BashOptions {
 // posix_builtins, which sh and ksh emulation set, under which a `.` that reads no file ends
 // the shell and keeps its own assignments, and path_dirs (-Q), under which `.` searches
 // PATH for a name with a `/` too (probed: `emulate sh; . ./missing`, `setopt pathdirs`;
-// no emulation sets path_dirs).
+// no emulation sets path_dirs), and equals, on as zsh starts and off in any emulation but
+// zsh's, under which a word that starts with an unquoted `=` is the path of the command it
+// names (zshexpn(1) `=` expansion; probed: `print -r -- =ls` prints
+// /run/current-system/sw/bin/ls, and `=ls` after `emulate sh`, `emulate csh` or `setopt
+// no_equals`).
 export interface ZshOptions {
   readonly variant: 'zsh';
   readonly allexport: OptionState;
@@ -51,6 +58,7 @@ export interface ZshOptions {
   readonly rcs: OptionState;
   readonly posixBuiltins: OptionState;
   readonly pathDirs: OptionState;
+  readonly equals: OptionState;
 }
 
 // mksh R59c: allexport (set -a) and physical (set -o physical). Not probed.
@@ -78,6 +86,7 @@ const BASH_FIELDS: readonly BashField[] = [
   'cdableVars',
   'lastpipe',
   'sourcepath',
+  'nocasematch',
 ];
 const ZSH_FIELDS: readonly ZshField[] = [
   'allexport',
@@ -90,6 +99,7 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'rcs',
   'posixBuiltins',
   'pathDirs',
+  'equals',
 ];
 const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'physical'];
 
@@ -157,8 +167,8 @@ export const joinOptions = (a: ShellOptions, b: ShellOptions): ShellOptions =>
 export const forgetOptions = (options: ShellOptions): ShellOptions =>
   zip(options, options, () => null);
 
-// Each option as a shell starts with no option given: off, but zsh's rcs and bash's
-// sourcepath, which are on.
+// Each option as a shell starts with no option given: off, but zsh's rcs and equals and
+// bash's sourcepath, which are on.
 export const ZSH_DEFAULTS: ZshOptions = {
   variant: 'zsh',
   allexport: false,
@@ -171,6 +181,7 @@ export const ZSH_DEFAULTS: ZshOptions = {
   rcs: true,
   posixBuiltins: false,
   pathDirs: false,
+  equals: true,
 };
 
 function defaults(variant: ShellVariant): ShellOptions {
@@ -184,6 +195,7 @@ function defaults(variant: ShellVariant): ShellOptions {
     cdableVars: false,
     lastpipe: false,
     sourcepath: true,
+    nocasematch: false,
   };
 }
 
@@ -226,6 +238,7 @@ export function startOptions(
     posix,
     cdableVars: turns(bashopts('cdable_vars')),
     lastpipe: turns(bashopts('lastpipe')),
+    nocasematch: turns(bashopts('nocasematch')),
   };
 }
 
@@ -254,6 +267,7 @@ export function flagged(
     posix: keep(start.posix, options.posix),
     cdableVars: keep(start.cdableVars, options.cdableVars),
     lastpipe: keep(start.lastpipe, options.lastpipe),
+    nocasematch: keep(start.nocasematch, options.nocasematch),
     sourcepath:
       options.sourcepath === start.sourcepath ? start.sourcepath : null,
   };
@@ -320,6 +334,7 @@ const BASH_SHOPT: Readonly<Record<string, Field>> = {
   cdable_vars: 'cdableVars',
   lastpipe: 'lastpipe',
   sourcepath: 'sourcepath',
+  nocasematch: 'nocasematch',
 };
 // zsh's names of the options held here, each folded as optlookup folds it, with the one
 // alias of OPTION ALIASES in zshoptions(1) that names one of them: physical is
@@ -336,6 +351,7 @@ const ZSH_NAMES: Readonly<Record<string, Field>> = {
   rcs: 'rcs',
   posixbuiltins: 'posixBuiltins',
   pathdirs: 'pathDirs',
+  equals: 'equals',
 };
 
 // The options after a `set -LETTER` (on) or `set +LETTER` (off).
@@ -399,7 +415,13 @@ export function forgetNamed(
 ): ShellOptions {
   if (!isBashOptions(options)) return forgetOptions(options);
   return kind === 'shopt'
-    ? { ...options, cdableVars: null, lastpipe: null, sourcepath: null }
+    ? {
+        ...options,
+        cdableVars: null,
+        lastpipe: null,
+        sourcepath: null,
+        nocasematch: null,
+      }
     : { ...options, allexport: null, physical: null, posix: null };
 }
 
@@ -414,6 +436,7 @@ export function restored(saved: ShellOptions, now: ShellOptions): ShellOptions {
       cdableVars: now.cdableVars,
       lastpipe: now.lastpipe,
       sourcepath: now.sourcepath,
+      nocasematch: now.nocasematch,
     };
   return saved;
 }
