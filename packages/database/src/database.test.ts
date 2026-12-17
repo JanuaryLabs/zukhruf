@@ -299,6 +299,49 @@ void test.each(engines, ({ engine, connect }) =>
 );
 
 void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a transaction resolves with the value of its work once it has committed`, async () => {
+    await using connection = await connect();
+    const database = connection.database({ migrate: true });
+    await database.provision(declaration(database, 'test/notes', 'notes'), {
+      rows: 'keep',
+    });
+
+    const value = await database.transaction(async (transaction) => {
+      await insert(transaction, 'notes', 1);
+      return { inserted: 1 };
+    });
+
+    assert.deepEqual(
+      { value, ids: await ids(database, 'notes') },
+      { value: { inserted: 1 }, ids: [1] },
+    );
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a transaction of a bound database resolves with the value of its own work`, async () => {
+    await using connection = await connect();
+    const database = connection.database({ migrate: true });
+    await database.provision(declaration(database, 'test/notes', 'notes'), {
+      rows: 'keep',
+    });
+
+    const value = await database.transaction(async (transaction) => {
+      const inner = await transaction.transaction(async (joined) => {
+        await insert(joined, 'notes', 1);
+        return 'inner';
+      });
+      return { inner };
+    });
+
+    assert.deepEqual(
+      { value, ids: await ids(database, 'notes') },
+      { value: { inner: 'inner' }, ids: [1] },
+    );
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
   test(`${engine}: a transaction of a bound database joins its transaction, and rolls back with it`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });

@@ -29,16 +29,18 @@ export class SqliteDatabase {
   }
 
   /**
-   * Runs work in a transaction: commits when work resolves, rolls back when it
-   * rejects. Work gets a database bound to the transaction, which shares the
+   * Runs work in a transaction: commits when work resolves and gives back its
+   * value, rolls back when it rejects (sql ADR 0017). Work gets a database bound to the transaction, which shares the
    * provisions of this one. A transaction of a bound database joins it, as on
    * Postgres and SQL Server (sql ADR 0013). The transactions of one connection
    * run one at a time.
    */
-  async transaction(
-    work: (transaction: SqliteDatabase) => Promise<void>,
-  ): Promise<void> {
-    await this.#session.transaction((session) => work(this.#bound(session)));
+  async transaction<T>(
+    work: (transaction: SqliteDatabase) => Promise<T>,
+  ): Promise<T> {
+    return await this.#session.transaction((session) =>
+      work(this.#bound(session)),
+    );
   }
 
   /**
@@ -101,13 +103,14 @@ class Shared {
       this.#inTransaction.add(declaration.name);
   }
 
-  async begin(enter: (session: Session) => Promise<void>): Promise<void> {
+  async begin<T>(enter: (session: Session) => Promise<T>): Promise<T> {
     using transaction = new TransactionSession(this);
     this.#inTransaction.clear();
     this.#connection.exec('BEGIN IMMEDIATE');
     try {
-      await enter(transaction);
+      const value = await enter(transaction);
       this.#connection.exec('COMMIT');
+      return value;
     } catch (error) {
       // After some errors SQLite ends the transaction itself, and a ROLLBACK
       // then would replace the original error (sqlite-transaction ADR 0001).
@@ -122,7 +125,7 @@ class Shared {
 
 type Session = {
   readonly shared: Shared;
-  transaction(enter: (session: Session) => Promise<void>): Promise<void>;
+  transaction<T>(enter: (session: Session) => Promise<T>): Promise<T>;
 };
 
 class RootSession implements Session {
@@ -132,8 +135,8 @@ class RootSession implements Session {
     this.shared = shared;
   }
 
-  async transaction(enter: (session: Session) => Promise<void>): Promise<void> {
-    await this.shared.lock.run(() => this.shared.begin(enter), {
+  async transaction<T>(enter: (session: Session) => Promise<T>): Promise<T> {
+    return await this.shared.lock.run(() => this.shared.begin(enter), {
       signal: undefined,
     });
   }
@@ -149,12 +152,12 @@ class TransactionSession implements Session, Disposable {
   }
 
   /** Joins the transaction, as on Postgres and SQL Server (sql ADR 0013). */
-  async transaction(enter: (session: Session) => Promise<void>): Promise<void> {
+  async transaction<T>(enter: (session: Session) => Promise<T>): Promise<T> {
     if (this.#lifetime.signal.aborted)
       throw new Error(
         'The transaction of this database has ended: run the work in a transaction of the root database.',
       );
-    await enter(this);
+    return await enter(this);
   }
 
   [Symbol.dispose](): void {

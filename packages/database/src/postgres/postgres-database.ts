@@ -33,17 +33,18 @@ export class PostgresDatabase {
 
   /**
    * Runs work in a transaction of the queryable (sql ADR 0006): commits when
-   * work resolves, rolls back when it rejects. Work gets a database bound to
-   * the transaction, which shares the provisions of this one.
+   * work resolves and gives back its value, rolls back when it rejects (sql
+   * ADR 0017). Work gets a database bound to the transaction, which shares the
+   * provisions of this one.
    */
-  async transaction(
-    work: (transaction: PostgresDatabase) => Promise<void>,
+  async transaction<T>(
+    work: (transaction: PostgresDatabase) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
-  ): Promise<void> {
-    await this.queryable.transaction(
+  ): Promise<T> {
+    return await this.queryable.transaction(
       (transaction) => work(this.#bound(transaction)),
       options,
     );

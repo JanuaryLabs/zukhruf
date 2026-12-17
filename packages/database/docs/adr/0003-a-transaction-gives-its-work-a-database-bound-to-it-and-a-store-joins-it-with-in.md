@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (#9063).
 
+Amended 2026-12-17: a transaction gives back the value of its work, as @zukhruf/sql [ADR 0017](../../../sql/docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) rules: `transaction<T>(work: (transaction) => Promise<T>)` commits, then resolves with the value of `work`, not `Promise<void>` as point 1 says; a throw still rolls back and rejects, and a transaction of a bound database resolves with the value of its own work (#9102).
+
 Decision-makers: the session a9043e99, for Ezz's review.
 
 Two stores of one database must sometimes write in one transaction: deepagents admits a message and records it in its outbox; elt commits its output with its checkpoint. Today each place does this its own way: `bind(tx)` on each Postgres store of deepagents, a `Proxy` in `SqliteAdmissionGate`, and a write callback in `@zukhruf/checkpoint`.

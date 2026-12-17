@@ -24,10 +24,10 @@ export class SqlServerDatabase {
     }): Promise<void>;
     readonly queryable: SqlServerQueryable;
     readonly schema: string;
-    transaction(work: (transaction: SqlServerDatabase) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: SqlServerDatabase) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // (No @packageDocumentation comment for this package)

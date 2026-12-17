@@ -24,10 +24,10 @@ export class PostgresDatabase {
     }): Promise<void>;
     readonly queryable: PostgresQueryable;
     readonly schema: string;
-    transaction(work: (transaction: PostgresDatabase) => Promise<void>, options?: {
+    transaction<T>(work: (transaction: PostgresDatabase) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<void>;
+    }): Promise<T>;
 }
 
 // (No @packageDocumentation comment for this package)
