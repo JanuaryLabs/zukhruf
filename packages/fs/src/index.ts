@@ -11,6 +11,7 @@ export { isErrno } from './errno.ts';
 export { FileLock } from './file-lock.ts';
 export type { DirEntry, FileSystem } from './file-system.ts';
 export { glob } from './glob.ts';
+export { readFile } from './read-file.ts';
 export { assertLocalDirectory } from './local-directory.ts';
 export { NetworkDirectoryError } from './network-directory-error.ts';
 export { patiently } from './patiently.ts';

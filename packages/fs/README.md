@@ -342,7 +342,7 @@ An evaluation reads its data from files: a test collection, or the rows of a dat
 ```ts
 import { getHFHubCachePath } from '@huggingface/hub';
 
-import { DirFileSystem } from '@zukhruf/fs';
+import { DirFileSystem, readFile } from '@zukhruf/fs';
 import { HfFileSystem } from '@zukhruf/fs/hugging-face';
 
 // A Hub dataset at a commit, read through the cache of Python's huggingface_hub.
@@ -358,13 +358,13 @@ console.log(await scifact.snapshot());
 
 // A folder on the disk.
 const backlog = new DirFileSystem('apps/agent-backlog/data/agent-backlog');
-await using card = await backlog.open('README.md');
-const configs = await card.readFile('utf8');
+const card = await readFile(backlog, 'README.md', 'utf8');
 console.log(await backlog.snapshot());
 // h1:<base64 of Go's directory hash of every file of the folder>
 ```
 
 - `open(name)` gives Node's `FileHandle`, opened for reading. It reads a whole file (`readFile('utf8')`), its lines (`readLines()`), a stream (`readableWebStream()`), or bytes at a position (`read`), as a parquet reader needs. Close it with `await using` ([ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md)).
+- `readFile(fileSystem, name)` gives the bytes of a whole file as a `Buffer`, and `readFile(fileSystem, name, encoding)` its text, as `readFile` of `node:fs/promises` does. It opens the file with `open`, reads it to the end and closes it, as Go's `fs.ReadFile` does. It rejects as `open` does.
 - A name is relative, with `/` between its folders, and valid as `fs.ValidPath` of Go says, as a path of `TemporaryFiles` is. Thus no name leaves the root.
 - A name with no file rejects with `FileNotFoundError`. Catch the class; no method asks first whether a file exists ([ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md)).
 - The snapshot of a `DirFileSystem` is `dirhash.HashDir(root, "", dirhash.Hash1)` of Go, the `h1:` of `go.sum`: the base64 of the sha256 of the lines `<sha256 hex>  <name>\n`, one for each file under the root, in the byte order of the names. A file that no reader opens, such as a README, changes it too. The snapshot reads every file again, so a write between a read and the snapshot goes unseen ([ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md)).
@@ -381,15 +381,16 @@ console.log(await backlog.snapshot());
 
 ### The same concepts in other systems
 
-| Concept                           | Other systems                                                                                                                                                                                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A file system that opens a file   | Go [`io/fs.FS`](https://pkg.go.dev/io/fs#FS) `Open(name) (fs.File, error)`; .NET `IFileProvider` with `IFileInfo.CreateReadStream()` (`IFileInfo.cs:49` of dotnet/runtime); Python fsspec `AbstractFileSystem.open`; ML.NET `IMultiStreamSource.Open` |
-| A folder as a file system         | Go [`os.DirFS`](https://pkg.go.dev/os#DirFS); fsspec `DirFileSystem`; .NET `PhysicalFileProvider`                                                                                                                                                     |
-| A Hub repository as a file system | `HfFileSystem` of huggingface_hub, with paths `hf://datasets/<repo-id>[@<revision>]/<path>` (`hf_file_system.py:371,386`); `hf_hub_download` gives a path in the cache                                                                                |
-| A hash of a tree of files         | Go [`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), the `h1:` of `go.sum`; npm's `integrity`; `ir_datasets` `expected_md5`; the commit of a git repository                                                                 |
-| A missing file                    | Go `fs.ErrNotExist`; Node `ENOENT`; huggingface_hub `EntryNotFoundError`; .NET `IFileInfo.Exists` false                                                                                                                                               |
-| A listing of a folder             | Go [`fs.ReadDirFS`](https://pkg.go.dev/io/fs#ReadDirFS) `ReadDir(name) ([]DirEntry, error)`; fsspec `AbstractFileSystem.ls`; `HfFileSystem.ls` of huggingface_hub, with its `dircache`; `listFiles` of `@huggingface/hub`                             |
-| A glob over a file system         | fsspec `AbstractFileSystem.glob`, which Hugging Face `datasets` resolves `data_files` with; Go [`fs.Glob`](https://pkg.go.dev/io/fs#Glob); Node [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern)                    |
+| Concept                              | Other systems                                                                                                                                                                                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A file system that opens a file      | Go [`io/fs.FS`](https://pkg.go.dev/io/fs#FS) `Open(name) (fs.File, error)`; .NET `IFileProvider` with `IFileInfo.CreateReadStream()` (`IFileInfo.cs:49` of dotnet/runtime); Python fsspec `AbstractFileSystem.open`; ML.NET `IMultiStreamSource.Open` |
+| A folder as a file system            | Go [`os.DirFS`](https://pkg.go.dev/os#DirFS); fsspec `DirFileSystem`; .NET `PhysicalFileProvider`                                                                                                                                                     |
+| A Hub repository as a file system    | `HfFileSystem` of huggingface_hub, with paths `hf://datasets/<repo-id>[@<revision>]/<path>` (`hf_file_system.py:371,386`); `hf_hub_download` gives a path in the cache                                                                                |
+| A hash of a tree of files            | Go [`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), the `h1:` of `go.sum`; npm's `integrity`; `ir_datasets` `expected_md5`; the commit of a git repository                                                                 |
+| A whole file read from a file system | Go [`fs.ReadFile`](https://pkg.go.dev/io/fs#ReadFile) `ReadFile(fsys, name) ([]byte, error)`; fsspec `AbstractFileSystem.cat_file`; Node `readFile` of `node:fs/promises` on the disk                                                                 |
+| A missing file                       | Go `fs.ErrNotExist`; Node `ENOENT`; huggingface_hub `EntryNotFoundError`; .NET `IFileInfo.Exists` false                                                                                                                                               |
+| A listing of a folder                | Go [`fs.ReadDirFS`](https://pkg.go.dev/io/fs#ReadDirFS) `ReadDir(name) ([]DirEntry, error)`; fsspec `AbstractFileSystem.ls`; `HfFileSystem.ls` of huggingface_hub, with its `dircache`; `listFiles` of `@huggingface/hub`                             |
+| A glob over a file system            | fsspec `AbstractFileSystem.glob`, which Hugging Face `datasets` resolves `data_files` with; Go [`fs.Glob`](https://pkg.go.dev/io/fs#Glob); Node [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern)                    |
 
 ## List a folder, and find the files of a glob
 
@@ -583,6 +584,12 @@ class DirFileSystem implements FileSystem {
   snapshot(): Promise<string>; // h1:<base64 of Go's dirhash.Hash1 over every file under root>
 }
 function glob(fileSystem: FileSystem, pattern: string): Promise<string[]>; // pattern: Node's path.posix.matchesGlob
+function readFile(fileSystem: FileSystem, name: string): Promise<Buffer>;
+function readFile(
+  fileSystem: FileSystem,
+  name: string,
+  encoding: BufferEncoding,
+): Promise<string>;
 
 class FileNotFoundError extends Error {
   readonly path: string; // the name that open or readDir was given

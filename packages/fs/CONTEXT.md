@@ -69,7 +69,7 @@ No file is at the path, or a part of the path is a file and not a folder (`ENOEN
 _Avoid_: Absent, deleted (a missing file can also never have existed)
 
 **File system**:
-A tree of files that only reads. It opens a file by its name, lists the entries of a folder, and names the bytes that it holds with a snapshot. Go's `io/fs.FS` and `fs.ReadDirFS`.
+A tree of files that only reads. It opens a file by its name, lists the entries of a folder, and names the bytes that it holds with a snapshot. Go's `io/fs.FS` and `fs.ReadDirFS`. `readFile(fileSystem, name)` reads a whole file through `open`, as Go's `fs.ReadFile`.
 _Avoid_: Source (it names no kind of thing), provider, VFS (a VFS mounts files into the process)
 
 **Name**:

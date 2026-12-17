@@ -151,6 +151,12 @@ export class Presence implements Disposable {
 }
 
 // @public
+export function readFile(fileSystem: FileSystem, name: string): Promise<Buffer>;
+
+// @public
+export function readFile(fileSystem: FileSystem, name: string, encoding: BufferEncoding): Promise<string>;
+
+// @public
 export function safeFileName(key: string, longestSuffix: number): string;
 
 // @public
