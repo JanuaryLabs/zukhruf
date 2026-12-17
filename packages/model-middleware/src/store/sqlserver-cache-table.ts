@@ -1,20 +1,8 @@
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 
 import { type CacheTable, storeOptions } from './cache-table.ts';
-
-/**
- * One SQL Server identifier, as QUOTENAME makes it. A copy of quoteIdentifier
- * of `@zukhruf/sql/sqlserver`, whose module loads `mssql`: a host that builds a
- * SqliteDatabase must not load it (docs/copied-code.md).
- */
-function bracketed(name: string): string {
-  if (name.length > 128)
-    throw new RangeError(
-      `A SQL Server identifier has at most 128 characters; this name has ${name.length}.`,
-    );
-  return `[${name.replaceAll(']', ']]')}]`;
-}
 
 /**
  * The cache in a SQL Server table, `[key] VARCHAR(64) PRIMARY KEY, value
@@ -28,9 +16,9 @@ export class SqlServerCacheTable implements CacheTable {
 
   /** `table` is one identifier, which ModelCacheStore checked. */
   constructor(database: SqlServerDatabase, table: string) {
-    const schema = bracketed(database.schema);
+    const schema = quoteIdentifier(database.schema);
     this.#queryable = database.queryable;
-    this.#table = `${schema}.${bracketed(table)}`;
+    this.#table = `${schema}.${quoteIdentifier(table)}`;
     // The name and the table statement are those of SqlServerModelCacheStore,
     // so the ledger rows that it wrote still match.
     this.declaration = {

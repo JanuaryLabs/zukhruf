@@ -1,7 +1,8 @@
-import mssql from 'mssql';
+import type mssql from 'mssql';
 
-import { untilAborted } from '@zukhruf/async';
+import { Future, untilAborted } from '@zukhruf/async';
 
+import type { MssqlModule } from './mssql-module.ts';
 import {
   connectFailure,
   doomOnFatalError,
@@ -22,53 +23,52 @@ import {
 } from './sqlserver-transaction.ts';
 
 /** mssql's config of a connection string, with the pool settings over those of the string. */
-function fromConnectionString({
-  connectionString,
-  pool,
-}: SqlServerConnectionStringOptions): mssql.config {
-  const config = mssql.ConnectionPool.parseConnectionString(connectionString);
+function fromConnectionString(
+  driver: MssqlModule,
+  { connectionString, pool }: SqlServerConnectionStringOptions,
+): mssql.config {
+  const config = driver.ConnectionPool.parseConnectionString(connectionString);
   return { ...config, pool: { ...config.pool, ...pool } };
 }
+
+/** The module that a data source loaded at its first call, and the pool it built with it. */
+interface Loaded {
+  readonly driver: MssqlModule;
+  readonly pool: mssql.ConnectionPool;
+}
+
+/**
+ * Unused: no call came yet, so the data source loaded no mssql and built no
+ * pool. Used: the first call started the load, and every call waits for it.
+ */
+type Phase =
+  | { readonly name: 'unused' }
+  | { readonly name: 'used'; readonly loaded: Future<Loaded> };
+
+const UNUSED: Phase = { name: 'unused' };
 
 /** One mssql ConnectionPool with the settings that the stores need (ADR 0013). */
 export class SqlServerDataSource
   implements SqlServerQueryable, AsyncDisposable
 {
-  readonly #pool: mssql.ConnectionPool;
+  readonly #connection:
+    SqlServerDataSourceOptions | SqlServerConnectionStringOptions;
+  #phase: Phase = UNUSED;
 
   /**
    * Takes mssql's config, or an ADO.NET connection string with the settings of
    * the pool. mssql's own parser reads the string as its `ConnectionPool`
    * reads one (mssql/lib/base/connection-pool.js:59-61, :138-402); the pool
    * settings win over its `Max Pool Size` and `Min Pool Size`, and the
-   * settings that the package forces win over both (ADR 0015). Does not log
-   * in: the first call connects.
+   * settings that the package forces win over both (ADR 0015). Does not load
+   * mssql and does not log in: the first call loads mssql, builds the pool
+   * and connects (ADR 0018), so a string that mssql's parser refuses rejects
+   * that call.
    */
   constructor(
     connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
   ) {
-    const config =
-      'connectionString' in connection
-        ? fromConnectionString(connection)
-        : connection;
-    this.#pool = new mssql.ConnectionPool({
-      ...config,
-      requestTimeout: 0,
-      validateConnection: 'socket',
-      options: { ...config.options, abortTransactionOnError: true },
-      // tarn turns a missing acquireTimeoutMillis into 30000
-      // (tarn/dist/Pool.js:72); the largest delay of setTimeout lets the
-      // caller's signal end a wait first.
-      pool: { ...config.pool, acquireTimeoutMillis: 2_147_483_647 },
-      beforeConnect: (connection) => {
-        keepLoginRefusal(connection);
-        doomOnFatalError(connection);
-      },
-    });
-    // mssql emits 'error' where it also rejects the call that failed with the
-    // same error (mssql/lib/base/connection-pool.js:418-421,
-    // lib/tedious/connection-pool.js:108-114); with no listener the process ends.
-    this.#pool.on('error', () => {});
+    this.#connection = connection;
   }
 
   async query(
@@ -77,8 +77,11 @@ export class SqlServerDataSource
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly SqlServerRow[]> {
     const signal = options?.signal;
-    const pool = await untilAborted(this.#connect(), signal);
-    return untilAborted(send(pool.request(), sql, parameters, signal), signal);
+    const { driver, pool } = await untilAborted(this.#connect(), signal);
+    return untilAborted(
+      send(driver, pool.request(), sql, parameters, signal),
+      signal,
+    );
   }
 
   /**
@@ -92,8 +95,8 @@ export class SqlServerDataSource
     options?: { readonly signal?: AbortSignal },
   ): AsyncGenerator<SqlServerRow, void, undefined> {
     const signal = options?.signal;
-    const pool = await untilAborted(this.#connect(), signal);
-    yield* stream(pool.request(), sql, parameters, signal).rows;
+    const { driver, pool } = await untilAborted(this.#connect(), signal);
+    yield* stream(driver, pool.request(), sql, parameters, signal).rows;
   }
 
   /** Commits when the work resolves and gives the work's value; rolls back when it throws, and rejects with its error. */
@@ -105,8 +108,8 @@ export class SqlServerDataSource
     },
   ): Promise<T> {
     const signal = options?.signal;
-    const pool = await untilAborted(this.#connect(), signal);
-    const open = new OpenTransaction(pool);
+    const { driver, pool } = await untilAborted(this.#connect(), signal);
+    const open = new OpenTransaction(driver, pool);
     await open.begin(options?.isolationLevel, signal);
     let value: T;
     try {
@@ -123,11 +126,16 @@ export class SqlServerDataSource
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
+    if (this.#phase.name === 'unused') return;
+    const [loaded] = await Promise.allSettled([this.#phase.loaded.wait()]);
+    // A load that failed built no pool; the call that started it got its error.
+    if (loaded.status === 'rejected') return;
+    const { pool } = loaded.value;
     // mssql refuses to close a pool while it connects (ECONNECTING,
     // mssql/lib/base/connection-pool.js:645-648), so a dispose joins that
     // connect first, whatever its outcome.
-    if (this.#pool.connecting) await Promise.allSettled([this.#pool.connect()]);
-    await this.#pool.close();
+    if (pool.connecting) await Promise.allSettled([pool.connect()]);
+    await pool.close();
   }
 
   /**
@@ -135,11 +143,43 @@ export class SqlServerDataSource
    * at once when the pool is connected, and connects again after a connect
    * that failed (mssql/lib/base/connection-pool.js:530-549).
    */
-  async #connect(): Promise<mssql.ConnectionPool> {
+  async #connect(): Promise<Loaded> {
+    if (this.#phase.name === 'unused')
+      this.#phase = { name: 'used', loaded: Future.run(() => this.#load()) };
+    const loaded = await this.#phase.loaded.wait();
     try {
-      return await this.#pool.connect();
+      await loaded.pool.connect();
     } catch (error) {
-      throw connectFailure(error);
+      throw connectFailure(loaded.driver, error);
     }
+    return loaded;
+  }
+
+  /** Loads mssql and builds the pool, once, at the first call (ADR 0018). */
+  async #load(): Promise<Loaded> {
+    const { default: driver } = await import('mssql');
+    const config =
+      'connectionString' in this.#connection
+        ? fromConnectionString(driver, this.#connection)
+        : this.#connection;
+    const pool = new driver.ConnectionPool({
+      ...config,
+      requestTimeout: 0,
+      validateConnection: 'socket',
+      options: { ...config.options, abortTransactionOnError: true },
+      // tarn turns a missing acquireTimeoutMillis into 30000
+      // (tarn/dist/Pool.js:72); the largest delay of setTimeout lets the
+      // caller's signal end a wait first.
+      pool: { ...config.pool, acquireTimeoutMillis: 2_147_483_647 },
+      beforeConnect: (connection) => {
+        keepLoginRefusal(connection);
+        doomOnFatalError(connection);
+      },
+    });
+    // mssql emits 'error' where it also rejects the call that failed with the
+    // same error (mssql/lib/base/connection-pool.js:418-421,
+    // lib/tedious/connection-pool.js:108-114); with no listener the process ends.
+    pool.on('error', () => {});
+    return { driver, pool };
   }
 }

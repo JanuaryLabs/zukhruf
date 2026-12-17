@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-16.
 
+Superseded in part on 2026-12-17 by [ADR 0018](./0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md) for when `./sqlserver` loads mssql: no module of the entry imports it when it loads, and a `SqlServerDataSource` loads it at its first call, so a package that imports the entry only for `quoteIdentifier` or the error classes needs no `mssql` installed.
+
 Change 1 is built (37883b08), with schema-drift's copy; the other 4 zukhruf places (retrieval, sqlite/federation, sqlite/changefeed, embeddings) move with change 2, since 3 of them would otherwise install mssql through @zukhruf/sql. Change 2 (backlog #8658) is built, after elt #8654 (d1c0323f), whose hosts of `./sqlserver` had to list mssql before a release without it reaches a fresh install (datahub #8655 is done, a1c81d9b). A packed build of it installs 2 packages in an empty folder, and `./sqlite` and `./postgres` load there with no mssql (2026-12-16).
 
 Decision-makers: Ezz, on 2026-12-16, accepted change 1 'as written' and change 2 '11 hosts follow'. From a cross-repo package survey (`/tmp/pkg-survey-2026-12-16/`) he chose to extract SQL identifier quoting. To the question "Where does the SQLite quoteIdentifier live?" he chose "A: sql/sqlite, mssql peer" over "B: sql/sqlite, mssql stays" (5 SQLite consumers take the SQL Server driver) and "C: sqlite-open exports it" (no new dependency; quoting is not an open concern).

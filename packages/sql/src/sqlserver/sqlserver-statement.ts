@@ -1,9 +1,10 @@
 import { addAbortListener } from 'node:events';
 
-import mssql from 'mssql';
+import type mssql from 'mssql';
 
 import { untilAborted } from '@zukhruf/async';
 
+import type { MssqlModule } from './mssql-module.ts';
 import {
   SqlServerConnectionClosedError,
   mapDriverError,
@@ -20,12 +21,13 @@ import type {
  * request, so the caller races it with the signal.
  */
 export async function send(
+  driver: MssqlModule,
   request: mssql.Request,
   sql: string,
   parameters: SqlServerParameters,
   signal: AbortSignal | undefined,
 ): Promise<readonly SqlServerRow[]> {
-  bind(request, parameters);
+  bind(driver, request, parameters);
   using _cancel =
     signal === undefined
       ? undefined
@@ -62,12 +64,13 @@ const LATER_RESULT_SET = Symbol('a later result set');
  * to its end, as `query` runs it.
  */
 export function stream(
+  driver: MssqlModule,
   request: mssql.Request,
   sql: string,
   parameters: SqlServerParameters,
   signal: AbortSignal | undefined,
 ): StreamedStatement {
-  bind(request, parameters);
+  bind(driver, request, parameters);
   const readable = request.toReadableStream();
   // mssql ends every request in stream mode with 'done', one that failed or
   // that was cancelled too, and emits each failure as 'error' before it
@@ -129,11 +132,15 @@ export function stream(
   return { rows: rows(), ended };
 }
 
-function bind(request: mssql.Request, parameters: SqlServerParameters): void {
+function bind(
+  driver: MssqlModule,
+  request: mssql.Request,
+  parameters: SqlServerParameters,
+): void {
   for (const [name, value] of Object.entries(parameters)) {
     // mssql sends a Date as DateTime (mssql/lib/shared.js:38), which rounds to
     // 1/300 s; every other value keeps mssql's type (shared.js:46-98).
-    if (value instanceof Date) request.input(name, mssql.DateTime2(7), value);
+    if (value instanceof Date) request.input(name, driver.DateTime2(7), value);
     else request.input(name, value);
   }
 }

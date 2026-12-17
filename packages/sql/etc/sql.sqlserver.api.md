@@ -4,7 +4,7 @@
 
 ```ts
 
-import mssql from 'mssql';
+import type mssql from 'mssql';
 
 // @public
 export function mapDriverError(error: unknown): unknown;

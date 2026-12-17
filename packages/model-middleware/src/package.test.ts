@@ -176,10 +176,12 @@ void test.each(
         specifier === 'dataloader',
     },
     {
-      name: 'the built tables of the store import only @zukhruf/sql/postgres, which loads no driver, and their own files at run time, so no host loads mssql, pg or postgres through the store',
+      name: 'the built tables of the store import only @zukhruf/sql/postgres and @zukhruf/sql/sqlserver, which load no driver, and their own files at run time, so no host loads mssql, pg or postgres through the store',
       folder: ['store'],
-      found: '@zukhruf/sql/postgres',
-      allowed: (specifier: string) => specifier === '@zukhruf/sql/postgres',
+      found: '@zukhruf/sql/sqlserver',
+      allowed: (specifier: string) =>
+        specifier === '@zukhruf/sql/postgres' ||
+        specifier === '@zukhruf/sql/sqlserver',
     },
     {
       name: 'the built /calls subpath imports only ai, @ai-sdk/provider for APICallError and its own files at run time',

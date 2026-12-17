@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #9064). Proposed earlier that day; the build keyed the drivers by the name of the engine (point 1).
 
+Amended 2026-12-17 (#9096): `@zukhruf/sql/sqlserver` now loads mssql only at its first connection, so the SQL Server driver imports `quoteIdentifier` from it; the driver-local copy `bracketed` and its ledger row are gone.
+
 Decision-makers: the session a9043e99, from root ADR 0016, point 4 ("The SQL that differs is in one driver for each engine inside the package, picked by the database's engine").
 
 The three SQL stores of today hold two kinds of code in one file. Some code is a fact of the engine: the SQL text, the form of a set parameter, the lock of a row, the limit of an index key. Other code is a fact of the concept, and each file has its own copy: the check of the epoch and `CheckpointFencedError`, the order fence, `write`, changes, position, the keyset loop of a scan, and the decoding of a row with `CorruptCheckpointError`. The copy ledger lists these copies: `sha256OfJson`, `digest`, `checkpointId`, `groupId` and `streamId` (#6507), and `integer`, `text`, `json`, `value`, `named`, `toJson` and `signalOf` in all three files ([copied-code.md](../copied-code.md), #8675 to #8677).

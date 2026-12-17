@@ -1,7 +1,8 @@
-import mssql from 'mssql';
+import type mssql from 'mssql';
 
 import { Lock, untilAborted } from '@zukhruf/async';
 
+import type { MssqlModule } from './mssql-module.ts';
 import {
   SqlServerConnectionClosedError,
   SqlServerError,
@@ -15,15 +16,20 @@ import type {
 } from './sqlserver-queryable.ts';
 import { send, stream } from './sqlserver-statement.ts';
 
-const ISOLATION_LEVELS: Readonly<
+/** mssql's level of each isolation level, read from the module that the data source loaded. */
+function isolationLevels({
+  ISOLATION_LEVEL,
+}: MssqlModule): Readonly<
   Record<SqlServerIsolationLevel, mssql.IIsolationLevel>
-> = {
-  'read uncommitted': mssql.ISOLATION_LEVEL.READ_UNCOMMITTED,
-  'read committed': mssql.ISOLATION_LEVEL.READ_COMMITTED,
-  'repeatable read': mssql.ISOLATION_LEVEL.REPEATABLE_READ,
-  snapshot: mssql.ISOLATION_LEVEL.SNAPSHOT,
-  serializable: mssql.ISOLATION_LEVEL.SERIALIZABLE,
-};
+> {
+  return {
+    'read uncommitted': ISOLATION_LEVEL.READ_UNCOMMITTED,
+    'read committed': ISOLATION_LEVEL.READ_COMMITTED,
+    'repeatable read': ISOLATION_LEVEL.REPEATABLE_READ,
+    snapshot: ISOLATION_LEVEL.SNAPSHOT,
+    serializable: ISOLATION_LEVEL.SERIALIZABLE,
+  };
+}
 
 /**
  * Open: the transaction runs. Rolled back by the server: XACT_ABORT rolled it
@@ -53,10 +59,10 @@ const STREAMING: Reader = { name: 'streaming' };
  * cancelled, a TypeError that says so. Under XACT_ABORT ON the attention of a
  * cancel rolls the transaction back too.
  */
-function doom(failures: readonly unknown[]): unknown {
+function doom(driver: MssqlModule, failures: readonly unknown[]): unknown {
   const failure = failures.find(
     (error) =>
-      !(error instanceof mssql.RequestError && error.code === 'ECANCEL'),
+      !(error instanceof driver.RequestError && error.code === 'ECANCEL'),
   );
   if (failure !== undefined) return mapDriverError(failure);
   return new TypeError(
@@ -71,13 +77,15 @@ function doom(failures: readonly unknown[]): unknown {
  * mssql/lib/base/transaction.js:72-73).
  */
 export class OpenTransaction {
+  readonly #driver: MssqlModule;
   readonly #transaction: mssql.Transaction;
   readonly #line = new Lock();
   #phase: Phase = OPEN;
   #reader: Reader = IDLE;
 
-  constructor(pool: mssql.ConnectionPool) {
-    this.#transaction = new mssql.Transaction(pool);
+  constructor(driver: MssqlModule, pool: mssql.ConnectionPool) {
+    this.#driver = driver;
+    this.#transaction = new driver.Transaction(pool);
     // mssql emits rollback(true) when XACT_ABORT rolled the transaction back
     // on the server, while the statement that doomed it still runs (mssql
     // README, Transaction events; lib/tedious/transaction.js:15-29).
@@ -95,7 +103,9 @@ export class OpenTransaction {
     signal: AbortSignal | undefined,
   ): Promise<void> {
     const begun = this.#transaction
-      .begin(level === undefined ? undefined : ISOLATION_LEVELS[level])
+      .begin(
+        level === undefined ? undefined : isolationLevels(this.#driver)[level],
+      )
       .catch((error: unknown) => {
         throw mapDriverError(error);
       });
@@ -112,7 +122,7 @@ export class OpenTransaction {
             if (
               failure instanceof SqlServerError ||
               failure instanceof SqlServerConnectionClosedError ||
-              failure instanceof mssql.MSSQLError
+              failure instanceof this.#driver.MSSQLError
             )
               return;
             throw failure;
@@ -135,6 +145,7 @@ export class OpenTransaction {
           if (this.#phase.name === 'doomed') throw this.#phase.by;
           try {
             return await send(
+              this.#driver,
               this.#transaction.request(),
               sql,
               parameters,
@@ -170,6 +181,7 @@ export class OpenTransaction {
     held.use(await this.#line.acquire({ signal }));
     if (this.#phase.name === 'doomed') throw this.#phase.by;
     const statement = stream(
+      this.#driver,
       this.#transaction.request(),
       sql,
       parameters,
@@ -178,7 +190,7 @@ export class OpenTransaction {
     const line = held.move();
     void statement.ended.then((failures) => {
       if (this.#phase.name === 'rolled back by the server')
-        this.#phase = { name: 'doomed', by: doom(failures) };
+        this.#phase = { name: 'doomed', by: doom(this.#driver, failures) };
       line.dispose();
     });
     this.#reader = STREAMING;

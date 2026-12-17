@@ -1,4 +1,6 @@
-import mssql from 'mssql';
+import type mssql from 'mssql';
+
+import type { MssqlModule } from './mssql-module.ts';
 
 /**
  * The fields of a server message that mssql copies from tedious's
@@ -267,8 +269,8 @@ export function doomOnFatalError(connection: TediousConnection): void {
 }
 
 /** The error of the pool's first connect: the server's number when it refused the login, else no server was reached (ADR 0013). */
-export function connectFailure(error: unknown): unknown {
-  if (!(error instanceof mssql.ConnectionError)) return error;
+export function connectFailure(driver: MssqlModule, error: unknown): unknown {
+  if (!(error instanceof driver.ConnectionError)) return error;
   const [refusal] = serverMessages(error);
   return refusal
     ? kindOf(refusal, error)
@@ -285,11 +287,14 @@ function kindOf(message: SqlServerMessage, cause: unknown): SqlServerError {
  * The errors that the server sent for one request or one login, in the
  * server's order, or none when the error did not come from the server.
  *
- * - mssql's ConnectionError of a login that the server refused carries the
- *   server's message that `keepLoginRefusal` kept. mssql makes it for the
- *   pool's first connection and for each connection that the pool makes later
+ * - mssql's ConnectionError of a login that the server refused carries, as
+ *   its originalError, tedious's error that `keepLoginRefusal` kept the
+ *   server's message for. mssql makes it for the pool's first connection and
+ *   for each connection that the pool makes later
  *   (mssql/lib/tedious/connection-pool.js:84-92), which a call meets when it
- *   borrows (ADR 0010).
+ *   borrows (ADR 0010). The error is found by that kept error, not by its
+ *   class, so a host that never built a data source loads no mssql here
+ *   (ADR 0018); any other ConnectionError carries no number.
  * - mssql's RequestError is the last of them, with the earlier ones in
  *   `precedingErrors` (mssql/lib/tedious/request.js:403-406, :625-627,
  *   :1043-1046). mssql sets the field only when the server sent errors and
@@ -300,10 +305,11 @@ function kindOf(message: SqlServerMessage, cause: unknown): SqlServerError {
  *   request more than one (tedious/lib/token/handler.js:326-327).
  */
 function serverMessages(error: unknown): readonly SqlServerMessage[] {
-  if (error instanceof mssql.ConnectionError) {
-    const refusal = LOGIN_REFUSALS.get(Object(error.originalError));
-    return refusal ? [refusal] : [];
-  }
+  const refusal =
+    Error.isError(error) && 'originalError' in error
+      ? LOGIN_REFUSALS.get(Object(error.originalError))
+      : undefined;
+  if (refusal) return [refusal];
   if (error instanceof AggregateError)
     return error.errors.filter(serverMessage);
   if (!serverMessage(error)) return [];

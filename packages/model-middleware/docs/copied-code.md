@@ -35,15 +35,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON), and its replacer writes a byte value as `{"sha256": <hex>}` (docs/adr/0021), which is a rule of the cache key, not of RFC 8785, so it does not go into the other copy; `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
 - Rule: a fix in one copy goes into the other, and the commit names both files (#4387).
 
-## Code copied from `@zukhruf/sql`
-
-**`bracketed`: one SQL Server identifier, as QUOTENAME makes it (each `]` doubled, inside brackets; over 128 characters a RangeError).**
-
-- Source: `quoteIdentifier` of `packages/sql/src/sqlserver/quote-identifier.ts` (sql ADR 0011).
-- Copy: `src/store/sqlserver-cache-table.ts`, which quotes the schema of the database and the table.
-- Why a copy: `@zukhruf/sql/sqlserver` loads `mssql` at import, and the store is on the root entry, so a host that builds a `SqliteDatabase` would load the SQL Server driver (#8919). `@zukhruf/sql` exports the function on no path without the driver.
-- Same: the code. Rule: a fix in one copy goes into the other, and the commit names both files; the copy goes when `@zukhruf/sql` exports `quoteIdentifier` from a path that loads no driver.
-
 ## Code copied from the AI SDK
 
 **`mergeObjects`: the merge of the settings of a call over its defaults.**
@@ -87,8 +78,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
-| Copy                                                | Source                                                                | What changed                                                                                                                                                                                       |
-| --------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bracketed` in `src/store/sqlserver-cache-table.ts` | `quoteIdentifier` in `packages/sql/src/sqlserver/quote-identifier.ts` | Nothing; the copy keeps the store off the module of `@zukhruf/sql/sqlserver`, which loads `mssql` (see "Code copied from `@zukhruf/sql`").                                                         |
-| `define` in `src/merge-objects.ts`                  | The same in `packages/rpc/src/error/error-codec.ts`                   | `define` defines a writable property on any object, where the source defines one on an `Error` with `enumerable` as an argument.                                                                   |
-| `groups` in `src/embedding-batching.ts`             | The same in `src/request-split.ts`                                    | `groups` splits strings by `maxEmbeddingsPerCall` and `maxInputBytesPerCall`, where the source splits documents by their bytes, the query bytes, `maxInputBytesPerCall` and `maxDocumentsPerCall`. |
+| Copy                                    | Source                                              | What changed                                                                                                                                                                                       |
+| --------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `define` in `src/merge-objects.ts`      | The same in `packages/rpc/src/error/error-codec.ts` | `define` defines a writable property on any object, where the source defines one on an `Error` with `enumerable` as an argument.                                                                   |
+| `groups` in `src/embedding-batching.ts` | The same in `src/request-split.ts`                  | `groups` splits strings by `maxEmbeddingsPerCall` and `maxInputBytesPerCall`, where the source splits documents by their bytes, the query bytes, `maxInputBytesPerCall` and `maxDocumentsPerCall`. |

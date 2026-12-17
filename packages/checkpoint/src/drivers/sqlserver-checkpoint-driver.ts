@@ -1,4 +1,5 @@
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 
 import { batches } from '../batches.ts';
 import type {
@@ -26,8 +27,7 @@ import {
 /**
  * The SQL of SQL Server (ADR 0019), in the schema of the database. A row is
  * keyed by the SHA-256 of its names, `binary(32)`, because an index key
- * holds 900 bytes. The driver imports no value of `@zukhruf/sql/sqlserver`,
- * whose module loads `mssql`: a host of SQLite loads the store too.
+ * holds 900 bytes.
  */
 export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> {
   readonly #declaration: {
@@ -38,8 +38,8 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
   readonly #states: string;
 
   constructor(schema: string) {
-    this.#checkpoints = `${bracketed(schema)}.zukhruf_checkpoints`;
-    this.#states = `${bracketed(schema)}.zukhruf_checkpoint_states`;
+    this.#checkpoints = `${quoteIdentifier(schema)}.zukhruf_checkpoints`;
+    this.#states = `${quoteIdentifier(schema)}.zukhruf_checkpoint_states`;
     this.#declaration = {
       name: '@zukhruf/checkpoint/sqlserver',
       statements: [
@@ -306,18 +306,6 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
       );
     });
   }
-}
-
-/**
- * One SQL Server identifier, as QUOTENAME makes it. A copy of quoteIdentifier
- * of `@zukhruf/sql/sqlserver`, whose module loads `mssql` (docs/copied-code.md).
- */
-function bracketed(name: string): string {
-  if (name.length > 128)
-    throw new RangeError(
-      `A SQL Server identifier has at most 128 characters; this name has ${name.length}.`,
-    );
-  return `[${name.replaceAll(']', ']]')}]`;
 }
 
 /** DATALENGTH counts the UTF-16 bytes of an nvarchar: two for each code unit. */
