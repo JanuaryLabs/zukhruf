@@ -53,7 +53,7 @@ await database.transaction(async (transaction) => {
 });
 ```
 
-On SQLite the transaction is synchronous, as node:sqlite is: `work` returns its value, and `transaction` returns it after the commit. A `work` that returns a promise is refused with a `TypeError`, because its awaits would let other statements of the connection run inside the transaction.
+On SQLite the transaction is synchronous, as node:sqlite is: `work` returns its value, and `transaction` returns it after the commit. A `work` that returns a promise does not compile (its return type becomes `never`), and one that slips through at run time is refused with a `TypeError`, because its awaits would let other statements of the connection run inside the transaction.
 
 ```ts
 const count = sqliteDatabase.transaction((transaction) => {
@@ -77,7 +77,11 @@ class SqliteDatabase {
   );
   readonly engine: 'sqlite';
   readonly connection: DatabaseSync; // a store's driver runs its statements here
-  transaction<T>(work: (transaction: SqliteDatabase) => T): T; // synchronous, as node:sqlite is
+  transaction<T>(
+    work: (
+      transaction: SqliteDatabase,
+    ) => T extends PromiseLike<unknown> ? never : T,
+  ): T; // synchronous, as node:sqlite is
   provision(
     declaration: {
       readonly name: string;
@@ -166,7 +170,10 @@ The database throws no error class of its own. A drift is `SchemaDriftError` of 
 | Consumer                    | How                                                                                                                                                | Record       |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
 | `@zukhruf/model-middleware` | `ModelCacheStore(database, { table })` replaces `SqliteModelCacheStore`, `SqlServerModelCacheStore` and `MemoryModelCacheStore`, and adds Postgres | #9063        |
-| `@zukhruf/checkpoint`       | `CheckpointStore(database, { name })`                                                                                                              | #9064        |
+| `@zukhruf/checkpoint`       | `new CheckpointStore(database)`, one class for the three engines, keyed by the engine                                                              | #9064        |
+| `@zukhruf/embeddings`       | `new Collection(sqliteDatabase, { model })` provisions its documents (rows `replace`) and its cache (rows `keep`) before every operation           | #9063        |
+| `@zukhruf/event-detection`  | `new EventDetector(sqliteDatabase, options)` provisions its tables (rows `replace`) before every operation                                         | #9104        |
+| `@zukhruf/vector-decisions` | `DecisionService.load({ database: sqliteDatabase, … })` builds its `ModelCacheStore` over it                                                       | #9063        |
 | deepagents, elt             | their stores                                                                                                                                       | #9065, #9066 |
 
 ## Documentation

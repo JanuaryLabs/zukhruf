@@ -232,5 +232,5 @@ Before you change a parameter, run `nx run event-detection:eval`, and run it aga
 - [ADR 0003](./docs/adr/0003-a-headline-only-report-never-joins-another-report.md): a headline-only report never joins another report.
 - [ADR 0004](./docs/adr/0004-the-similarity-source-is-a-port-and-the-parameters-belong-to-one-source.md): the similarity source is a port, and the parameters belong to one source.
 - [ADR 0005](./docs/adr/0005-research-round-3152-adds-a-same-publisher-term-and-fits-the-weights-again.md): research round #3152 adds a same-publisher term and fits the weights again.
-- [ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md): the detector checks its tables when it opens, and the host applies the declaration that the detector exports.
+- [ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md): the detector checks its tables when it opens, and the host applies the declaration that the detector exports (superseded by [root ADR 0016](../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) on 2026-12-17).
 - [Limitations](./docs/limitations.md)
