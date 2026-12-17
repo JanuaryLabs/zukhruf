@@ -84,6 +84,52 @@ test("evaluate gives each judged query's value of each measure and their mean, a
   });
 });
 
+test("evaluate on qrels alone gives each judged query's value of each measure and their mean, as pytrec_eval 0.5.11 gives them from its qrels", () => {
+  const evaluator = new RelevanceEvaluator(
+    new TrecQrels().parse('q1 0 a 2\nq1 0 b 0\nq1 0 c 1\nq2 0 d 1\n'),
+    measures(),
+  );
+
+  const evaluation = evaluator.evaluate(
+    new TrecRun().parse(
+      'q1 Q0 b 1 3 bm25\nq1 Q0 a 2 2 bm25\nq1 Q0 c 3 1 bm25\nq2 Q0 e 1 2 bm25\nq2 Q0 d 2 1 bm25\n',
+      { name: 'bm25' },
+    ),
+  );
+
+  assert.deepEqual(
+    evaluation.meanScores,
+    new Map([
+      ['nDCG@3', 0.6503007850328437],
+      ['RR', 0.5],
+      ['P@2', 0.5],
+    ]),
+  );
+});
+
+test("evaluate on qrels alone keeps each query's own document at its rank and scores a judged query that the run lacks 0, as pytrec_eval does", () => {
+  const evaluator = new RelevanceEvaluator(
+    new TrecQrels().parse('q1 0 a 1\nq1 0 q2 1\nq2 0 b 1\nq3 0 c 1\n'),
+    [new ReciprocalRank()],
+  );
+
+  const evaluation = evaluator.evaluate(
+    new TrecRun().parse(
+      'q1 Q0 q1 1 3 bm25\nq1 Q0 a 2 2 bm25\nq2 Q0 q2 1 2 bm25\nq2 Q0 b 2 1 bm25\n',
+      { name: 'bm25' },
+    ),
+  );
+
+  assert.deepEqual(
+    evaluation.scores.get('RR'),
+    new Map([
+      ['q1', 0.5],
+      ['q2', 0.5],
+      ['q3', 0],
+    ]),
+  );
+});
+
 test('evaluate scores a judged query that the run lacks 0, and counts it in the mean', () => {
   const evaluator = new RelevanceEvaluator(
     collection('q1 0 a 2\nq1 0 b 0\nq1 0 c 1\nq2 0 d 1\nq3 0 f 1\n', false),

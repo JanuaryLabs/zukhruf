@@ -4,6 +4,7 @@ import { ScorerSet } from '../scoring/scorer-set.ts';
 import { Totals } from '../scoring/totals.ts';
 import type { Measure } from './measure.ts';
 import type { QrelsCase } from './qrels-case.ts';
+import { Qrels } from './qrels.ts';
 import { RankingComparer } from './ranking-comparer.ts';
 import type { Ranking } from './ranking.ts';
 import { RunSamples } from './run-samples.ts';
@@ -12,22 +13,34 @@ import { Run } from './run.ts';
 import type { TestCollection } from './test-collection.ts';
 
 /**
- * Scores runs on one test collection with a list of measures, each under its
- * own name, as pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`
- * and ir_measures' `evaluator(measures, qrels)` do. Every run is scored on each
- * query that the qrels judge, trec_eval's `-c`: a query that the run lacks
- * scores 0, so two runs compare paired. A list that names one measure twice is
- * a RangeError.
+ * Scores runs on one test collection, or on qrels alone, with a list of
+ * measures, each under its own name, as pytrec_eval's
+ * `RelevanceEvaluator(qrels, measures).evaluate(run)` and ir_measures'
+ * `evaluator(measures, qrels)` do. Every run is scored on each query that the
+ * qrels judge, trec_eval's `-c`: a query that the run lacks scores 0, so two
+ * runs compare paired. A list that names one measure twice is a RangeError.
  */
 export class RelevanceEvaluator {
-  readonly #collection: TestCollection<unknown>;
+  readonly #qrels: Qrels;
+  readonly #ignoreIdenticalIds: boolean;
   readonly #scorer: ScorerSet<QrelsCase, Ranking>;
 
+  /**
+   * `qrels` alone, as pytrec_eval takes them, or a `TestCollection`, whose
+   * `ignoreIdenticalIds` BEIR applies (ranking ADR 0026): qrels hold no
+   * corpus, so their ids keep every document of a run.
+   */
   constructor(
-    collection: TestCollection<unknown>,
+    judged: Qrels | TestCollection<unknown>,
     measures: readonly Measure[],
   ) {
-    this.#collection = collection;
+    if (judged instanceof Qrels) {
+      this.#qrels = judged;
+      this.#ignoreIdenticalIds = false;
+    } else {
+      this.#qrels = judged.qrels;
+      this.#ignoreIdenticalIds = judged.ignoreIdenticalIds;
+    }
     this.#scorer = new ScorerSet(
       Object.fromEntries(
         byName(measures)
@@ -48,10 +61,9 @@ export class RelevanceEvaluator {
    * measure, so the next one moves up a rank.
    */
   evaluate(run: Run): RunEvaluation {
-    const { qrels, ignoreIdenticalIds } = this.#collection;
     const samples = new RunSamples(
-      ignoreIdenticalIds ? withoutQueryIds(run) : run,
-      { qrels, scorer: this.#scorer, queries: 'complete' },
+      this.#ignoreIdenticalIds ? withoutQueryIds(run) : run,
+      { qrels: this.#qrels, scorer: this.#scorer, queries: 'complete' },
     );
     const totals = new Totals();
     const scores = new Map<string, Map<string, number>>();

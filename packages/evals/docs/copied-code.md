@@ -69,7 +69,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 **The reading of one row of MTEB's qrels (source code).**
 
-- Places: `readQrels` of `src/ranking/hf-qrels.ts` (source) and `JsonLinesQrels.parse` of `src/ranking/json-lines-qrels.ts` (copy, #8963, [ranking ADR 0024](adr/ranking/0024-qrels-and-a-run-are-also-json-lines-under-the-keys-a-host-names.md)).
+- Places: `readQrels` of `src/ranking/hf-qrels.ts` (source) and `JsonLinesQrels.parse` of `src/ranking/json-lines-qrels.ts` (copy, #8963; backlog #9045 waits on a third consumer, [ranking ADR 0024](adr/ranking/0024-qrels-and-a-run-are-also-json-lines-under-the-keys-a-host-names.md)).
 - Same: the grade of a row is a whole number or its string, refused with `row.typeError` otherwise, and `Judgments.add` takes the row's place, its query id and its document id through `row.id`, and the grade as a string, as MTEB's RetrievalDatasetLoader casts a row.
 - Changed: `readQrels` reads the keys `query-id`, `corpus-id` and `score` from the rows of `RowFile`s, JSON Lines or parquet, and takes a `bigint` grade of parquet's INT64; `JsonLinesQrels.parse` reads the keys that the host names from the lines of a text, where JSON holds no `bigint`.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the reading of a grade row into one function of `src/ranking/qrels-format.ts`, beside `Judgments`, that each reader calls.

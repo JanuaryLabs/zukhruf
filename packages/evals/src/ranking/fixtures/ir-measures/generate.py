@@ -18,6 +18,10 @@
 # ranking ADR 0020), so its name is that of a measure that
 # ir_measures.define_byquery defines under the name Unjudged; such a measure
 # prints, but parse_measure does not know it.
+# It also records, for each name of PARSED, what parse_measure reads it as
+# (ranking ADR 0025): str() of the measure when parse_measure reads it and its
+# validate_params passes, else the name of the error class: an alias, params
+# out of order or at their defaults, and names that ir_measures refuses.
 # Never edit expected.json by hand: run this script again.
 import json
 from itertools import product
@@ -82,4 +86,29 @@ for name, base in MEASURES.items():
 for k in KS[1:]:
     cases.append({"measure": "Unjudged", "options": {"k": k}, "name": str(UNJUDGED @ k)})
 
-(HERE / "expected.json").write_text(json.dumps({"cases": cases}, indent=2) + "\n")
+PARSED = [
+    # Aliases name the canonical measure.
+    "MRR", "MRR@10", "MAP", "MAP@100", "NDCG@10", "Precision@5", "Recall@100", "BPref", "BPref(rel=2)",
+    # Params in either order, and at their defaults.
+    "P(judged_only=True,rel=2)@10", "RR(rel=1)@10", "nDCG(judged_only=False)@10",
+    "Success(judged_only=False,rel=1)@5", "AP(rel=3,judged_only=True)", "infAP(rel=1)",
+    # Names that ir_measures refuses.
+    "nDCG(rel=2)@10", "infAP@5", "Bpref@10", "Bpref(judged_only=True)", "P(rel=-1)@5", "P@-1",
+    "RR(judged_only=1)@3", "P", "Success", "Foo@10", "Unjudged@10", "nDCG@10@5", "P(rel=2@5", "P@010",
+    # Names that ir_measures reads and the package refuses.
+    "nDCG", "R", "R(rel=0)@5", "P@0", "P@1.5", "P@1_0", "nDCG @ 10", "AP(cutoff=5)@10", "RR(cutoff=10)",
+    "nDCG(dcg='exp-log2')@10",
+]
+
+
+def parsed(name):
+    try:
+        measure = ir_measures.parse_measure(name)
+        measure.validate_params()
+    except Exception as error:
+        return {"input": name, "error": type(error).__name__}
+    return {"input": name, "name": str(measure)}
+
+
+(HERE / "expected.json").write_text(
+    json.dumps({"cases": cases, "parsed": [parsed(name) for name in PARSED]}, indent=2) + "\n")

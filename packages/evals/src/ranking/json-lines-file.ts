@@ -93,6 +93,18 @@ export async function* jsonLines(
     };
 }
 
+/**
+ * The rows of JSON Lines text, each named by its line, as `jsonLines` reads
+ * a file: a newline ends the last line and starts no line of its own, and
+ * any other line that is not a JSON object is refused.
+ */
+export function* textRows(text: string, name: string): Generator<Row> {
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  for (const [index, line] of lines.entries())
+    yield parsed(`Line ${index + 1} of ${name}`, line);
+}
+
 function parsed(where: string, line: string): Row {
   let value: unknown;
   try {

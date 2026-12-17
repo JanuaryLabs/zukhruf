@@ -1298,5 +1298,163 @@
       },
       "name": "Unjudged@10"
     }
+  ],
+  "parsed": [
+    {
+      "input": "MRR",
+      "name": "RR"
+    },
+    {
+      "input": "MRR@10",
+      "name": "RR@10"
+    },
+    {
+      "input": "MAP",
+      "name": "AP"
+    },
+    {
+      "input": "MAP@100",
+      "name": "AP@100"
+    },
+    {
+      "input": "NDCG@10",
+      "name": "nDCG@10"
+    },
+    {
+      "input": "Precision@5",
+      "name": "P@5"
+    },
+    {
+      "input": "Recall@100",
+      "name": "R@100"
+    },
+    {
+      "input": "BPref",
+      "name": "Bpref"
+    },
+    {
+      "input": "BPref(rel=2)",
+      "name": "Bpref(rel=2)"
+    },
+    {
+      "input": "P(judged_only=True,rel=2)@10",
+      "name": "P(judged_only=True,rel=2)@10"
+    },
+    {
+      "input": "RR(rel=1)@10",
+      "name": "RR@10"
+    },
+    {
+      "input": "nDCG(judged_only=False)@10",
+      "name": "nDCG@10"
+    },
+    {
+      "input": "Success(judged_only=False,rel=1)@5",
+      "name": "Success@5"
+    },
+    {
+      "input": "AP(rel=3,judged_only=True)",
+      "name": "AP(rel=3,judged_only=True)"
+    },
+    {
+      "input": "infAP(rel=1)",
+      "name": "infAP"
+    },
+    {
+      "input": "nDCG(rel=2)@10",
+      "error": "AssertionError"
+    },
+    {
+      "input": "infAP@5",
+      "error": "AssertionError"
+    },
+    {
+      "input": "Bpref@10",
+      "error": "AssertionError"
+    },
+    {
+      "input": "Bpref(judged_only=True)",
+      "error": "AssertionError"
+    },
+    {
+      "input": "P(rel=-1)@5",
+      "error": "ValueError"
+    },
+    {
+      "input": "P@-1",
+      "error": "ValueError"
+    },
+    {
+      "input": "RR(judged_only=1)@3",
+      "error": "AssertionError"
+    },
+    {
+      "input": "P",
+      "error": "AssertionError"
+    },
+    {
+      "input": "Success",
+      "error": "AssertionError"
+    },
+    {
+      "input": "Foo@10",
+      "error": "NameError"
+    },
+    {
+      "input": "Unjudged@10",
+      "error": "NameError"
+    },
+    {
+      "input": "nDCG@10@5",
+      "error": "ValueError"
+    },
+    {
+      "input": "P(rel=2@5",
+      "error": "ValueError"
+    },
+    {
+      "input": "P@010",
+      "error": "ValueError"
+    },
+    {
+      "input": "nDCG",
+      "name": "nDCG"
+    },
+    {
+      "input": "R",
+      "error": "AssertionError"
+    },
+    {
+      "input": "R(rel=0)@5",
+      "name": "R(rel=0)@5"
+    },
+    {
+      "input": "P@0",
+      "name": "P@0"
+    },
+    {
+      "input": "P@1.5",
+      "error": "AssertionError"
+    },
+    {
+      "input": "P@1_0",
+      "name": "P@10"
+    },
+    {
+      "input": "nDCG @ 10",
+      "name": "nDCG@10"
+    },
+    {
+      "input": "AP(cutoff=5)@10",
+      "name": "AP@10"
+    },
+    {
+      "input": "RR(cutoff=10)",
+      "name": "RR@10"
+    },
+    {
+      "input": "nDCG(dcg='exp-log2')@10",
+      "name": "nDCG(dcg='exp-log2')@10"
+    }
   ]
 }

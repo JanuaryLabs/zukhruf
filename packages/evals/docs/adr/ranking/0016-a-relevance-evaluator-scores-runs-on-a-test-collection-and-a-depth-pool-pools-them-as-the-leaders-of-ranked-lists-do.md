@@ -1,5 +1,7 @@
 # A relevance evaluator scores runs on a test collection, and a depth pool pools them, as the leaders of ranked lists do
 
+Superseded in part on 2026-12-17 (#8963) for decision 1. `new RelevanceEvaluator(judged, measures)` takes `Qrels` alone, as pytrec_eval's `RelevanceEvaluator(qrels, measures)` does, or a `TestCollection`, whose `ignoreIdenticalIds` it applies as before ([ranking ADR 0026](./0026-a-relevance-evaluator-also-scores-runs-on-qrels-alone-as-pytrec-eval-does.md)).
+
 Superseded in part on 2026-12-14 (#8128) for decision 6. `new DepthPool({ depth }).pool(topics, runs, judged?)` pools from the `Topics` of a collection, its corpus and its queries with no grades needed, as trectools' `make_pool(runs)` does; a pair that the `judged` qrels grade keeps its grade, and every other pooled pair gets -1 ([ranking ADR 0018](./0018-topics-are-the-corpus-and-the-queries-with-no-grades-yet-and-a-depth-pool-pools-from-them-as-trectools-does.md)).
 
 Status: Accepted 2026-12-13 (backlog #8032).

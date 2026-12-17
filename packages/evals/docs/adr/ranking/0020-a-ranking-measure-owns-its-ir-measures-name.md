@@ -1,5 +1,7 @@
 # A ranking measure owns its ir_measures name
 
+Superseded in part on 2026-12-17 (#8963) for the option "A parser". Its first consumer came, agent-plugin's `score.mjs --measure`, and `parseMeasure(name)` reads an ir_measures name, an alias too, back to the measure of `./ranking`, which prints the canonical name ([ranking ADR 0025](./0025-a-measure-is-also-parsed-from-its-ir-measures-name.md)).
+
 Status: Accepted 2026-12-15 (backlog #8366, step 1 of the approved plan). It changes [ranking ADR 0016](./0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md) and [ranking ADR 0017](./0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md) in part: `RelevanceEvaluator` takes a list of measures, and `compareRuns` and `decideRuns` a list of scores, where they took a map of names. [Report ADR 0007](../report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md), rule 1: `Cutoffs` reads `${score}@${k}`.
 
 Decision-makers: Ezz, on 2026-12-14, chose ir_measures' names for the measures, and on 2026-12-15 the list of named measures in place of the `{ name: scorer }` map (#8366). The zukhruf session of #8366, on the shape, from the sources below.
