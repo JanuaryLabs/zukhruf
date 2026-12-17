@@ -745,7 +745,7 @@ export function unwrap(
   source: (i: number) => string,
 ): Unwrapped | null {
   return wrapper.kind === 'subcommands'
-    ? subcommand(wrapper, words, from, source)
+    ? unwrapSubcommand(wrapper, words, from, source).next
     : commandOptions(wrapper, words, from, source);
 }
 
@@ -955,49 +955,60 @@ function meant(
   };
 }
 
-// pnpm's options, then one of its subcommands with its own. An option pnpm does not have
-// matters only when that subcommand follows.
-function subcommand(
+// pnpm's options, then one of its subcommands with its own, as `unwrap` reads them, with
+// the subcommand that runs (`exec` of `pnpm -C a exec tsc`): null where pnpm's own
+// options end the words. An option pnpm does not have matters only when a subcommand
+// follows.
+export function unwrapSubcommand(
   wrapper: SubcommandWrapper,
   words: readonly Lexeme[],
   from: number,
   source: (i: number) => string,
-): Unwrapped | null {
+): { readonly subcommand: string | null; readonly next: Unwrapped | null } {
   const before = meant(wrapper, words, from, source);
+  const ends = (next: Unwrapped | null) => ({ subcommand: null, next });
   if (before.kind === 'unknown-option')
-    return words
-      .slice(from)
-      .some(({ written }) => wrapper.subcommands.has(unquote(written)))
-      ? before
-      : null;
-  if (before.kind === 'alone') return null;
-  if (before.kind !== 'options') return before;
+    return ends(
+      words
+        .slice(from)
+        .some(({ written }) => wrapper.subcommands.has(unquote(written)))
+        ? before
+        : null,
+    );
+  if (before.kind === 'alone') return ends(null);
+  if (before.kind !== 'options') return ends(before);
   if (before.call !== null)
-    return {
+    return ends({
       kind: 'call',
       script: before.call.script,
       folders: before.folders,
-    };
-  const then =
+    });
+  const subcommand =
     words[before.at] === undefined
       ? undefined
-      : wrapper.subcommands.get(unquote(words[before.at]!.written));
-  if (then === undefined) return null;
+      : unquote(words[before.at]!.written);
+  const then =
+    subcommand === undefined ? undefined : wrapper.subcommands.get(subcommand);
+  if (subcommand === undefined || then === undefined) return ends(null);
   const after = unwrap(then, words, before.at + 1, source);
   if (
     after === null ||
     after.kind === 'split' ||
     after.kind === 'unknown-option'
   )
-    return after;
-  return after.kind === 'next'
-    ? {
-        ...after,
-        folders: [...before.folders, ...after.folders],
-        options: [...before.options, ...after.options],
-        edits: [...before.edits, ...after.edits],
-      }
-    : { ...after, folders: [...before.folders, ...after.folders] };
+    return { subcommand, next: after };
+  return {
+    subcommand,
+    next:
+      after.kind === 'next'
+        ? {
+            ...after,
+            folders: [...before.folders, ...after.folders],
+            options: [...before.options, ...after.options],
+            edits: [...before.edits, ...after.edits],
+          }
+        : { ...after, folders: [...before.folders, ...after.folders] },
+  };
 }
 
 // A duration as timeout reads it: a number strtod takes (a decimal or hex float with its

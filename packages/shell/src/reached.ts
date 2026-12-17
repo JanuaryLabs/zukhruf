@@ -290,7 +290,8 @@ export interface UnwalkedScript {
    * `npm-environment`: npx or npm exec, whose environment may set a key of npm's config
    * that names a program or code it reaches besides its command (`npm_config_*` or
    * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor),
-   * or `call` with no command (ADR 0006).
+   * or `call` with no command; or pnpm exec, whose environment may set node-options
+   * (`pnpm_config_node_options` or `PNPM_CONFIG_NODE_OPTIONS`) (ADR 0006).
    */
   readonly reason:
     'depth' | 'unknown-text' | 'unknown-option' | 'npm-environment';

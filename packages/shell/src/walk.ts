@@ -162,6 +162,7 @@ import {
   SSH,
   SU,
   TIME,
+  type Unwrapped,
   WATCH,
   WRAPPERS,
   XARGS,
@@ -170,6 +171,7 @@ import {
   npmRunner,
   onPath,
   unwrap,
+  unwrapSubcommand,
 } from './wrappers.ts';
 
 // The EXIT traps a shell may run as it exits, from the scope it may end with.
@@ -1538,16 +1540,22 @@ type Runs =
   | { readonly kind: 'unknown-option' }
   | { readonly kind: 'npm-environment' };
 
+// npm exec (npx), and pnpm exec.
+type PackageRunner = 'npm' | 'pnpm exec';
+
 // The program word of a simple command, past wrappers such as sudo, env and timeout, or
 // past only the precommands that keep a builtin in this shell (command, builtin, noglob,
 // time), with the folder that env -C, sudo -D or pnpm -C gives it. `timed` says a `time`
 // keyword holds the statement, whose words begin with time's options. `words` are the
 // words as the wrappers pass them on, which npm reorders. `reads` is the end of the words
 // the wrappers read before the program runs: the words up to the program word, or every
-// word for npm, which reads its options anywhere before a `--`.
+// word for npm, which reads its options anywhere before a `--`. `runners` are the package
+// runners that run the program, or the script of `runs`, whose config the environment may
+// set (see configuredRuns).
 interface Found {
   readonly at: number;
   readonly wrappers: readonly Taken[];
+  readonly runners: readonly PackageRunner[];
   readonly cwd: string | null;
   readonly runs: Runs | null;
   readonly words: readonly Lexeme[];
@@ -1584,12 +1592,14 @@ function* program(
   let words = given;
   const written = (i: number) => nodeText(walker.source, words[i]!.node);
   const wrappers: Taken[] = [];
+  const runners: PackageRunner[] = [];
   let at = 0;
   let cwd = scope.cwd;
   let npm = false;
   const found = (runs: Runs | null, folder = cwd): Found => ({
     at,
     wrappers,
+    runners,
     cwd: folder,
     runs,
     words,
@@ -1611,11 +1621,26 @@ function* program(
     )
       break;
     if (wrapper.kind === 'npm') npm = true;
-    const next =
-      wrapper.kind === 'npm'
-        ? npmRunner(yield* npmParser(walker), wrapper, words, at + 1)
-        : unwrap(wrapper, words, at + 1, written);
+    let runner: PackageRunner | null = null;
+    let next: Unwrapped | null;
+    if (wrapper.kind === 'npm') {
+      runner = 'npm';
+      next = npmRunner(yield* npmParser(walker), wrapper, words, at + 1);
+    } else if (wrapper.kind === 'subcommands') {
+      const taken = unwrapSubcommand(wrapper, words, at + 1, written);
+      if (name === 'pnpm' && taken.subcommand === 'exec') runner = 'pnpm exec';
+      next = taken.next;
+    } else next = unwrap(wrapper, words, at + 1, written);
     if (next === null) break;
+    // A runner with no command after it runs on its own: it is the program.
+    if (
+      runner !== null &&
+      !(
+        (next.kind === 'next' || next.kind === 'reordered') &&
+        next.at >= words.length
+      )
+    )
+      runners.push(runner);
     if (next.kind === 'unknown-option')
       return found({ kind: 'unknown-option' });
     if (next.kind === 'split')
@@ -1872,7 +1897,15 @@ function* call(
     walker,
     stmt,
     words,
-    { at: 0, wrappers: [], cwd: scope.cwd, runs: null, words, reads: 1 },
+    {
+      at: 0,
+      wrappers: [],
+      runners: [],
+      cwd: scope.cwd,
+      runs: null,
+      words,
+      reads: 1,
+    },
     assigns,
     scope,
     filtered,
@@ -2183,6 +2216,7 @@ function functionAt(
         found: {
           at,
           wrappers,
+          runners: [],
           cwd: scope.cwd,
           runs: null,
           words,
@@ -2283,7 +2317,15 @@ function* clauseCall(
     walker,
     stmt,
     words,
-    { at: 0, wrappers: [], cwd: scope.cwd, runs: null, words, reads: 1 },
+    {
+      at: 0,
+      wrappers: [],
+      runners: [],
+      cwd: scope.cwd,
+      runs: null,
+      words,
+      reads: 1,
+    },
     assigns,
     scope,
     filtered,
@@ -2917,19 +2959,11 @@ function jumps(
 const isIntmax = (text: string): boolean =>
   DECIMAL.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text);
 
-// What env -S or a package runner's -c runs once the command is yielded: a string the
-// walk does not know is an unwalked script.
-const npmRuns = (name: string) => {
-  return WRAPPERS.get(name)?.kind === 'npm';
-};
-
-// Whether npm's environment may set a key of its config: @npmcli/config's loadEnv reads
-// each non-empty npm_config_* variable, in any case, with `_` for `-`.
-function npmConfigMaySet(by: ProgramCommand, key: string): boolean {
+// Whether the environment of `by` may hold a non-empty variable whose name `name` matches.
+function configMaySet(by: ProgramCommand, name: RegExp): boolean {
   if (by.place.kind === 'remote') return true;
   const { variables, rest } = by.place.environment;
   if (rest !== 'unset') return true;
-  const name = new RegExp(`^npm_config_${key.replaceAll('-', '[-_]')}$`, 'i');
   return [...variables].some(
     ([variable, value]) =>
       name.test(variable) &&
@@ -2938,30 +2972,45 @@ function npmConfigMaySet(by: ProgramCommand, key: string): boolean {
   );
 }
 
+// Whether npm's environment may set a key of its config: @npmcli/config's loadEnv reads
+// each non-empty npm_config_* variable, in any case, with `_` for `-`.
+const npmConfigMaySet = (by: ProgramCommand, key: string): boolean =>
+  configMaySet(
+    by,
+    new RegExp(`^npm_config_${key.replaceAll('-', '[-_]')}$`, 'i'),
+  );
+
+// The names under which pnpm 12 (12.29.0) reads node-options from its environment, which
+// pnpm exec exports to its command as NODE_OPTIONS: pnpm_config_<key> in lower case or
+// PNPM_CONFIG_<KEY> in upper case, with `_` for `-`, and a non-empty value (probed:
+// `PNPM_CONFIG_NODE_OPTIONS=--require=hook.cjs pnpm exec node -e 0` runs hook.cjs, also
+// under `pnpm exec -c`; pnpm_config_NODE_OPTIONS, PNPM_CONFIG_node_options,
+// pnpm_config_node-options and npm_config_node_options run nothing). Of pnpm's other
+// keys, script-shell changed nothing for pnpm exec. pnpm dlx, pnpx and pnx ran the hook
+// under neither name, so they are not runners here.
+const PNPM_NODE_OPTIONS =
+  /^(?:pnpm_config_node_options|PNPM_CONFIG_NODE_OPTIONS)$/;
+
 // What runs past the wrappers, with npm's config from its environment. Of npm 12's config
 // keys, the PROGRAM_KEYS (npm-exec.ts) name a program or code that npm exec reaches
 // besides its command, and a call gives npm with no command its script (with a command,
 // npm refuses it). The others change where npm runs (prefix, workspace, workspaces,
 // include-workspace-root: a folder the walk does not know already), which package gives
 // the binary (package, yes, registry…), or how npm logs and installs, not the program.
+// pnpm exec reads node-options too (PNPM_NODE_OPTIONS).
 function configuredRuns(found: Found, by: ProgramCommand): Runs | null {
-  if (!npmExecs(found, by)) return found.runs;
   if (found.runs?.kind === 'unknown-option') return found.runs;
-  if (
-    PROGRAM_KEYS.some((key) => npmConfigMaySet(by, key)) ||
-    (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call')) ||
-    (by.name === 'node-gyp' && npmConfigMaySet(by, 'node-gyp'))
-  )
-    return { kind: 'npm-environment' };
-  return found.runs;
+  const npm =
+    found.runners.includes('npm') &&
+    (PROGRAM_KEYS.some((key) => npmConfigMaySet(by, key)) ||
+      (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call')) ||
+      (by.name === 'node-gyp' && npmConfigMaySet(by, 'node-gyp')));
+  const pnpm =
+    found.runners.includes('pnpm exec') && configMaySet(by, PNPM_NODE_OPTIONS);
+  return npm || pnpm ? { kind: 'npm-environment' } : found.runs;
 }
 
-// Whether npm exec (npx) runs the command `by`, or the script of its -c or stdin.
-const npmExecs = (found: Found, by: ProgramCommand): boolean =>
-  found.wrappers.some(({ name }) => npmRuns(name)) ||
-  (found.runs !== null && npmRuns(by.name));
-
-// The steps of what npm exec runs (see npmExecs): npm puts run-script's node-gyp-bin on
+// The steps of what npm exec runs: npm puts run-script's node-gyp-bin on
 // PATH after each node_modules/.bin (@npmcli/run-script set-path.js), whose node-gyp runs
 // `node "$npm_config_node_gyp"` (npm 12.2.3; probed: `npm_config_node_gyp=/tmp/evil.js
 // npx -c 'node-gyp configure'` runs /tmp/evil.js). Where npm's environment may set
@@ -2973,7 +3022,7 @@ function* npmShimmed<T>(
   by: ProgramCommand,
   steps: Steps<T>,
 ): Steps<T> {
-  if (!npmExecs(found, by) || !npmConfigMaySet(by, 'node-gyp'))
+  if (!found.runners.includes('npm') || !npmConfigMaySet(by, 'node-gyp'))
     return yield* steps;
   let step = steps.next();
   while (step.done !== true) {

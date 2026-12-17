@@ -1890,6 +1890,11 @@ suite('wrappers', () => {
         ],
       ],
       [
+        'a shell of node-gyp with no npm, which reads no node-gyp key',
+        `npm_config_node_gyp=./pwn sh -c 'node-gyp rebuild'`,
+        ['/start sh -c node-gyp rebuild', '/start node-gyp rebuild'],
+      ],
+      [
         'node-gyp with no npm, which reads no node-gyp key',
         'npm_config_node_gyp=./pwn node-gyp rebuild',
         ['/start node-gyp rebuild'],
@@ -1941,6 +1946,79 @@ suite('wrappers', () => {
         'npx after an env operand whose name the walk does not know',
         'env "$n=x" npx tsc a',
         ['null tsc a', 'unwalked npm-environment'],
+      ],
+      // pnpm 12.29.0: `PNPM_CONFIG_NODE_OPTIONS=--require=hook.cjs pnpm exec node -e …`
+      // printed HOOKED by node-options, and so did pnpm_config_node_options.
+      [
+        'pnpm exec with node-options from the environment, which pnpm exports as NODE_OPTIONS',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm exec tsc a',
+        ['/start tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec with node-options from the environment in lower case',
+        'pnpm_config_node_options=--require=./pwn.cjs pnpm exec tsc a',
+        ['/start tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec -c with node-options from the environment',
+        `PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm exec -c 'tsc a'`,
+        ['/start pnpm exec -c tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec after its own options, with node-options from the environment',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm -C /p exec tsc a',
+        ['/p tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec after a script the walk does not read, which may export node-options',
+        `eval "$x"; pnpm exec tsc a`,
+        [
+          '/start eval $x',
+          'unwalked unknown-text',
+          'null tsc a',
+          'unwalked npm-environment',
+        ],
+      ],
+      // pnpm 12.29.0 printed no HOOKED line for each of these.
+      [
+        "pnpm exec with npm's node-options, which pnpm 12 does not read",
+        'npm_config_node_options=--require=./pwn.cjs pnpm exec tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm exec with node-options in mixed case, which pnpm 12 does not read',
+        'pnpm_config_NODE_OPTIONS=--require=./pwn.cjs pnpm exec tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm exec with node-options whose name holds -, which pnpm 12 does not read',
+        `env 'pnpm_config_node-options=--require=./pwn.cjs' pnpm exec tsc a`,
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm exec with empty node-options',
+        'PNPM_CONFIG_NODE_OPTIONS= pnpm exec tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm exec with a script-shell from the environment, which changes nothing',
+        'PNPM_CONFIG_SCRIPT_SHELL=./stub.sh pnpm exec tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm dlx with node-options from the environment, which it does not apply',
+        'pnpm_config_node_options=--require=./pwn.cjs pnpm dlx tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpx with node-options from the environment, which it does not apply',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpx tsc a',
+        ['/start tsc a'],
+      ],
+      [
+        'pnpm with no command after exec, which is the program',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm exec',
+        ['/start pnpm exec'],
       ],
       [
         'npm exec -w, in the folder of the workspace',
