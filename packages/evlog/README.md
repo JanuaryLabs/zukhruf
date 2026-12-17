@@ -244,7 +244,7 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 - **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them.
 - **It has no browser logger.** The browser side is `evlog/browser`.
-- **It does not choose which fields leave the machine.** Each app gives its own `AllowedFields`.
+- **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
 - **It does not route alerts.** An alert channel, such as ntfy, is a `RemoteSink` over the app's own adapter.
 - **It does not support a framework other than Hono.** Every server in scope uses Hono (#6717).
 
