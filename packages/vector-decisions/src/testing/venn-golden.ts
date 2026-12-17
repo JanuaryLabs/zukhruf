@@ -3,6 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+
 import { DecisionService } from '../index.ts';
 import { VENN_HEAD } from './venn-head.ts';
 
@@ -38,8 +40,11 @@ export async function goldenService(options: {
   readonly database: DatabaseSync;
   readonly model: MockEmbeddingModelV4;
 }): Promise<DecisionService> {
-  DecisionService.declaration.apply(options.database, { rows: 'keep' });
-  return DecisionService.load({ ...options, directory: VENN_HEAD });
+  return DecisionService.load({
+    ...options,
+    database: new SqliteDatabase(options.database),
+    directory: VENN_HEAD,
+  });
 }
 
 // Compares each number to `tolerance` of max(1, |Venn's|), and each other

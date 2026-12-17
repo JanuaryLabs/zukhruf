@@ -64,7 +64,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** The bytes of a file field of the AI SDK, which holds bytes or their base64 text. */
-export function bytesOf(data: Uint8Array | string): Uint8Array {
+export function toBytes(data: Uint8Array | string): Uint8Array {
   return typeof data === 'string' ? convertBase64ToUint8Array(data) : data;
 }
 

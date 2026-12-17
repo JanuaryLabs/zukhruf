@@ -4,22 +4,18 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Test helpers in two places
 
-**`model`, the mock embedding model that gives the vector the test names for each text.**
+**`model`, the mock embedding model that gives the vector the test names for each text.** Closed on 2026-12-17 (#9063): one copy, in `src/store.test.ts`, now that `src/sqlite.test.ts` and `src/sqlserver.test.ts` are gone.
 
-- Places: `src/sqlite.test.ts` and `src/sqlserver.test.ts`.
+- Places (before): `src/sqlite.test.ts` and `src/sqlserver.test.ts`.
 - Same: the code. A text that the test names no vector for throws.
 - Not counted: `model` in `src/embedding.test.ts` also takes a provider and a model id, and reports a usage; `reranker` in `src/reranking.test.ts` is a reranking model, and `model` in `src/decision-batching.test.ts` is a decision model.
 
-**The test "the store gets the abort signal of the call on its get and its set": a store that records the signal of each get and set over a `MemoryModelCacheStore`.**
+**The test "the store gets the abort signal of the call on its get and its set": a subclass of `ModelCacheStore` over a SQLite database in memory that records the signal of each get and set.**
 
 - Places: `src/language-model.test.ts` and `src/reranking.test.ts`; `src/embedding.test.ts` holds the same store inline in its middleware call.
 - Same: the recording store and the assertion. Each file wraps its own kind of model, because each middleware passes the signal on its own.
 
-**The test that a store rejects a get or a set with an aborted signal with its reason and keeps nothing.**
-
-- Places: `src/store.test.ts` (`MemoryModelCacheStore`) and `src/sqlite.test.ts` (`SqliteModelCacheStore`).
-- Same: the act and the assertions. The SQLite copy first applies the declaration of its table.
-- Not counted: `src/sqlserver.test.ts` gives the signal to a driver port and checks that the query gets it, as a SQL Server store hands the signal to its driver.
+**The test that a store rejects a get or a set with an aborted signal with its reason and keeps nothing.** Closed on 2026-12-17 (#9063): one test of the contract suite of `src/store.test.ts` runs it on each engine, and `src/sqlite.test.ts` and `src/sqlserver.test.ts` are gone.
 
 ## The request body of an error a middleware makes
 
@@ -38,6 +34,15 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the sort and the output for JSON values; a lone surrogate keeps the escape of `JSON.stringify` in both, which RFC 8785 refuses and the npm package `canonicalize` 5.1.0 throws on (probed 2026-12-14).
 - Differs: `key.ts` reads the value through a `JSON.parse(JSON.stringify())` round trip first (so `toJSON` and undefined fields act as in JSON), and its replacer writes a byte value as `{"sha256": <hex>}` (docs/adr/0021), which is a rule of the cache key, not of RFC 8785, so it does not go into the other copy; `canonical-json.ts` leaves out an undefined property itself and writes a non-finite number as null.
 - Rule: a fix in one copy goes into the other, and the commit names both files (#4387).
+
+## Code copied from `@zukhruf/sql`
+
+**`bracketed`: one SQL Server identifier, as QUOTENAME makes it (each `]` doubled, inside brackets; over 128 characters a RangeError).**
+
+- Source: `quoteIdentifier` of `packages/sql/src/sqlserver/quote-identifier.ts` (sql ADR 0011).
+- Copy: `src/store/sqlserver-cache-table.ts`, which quotes the schema of the database and the table.
+- Why a copy: `@zukhruf/sql/sqlserver` loads `mssql` at import, and the store is on the root entry, so a host that builds a `SqliteDatabase` would load the SQL Server driver (#8919). `@zukhruf/sql` exports the function on no path without the driver.
+- Same: the code. Rule: a fix in one copy goes into the other, and the commit names both files; the copy goes when `@zukhruf/sql` exports `quoteIdentifier` from a path that loads no driver.
 
 ## Code copied from the AI SDK
 
@@ -82,8 +87,8 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
-| Copy                                                                                                                                                                                                                                                  | Source                                              | What changed                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the test "the SQLite store rejects a get or a set with an aborted signal with its reason, and writes nothing" and the test "the memory store rejects a get or a set with an aborted signal with its reason, and keeps nothing" in `src/store.test.ts` | The same in `src/sqlite.test.ts`                    | Nothing in the copied lines; the code around them differs.                                                                                                                                         |
-| `define` in `src/merge-objects.ts`                                                                                                                                                                                                                    | The same in `packages/rpc/src/error/error-codec.ts` | `define` defines a writable property on any object, where the source defines one on an `Error` with `enumerable` as an argument.                                                                   |
-| `groups` in `src/embedding-batching.ts`                                                                                                                                                                                                               | The same in `src/request-split.ts`                  | `groups` splits strings by `maxEmbeddingsPerCall` and `maxInputBytesPerCall`, where the source splits documents by their bytes, the query bytes, `maxInputBytesPerCall` and `maxDocumentsPerCall`. |
+| Copy                                                | Source                                                                | What changed                                                                                                                                                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bracketed` in `src/store/sqlserver-cache-table.ts` | `quoteIdentifier` in `packages/sql/src/sqlserver/quote-identifier.ts` | Nothing; the copy keeps the store off the module of `@zukhruf/sql/sqlserver`, which loads `mssql` (see "Code copied from `@zukhruf/sql`").                                                         |
+| `define` in `src/merge-objects.ts`                  | The same in `packages/rpc/src/error/error-codec.ts`                   | `define` defines a writable property on any object, where the source defines one on an `Error` with `enumerable` as an argument.                                                                   |
+| `groups` in `src/embedding-batching.ts`             | The same in `src/request-split.ts`                                    | `groups` splits strings by `maxEmbeddingsPerCall` and `maxInputBytesPerCall`, where the source splits documents by their bytes, the query bytes, `maxInputBytesPerCall` and `maxDocumentsPerCall`. |

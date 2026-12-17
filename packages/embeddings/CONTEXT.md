@@ -69,5 +69,5 @@ The k nearest neighbours of each document published in a date range. For each do
 _Avoid_: Batch search, kNN matrix
 
 **Declaration**:
-The CREATE statements of the tables and the index of a collection, as a `SqliteDeclaration` of `@zukhruf/schema-drift`: `Collection.declaration` for the documents, which the host applies with rows `replace`, and `Collection.cacheDeclaration` for the table `model_cache` of the embedding cache, which the host applies with rows `keep`. The collection checks both when it opens, and runs no DDL ([ADR 0008](docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
+The CREATE statements of the tables and the index of a collection: the documents, which the database provisions with rows `replace`, and the table `model_cache` of the embedding cache, with rows `keep`. Each call of the collection provisions the documents first, and the cache provisions its table at its first read (root ADR 0016).
 _Avoid_: Migration, schema setup, install

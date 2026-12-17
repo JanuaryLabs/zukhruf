@@ -77,6 +77,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed } from 'ai';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import {
   KeywordScorer,
@@ -89,9 +90,7 @@ const model = createOpenAICompatible({
   baseURL: 'http://127.0.0.1:8080/v1',
 }).embeddingModel('embeddinggemma-2');
 using database = new DatabaseSync('feed.sqlite');
-Collection.declaration.apply(database, { rows: 'replace' });
-Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-const collection = new Collection({ database, model });
+const collection = new Collection(new SqliteDatabase(database), { model });
 // The host upserts each article with the document prompt of the model:
 // title: <title> | text: <title>\n<lead>.
 

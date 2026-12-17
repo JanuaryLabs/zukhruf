@@ -17,12 +17,12 @@ import {
 } from 'ai';
 import { Experimental_DecisionMockModelV4, MockSpeechModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
-  MemoryModelCacheStore,
-  type ModelCacheStore,
+  ModelCacheStore,
   decisionCacheMiddleware,
   imageCacheMiddleware,
   speechCacheMiddleware,
@@ -31,7 +31,6 @@ import {
   wrapSpeechModel,
   wrapTranscriptionModel,
 } from './index.ts';
-import { SqliteModelCacheStore } from './sqlite.ts';
 
 // What a call of a test sends: a text, a number option and the bytes of a
 // file. A kind reads only the fields that its call takes.
@@ -237,7 +236,11 @@ const KINDS: readonly Kind[] = [
 void test.each(KINDS, ({ name, cached }) =>
   test(`the ${name} cache: a second equal call hits, and the model runs once`, async () => {
     // Arrange
-    const { act, calls } = cached(new MemoryModelCacheStore());
+    const { act, calls } = cached(
+      new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
+    );
     const first = await act(BASE);
 
     // Act
@@ -264,7 +267,11 @@ void test.each(
   ({ name, field, cached }) =>
     test(`the ${name} cache: a call with another ${field} misses`, async () => {
       // Arrange
-      const { act, calls } = cached(new MemoryModelCacheStore());
+      const { act, calls } = cached(
+        new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+          table: 'model_cache',
+        }),
+      );
       const first = await act(BASE);
 
       // Act
@@ -419,30 +426,22 @@ const ROUND_TRIPS = [
   },
 ];
 
-void test.each(
-  ROUND_TRIPS.flatMap(({ name, twice }) =>
-    (['memory', 'SQLite'] as const).map((kept) => ({ name, twice, kept })),
-  ),
-  ({ name, twice, kept }) =>
-    test(`the ${name} cache over the ${kept} store gives on a hit the result of the model without its request, byte for byte, with its Date and its undefined fields`, async () => {
-      // Arrange
-      using database = open(':memory:');
-      SqliteModelCacheStore.declaration('model_cache').apply(database, {
-        rows: 'keep',
-      });
-      const store =
-        kept === 'memory'
-          ? new MemoryModelCacheStore()
-          : new SqliteModelCacheStore({ database, table: 'model_cache' });
+void test.each(ROUND_TRIPS, ({ name, twice }) =>
+  test(`the ${name} cache over a SQLite store gives on a hit the result of the model without its request, byte for byte, with its Date and its undefined fields`, async () => {
+    // Arrange
+    using database = open(':memory:');
+    const store = new ModelCacheStore(new SqliteDatabase(database), {
+      table: 'model_cache',
+    });
 
-      // Act
-      const { first, second, calls } = await twice(store);
+    // Act
+    const { first, second, calls } = await twice(store);
 
-      // Assert
-      assert.equal(calls, 1);
-      const { request, ...answer } = { request: undefined, ...first };
-      assert.deepEqual(second, answer);
-    }),
+    // Assert
+    assert.equal(calls, 1);
+    const { request, ...answer } = { request: undefined, ...first };
+    assert.deepEqual(second, answer);
+  }),
 );
 
 test('a transcription of the base64 text of the audio hits the entry of its bytes', async () => {
@@ -463,7 +462,9 @@ test('a transcription of the base64 text of the audio hits the entry of its byte
       },
     }),
     middleware: transcriptionCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const audio = new Uint8Array([82, 73, 70, 70, 250]);
@@ -606,7 +607,11 @@ const NEVER_KEPT = [
 void test.each(NEVER_KEPT, ({ name, twice }) =>
   test(`not kept: ${name}`, async () => {
     // Act
-    const calls = await twice(new MemoryModelCacheStore());
+    const calls = await twice(
+      new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
+    );
 
     // Assert
     assert.equal(calls, 2);

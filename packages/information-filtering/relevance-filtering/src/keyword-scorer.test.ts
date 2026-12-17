@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -50,10 +51,7 @@ async function stored(
   database: DatabaseSync,
   stream: readonly { id: string; degrees: number; text: string }[],
 ): Promise<{ collection: Collection; articles: Stream }> {
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-  const collection = new Collection({
-    database,
+  const collection = new Collection(new SqliteDatabase(database), {
     model: model(new Map(stream.map(({ id, degrees }) => [id, degrees]))),
   });
   const articles = new Map(

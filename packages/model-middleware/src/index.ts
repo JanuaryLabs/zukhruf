@@ -96,7 +96,7 @@ export {
   wrapSpeechModel,
 } from './speech.ts';
 export { speechCacheMiddleware } from './speech-cache.ts';
-export { MemoryModelCacheStore, type ModelCacheStore } from './store.ts';
+export { ModelCacheStore } from './store.ts';
 export {
   decisionTimeoutMiddleware,
   embeddingTimeoutMiddleware,

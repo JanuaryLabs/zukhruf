@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
-import { MemoryModelCacheStore, embeddingCacheMiddleware } from './index.ts';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
+import { ModelCacheStore, embeddingCacheMiddleware } from './index.ts';
 
 // A real embedding model cannot run in CI. The AI SDK's own mock model stands
 // in for it at the provider boundary: it gives the vector that the test names
@@ -40,7 +43,9 @@ test('a call whose texts all hit makes no model call', async () => {
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['a', 'b'] });
@@ -62,7 +67,9 @@ test('a partial hit calls the model once with only the misses, each distinct mis
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['a', 'b'] });
@@ -83,7 +90,9 @@ test('the answer follows the order of the texts, duplicates included', async () 
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['b'] });
@@ -104,7 +113,7 @@ test('the answer follows the order of the texts, duplicates included', async () 
   ]);
 });
 
-test('a hit from the memory store gives exactly the numbers that the model gave', async () => {
+test('a hit from a SQLite store gives exactly the numbers that the model gave', async () => {
   // Arrange
   const numbers = [
     0.1,
@@ -121,7 +130,9 @@ test('a hit from the memory store gives exactly the numbers that the model gave'
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['a'] });
@@ -136,7 +147,9 @@ test('a hit from the memory store gives exactly the numbers that the model gave'
 
 test('another model id, provider, provider options or dimensions is a miss', async () => {
   // Arrange
-  const store = new MemoryModelCacheStore();
+  const store = new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+    table: 'model_cache',
+  });
   const first = model({ a: [1, 0] });
   const otherModel = model({ a: [2, 0] }, { modelId: 'other-model' });
   const otherProvider = model({ a: [3, 0] }, { provider: 'other-provider' });
@@ -182,7 +195,9 @@ test('the miss call carries the abort signal, headers, provider options and dime
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const providerOptions = { 'test-provider': { prompt: 'document' } };
@@ -219,7 +234,9 @@ test('usage counts the tokens of the miss call only, and a full hit reports 0 to
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['a'] });
@@ -246,7 +263,9 @@ test('response, provider metadata and warnings come from the miss call', async (
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await embedMany({ model: cached, values: ['a'] });
@@ -278,7 +297,9 @@ test('a model error reaches the caller and stores nothing, so the next call asks
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
 
@@ -298,10 +319,11 @@ test('an error of store.get reaches the caller', async () => {
   const cached = wrapEmbeddingModel({
     model: model({ a: [1, 0] }),
     middleware: embeddingCacheMiddleware({
-      store: {
-        get: () => Promise.reject(failure),
-        set: () => Promise.resolve(),
-      },
+      store: new (class extends ModelCacheStore {
+        override async get(): Promise<ReadonlyMap<string, Uint8Array>> {
+          throw failure;
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -318,10 +340,11 @@ test('an error of store.set reaches the caller', async () => {
   const cached = wrapEmbeddingModel({
     model: model({ a: [1, 0] }),
     middleware: embeddingCacheMiddleware({
-      store: {
-        get: () => Promise.resolve(new Map()),
-        set: () => Promise.reject(failure),
-      },
+      store: new (class extends ModelCacheStore {
+        override async set(): Promise<void> {
+          throw failure;
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -334,7 +357,6 @@ test('an error of store.set reaches the caller', async () => {
 
 test('a model that answers another number of vectors than the misses is refused, and the store gets no write', async () => {
   // Arrange
-  const memory = new MemoryModelCacheStore();
   const writes: ReadonlyMap<string, Uint8Array>[] = [];
   const cached = wrapEmbeddingModel({
     model: new MockEmbeddingModelV4({
@@ -342,13 +364,14 @@ test('a model that answers another number of vectors than the misses is refused,
       doEmbed: async () => ({ embeddings: [[1, 0]], warnings: [] }),
     }),
     middleware: embeddingCacheMiddleware({
-      store: {
-        get: (keys) => memory.get(keys),
-        set: (entries) => {
+      store: new (class extends ModelCacheStore {
+        override async set(
+          entries: ReadonlyMap<string, Uint8Array>,
+        ): Promise<void> {
           writes.push(entries);
-          return memory.set(entries);
-        },
-      },
+          await super.set(entries);
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -367,21 +390,27 @@ test('a model that answers another number of vectors than the misses is refused,
 
 test('the store gets the abort signal of the call on its get and its set', async () => {
   // Arrange
-  const memory = new MemoryModelCacheStore();
   const signals: (AbortSignal | undefined)[] = [];
   const cached = wrapEmbeddingModel({
     model: model({ a: [1, 0] }),
     middleware: embeddingCacheMiddleware({
-      store: {
-        get: (keys, options) => {
+      store: new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+          options?: { readonly signal?: AbortSignal },
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
           signals.push(options?.signal);
-          return memory.get(keys);
-        },
-        set: (entries, options) => {
+          return super.get(keys);
+        }
+
+        override async set(
+          entries: ReadonlyMap<string, Uint8Array>,
+          options?: { readonly signal?: AbortSignal },
+        ): Promise<void> {
           signals.push(options?.signal);
-          return memory.set(entries);
-        },
-      },
+          await super.set(entries);
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
   const controller = new AbortController();
@@ -403,11 +432,13 @@ test('a stored value that is not whole float64 numbers fails the call with an er
   const cached = wrapEmbeddingModel({
     model: fake,
     middleware: embeddingCacheMiddleware({
-      store: {
-        get: async (keys) =>
-          new Map(keys.map((key) => [key, new Uint8Array([1, 2, 3])])),
-        set: () => Promise.resolve(),
-      },
+      store: new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
+          return new Map(keys.map((key) => [key, new Uint8Array([1, 2, 3])]));
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 

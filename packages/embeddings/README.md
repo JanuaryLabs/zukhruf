@@ -9,7 +9,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 This project is an experiment. It uses `node:sqlite` and an embedding model of the [AI SDK](https://ai-sdk.dev). The package does not start a model or a server. Give it a model that is ready.
 
 ```sh
-npm install @zukhruf/embeddings ai @ai-sdk/openai-compatible
+npm install @zukhruf/embeddings @zukhruf/database ai @ai-sdk/openai-compatible
 ```
 
 ```ts
@@ -18,17 +18,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed } from 'ai';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 
 const local = createOpenAICompatible({
   name: 'llama.cpp',
   baseURL: 'http://127.0.0.1:8080/v1',
 });
-using database = new DatabaseSync('embeddings.sqlite');
-Collection.declaration.apply(database, { rows: 'replace' });
-Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-const collection = new Collection({
-  database,
+using connection = new DatabaseSync('embeddings.sqlite');
+const collection = new Collection(new SqliteDatabase(connection), {
   model: local.embeddingModel('embeddinggemma'),
 });
 
@@ -64,15 +62,15 @@ collection.delete(['c']);
 collection.count(); // 2
 ```
 
-## Apply the tables before a collection opens
+## The tables of a collection
 
-A collection keeps two tables: `embedding_document` with an index of its publish dates, and `model_cache` of [`@zukhruf/model-middleware`](../model-middleware/README.md). It exports a declaration for each, a `SqliteDeclaration` of [`@zukhruf/schema-drift`](../schema-drift/README.md): `Collection.declaration` for the documents, and `Collection.cacheDeclaration` for the cache. The host applies both, at deploy, at start or from its own tool. The constructor only checks them, and runs no DDL ([ADR 0008](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
+A collection keeps two tables: `embedding_document` with an index of its publish dates, and `model_cache` of [`@zukhruf/model-middleware`](../model-middleware/README.md). It takes the `SqliteDatabase` of [`@zukhruf/database`](../database/README.md) that the host built. Each call, a read or an upsert, first provisions the documents, and the cache provisions its table at the first embedding of an upsert: the database makes each once (root [ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md)). The host writes no DDL.
 
-- Give `Collection.declaration` rows `'replace'`. Each row comes from a document of the caller and the model ([ADR 0003](./docs/adr/0003-all-vectors-of-a-collection-have-one-dimension.md)). When a newer version of the package changes the table, `apply` makes it again with no rows, and the next upsert of the caller fills it again from the cache.
-- Give `Collection.cacheDeclaration` rows `'keep'`. The cache keeps each vector that the model gave, so after a new table of documents, an upsert calls the model only for a new text ([ADR 0002](./docs/adr/0002-the-hash-includes-the-model.md)).
-- `new Collection(...)` throws `SchemaDriftError` of `@zukhruf/schema-drift` when a table or the index is missing or stale: first for the documents, then for the cache. Its `objects` names each one. The next step is the host's: apply the declaration that names them.
-- The statements are the ones that version 0.8.70 and earlier made, so a database that one of those versions made, after its first upsert, passes both checks with no apply.
-- A host that only reads can open the database read-only: the constructor only reads.
+- The documents are provisioned with rows `'replace'`. Each row comes from a document of the caller and the model ([ADR 0003](./docs/adr/0003-all-vectors-of-a-collection-have-one-dimension.md)). When a newer version of the package changes the table, the database makes it again with no rows, and the next upsert of the caller fills it again from the cache.
+- The cache keeps its rows (`'keep'`): it keeps each vector that the model gave, so after a new table of documents, an upsert calls the model only for a new text ([ADR 0002](./docs/adr/0002-the-hash-includes-the-model.md)).
+- Over a database built with `migrate: false`, the first call throws (an upsert rejects) with `SchemaDriftError` of `@zukhruf/schema-drift` when a table or the index is missing or stale. Its `objects` names each one.
+- The statements are the ones that version 0.8.70 and earlier made, so a database that one of those versions made fits with no change.
+- A read (`nearest`, `query`, `fetch`, `count` and the others) is synchronous, and so is its provision: on a new database it makes the documents and finds no document ([`@zukhruf/database` ADR 0002](../database/docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md)).
 
 ## Search a vector table of your own
 
@@ -93,8 +91,8 @@ To search a table with other column names, make a view that renames the columns,
 
 ## API
 
-- `Collection.declaration`, a `SqliteDeclaration` of `@zukhruf/schema-drift/sqlite`: the table `embedding_document` and its index. The host applies it with rows `'replace'` before the first collection opens. `Collection.cacheDeclaration`: the table `model_cache`, the declaration of `SqliteModelCacheStore` of `@zukhruf/model-middleware/sqlite`. The host applies it with rows `'keep'` ([ADR 0008](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
-- `new Collection({ database, model })`. The caller opens and closes `database`. The collection keeps its documents in the table `embedding_document`, and the vectors that the model gave in the table `model_cache` of [`@zukhruf/model-middleware`](../model-middleware). It throws `SchemaDriftError` when a table or the index is missing or stale, and runs no DDL. `model` is an AI SDK embedding model object.
+- `new Collection(database, { model })`. `database` is a `SqliteDatabase` of `@zukhruf/database/sqlite`; the host opens and closes its connection. The collection keeps its documents in the table `embedding_document`, and the vectors that the model gave in the table `model_cache` of [`@zukhruf/model-middleware`](../model-middleware). The constructor runs no query. `model` is an AI SDK embedding model object.
+
 - `upsert(documents)` stores each document. It embeds each text through `embedMany` and the cache, so it calls the model only for a text that the model did not embed before. It stores the new publish date of each document.
 - `nearest(id, { k, withinDays })` gives at most `k` neighbours of the document, with the highest similarity first. A neighbour has a publish date at most `withinDays` days before or after the publish date of the document. Equal similarities sort by id.
 - `neighbourGraph({ from, to, k, withinDays })` gives an iterator of `[id, neighbours]` entries, one for each document published from `from` to `to`, in the order of the publish dates and then of the ids. The neighbours of each entry are equal to the result of `nearest(id, { k, withinDays })`. A document outside the range has no entry, but it can be a neighbour of a document in the range. The call reads and decodes each vector one time ([ADR 0004](./docs/adr/0004-a-neighbour-graph-decodes-each-vector-once.md)). Use it when you need the neighbours of many documents.
@@ -110,7 +108,7 @@ To search a table with other column names, make a view that renames the columns,
 
 | Error                                          | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SchemaDriftError`                             | Of `@zukhruf/schema-drift`. The constructor found a table or the index of the collection missing or stale. `objects` names each one. The host applies `Collection.declaration` and `Collection.cacheDeclaration` ([ADR 0008](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).                                                                                                                                                                                                                                                                                                                                                   |
+| `SchemaDriftError`                             | Of `@zukhruf/schema-drift`. The first call over a database built with `migrate: false` found a table or the index of the collection missing or stale. `objects` names each one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `UnknownDocumentError`                         | `nearest`, `similarity` or `fetch` got an id that the vector table does not contain. `fetch` gives no vector then.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `DimensionMismatchError` of `@zukhruf/vectors` | A vector has a dimension that is not the dimension of the stored vectors. `expected` is the stored dimension and `actual` the dimension of the vector. In an upsert, the model gave the vector, and the upsert stores none of its documents. To change to a model with another dimension, upsert all documents in one call. In a query, the caller gave the vector. Give a vector of the model of the stored vectors.                                                                                                                                                                                                                                                                                                |
 | `RangeError`                                   | A vector of length 0 (the `ZeroVectorError` of `@zukhruf/vectors`) or with a value that is not finite in float32. A collection makes each vector a unit vector with `UnitVector.normalize` of `@zukhruf/vectors`, which divides the float32 values by their length in float64, as pgvector does. In an upsert, the upsert stores none of its documents. `new VectorSearch({ table })` with a table name that holds a NUL (`quoteIdentifier` of `@zukhruf/sql/sqlite`).                                                                                                                                                                                                                                               |
@@ -118,7 +116,7 @@ To search a table with other column names, make a view that renames the columns,
 
 ## What the package does not do
 
-- **It does not make its tables.** It exports their declarations, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0008](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
+- **It does not open a connection.** The host builds the `SqliteDatabase` and owns its connection.
 
 ## Limits
 
@@ -156,5 +154,5 @@ The calls of a collection take their names and rules from the vector stores ([AD
 - [ADR 0005: A vector search reads a vector table of unit vectors](./docs/adr/0005-a-vector-search-reads-a-vector-table-of-unit-vectors.md)
 - [ADR 0006: Query, fetch, delete and count follow the vector stores](./docs/adr/0006-query-fetch-delete-and-count-follow-the-vector-stores.md)
 - [ADR 0007: A query without a date range compares every document](./docs/adr/0007-a-query-without-a-date-range-compares-every-document.md)
-- [ADR 0008: The collection checks its tables when it opens, and the host applies the declaration that the collection exports](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)
+- [ADR 0008: The collection checks its tables when it opens, and the host applies the declaration that the collection exports (superseded by root ADR 0016)](./docs/adr/0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)
 - [Code copied from @deepagents/retrieval](./docs/copied-from-deepagents-retrieval.md) (the source is deleted, #5406)

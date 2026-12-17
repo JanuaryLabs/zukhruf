@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -48,11 +49,11 @@ export function collectionOf(
 ): { readonly database: DatabaseSync; readonly collection: Collection } {
   mkdirSync(join(CACHE_FOLDER, 'vectors'), { recursive: true });
   const database = open(join(CACHE_FOLDER, 'vectors', `${set}.sqlite`));
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   return {
     database,
-    collection: new Collection({ database, model: frozenModel(vectors) }),
+    collection: new Collection(new SqliteDatabase(database), {
+      model: frozenModel(vectors),
+    }),
   };
 }
 

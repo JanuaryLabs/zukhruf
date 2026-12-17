@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -88,9 +89,9 @@ const sources: Record<
     vectors: () => {
       using database = open(eventDetection, { readOnly: true });
       const ids = readArticles('exam').map(({ id }) => id);
-      const stored = new Collection({ database, model: frozenModel() }).fetch(
-        ids,
-      );
+      const stored = new Collection(new SqliteDatabase(database), {
+        model: frozenModel(),
+      }).fetch(ids);
       return new Map([...stored].map(([id, vector]) => [id, [...vector]]));
     },
   },

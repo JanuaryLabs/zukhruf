@@ -28,6 +28,9 @@
     },
     {
       "path": "../../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../../database/tsconfig.lib.json"
     }
   ]
 }

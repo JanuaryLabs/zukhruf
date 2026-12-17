@@ -48,17 +48,17 @@ export const rootToolVersions = {
 export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@godaddy/terminus': '4.12.1',
-  '@hono/node-server': '2.1.9',
-  '@sdk-it/cli': '0.53.10',
-  '@sdk-it/hono': '0.53.10',
+  '@hono/node-server': '2.1.13',
+  '@sdk-it/cli': '0.53.14',
+  '@sdk-it/hono': '0.53.14',
   // openapi.ts imports defineOpenApi. It releases with the CLI.
-  '@sdk-it/openapi': '0.53.10',
+  '@sdk-it/openapi': '0.53.14',
   esbuild: '0.28.2',
   // The Nx generators add these two with a range.
   '@types/node': '26.6.6',
   tslib: '2.9.1',
-  evlog: '2.35.1',
-  hono: '4.13.20',
+  evlog: '2.40.1',
+  hono: '5.0.3',
   zod: '4.6.7',
   // pair: the generated client imports it. sdk-it 0.53.10 writes ^4.0.1 in
   // the client manifest, so the web app takes the same version.

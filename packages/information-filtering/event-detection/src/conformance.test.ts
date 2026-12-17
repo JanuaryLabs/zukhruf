@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -217,12 +218,10 @@ async function detectorGroups(
   publisherOf: (row: Row) => string | undefined,
 ): Promise<string[][]> {
   using database = open(':memory:');
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   EventDetector.declaration.apply(database, { rows: 'replace' });
   const detector = new EventDetector({
     database,
-    vectors: new Collection({ database, model }),
+    vectors: new Collection(new SqliteDatabase(database), { model }),
     design: design3152b,
   });
   await detector.add(

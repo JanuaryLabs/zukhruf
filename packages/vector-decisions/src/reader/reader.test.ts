@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import {
+  ModelCacheStore,
   embeddingCacheMiddleware,
   embeddingValidationMiddleware,
 } from '@zukhruf/model-middleware';
-import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -70,17 +71,13 @@ function reader(
   prompt: ReaderPrompt = 'Classification',
 ) {
   const database = open(path);
-  SqliteModelCacheStore.declaration('model_cache').apply(database, {
-    rows: 'keep',
-  });
   return {
     model: wrapEmbeddingModel({
       model,
       middleware: [
         embeddingGemmaPrompt(prompt),
         embeddingCacheMiddleware({
-          store: new SqliteModelCacheStore({
-            database,
+          store: new ModelCacheStore(new SqliteDatabase(database), {
             table: 'model_cache',
           }),
         }),

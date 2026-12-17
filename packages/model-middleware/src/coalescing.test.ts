@@ -18,10 +18,12 @@ import {
 import { MockLanguageModelV4, MockSpeechModelV4 } from 'ai/test';
 
 import { untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { test } from '@zukhruf/parameterized-test';
+import { open } from '@zukhruf/sqlite-open';
 
 import {
-  MemoryModelCacheStore,
+  ModelCacheStore,
   cacheMiddleware,
   coalescingMiddleware,
   imageCoalescingMiddleware,
@@ -583,7 +585,11 @@ test('language: with the cache before the coalescing, two equal misses at the sa
       },
     }),
     middleware: [
-      cacheMiddleware({ store: new MemoryModelCacheStore() }),
+      cacheMiddleware({
+        store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+          table: 'model_cache',
+        }),
+      }),
       coalescingMiddleware(),
     ],
   });

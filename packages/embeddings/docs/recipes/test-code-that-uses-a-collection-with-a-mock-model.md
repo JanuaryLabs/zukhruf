@@ -2,14 +2,14 @@
 
 **Use case.** Your code takes a `Collection`, and you want to test it. A real model cannot run in CI, because it needs a server and gives vectors that change with its version. `MockEmbeddingModelV4` of `ai/test`, the mock model of the AI SDK, takes the place of the model: it gives the vector that the test names for each text, so each similarity is a number that the test knows. The tests of this package and of `@zukhruf/relevance-filtering` and `@zukhruf/event-detection` make their collections this way (`src/collection.test.ts`, `packages/information-filtering/relevance-filtering/src/similarity-scorer.test.ts`, `packages/information-filtering/event-detection/src/event-detector.test.ts`).
 
-**What you need.** `Collection`, `MockEmbeddingModelV4` of `ai/test`, a SQLite database in memory from `node:sqlite`, and `node:test`. The program needs no server and no model.
+**What you need.** `Collection`, `MockEmbeddingModelV4` of `ai/test`, a SQLite database in memory from `node:sqlite` in a `SqliteDatabase` of `@zukhruf/database/sqlite`, and `node:test`. The program needs no server and no model.
 
 ## The steps
 
 1. Give each text of the test a vector, in a record from the text to the vector.
 2. Make a `MockEmbeddingModelV4` whose `doEmbed` gives the vector of each text, and throws for a text that the record does not name.
 3. Set `maxEmbeddingsPerCall: Infinity`, so that one upsert is one call to the model.
-4. Open a new database with `new DatabaseSync(':memory:')` in each test, apply `Collection.declaration` to it with `rows: 'replace'` and `Collection.cacheDeclaration` with `rows: 'keep'`, as a host does, and give it and the mock model to `new Collection({ database, model })`.
+4. Open a new database with `new DatabaseSync(':memory:')` in each test, and give it in a `SqliteDatabase` and the mock model to `new Collection(new SqliteDatabase(database), { model })`. The collection makes its tables at its first call.
 5. Read `doEmbedCalls` of the mock model to see which texts the collection embedded.
 
 ## The program
@@ -23,6 +23,7 @@ import { test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 
 // The code under test: the stories of the same week that are about the same
@@ -82,9 +83,9 @@ const stories = [
 
 test('a related story has a similarity of at least 0.9', async () => {
   using database = new DatabaseSync(':memory:');
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-  const collection = new Collection({ database, model: model(vectors) });
+  const collection = new Collection(new SqliteDatabase(database), {
+    model: model(vectors),
+  });
   await collection.upsert(stories);
 
   console.log(
@@ -96,10 +97,10 @@ test('a related story has a similarity of at least 0.9', async () => {
 
 test('an upsert calls the model only for a new or changed text', async () => {
   using database = new DatabaseSync(':memory:');
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   const fake = model(vectors);
-  const collection = new Collection({ database, model: fake });
+  const collection = new Collection(new SqliteDatabase(database), {
+    model: fake,
+  });
   await collection.upsert(stories);
   await collection.upsert([
     { ...stories[0]!, publishedAt: new Date('2026-10-23') },
@@ -120,9 +121,9 @@ test('an upsert calls the model only for a new or changed text', async () => {
 
 test('a text with no vector fails the upsert, and the collection stores none of its documents', async () => {
   using database = new DatabaseSync(':memory:');
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-  const collection = new Collection({ database, model: model(vectors) });
+  const collection = new Collection(new SqliteDatabase(database), {
+    model: model(vectors),
+  });
 
   await assert.rejects(
     collection.upsert([

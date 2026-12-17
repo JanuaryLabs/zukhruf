@@ -1,12 +1,11 @@
 import { hash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { cosineSimilarity, embed } from 'ai';
 
-import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
+import type { CollectionOptions } from '@zukhruf/embeddings';
 
 import type { Design } from '../src/index.ts';
 import { CACHE_FOLDER } from './texts/text-source.ts';
@@ -70,14 +69,4 @@ export function vectorCache(
   );
   mkdirSync(folder, { recursive: true });
   return join(folder, `${set}.sqlite`);
-}
-
-// Makes the tables of a collection in an eval database: the documents with
-// rows 'replace', since each upsert gives them again, and the cache of the
-// model with rows 'keep', so a new shape of the documents calls no model
-// again (embeddings ADR 0008).
-export function withCollectionTables(database: DatabaseSync): DatabaseSync {
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-  return database;
 }

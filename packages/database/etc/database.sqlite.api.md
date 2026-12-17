@@ -20,7 +20,7 @@ export class SqliteDatabase {
     }, options: {
         readonly rows: Rows;
         readonly signal?: AbortSignal;
-    }): Promise<void>;
+    }): void;
     transaction(work: (transaction: SqliteDatabase) => Promise<void>): Promise<void>;
 }
 

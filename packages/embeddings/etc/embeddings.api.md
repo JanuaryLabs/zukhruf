@@ -5,18 +5,14 @@
 ```ts
 
 import type { DatabaseSync } from 'node:sqlite';
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { wrapEmbeddingModel } from 'ai';
 
 // @public (undocumented)
 export class Collection {
-    constructor(options: CollectionOptions);
-    // (undocumented)
-    static readonly cacheDeclaration: SqliteDeclaration;
+    constructor(database: SqliteDatabase, options: CollectionOptions);
     // (undocumented)
     count(): number;
-    // (undocumented)
-    static readonly declaration: SqliteDeclaration;
     // (undocumented)
     delete(ids: readonly string[]): void;
     // (undocumented)
@@ -46,7 +42,6 @@ export class Collection {
 
 // @public (undocumented)
 export type CollectionOptions = {
-    readonly database: DatabaseSync;
     readonly model: Parameters<typeof wrapEmbeddingModel>[0]['model'];
 };
 

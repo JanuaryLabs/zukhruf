@@ -1,16 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 
 import { wrapEmbeddingModel } from 'ai';
 
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import {
+  ModelCacheStore,
   embeddingCacheMiddleware,
   embeddingValidationMiddleware,
 } from '@zukhruf/model-middleware';
-import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
-import type { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
 import {
   type CalibrationKind,
@@ -71,11 +70,6 @@ const REGISTERED = new Set<Question['type']>([
 ]);
 
 export class DecisionService {
-  // The table of the embedding cache in the database of the service. The host
-  // applies it before load.
-  static readonly declaration: SqliteDeclaration =
-    SqliteModelCacheStore.declaration('model_cache');
-
   readonly #head: CosineAbstention;
   readonly #vectors: Vectors;
   readonly #temperature: number;
@@ -96,10 +90,11 @@ export class DecisionService {
   }
 
   // `registryPath` is the file of the temperatures that registerCalibration
-  // fits, Venn's registry_path (venn/server.py:91).
+  // fits, Venn's registry_path (venn/server.py:91). The embedding cache is the
+  // table model_cache of `database`, which its first read provisions.
   static async load(options: {
     readonly model: Model;
-    readonly database: DatabaseSync;
+    readonly database: SqliteDatabase;
     readonly directory: string;
     readonly registryPath: string;
   }): Promise<DecisionService> {
@@ -113,8 +108,7 @@ export class DecisionService {
       middleware: [
         embeddingGemmaPrompt('Classification'),
         embeddingCacheMiddleware({
-          store: new SqliteModelCacheStore({
-            database: options.database,
+          store: new ModelCacheStore(options.database, {
             table: 'model_cache',
           }),
         }),

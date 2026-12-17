@@ -5,6 +5,7 @@
 ```ts
 
 import { Clock } from '@zukhruf/async';
+import type { Database } from '@zukhruf/database';
 import type { EmbeddingModelV4 } from '@ai-sdk/provider';
 import type { EmbeddingModelV4CallOptions } from '@ai-sdk/provider';
 import { EmbeddingModelV4Middleware } from '@ai-sdk/provider';
@@ -308,19 +309,10 @@ export type LanguageModelCacheHit = {
 };
 
 // @public
-export class MemoryModelCacheStore implements ModelCacheStore {
-    // (undocumented)
-    get(keys: readonly string[], options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<ReadonlyMap<string, Uint8Array>>;
-    // (undocumented)
-    set(entries: ReadonlyMap<string, Uint8Array>, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<void>;
-}
-
-// @public
-export interface ModelCacheStore {
+export class ModelCacheStore {
+    constructor(database: Database, options: {
+        readonly table: string;
+    });
     get(keys: readonly string[], options?: {
         readonly signal?: AbortSignal;
     }): Promise<ReadonlyMap<string, Uint8Array>>;

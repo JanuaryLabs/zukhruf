@@ -205,30 +205,28 @@ void test.each(engines, ({ engine, connect }) =>
 );
 
 void test.each(engines, ({ engine, connect }) =>
-  test(`${engine}: with migrate false a missing table rejects the provision with SchemaDriftError and nothing is made`, async () => {
+  test(`${engine}: with migrate false a missing table fails the provision with SchemaDriftError and nothing is made`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: false });
 
-    await assert.rejects(
-      database.provision(declaration(database, 'test/notes', 'notes'), {
+    await assert.rejects(async () => {
+      await database.provision(declaration(database, 'test/notes', 'notes'), {
         rows: 'keep',
-      }),
-      SchemaDriftError,
-    );
+      });
+    }, SchemaDriftError);
 
     assert.equal(await exists(database, 'notes'), false);
   }),
 );
 
 void test.each(engines, ({ engine, connect }) =>
-  test(`${engine}: a rejected provision is not kept, so the next provision runs again`, async () => {
+  test(`${engine}: a failed provision is not kept, so the next provision runs again`, async () => {
     await using connection = await connect();
     const checking = connection.database({ migrate: false });
     const notes = declaration(checking, 'test/notes', 'notes');
-    await assert.rejects(
-      checking.provision(notes, { rows: 'keep' }),
-      SchemaDriftError,
-    );
+    await assert.rejects(async () => {
+      await checking.provision(notes, { rows: 'keep' });
+    }, SchemaDriftError);
 
     await connection
       .database({ migrate: true })
@@ -258,7 +256,7 @@ void test.each(engines, ({ engine, connect }) =>
 );
 
 void test.each(engines, ({ engine, connect }) =>
-  test(`${engine}: one declaration name with other statements rejects with a TypeError that names it`, async () => {
+  test(`${engine}: one declaration name with other statements fails with a TypeError that names it`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
     await database.provision(declaration(database, 'test/notes', 'notes'), {
@@ -266,9 +264,11 @@ void test.each(engines, ({ engine, connect }) =>
     });
 
     await assert.rejects(
-      database.provision(declaration(database, 'test/notes', 'tags'), {
-        rows: 'keep',
-      }),
+      async () => {
+        await database.provision(declaration(database, 'test/notes', 'tags'), {
+          rows: 'keep',
+        });
+      },
       { name: 'TypeError', message: /'test\/notes'/ },
     );
     assert.equal(await exists(database, 'tags'), false);
@@ -353,20 +353,95 @@ void test.each(servers, ({ engine, connect }) =>
   }),
 );
 
+test('sqlite: a provision runs at the call, so the table is there when it returns', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+
+  database.provision(declaration(database, 'test/notes', 'notes'), {
+    rows: 'keep',
+  });
+  const made = connection
+    .prepare("SELECT 1 FROM sqlite_schema WHERE name = 'notes'")
+    .all();
+
+  assert.equal(made.length, 1);
+});
+
+test('sqlite: with migrate false a missing table throws SchemaDriftError at the call', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection, { migrate: false });
+
+  assert.throws(() => {
+    database.provision(declaration(database, 'test/notes', 'notes'), {
+      rows: 'keep',
+    });
+  }, SchemaDriftError);
+});
+
+test('sqlite: with migrate false a provision that throws is not kept, so the next provision of the same database checks again and throws again', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection, { migrate: false });
+  const notes = declaration(database, 'test/notes', 'notes');
+  assert.throws(() => {
+    database.provision(notes, { rows: 'keep' });
+  }, SchemaDriftError);
+
+  assert.throws(() => {
+    database.provision(notes, { rows: 'keep' });
+  }, SchemaDriftError);
+});
+
+test('sqlite: a provision whose statement SQLite refuses is not kept, so the next provision of the same database runs it again', () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+  const notes = {
+    name: 'test/notes',
+    statements: ['CREATE TABLE notes (id INTEGER PRIMARY KEY REFERENCES)'],
+  };
+  assert.throws(() => {
+    database.provision(notes, { rows: 'keep' });
+  }, /syntax error/);
+
+  assert.throws(() => {
+    database.provision(notes, { rows: 'keep' });
+  }, /syntax error/);
+});
+
+test('sqlite: an aborted signal throws AbortError and runs nothing, so the next provision makes the table', async () => {
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
+  const notes = declaration(database, 'test/notes', 'notes');
+
+  assert.throws(
+    () => {
+      database.provision(notes, {
+        rows: 'keep',
+        signal: AbortSignal.abort(),
+      });
+    },
+    { name: 'AbortError' },
+  );
+  const skipped = !(await exists(database, 'notes'));
+  database.provision(notes, { rows: 'keep' });
+
+  assert.equal(skipped, true);
+  assert.equal(await exists(database, 'notes'), true);
+});
+
 test('sqlite: a provision in a transaction that rolls back is undone and not kept, so the next provision makes the table', async () => {
-  await using connection = await engines[0].connect();
-  const database = connection.database({ migrate: true });
+  using connection = open(':memory:');
+  const database = new SqliteDatabase(connection);
   const notes = declaration(database, 'test/notes', 'notes');
 
   await assert.rejects(
     database.transaction(async (transaction) => {
-      await transaction.provision(notes, { rows: 'keep' });
+      transaction.provision(notes, { rows: 'keep' });
       throw new Error('stop');
     }),
     { message: 'stop' },
   );
   const undone = !(await exists(database, 'notes'));
-  await database.provision(notes, { rows: 'keep' });
+  database.provision(notes, { rows: 'keep' });
 
   assert.equal(undone, true);
   assert.equal(await exists(database, 'notes'), true);
@@ -403,18 +478,18 @@ test('sqlite: a bound database whose transaction ended refuses a transaction', a
   );
 });
 
-void test.each(engines, ({ engine, connect }) =>
+void test.each(servers, ({ engine, connect }) =>
   test(`${engine}: a caller whose signal aborts stops waiting at once, while the shared provision runs to its end for the other caller`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
     const notes = declaration(database, 'test/notes', 'notes');
     const controller = new AbortController();
 
-    const aborted = database.provision(notes, {
-      rows: 'keep',
-      signal: controller.signal,
-    });
-    const other = database.provision(notes, { rows: 'keep' });
+    // A server engine's provision is a promise; Database also holds SQLite's void.
+    const aborted = Promise.resolve(
+      database.provision(notes, { rows: 'keep', signal: controller.signal }),
+    );
+    const other = Promise.resolve(database.provision(notes, { rows: 'keep' }));
     controller.abort();
 
     await assert.rejects(aborted, { name: 'AbortError' });

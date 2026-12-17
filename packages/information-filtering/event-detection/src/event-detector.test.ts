@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
@@ -41,10 +42,10 @@ function detector(
   database: DatabaseSync,
   fake: MockEmbeddingModelV4,
 ): EventDetector {
-  Collection.declaration.apply(database, { rows: 'replace' });
-  Collection.cacheDeclaration.apply(database, { rows: 'keep' });
   EventDetector.declaration.apply(database, { rows: 'replace' });
-  const vectors = new Collection({ database, model: fake }) satisfies Vectors;
+  const vectors = new Collection(new SqliteDatabase(database), {
+    model: fake,
+  }) satisfies Vectors;
   return new EventDetector({ database, vectors, design: design3152b });
 }
 
@@ -657,10 +658,10 @@ describe('EventDetector', () => {
       ...design3152b,
       lead: { ...design3152b.lead, clean: { templateReports: 2 } },
     };
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     EventDetector.declaration.apply(database, { rows: 'replace' });
-    const vectors = new Collection({ database, model: fake });
+    const vectors = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
     const events = new EventDetector({ database, vectors, design });
     const banner =
       '[https://lab.example/_next/image?url=https%3A%2F%2Fcdn.lab.example%2Fbanner-v4.png&w=384&q=80]\nIntroducing Model v4, our most emotive model yet.';
@@ -720,11 +721,8 @@ describe('EventDetector', () => {
     };
     const group = async (chosen: typeof design3152b, second: string) => {
       using database = open(':memory:');
-      Collection.declaration.apply(database, { rows: 'replace' });
-      Collection.cacheDeclaration.apply(database, { rows: 'keep' });
       EventDetector.declaration.apply(database, { rows: 'replace' });
-      const vectors = new Collection({
-        database,
+      const vectors = new Collection(new SqliteDatabase(database), {
         model: model({ North: at(0), South: at(angle) }),
       });
       const events = new EventDetector({ database, vectors, design: chosen });
@@ -749,11 +747,11 @@ describe('EventDetector', () => {
   test('with a clean lead rule, the URLs go away before the sentence split, so a question mark in a URL splits no sentence and the sentence keeps its words', async () => {
     const text = async (design: typeof design3152b) => {
       using database = open(':memory:');
-      Collection.declaration.apply(database, { rows: 'replace' });
-      Collection.cacheDeclaration.apply(database, { rows: 'keep' });
       EventDetector.declaration.apply(database, { rows: 'replace' });
       const fake = model({ 'Storm closes port': at(0) });
-      const vectors = new Collection({ database, model: fake });
+      const vectors = new Collection(new SqliteDatabase(database), {
+        model: fake,
+      });
       await new EventDetector({ database, vectors, design }).add([
         report(
           'storm',

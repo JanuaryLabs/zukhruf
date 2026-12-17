@@ -84,7 +84,7 @@
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "esbuild": "0.28.2",
-    "hono": "^4.13.20",
+    "hono": "^5.0.3",
     "mariadb": "^3.5.5",
     "mssql": "^12.8.5",
     "mysql2": "^3.24.6",

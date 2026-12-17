@@ -11,7 +11,8 @@ import {
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
-import { type ModelCacheStore, storeOptions } from './store.ts';
+import type { ModelCacheStore } from './store.ts';
+import { storeOptions } from './store/cache-table.ts';
 import { type WrapOptions, wrapModel } from './wrap.ts';
 
 /**

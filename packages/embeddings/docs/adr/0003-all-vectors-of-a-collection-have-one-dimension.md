@@ -1,5 +1,7 @@
 # All vectors of a collection have one dimension
 
+Superseded in part on 2026-12-17 (#9063) for who makes the table. Each call of the collection first provisions the documents through the database of `@zukhruf/database`, with rows `replace` (root [ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md)).
+
 Superseded in part on 2026-12-02 (#6874) for who makes the table. The host applies `Collection.declaration` with rows `replace`, and the collection only checks it when it opens; the reason for rows `replace` below still holds ([ADR 0008](./0008-the-collection-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-collection-exports.md)).
 
 The similarity of two vectors needs the same dimension. Two models can give different dimensions, for example 768 and 1024. A collection with vectors of two dimensions gives no correct similarity.

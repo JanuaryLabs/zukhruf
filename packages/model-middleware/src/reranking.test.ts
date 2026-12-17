@@ -4,11 +4,12 @@ import type { JSONObject, RerankingModelV4CallOptions } from '@ai-sdk/provider';
 import { rerank } from 'ai';
 import { MockRerankingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { test } from '@zukhruf/parameterized-test';
+import { open } from '@zukhruf/sqlite-open';
 
 import {
-  MemoryModelCacheStore,
-  type ModelCacheStore,
+  ModelCacheStore,
   rerankingCacheMiddleware,
   wrapRerankingModel,
 } from './index.ts';
@@ -47,7 +48,7 @@ function reranker(
   return { model, calls };
 }
 
-function documentsOf(calls: RerankingModelV4CallOptions[]): unknown[][] {
+function sentDocuments(calls: RerankingModelV4CallOptions[]): unknown[][] {
   return calls.map(({ documents }) => documents.values);
 }
 
@@ -66,7 +67,9 @@ test('a call whose documents all hit calls no model, and gives the ranking of th
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const first = await rerank({
@@ -83,7 +86,7 @@ test('a call whose documents all hit calls no model, and gives the ranking of th
   });
 
   // Assert
-  assert.deepEqual(documentsOf(calls), [['a', 'b', 'c']]);
+  assert.deepEqual(sentDocuments(calls), [['a', 'b', 'c']]);
   assert.deepEqual(read(second), read(first));
   assert.deepEqual(read(second), [
     [1, 0.9, 'b'],
@@ -98,7 +101,9 @@ test('a partial hit calls the model once with the distinct misses only, without 
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const providerOptions = { 'test-provider': { instruction: 'rank' } };
@@ -122,7 +127,7 @@ test('a partial hit calls the model once with the distinct misses only, without 
   });
 
   // Assert
-  assert.deepEqual(documentsOf(calls), [['a'], ['c', 'd', 'b']]);
+  assert.deepEqual(sentDocuments(calls), [['a'], ['c', 'd', 'b']]);
   const call = calls[1];
   assert.equal(call?.topN, undefined);
   assert.equal(call?.query, 'q');
@@ -137,7 +142,9 @@ test('the answer holds every document, duplicates too, sorted by score with ties
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const call = () =>
@@ -165,7 +172,9 @@ test('the answer holds every document, duplicates too, sorted by score with ties
 
 test('another query, provider options, model id or provider is a miss', async () => {
   // Arrange
-  const store = new MemoryModelCacheStore();
+  const store = new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+    table: 'model_cache',
+  });
   const first = reranker({ a: 0.1 });
   const otherModel = reranker({ a: 0.2 }, { modelId: 'other-reranker' });
   const otherProvider = reranker({ a: 0.3 }, { provider: 'other-provider' });
@@ -210,7 +219,9 @@ test('object documents are kept by their JSON, and the miss call gets them as ob
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await rerank({ model: cached, query: 'q', documents: [one] });
@@ -263,20 +274,20 @@ void test.each(
   ({ name, ranking, message }) =>
     test(`a model that ${name} fails the call, and the store gets no write`, async () => {
       // Arrange
-      const memory = new MemoryModelCacheStore();
       const writes: ReadonlyMap<string, Uint8Array>[] = [];
       const cached = wrapRerankingModel({
         model: new MockRerankingModelV4({
           doRerank: async () => ({ ranking }),
         }),
         middleware: rerankingCacheMiddleware({
-          store: {
-            get: (keys) => memory.get(keys),
-            set: (entries) => {
+          store: new (class extends ModelCacheStore {
+            override async set(
+              entries: ReadonlyMap<string, Uint8Array>,
+            ): Promise<void> {
               writes.push(entries);
-              return memory.set(entries);
-            },
-          },
+              await super.set(entries);
+            }
+          })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
         }),
       });
 
@@ -310,7 +321,9 @@ test('response, provider metadata and warnings come from the miss call, and a fu
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await rerank({ model: cached, query: 'q', documents: ['a'] });
@@ -347,7 +360,9 @@ test('a model error reaches the caller and stores nothing, so the next call asks
       },
     }),
     middleware: rerankingCacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
 
@@ -375,18 +390,24 @@ test('a model error reaches the caller and stores nothing, so the next call asks
 
 test('the store gets the abort signal of the call on its get and its set', async () => {
   // Arrange
-  const memory = new MemoryModelCacheStore();
   const signals: (AbortSignal | undefined)[] = [];
-  const store: ModelCacheStore = {
-    get: (keys, options) => {
+  const store = new (class extends ModelCacheStore {
+    override async get(
+      keys: readonly string[],
+      options?: { readonly signal?: AbortSignal },
+    ): Promise<ReadonlyMap<string, Uint8Array>> {
       signals.push(options?.signal);
-      return memory.get(keys);
-    },
-    set: (entries, options) => {
+      return super.get(keys);
+    }
+
+    override async set(
+      entries: ReadonlyMap<string, Uint8Array>,
+      options?: { readonly signal?: AbortSignal },
+    ): Promise<void> {
       signals.push(options?.signal);
-      return memory.set(entries);
-    },
-  };
+      await super.set(entries);
+    }
+  })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' });
   const cached = wrapRerankingModel({
     model: reranker({ a: 0.5 }).model,
     middleware: rerankingCacheMiddleware({ store }),
@@ -411,11 +432,13 @@ test('a stored value that is not one float64 fails the call with an error that n
   const cached = wrapRerankingModel({
     model,
     middleware: rerankingCacheMiddleware({
-      store: {
-        get: async (keys) =>
-          new Map(keys.map((key) => [key, new Uint8Array(16)])),
-        set: () => Promise.resolve(),
-      },
+      store: new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
+          return new Map(keys.map((key) => [key, new Uint8Array(16)]));
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -436,7 +459,9 @@ test('a stored value that is not one float64 fails the call with an error that n
 
 test('a middleware before the cache transforms the query first, so two instructions over one model and one store keep their scores apart', async () => {
   // Arrange
-  const store = new MemoryModelCacheStore();
+  const store = new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+    table: 'model_cache',
+  });
   const { model, calls } = reranker({ a: 0.5 });
   const instructed = (instruction: string) =>
     wrapRerankingModel({

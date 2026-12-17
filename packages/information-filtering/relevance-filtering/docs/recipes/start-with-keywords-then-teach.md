@@ -24,6 +24,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed } from 'ai';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import {
   KeywordScorer,
@@ -100,9 +101,7 @@ const items = [
 ] as const;
 
 using database = new DatabaseSync(':memory:');
-Collection.declaration.apply(database, { rows: 'replace' });
-Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-const collection = new Collection({ database, model });
+const collection = new Collection(new SqliteDatabase(database), { model });
 const publishedAt = new Date('2026-10-20T00:00:00Z');
 await collection.upsert(
   items.map(([id, title, lead]) => ({

@@ -20,6 +20,16 @@ const sqliteDrift = `export declare class Declaration {
   constructor(statements: readonly string[]);
   apply(database: unknown, options: { readonly rows: 'keep' | 'replace' }): void;
 }`;
+const database = `type Declared = { readonly name: string; readonly statements: readonly string[] };
+export declare class SqliteDatabase {
+  readonly engine: 'sqlite';
+  provision(declaration: Declared, options: { readonly rows: 'keep' | 'replace' }): void;
+}
+export declare class PostgresDatabase {
+  readonly engine: 'postgres';
+  provision(declaration: Declared, options: { readonly rows: 'keep' | 'replace' }): Promise<void>;
+}
+export type Database = SqliteDatabase | PostgresDatabase;`;
 
 // On disk, so the tsconfig holds the cases: the project service gives at most
 // eight files of a process its default project.
@@ -59,6 +69,11 @@ async function workspace() {
       exports: { '.': './index.d.ts' },
     }),
     'node_modules/@zukhruf/sqlite-drift/index.d.ts': sqliteDrift,
+    'node_modules/@zukhruf/database/package.json': JSON.stringify({
+      name: '@zukhruf/database',
+      exports: { '.': './index.d.ts', './sqlite': './index.d.ts' },
+    }),
+    'node_modules/@zukhruf/database/index.d.ts': database,
   });
 }
 
@@ -372,6 +387,33 @@ test('the apply of a declaration inside @zukhruf/database passes, as root ADR 00
         code,
         filename: fixture.path('packages/island/src/case.ts'),
         errors: [{ messageId: 'apply' }],
+      },
+    ],
+  });
+});
+
+test('statements that flow into the provision of a database of @zukhruf/database pass, in place, through a const and through the Database union; the same statements anywhere else are reported', async () => {
+  await using fixture = await workspace();
+  const filename = fixture.path('packages/island/src/case.ts');
+  const jobs = `{ name: 'jobs', statements: ['CREATE TABLE jobs (id INTEGER)'] }`;
+  const sqlite = `import type { SqliteDatabase } from '@zukhruf/database/sqlite'; declare const database: SqliteDatabase;`;
+
+  typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
+    valid: [
+      `${sqlite} database.provision(${jobs}, { rows: 'keep' });`,
+      `${sqlite} const JOBS = ${jobs}; export class Store { read() { database.provision(JOBS, { rows: 'replace' }); } }`,
+      `import type { Database } from '@zukhruf/database'; const JOBS = ${jobs}; export async function read(database: Database) { await database.provision(JOBS, { rows: 'keep' }); }`,
+    ].map((code) => ({ code, filename })),
+    invalid: [
+      {
+        code: `${sqlite} export const JOBS = ${jobs};`,
+        filename,
+        errors: ddl('CREATE', 'TABLE'),
+      },
+      {
+        code: `class Pool { provision(declaration: unknown, options: unknown): void {} } new Pool().provision(${jobs}, { rows: 'keep' });`,
+        filename,
+        errors: ddl('CREATE', 'TABLE'),
       },
     ],
   });

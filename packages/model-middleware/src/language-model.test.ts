@@ -9,10 +9,12 @@ import type {
 import { generateText, streamText, wrapLanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
 import {
   type LanguageModelCacheHit,
-  MemoryModelCacheStore,
-  type ModelCacheStore,
+  ModelCacheStore,
   cacheMiddleware,
 } from './index.ts';
 
@@ -94,7 +96,9 @@ test('a second generate call with the same params calls no model, gives the answ
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
       onHit: (hit) => hits.push(hit),
     }),
   });
@@ -122,7 +126,9 @@ test('generateText with other headers and another signal hits, and another promp
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   const first = await generateText({
@@ -157,7 +163,11 @@ test('generateText with the same provider options in another key order, at every
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: cacheMiddleware({ store: new MemoryModelCacheStore() }),
+    middleware: cacheMiddleware({
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
+    }),
   });
   const first = await generateText({
     model,
@@ -190,7 +200,11 @@ test('generateText with another nested provider option or another array order mi
   });
   const model = wrapLanguageModel({
     model: fake,
-    middleware: cacheMiddleware({ store: new MemoryModelCacheStore() }),
+    middleware: cacheMiddleware({
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
+    }),
   });
   await generateText({
     model,
@@ -223,7 +237,11 @@ test('a hit runs no middleware that sits between the cache and the model', async
   const model = wrapLanguageModel({
     model: fake,
     middleware: [
-      cacheMiddleware({ store: new MemoryModelCacheStore() }),
+      cacheMiddleware({
+        store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+          table: 'model_cache',
+        }),
+      }),
       {
         specificationVersion: 'v4',
         wrapGenerate: async ({ doGenerate }) => {
@@ -249,7 +267,9 @@ test('a second stream with the same params replays the parts and the response of
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
       onHit: (hit) => hits.push(hit),
     }),
   });
@@ -274,7 +294,9 @@ test('streamText over a hit gives the text of the first stream', async () => {
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await streamText({ model, prompt: 'Say hi.' }).text;
@@ -296,7 +318,9 @@ test('a generate answer does not answer a stream of the same params', async () =
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await model.doGenerate({ prompt: PROMPT });
@@ -319,7 +343,9 @@ test('a stream with an error part is not kept, so the next stream asks the model
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await Array.fromAsync((await model.doStream({ prompt: PROMPT })).stream);
@@ -337,7 +363,9 @@ test('a stream with no finish part is not kept, so the next stream asks the mode
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
   await Array.fromAsync((await model.doStream({ prompt: PROMPT })).stream);
@@ -352,17 +380,17 @@ test('a stream with no finish part is not kept, so the next stream asks the mode
 test('a stream that the reader cancels is not kept', async () => {
   // Arrange
   const writes: ReadonlyMap<string, Uint8Array>[] = [];
-  const memory = new MemoryModelCacheStore();
   const model = wrapLanguageModel({
     model: streaming(() => parts('hi')),
     middleware: cacheMiddleware({
-      store: {
-        get: (keys) => memory.get(keys),
-        set: (entries) => {
+      store: new (class extends ModelCacheStore {
+        override async set(
+          entries: ReadonlyMap<string, Uint8Array>,
+        ): Promise<void> {
           writes.push(entries);
-          return memory.set(entries);
-        },
-      },
+          await super.set(entries);
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
   const { stream } = await model.doStream({ prompt: PROMPT });
@@ -380,10 +408,11 @@ test('an error of store.set after a stream reaches the reader at the end of the 
   const model = wrapLanguageModel({
     model: streaming(() => parts('hi')),
     middleware: cacheMiddleware({
-      store: {
-        get: () => Promise.resolve(new Map()),
-        set: () => Promise.reject(failure),
-      },
+      store: new (class extends ModelCacheStore {
+        override async set(): Promise<void> {
+          throw failure;
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
   const { stream } = await model.doStream({ prompt: PROMPT });
@@ -414,12 +443,13 @@ test('a generate answer that v8.serialize cannot copy fails the call with its er
       }),
     }),
     middleware: cacheMiddleware({
-      store: {
-        get: () => Promise.resolve(new Map()),
-        set: async (entries) => {
+      store: new (class extends ModelCacheStore {
+        override async set(
+          entries: ReadonlyMap<string, Uint8Array>,
+        ): Promise<void> {
           writes.push(entries);
-        },
-      },
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -448,7 +478,9 @@ test('a model error reaches the caller and stores nothing, so the next call asks
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: new MemoryModelCacheStore(),
+      store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+        table: 'model_cache',
+      }),
     }),
   });
 
@@ -469,11 +501,13 @@ test('a stored value that does not decode fails the call with an error that name
   const model = wrapLanguageModel({
     model: fake,
     middleware: cacheMiddleware({
-      store: {
-        get: async (keys) =>
-          new Map(keys.map((key) => [key, new Uint8Array([1, 2, 3])])),
-        set: () => Promise.resolve(),
-      },
+      store: new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
+          return new Map(keys.map((key) => [key, new Uint8Array([1, 2, 3])]));
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
     }),
   });
 
@@ -494,18 +528,24 @@ test('a stored value that does not decode fails the call with an error that name
 
 test('the store gets the abort signal of the call on its get and its set', async () => {
   // Arrange
-  const memory = new MemoryModelCacheStore();
   const signals: (AbortSignal | undefined)[] = [];
-  const store: ModelCacheStore = {
-    get: (keys, options) => {
+  const store = new (class extends ModelCacheStore {
+    override async get(
+      keys: readonly string[],
+      options?: { readonly signal?: AbortSignal },
+    ): Promise<ReadonlyMap<string, Uint8Array>> {
       signals.push(options?.signal);
-      return memory.get(keys);
-    },
-    set: (entries, options) => {
+      return super.get(keys);
+    }
+
+    override async set(
+      entries: ReadonlyMap<string, Uint8Array>,
+      options?: { readonly signal?: AbortSignal },
+    ): Promise<void> {
       signals.push(options?.signal);
-      return memory.set(entries);
-    },
-  };
+      await super.set(entries);
+    }
+  })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' });
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({ doGenerate: async () => answer('hi') }),
     middleware: cacheMiddleware({ store }),

@@ -4,7 +4,7 @@ import { Lock } from '@zukhruf/async';
 import type { Rows } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 
-import { Provisions } from '../provisions.ts';
+import { DeclarationNames, type Declared } from '../declaration-names.ts';
 
 /**
  * A SQLite database: the connection that the host built, the provisions of
@@ -44,21 +44,20 @@ export class SqliteDatabase {
   /**
    * Makes the declaration fit once for every store of this database: applies
    * it with rows, or only checks it when the database was built with
-   * `migrate: false`. A store calls it before its first statement. A
-   * signal ends only this caller's wait, as on the server engines.
+   * `migrate: false`. A store calls it before its first statement. It is
+   * synchronous, as node:sqlite is, so a store's synchronous read provisions
+   * first (ADR 0002): a drift throws `SchemaDriftError`, and an aborted signal
+   * throws before anything runs.
    */
-  async provision(
+  provision(
     declaration: {
       readonly name: string;
       readonly statements: readonly string[];
     },
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
-  ): Promise<void> {
-    await this.#session.shared.provision(
-      declaration,
-      options.rows,
-      options.signal,
-    );
+  ): void {
+    options.signal?.throwIfAborted();
+    this.#session.shared.provision(declaration, options.rows);
   }
 
   #bound(session: Session): SqliteDatabase {
@@ -73,7 +72,9 @@ class Shared {
   readonly lock = new Lock();
   readonly #connection: DatabaseSync;
   readonly #migrate: boolean;
-  readonly #provisions = new Provisions();
+  readonly #names = new DeclarationNames();
+  /** The names whose provision fits; one that threw is not kept. */
+  readonly #provisioned = new Set<string>();
   /** The declarations provisioned in the open transaction. */
   readonly #inTransaction = new Set<string>();
 
@@ -87,27 +88,17 @@ class Shared {
    * its objects in that transaction, and its rollback undoes them: the
    * provision is then forgotten, and the next operation runs it again.
    */
-  async provision(
-    declaration: {
-      readonly name: string;
-      readonly statements: readonly string[];
-    },
-    rows: Rows,
-    signal: AbortSignal | undefined,
-  ): Promise<void> {
-    await this.#provisions.wait(
-      declaration,
-      async () => {
-        const made = new SqliteDeclaration(declaration.statements, {
-          name: declaration.name,
-        });
-        if (this.#migrate) made.apply(this.#connection, { rows });
-        else made.check(this.#connection);
-        if (this.#connection.isTransaction)
-          this.#inTransaction.add(declaration.name);
-      },
-      signal,
-    );
+  provision(declaration: Declared, rows: Rows): void {
+    this.#names.claim(declaration);
+    if (this.#provisioned.has(declaration.name)) return;
+    const made = new SqliteDeclaration(declaration.statements, {
+      name: declaration.name,
+    });
+    if (this.#migrate) made.apply(this.#connection, { rows });
+    else made.check(this.#connection);
+    this.#provisioned.add(declaration.name);
+    if (this.#connection.isTransaction)
+      this.#inTransaction.add(declaration.name);
   }
 
   async begin(enter: (session: Session) => Promise<void>): Promise<void> {
@@ -121,7 +112,7 @@ class Shared {
       // After some errors SQLite ends the transaction itself, and a ROLLBACK
       // then would replace the original error (sqlite-transaction ADR 0001).
       if (this.#connection.isTransaction) this.#connection.exec('ROLLBACK');
-      for (const name of this.#inTransaction) this.#provisions.forget(name);
+      for (const name of this.#inTransaction) this.#provisioned.delete(name);
       throw error;
     } finally {
       this.#inTransaction.clear();

@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/model-middleware",
   "version": "0.8.70",
-  "description": "AI SDK middleware: settings defaults and overrides, system instructions, I/O shaping, timeouts, rate limits, budgets, fallbacks, error mapping, null models, batching, coalescing, image tracing, memory/SQLite/SQL Server cache, per-text calls.",
+  "description": "AI SDK middleware: settings defaults and overrides, system instructions, I/O shaping, timeouts, rate limits, budgets, fallbacks, error mapping, null models, batching, coalescing, image tracing, a SQLite, Postgres or SQL Server cache, per-text calls.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -33,6 +33,7 @@
     "opentelemetry",
     "dataloader",
     "sqlite",
+    "postgres",
     "sql-server"
   ],
   "type": "module",
@@ -55,18 +56,6 @@
       "types": "./dist/opentelemetry/index.d.ts",
       "import": "./dist/opentelemetry/index.js",
       "default": "./dist/opentelemetry/index.js"
-    },
-    "./sqlite": {
-      "@zukhruf/source": "./src/sqlite.ts",
-      "types": "./dist/sqlite.d.ts",
-      "import": "./dist/sqlite.js",
-      "default": "./dist/sqlite.js"
-    },
-    "./sqlserver": {
-      "@zukhruf/source": "./src/sqlserver.ts",
-      "types": "./dist/sqlserver.d.ts",
-      "import": "./dist/sqlserver.js",
-      "default": "./dist/sqlserver.js"
     }
   },
   "files": [
@@ -82,25 +71,17 @@
     "@ai-sdk/provider": "^4.0.40",
     "@ai-sdk/provider-utils": "^5.0.92",
     "@zukhruf/async": "^0.8.70",
-    "@zukhruf/schema-drift": "^0.8.70",
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/single-flight": "^0.8.70",
     "@zukhruf/sql": "^0.8.70",
     "ai": "^7.1.5",
     "dataloader": "^2.2.3"
   },
   "peerDependencies": {
-    "@opentelemetry/api": "^1.9.0",
-    "@types/mssql": "^12.3.2",
-    "mssql": "^12.8.5"
+    "@opentelemetry/api": "^1.9.0"
   },
   "peerDependenciesMeta": {
     "@opentelemetry/api": {
-      "optional": true
-    },
-    "@types/mssql": {
-      "optional": true
-    },
-    "mssql": {
       "optional": true
     }
   },
@@ -109,10 +90,13 @@
     "@opentelemetry/context-async-hooks": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "@types/mssql": "^12.3.2",
+    "@types/pg": "^8.23.1",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
-    "mssql": "^12.8.5"
+    "mssql": "^12.8.5",
+    "pg": "^8.23.1"
   }
 }

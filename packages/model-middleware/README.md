@@ -10,18 +10,17 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/model-middleware ai
 ```
 
-`@zukhruf/model-middleware/sqlserver` runs on the host's mssql, an optional peer: install `mssql` beside the package to use it.
-
 ```ts
 import { embedMany, wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
-import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import {
+  ModelCacheStore,
+  embeddingCacheMiddleware,
+} from '@zukhruf/model-middleware';
 
-SqliteModelCacheStore.declaration('model_cache').apply(database, {
-  rows: 'keep',
-});
-const store = new SqliteModelCacheStore({ database, table: 'model_cache' });
+const database = new SqliteDatabase(new DatabaseSync('cache.db'));
+const store = new ModelCacheStore(database, { table: 'model_cache' });
 const model = wrapEmbeddingModel({
   model: openai.embedding('text-embedding-3-small'),
   middleware: embeddingCacheMiddleware({ store }),
@@ -932,10 +931,13 @@ ranking.slice(0, 10); // the top ten accepted documents, with their indexes in d
 - A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
 - `rerankEach` takes no `topN`: each call would cut its own group. It joins the scores of several calls into one ranking, which only a pointwise reranker allows. Cut the ranking with `slice`.
 
-## Keep the cache in SQL Server
+## Keep the cache in Postgres or SQL Server
+
+The store takes the database that the host built once, of [`@zukhruf/database`](../database/README.md), and names no engine. The table goes in the schema of the database.
 
 ```ts
-import { SqlServerModelCacheStore } from '@zukhruf/model-middleware/sqlserver';
+import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import { ModelCacheStore } from '@zukhruf/model-middleware';
 import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 
 await using dataSource = new SqlServerDataSource({
@@ -944,35 +946,27 @@ await using dataSource = new SqlServerDataSource({
   user: 'app',
   password: process.env.SQLSERVER_PASSWORD,
 });
-
-await SqlServerModelCacheStore.declaration('dbo.model_cache').apply(
-  dataSource,
-  { rows: 'keep' },
-);
-const store = await SqlServerModelCacheStore.open({
-  queryable: dataSource,
-  table: 'dbo.model_cache',
-});
+const database = new SqlServerDatabase(dataSource, { schema: 'dbo' });
+const store = new ModelCacheStore(database, { table: 'model_cache' });
 ```
 
-The store takes the port of `@zukhruf/sql`, `Pick<SqlServerQueryable, 'query'>`, as its `queryable` option, and sends only `query`, with the signal of the call. `apply` of `@zukhruf/schema-drift` runs in a `transaction`, so the host gives it the data source itself. `open` takes a `signal` too, and gives it to each query of its check.
+A `PostgresDatabase` over a `NodePostgresQueryable` or a `PostgresJsQueryable` of `@zukhruf/sql/postgres` is the same. The store imports no driver: `mssql`, `pg` and `postgres` load only where the host builds the database.
 
-## Apply the table before a store opens
+## The table of the store
 
-Each SQL store keeps one table, and exports its declaration, a declaration of [`@zukhruf/schema-drift`](../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The store only checks it when it opens, and runs no DDL ([ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+The first `get` or `set` of a store waits for the database to provision its table with `rows: 'keep'`, as root [ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) rules: each value is a paid model call. The database applies the table once, or with `migrate: false` only checks it ([database ADR 0002](../database/docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md)). The host writes no DDL.
 
-- `SqliteModelCacheStore.declaration(table)` is a `SqliteDeclaration`. The table name is one identifier, with no schema.
-- `SqlServerModelCacheStore.declaration(table)` is a `SqlServerDeclaration`. The table name is a schema and a name, `dbo.model_cache`, and the ledger of schema-drift goes in that schema. The host makes the schema: the declaration does not declare it. Its schema-drift `name` holds the table, `@zukhruf/model-middleware/sqlserver:dbo.model_cache`, so two caches in one schema own their tables apart, and the apply of one never drops the other's.
-- `rows` is the host's choice. Give `'keep'`: each value is a paid model call.
-- `new SqliteModelCacheStore({ database, table })` and `SqlServerModelCacheStore.open` throw `SchemaDriftError` of `@zukhruf/schema-drift` when the table is missing or stale. Its `objects` names the table. The next step is the host's: apply the declaration.
+- `table` is one identifier, with no schema: only letters, digits and underscores, as it goes into the SQL text.
+- On Postgres and SQL Server the declaration holds `CREATE SCHEMA` of the database's schema too, so a new schema needs no host step; a schema that exists fits.
+- The schema-drift name of a declaration holds the table: `@zukhruf/model-middleware/sqlite:model_cache` (in lower case: SQLite matches a table name in any case), `@zukhruf/model-middleware/postgres:app.model_cache` and `@zukhruf/model-middleware/sqlserver:dbo.model_cache`. The SQLite and SQL Server names and table statements are those of `SqliteModelCacheStore` and `SqlServerModelCacheStore` before the move, so their ledger rows still match. Two caches in one schema own their tables apart.
 - One table holds the entries of every middleware, so a host keeps one store and one table, `model_cache`.
 
 ## Move from `@zukhruf/embedding-cache`
 
-The package was `@zukhruf/embedding-cache` up to 2026-12-13 ([ADR 0007](./docs/adr/0007-the-package-holds-every-decorator-of-an-ai-sdk-model-and-is-zukhruf-model-middleware.md)). The keys changed, and the table has a new column and a new owner in the ledger of schema-drift, so no data moves ([ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)):
+The package was `@zukhruf/embedding-cache` up to 2026-12-13 ([ADR 0007](./docs/adr/0007-the-package-holds-every-decorator-of-an-ai-sdk-model-and-is-zukhruf-model-middleware.md)).
 
-1. Import `embeddingCacheMiddleware` from `@zukhruf/model-middleware`, and `SqliteModelCacheStore` or `SqlServerModelCacheStore` from its `/sqlite` or `/sqlserver` path.
-2. Apply the declaration of the new table, `model_cache`.
+1. Import `embeddingCacheMiddleware` and `ModelCacheStore` from `@zukhruf/model-middleware`, and build the store over the database of `@zukhruf/database`.
+2. The first call makes the new table, `model_cache`.
 3. Drop the old table with your own SQL, or delete the file when it holds only the cache. The cache fills again on the next run.
 
 ## What a call does underneath
@@ -1004,49 +998,22 @@ The key of each entry is the sha256, in hex, of the canonical JSON of RFC 8785 o
 | a language answer                                        | `v8.serialize` of the answer, which keeps a `Date` and a `Uint8Array`                                                             |
 | a decision, an image, a speech or a transcription result | `v8.serialize` of the result without `request`, so images and audio come back byte for byte as `Uint8Array`                       |
 
-| Store                      | Where a value lives                                                                                                                     |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `MemoryModelCacheStore`    | a `Map` in the process; it copies the bytes on `set` and on `get`                                                                       |
-| `SqliteModelCacheStore`    | `key TEXT PRIMARY KEY, value BLOB`                                                                                                      |
-| `SqlServerModelCacheStore` | `[key] VARCHAR(64) PRIMARY KEY, value VARBINARY(MAX)`. Not the `VECTOR` type, which keeps float32 or float16 and would round (ADR 0004) |
+| Engine     | Table                                                                                                                                   |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite     | `key TEXT PRIMARY KEY, value BLOB`                                                                                                      |
+| Postgres   | `key text PRIMARY KEY, value bytea`                                                                                                     |
+| SQL Server | `[key] VARCHAR(64) PRIMARY KEY, value VARBINARY(MAX)`. Not the `VECTOR` type, which keeps float32 or float16 and would round (ADR 0004) |
 
-Each store keeps the first value that it got for a key. A `set` with a key that the store holds does not change its value (`src/store.test.ts`, `src/sqlite.test.ts`, `src/sqlserver.test.ts`).
-
-## Write your own store
-
-A host can keep the entries in its own storage: a store needs only `get` and `set`. offers-evals, for example, keeps them in the cache of promptfoo, as base64 strings:
-
-```ts
-import type { ModelCacheStore } from '@zukhruf/model-middleware';
-
-class PromptfooCache implements ModelCacheStore {
-  async get(keys: readonly string[]): Promise<ReadonlyMap<string, Uint8Array>> {
-    const found = new Map<string, Uint8Array>();
-    for (const key of keys) {
-      const base64 = await this.#store.get<string>(key);
-      if (base64 !== undefined) found.set(key, Uint8Array.fromBase64(base64));
-    }
-    return found;
-  }
-
-  async set(entries: ReadonlyMap<string, Uint8Array>): Promise<void> {
-    for (const [key, value] of entries)
-      if ((await this.#store.get(key)) === undefined)
-        await this.#store.set(key, value.toBase64());
-  }
-}
-```
-
-The first value of a key must stay: the middlewares read a key once and trust it.
+The store keeps the first value that it got for a key. A `set` with a key that the store holds does not change its value (`src/store.test.ts`, one contract suite over the three engines).
 
 ## Errors
 
-An error of the model, of `store.get` or of `store.set` reaches the caller as it is, unless an `errorTranslationMiddleware` gives the host's own error in its place (see the table). A failed model call writes nothing. A SQL store creates no table: the host applies its declaration first (see "Apply the table before a store opens"). The package has one error class, `BudgetExceededError`, because its next step differs from every other one: the run is over, and a retry is refused too.
+An error of the model, of `store.get` or of `store.set` reaches the caller as it is, unless an `errorTranslationMiddleware` gives the host's own error in its place (see the table). A failed model call writes nothing. The first call of a store waits for its table (see "The table of the store"). The package has one error class, `BudgetExceededError`, because its next step differs from every other one: the run is over, and a retry is refused too.
 
 | Error                                            | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SchemaDriftError` of `@zukhruf/schema-drift`    | `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` found the table missing or stale. `objects` names the table. The host applies the declaration of the store.                                                                                                                                                                                                                                                                                                           |
-| `TypeError`                                      | A `declaration`, `new SqliteModelCacheStore` or `SqlServerModelCacheStore.open` gets a table name that is not an identifier: only letters, digits and underscores; on SQLite with no schema, on SQL Server with a schema before a dot.                                                                                                                                                                                                                                               |
+| `SchemaDriftError` of `@zukhruf/schema-drift`    | The first `get` or `set` of a store over a database built with `migrate: false` found its table missing or stale. `objects` names it. The process that may change the tables (a deploy step) builds the store with `migrate` left at its default.                                                                                                                                                                                                                                    |
+| `TypeError`                                      | `new ModelCacheStore` gets a table name that is not one identifier: only letters, digits and underscores, with no schema.                                                                                                                                                                                                                                                                                                                                                            |
 | `Error`                                          | The embedding model gives another number of vectors than the misses. The reranking model ranks a miss twice, leaves one out, or gives an index out of range. A stored value does not decode, and the message names the key. A language answer, or a decision, an image, a speech or a transcription result, holds a value that `v8.serialize` cannot copy, such as a function: the answer reaches no store.                                                                          |
 | `Error` of a check                               | `embeddingValidationMiddleware` or `rerankingValidationMiddleware` found a number or a score that is not finite, two widths, a width that is not the call's `dimensions`, or a document ranked twice. `embeddingNormalizationMiddleware` got a vector of zeros. `rerankingRequestSplitMiddleware` got an index that is not a document of its call. `generateFromStreamMiddleware` read a stream that ended without a `finish` part, or a delta of a part that did not start.         |
 | The error of an `error` part                     | `generateFromStreamMiddleware` rejects the generate call with the error of the stream as it is.                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -1062,8 +1029,8 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## What the package does not do
 
-- **It does not make its tables.** Each SQL store exports the declaration of its table, and the host applies it, as Spring Batch leaves its scripts to the host with `initialize-schema=never` and pg-boss runs no DDL with `migrate: false` ([ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
-- **It does not expire or evict an entry.** A host that needs it deletes rows or writes its own store ([ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md)).
+- **It does not open a connection.** The host builds the database of `@zukhruf/database` once, and owns its connection.
+- **It does not expire or evict an entry.** A host that needs it deletes rows ([ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md)).
 - **It does not cache a listwise reranker.** Its score of a document depends on the other documents, so a key for each document gives wrong scores ([ADR 0010](./docs/adr/0010-the-rerank-cache-keeps-one-score-for-each-query-and-document-and-serves-pointwise-rerankers-only.md)).
 - **It does not see a call that reads the state of a server**, such as an OpenAI call with `previousResponseId`. A host does not wrap such a model.
 - **It does not share a call across processes.** A coalescing middleware after the cache joins the equal misses of one process; two processes that miss the same key both call the model, and the first write wins ([ADR 0025](./docs/adr/0025-equal-calls-to-a-model-share-one-call-through-single-flights-memory-store.md)).
@@ -1073,13 +1040,13 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 
 ## Who uses it
 
-| Consumer                                                                                                   | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Record       |
-| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `@zukhruf/embeddings`                                                                                      | `Collection` wraps its model with `embeddingCacheMiddleware` over a `SqliteModelCacheStore` of the table `model_cache`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | #3134, #8012 |
-| `@zukhruf/vector-decisions`                                                                                | The reader wraps its model with the `Classification` prompt, the embedding cache and Venn's unit vectors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | #4375, #8012 |
-| agent-backlog `packages/search`                                                                            | `embedding-model.ts` stands in for the missing embedding server with `unavailableEmbeddingModel`; `search-retrievers.ts` puts the query instruction with `embeddingInstructionMiddleware`, and `backlog-search.ts` cuts each passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | #8317, #8242 |
-| agent-backlog `apps/eval/search` and `apps/eval/dataset` (retrieval-eval `apps/agent-backlog` until #8172) | `apps/eval/search`'s `collection-index.ts` keeps vectors in one `model_cache` table; `similar-reranked*.ts` wrap OpenRouter's `mongodb/rerank-3-lite` with `wrapRerankingModel` and `rerankingCacheMiddleware`, so a re-run reads the first scores and is byte-identical (bb068ab).; `apps/eval/dataset/src/synthetic/model.ts` wraps an OpenRouter chat model (zero data retention) with `cacheMiddleware` over its own `apps/eval/dataset/output/cache/model-cache.sqlite`, so each generation is kept (#8214); the meaning systems put the query instruction with `embeddingInstructionMiddleware`, `similar-reranked-backlog.ts` its rerank query's with `rerankingInstructionMiddleware`, and the search index cuts each passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee) | #8124        |
-| context-compiler `apps/what-is-going-on`                                                                   | `src/decisions.ts` wraps d1 with `wrapDecisionModel` and `decisionCoalescingMiddleware`, the name before #8256, so the questions about one article in one turn of the event loop go to d1 as one call (context-compiler db0c424); it moves to `decisionBatchingMiddleware` after the release.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | #8140        |
+| Consumer                                                                                                   | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Record              |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `@zukhruf/embeddings`                                                                                      | `Collection` wraps its model with `embeddingCacheMiddleware` over a `ModelCacheStore` of the table `model_cache` in its `SqliteDatabase`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | #3134, #8012, #9063 |
+| `@zukhruf/vector-decisions`                                                                                | The reader wraps its model with the `Classification` prompt, the embedding cache and Venn's unit vectors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | #4375, #8012        |
+| agent-backlog `packages/search`                                                                            | `embedding-model.ts` stands in for the missing embedding server with `unavailableEmbeddingModel`; `search-retrievers.ts` puts the query instruction with `embeddingInstructionMiddleware`, and `backlog-search.ts` cuts each passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | #8317, #8242        |
+| agent-backlog `apps/eval/search` and `apps/eval/dataset` (retrieval-eval `apps/agent-backlog` until #8172) | `apps/eval/search`'s `collection-index.ts` keeps vectors in one `model_cache` table; `similar-reranked*.ts` wrap OpenRouter's `mongodb/rerank-3-lite` with `wrapRerankingModel` and `rerankingCacheMiddleware`, so a re-run reads the first scores and is byte-identical (bb068ab).; `apps/eval/dataset/src/synthetic/model.ts` wraps an OpenRouter chat model (zero data retention) with `cacheMiddleware` over its own `apps/eval/dataset/output/cache/model-cache.sqlite`, so each generation is kept (#8214); the meaning systems put the query instruction with `embeddingInstructionMiddleware`, `similar-reranked-backlog.ts` its rerank query's with `rerankingInstructionMiddleware`, and the search index cuts each passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee) | #8124               |
+| context-compiler `apps/what-is-going-on`                                                                   | `src/decisions.ts` wraps d1 with `wrapDecisionModel` and `decisionCoalescingMiddleware`, the name before #8256, so the questions about one article in one turn of the event loop go to d1 as one call (context-compiler db0c424); it moves to `decisionBatchingMiddleware` after the release.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | #8140               |
 
 ## The same concepts in other systems
 
@@ -1104,7 +1071,13 @@ The three batching middlewares are request batching, the primary feature of Face
 
 ```ts
 // @zukhruf/model-middleware
-interface ModelCacheStore {
+class ModelCacheStore {
+  // Runs no query. table is one identifier; on Postgres and SQL Server the
+  // table is in the schema of the database.
+  constructor(
+    database: Database, // @zukhruf/database: SqliteDatabase | PostgresDatabase | SqlServerDatabase
+    options: { readonly table: string },
+  );
   get(
     keys: readonly string[],
     options?: { readonly signal?: AbortSignal },
@@ -1114,7 +1087,6 @@ interface ModelCacheStore {
     options?: { readonly signal?: AbortSignal },
   ): Promise<void>; // the first value of a key stays
 }
-class MemoryModelCacheStore implements ModelCacheStore {}
 
 function embeddingCacheMiddleware(options: {
   readonly store: ModelCacheStore;
@@ -1519,31 +1491,6 @@ function unavailableTranscriptionModel(
   options: UnavailableModelOptions,
 ): TranscriptionModelV4; // with doGenerateFromUrl and doStream
 
-// @zukhruf/model-middleware/sqlite
-class SqliteModelCacheStore implements ModelCacheStore {
-  // The table of a store. The host applies it. The name has no schema.
-  static declaration(table: string): SqliteDeclaration;
-  // Throws SchemaDriftError when the table is missing or stale, and runs no DDL.
-  constructor(options: {
-    readonly database: DatabaseSync;
-    readonly table: string;
-  });
-}
-
-// @zukhruf/model-middleware/sqlserver
-class SqlServerModelCacheStore implements ModelCacheStore {
-  // The table of a store, with the ledger in its schema. The host applies it.
-  // The name is a schema and a name: 'dbo.model_cache'.
-  static declaration(table: string): SqlServerDeclaration;
-  // Checks the table and gives the store. Throws SchemaDriftError when the
-  // table is missing or stale, and runs no DDL.
-  static open(options: {
-    readonly queryable: Pick<SqlServerQueryable, 'query'>; // @zukhruf/sql/sqlserver
-    readonly table: string;
-    readonly signal?: AbortSignal;
-  }): Promise<SqlServerModelCacheStore>;
-}
-
 // @zukhruf/model-middleware/opentelemetry (needs @opentelemetry/api ^1.9.0)
 // One 'generate_content {model}' CLIENT span for each image model call.
 function imageOpenTelemetryMiddleware(options?: {
@@ -1590,8 +1537,8 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0002](./docs/adr/0002-the-cache-is-a-middleware-that-calls-the-model-for-the-misses-only.md): the cache is a middleware that calls the model for the misses only.
 - [ADR 0003](./docs/adr/0003-the-key-is-the-sha256-of-the-provider-the-model-id-the-provider-options-and-the-text.md): the key is the sha256 of the provider, the model id, the provider options and the text (superseded in part by ADR 0008).
 - [ADR 0004](./docs/adr/0004-a-hit-gives-the-numbers-that-the-model-gave.md): a hit gives the numbers that the model gave.
-- [ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md): a store has `get` and `set`, and three stores ship (superseded in part by ADR 0006 and ADR 0008).
-- [ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its table when it opens, and the host applies the declaration that the store exports.
+- [ADR 0005](./docs/adr/0005-a-store-has-get-and-set-and-three-stores-ship.md): a store has `get` and `set`, and three stores ship (superseded by root ADR 0016).
+- [ADR 0006](./docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its table when it opens, and the host applies the declaration that the store exports (superseded by root ADR 0016).
 - [ADR 0007](./docs/adr/0007-the-package-holds-every-decorator-of-an-ai-sdk-model-and-is-zukhruf-model-middleware.md): the package holds every decorator of an AI SDK model, and is `@zukhruf/model-middleware`.
 - [ADR 0008](./docs/adr/0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md): one store of bytes serves every middleware, and the key is the sha256 of the kind, the format, the model and the input.
 - [ADR 0009](./docs/adr/0009-a-reranking-model-is-wrapped-with-wrap-reranking-model-whose-middleware-has-the-members-of-the-embedding-middleware.md): a reranking model is wrapped with `wrapRerankingModel`, whose middleware has the members of the embedding middleware (superseded in part by ADR 0014).

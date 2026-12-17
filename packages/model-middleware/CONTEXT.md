@@ -117,7 +117,7 @@ An input whose key the store does not hold. The distinct misses of a call go to 
 _Avoid_: Uncached text
 
 **Store**:
-Where the middlewares keep each key and its value: memory, a SQLite table or a SQL Server table, or a store of the host. A store has `get` and `set`, and the first value written for a key stays.
+Where the middlewares keep each key and its value: `ModelCacheStore`, one table in the database that the host built with `@zukhruf/database` (SQLite, Postgres or SQL Server). A store has `get` and `set`, and the first value written for a key stays.
 _Avoid_: Backend, repository, cache (for the store alone)
 
 **Value**:
@@ -136,10 +136,6 @@ _Avoid_: Request coalescing (the callers of the same key joined to one shared ou
 An equal call that comes while a call of the same model runs shares that call and gets its outcome: the result or the error of the first caller, as `singleflight.Group` of Go's x/sync, on the `MemoryStore` of `@zukhruf/single-flight`. Calls are equal when their key is. Four kinds do it: `coalescingMiddleware` for a language model, a stream too, and `imageCoalescingMiddleware`, `speechCoalescingMiddleware` and `transcriptionCoalescingMiddleware`. A caller that aborts leaves alone, and the call runs on. Only the first caller reports the usage.
 _Avoid_: Request batching (the different inputs of the calls of one window merged into one call), deduplication, cache (a cache answers a later call; coalescing joins a call in progress)
 
-**Queryable**:
-What the SQL Server store sends its SQL through: `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, such as a `SqlServerDataSource`. The package imports no driver. `query(sql, parameters, options?)` resolves to the rows of one statement. The store gives the signal of a call to each query. The host applies the declaration of `@zukhruf/schema-drift` through a queryable that also has `transaction` (`src/sqlserver.ts`).
-_Avoid_: Driver, client, pool (the objects of the host's driver)
-
 **Declaration**:
-The CREATE statement of the table of a SQL store, as a declaration of `@zukhruf/schema-drift`: `SqliteModelCacheStore.declaration(table)`, `SqlServerModelCacheStore.declaration(table)`. The host applies it. The store checks it when it opens, and runs no DDL.
+The CREATE statements of the table of the store for the engine of its database: the table, and on Postgres and SQL Server the schema of the database. The store's first operation gives it to `database.provision` with `rows: 'keep'`, which applies it once, or with `migrate: false` only checks it (root ADR 0016).
 _Avoid_: Migration, schema setup, install

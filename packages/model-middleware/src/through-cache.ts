@@ -1,7 +1,8 @@
 import { deserialize, serialize } from 'node:v8';
 
 import { undecodable } from './key.ts';
-import { type ModelCacheStore, storeOptions } from './store.ts';
+import type { ModelCacheStore } from './store.ts';
+import { storeOptions } from './store/cache-table.ts';
 
 /**
  * Answers one call from the store, or calls the model and writes the value

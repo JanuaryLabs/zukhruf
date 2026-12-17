@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (#9063).
 
+Amended 2026-12-17: on SQLite `provision` is synchronous. It returns `void` when the declaration fits, and throws `SchemaDriftError`, the `TypeError` of a name with other statements, or the `AbortError` of a signal that is already aborted; it is not a promise. The database keeps each name that fits, synchronously, and forgets a name that throws or whose transaction rolls back, so points 1 and 2 hold on Postgres and SQL Server only. Why: `Collection` of `@zukhruf/embeddings` reads synchronously (`nearest`, `query`, `count` and the others), the `Vectors` ports of `@zukhruf/event-detection` and `@zukhruf/relevance-filtering` are synchronous, and the event detector calls those reads inside a synchronous transaction, so a read on a new database could not wait for a promise and failed with "no such table". `node:sqlite` is synchronous, and root ADR 0016 says that a package that is SQLite only takes `SqliteDatabase` and keeps its synchronous inside. A store over the `Database` union still writes `await database.provision(…)`: awaiting the `void` of SQLite is the same call.
+
 Decision-makers: Ezz ruled on 2026-12-17 that the stores own their tables and the host gives one policy for each database (root ADR 0016). This record is the design of the session a9043e99, for his review.
 
 A store has a declaration of its tables (schema-drift) and a `rows` value that only it knows: a cache keeps its rows, a table rebuilt from the caller's documents replaces them. The database must apply it or check it before the store's first statement, once, and the host must not be able to use a store before that.

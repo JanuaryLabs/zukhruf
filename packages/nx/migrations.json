@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.545",
+      "version": "0.8.637",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -154,6 +154,11 @@
       "version": "0.8.587",
       "description": "The workspace root is a project whose cached lint lints the root docs, .github and the root manifests (ADR 0035), so @zukhruf/git-hooks drops the WorkflowChecks and MarkdownChecks steps that linted them again at commit time, and a hook that still imports them fails to compile: each new WorkflowChecks() and new MarkdownChecks() leaves the preCommit([…]) of .husky/pre-commit.ts, and its name leaves the import of @zukhruf/git-hooks, which goes when it names nothing else. A hook with neither step, or no .husky/pre-commit.ts, stays as it is.",
       "implementation": "./dist/migrations/update-0-8-587/remove-root-lint-hook-steps.js"
+    },
+    "move-backends-to-hono-5": {
+      "version": "0.8.637",
+      "description": "node-app writes Hono 5 (#8159). In each backend that node-app wrote (a project with sdk-it.config.ts), hono, evlog, @sdk-it/hono and @hono/node-server that its package.json declares move to node-app's pins, in their section and never down, because nx migrate writes the root package.json only and an @sdk-it/hono before 0.53.14 brings a hono 4 of its own (#7272). Hono 5 restores c.req.routeIndex when next() returns, so the routePath() that node-app wrote after await next() in evlogRequestContext stamps that middleware's own route on every wide event: a src/logging.ts with that step as node-app wrote it gets the step node-app writes now, the first matched route whose handler takes no next; a logging.ts that calls routePath() in another form stays, and each call is logged with its file and line. Each move is logged.",
+      "implementation": "./dist/migrations/update-0-8-637/move-backends-to-hono-5.js"
     }
   },
   "packageJsonUpdates": {
@@ -307,6 +312,31 @@
         },
         "auth": {
           "version": "1.7.30",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "0.8.637": {
+      "version": "0.8.637",
+      "packages": {
+        "hono": {
+          "version": "5.0.3",
+          "alwaysAddToPackageJson": false
+        },
+        "evlog": {
+          "version": "2.40.1",
+          "alwaysAddToPackageJson": false
+        },
+        "@sdk-it/cli": {
+          "version": "0.53.14",
+          "alwaysAddToPackageJson": false
+        },
+        "@sdk-it/hono": {
+          "version": "0.53.14",
+          "alwaysAddToPackageJson": false
+        },
+        "@sdk-it/openapi": {
+          "version": "0.53.14",
           "alwaysAddToPackageJson": false
         }
       }

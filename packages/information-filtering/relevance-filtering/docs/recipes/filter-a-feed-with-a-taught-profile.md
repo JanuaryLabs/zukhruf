@@ -26,6 +26,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed } from 'ai';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { SimilarityScorer, TaughtAnswers } from '@zukhruf/relevance-filtering';
 
@@ -213,9 +214,7 @@ const today: Item[] = [
 ];
 
 using database = new DatabaseSync(':memory:');
-Collection.declaration.apply(database, { rows: 'replace' });
-Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-const collection = new Collection({ database, model });
+const collection = new Collection(new SqliteDatabase(database), { model });
 const all = [...answered, ...today];
 await collection.upsert(
   all.map(({ id, day, title, lead }) => ({

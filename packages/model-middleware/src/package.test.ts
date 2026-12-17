@@ -20,16 +20,16 @@ const run = async (source: string): Promise<unknown> => {
   return JSON.parse(consumer.stdout);
 };
 
-test('a consumer imports each subpath by its package name, the package declares ai for /calls, @opentelemetry/api is an optional peer for /opentelemetry, and mssql is an optional peer for /sqlserver', async () => {
+test('a consumer imports each subpath by its package name, the package declares ai for /calls and @zukhruf/database for the store, and @opentelemetry/api is an optional peer for /opentelemetry', async () => {
   // Act
   const result = await run(`
     const root = await import('@zukhruf/model-middleware');
-    const { SqliteModelCacheStore } = await import('@zukhruf/model-middleware/sqlite');
-    const { SqlServerModelCacheStore } = await import('@zukhruf/model-middleware/sqlserver');
+    const { DatabaseSync } = await import('node:sqlite');
+    const { SqliteDatabase } = await import('@zukhruf/database/sqlite');
     const calls = await import('@zukhruf/model-middleware/calls');
     const opentelemetry = await import('@zukhruf/model-middleware/opentelemetry');
     const { default: manifest } = await import('@zukhruf/model-middleware/package.json', { with: { type: 'json' } });
-    const store = new root.MemoryModelCacheStore();
+    const store = new root.ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' });
     console.log(JSON.stringify({
       root: Object.keys(root).toSorted(),
       middlewares: [
@@ -41,8 +41,6 @@ test('a consumer imports each subpath by its package name, the package declares 
         root.speechCacheMiddleware({ store }),
         root.transcriptionCacheMiddleware({ store }),
       ].map(({ specificationVersion }) => specificationVersion),
-      sqlite: typeof SqliteModelCacheStore,
-      sqlserver: typeof SqlServerModelCacheStore,
       calls: Object.keys(calls).toSorted(),
       opentelemetry: Object.keys(opentelemetry).toSorted(),
       dependencies: Object.keys(manifest.dependencies ?? {}),
@@ -56,7 +54,7 @@ test('a consumer imports each subpath by its package name, the package declares 
     root: [
       'BudgetExceededError',
       'CoalescingWarning',
-      'MemoryModelCacheStore',
+      'ModelCacheStore',
       'UsageBudget',
       'budgetMiddleware',
       'cacheMiddleware',
@@ -141,15 +139,13 @@ test('a consumer imports each subpath by its package name, the package declares 
       'wrapTranscriptionModel',
     ],
     middlewares: ['v4', 'v4', 'v4', 'v4', 'v4', 'v4', 'v4'],
-    sqlite: 'function',
-    sqlserver: 'function',
     calls: ['embedEach', 'rerankEach'],
     opentelemetry: ['imageOpenTelemetryMiddleware'],
     dependencies: [
       '@ai-sdk/provider',
       '@ai-sdk/provider-utils',
       '@zukhruf/async',
-      '@zukhruf/schema-drift',
+      '@zukhruf/database',
       '@zukhruf/single-flight',
       '@zukhruf/sql',
       'ai',
@@ -157,13 +153,9 @@ test('a consumer imports each subpath by its package name, the package declares 
     ],
     peerDependencies: {
       '@opentelemetry/api': '^1.9.0',
-      '@types/mssql': '^12.3.2',
-      mssql: '^12.8.5',
     },
     peerDependenciesMeta: {
       '@opentelemetry/api': { optional: true },
-      '@types/mssql': { optional: true },
-      mssql: { optional: true },
     },
   });
 });
@@ -171,7 +163,7 @@ test('a consumer imports each subpath by its package name, the package declares 
 void test.each(
   [
     {
-      name: 'the built root and store subpaths import only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, @zukhruf/single-flight and its /memory, dataloader, the paths of @zukhruf/schema-drift and @zukhruf/sql and its own files at run time',
+      name: 'the built root imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, @zukhruf/single-flight and its /memory, dataloader and its own files at run time',
       folder: [],
       found: 'node:crypto',
       allowed: (specifier: string) =>
@@ -181,9 +173,13 @@ void test.each(
         specifier === '@zukhruf/async' ||
         specifier === '@zukhruf/single-flight' ||
         specifier === '@zukhruf/single-flight/memory' ||
-        specifier === 'dataloader' ||
-        specifier.startsWith('@zukhruf/schema-drift/') ||
-        specifier.startsWith('@zukhruf/sql/'),
+        specifier === 'dataloader',
+    },
+    {
+      name: 'the built tables of the store import only @zukhruf/sql/postgres, which loads no driver, and their own files at run time, so no host loads mssql, pg or postgres through the store',
+      folder: ['store'],
+      found: '@zukhruf/sql/postgres',
+      allowed: (specifier: string) => specifier === '@zukhruf/sql/postgres',
     },
     {
       name: 'the built /calls subpath imports only ai, @ai-sdk/provider for APICallError and its own files at run time',
@@ -231,7 +227,7 @@ void test.each(
     }),
 );
 
-test('a host that installs no mssql imports /sqlite and keeps a value in its store, so the SQLite entry never loads the SQL Server driver', async () => {
+test('a host that installs no mssql keeps a value in a store over a SQLite database, so the store never loads the SQL Server driver', async () => {
   // Act
   const result = await run(`
     import { registerHooks } from 'node:module';
@@ -243,10 +239,9 @@ test('a host that installs no mssql imports /sqlite and keeps a value in its sto
         return nextResolve(specifier, context);
       },
     });
-    const { SqliteModelCacheStore } = await import('@zukhruf/model-middleware/sqlite');
-    const database = new DatabaseSync(':memory:');
-    SqliteModelCacheStore.declaration('model_cache').apply(database, { rows: 'replace' });
-    const store = new SqliteModelCacheStore({ database, table: 'model_cache' });
+    const { SqliteDatabase } = await import('@zukhruf/database/sqlite');
+    const { ModelCacheStore } = await import('@zukhruf/model-middleware');
+    const store = new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' });
     await store.set(new Map([['k', new Uint8Array([1, 2, 3])]]));
     const kept = await store.get(['k']);
     console.log(JSON.stringify([...kept.get('k')]));

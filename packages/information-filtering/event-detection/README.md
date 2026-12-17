@@ -11,7 +11,7 @@ This project is an experiment. It uses `node:sqlite`. The package does not start
 The parameters come from research rounds #3130 and #3152, and they are valid only with EmbeddingGemma 2 ([ADR 0001](./docs/adr/0001-the-parameters-are-frozen-by-research-round-3130.md), [ADR 0005](./docs/adr/0005-research-round-3152-adds-a-same-publisher-term-and-fits-the-weights-again.md)). Give the publisher of each report when you know it.
 
 ```sh
-npm install @zukhruf/event-detection @zukhruf/embeddings ai @ai-sdk/openai-compatible
+npm install @zukhruf/event-detection @zukhruf/embeddings @zukhruf/database ai @ai-sdk/openai-compatible
 ```
 
 ```ts
@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { EventDetector, design3152b } from '@zukhruf/event-detection';
 
@@ -27,13 +28,10 @@ const local = createOpenAICompatible({
   baseURL: 'http://127.0.0.1:8080/v1',
 });
 using database = new DatabaseSync('events.sqlite');
-Collection.declaration.apply(database, { rows: 'replace' });
-Collection.cacheDeclaration.apply(database, { rows: 'keep' });
 EventDetector.declaration.apply(database, { rows: 'replace' });
 const detector = new EventDetector({
   database,
-  vectors: new Collection({
-    database,
+  vectors: new Collection(new SqliteDatabase(database), {
     model: local.embeddingModel(design3152b.embeddingModel),
   }),
   design: design3152b,
@@ -58,7 +56,7 @@ detector.events({ since: new Date('2026-10-14') });
 The detector keeps three tables, `event_report`, `event_clock` and `event_segment`, and two indexes of `event_report`. `EventDetector.declaration` is their declaration, a `SqliteDeclaration` of [`@zukhruf/schema-drift`](../../schema-drift/README.md). The host applies it, at deploy, at start or from its own tool. The constructor only checks it, and runs no DDL ([ADR 0006](./docs/adr/0006-the-detector-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-detector-exports.md)).
 
 - Give `rows: 'replace'`. Each row derives from the reports that the host added. When a newer version of the package changes a table, `apply` makes the table again with no rows, and the host adds its reports again.
-- A `Collection` of `@zukhruf/embeddings` in the same database has its own declarations, `Collection.declaration` and `Collection.cacheDeclaration`. The host applies them too.
+- A `Collection` of `@zukhruf/embeddings` in the same database makes its own tables: it takes a `SqliteDatabase` of `@zukhruf/database`, which provisions them at the collection's first call. The host applies nothing for it.
 - `new EventDetector(...)` throws `SchemaDriftError` of `@zukhruf/schema-drift` when a table or an index is missing or stale. Its `objects` names each one. The next step is the host's: apply the declaration.
 - The statements are the ones that the constructor of 0.8.70 and earlier applied, so a database that one of those versions made passes the check with no apply.
 

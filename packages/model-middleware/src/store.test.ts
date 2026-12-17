@@ -1,65 +1,508 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
-import { MemoryModelCacheStore } from './index.ts';
+import { embedMany, wrapEmbeddingModel } from 'ai';
+import { MockEmbeddingModelV4 } from 'ai/test';
 
-test('the memory store keeps the first value that it got for a key', async () => {
+import type { Database } from '@zukhruf/database';
+import { PostgresDatabase } from '@zukhruf/database/postgres';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import { test } from '@zukhruf/parameterized-test';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
+import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import { SqlServer } from '@zukhruf/testing/sqlserver';
+
+import { ModelCacheStore, embeddingCacheMiddleware } from './index.ts';
+
+// One connection that the host built, the databases a host builds on it, and
+// a statement that the test runs behind the store's back.
+type Connection = AsyncDisposable & {
+  database(options: { readonly migrate: boolean }): Database;
+  run(sql: string): Promise<void>;
+  // The tables in the place of the store's tables, by name.
+  tables(): Promise<string[]>;
+  // The columns of a table there: name, type, and whether it may be null.
+  columns(table: string): Promise<string[]>;
+};
+
+const engines = [
+  {
+    engine: 'sqlite',
+    // The table of the embedding cache before this package, with its vector column.
+    earlier:
+      'CREATE TABLE "model_cache" (key TEXT PRIMARY KEY, vector BLOB NOT NULL)',
+    shape: ['key TEXT null', 'value BLOB not null'],
+    connect: async (): Promise<Connection> => {
+      const connection = open(':memory:');
+      return {
+        database: (options) => new SqliteDatabase(connection, options),
+        run: async (sql) => {
+          connection.exec(sql);
+        },
+        tables: async () =>
+          connection
+            .prepare(
+              "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+            )
+            .all()
+            .map((row) => String(row['name'])),
+        columns: async (table) =>
+          connection
+            .prepare(
+              'SELECT name, type, "notnull" FROM pragma_table_info(?) ORDER BY cid',
+            )
+            .all(table)
+            .map(
+              (row) =>
+                `${String(row['name'])} ${String(row['type'])} ${row['notnull'] === 1 ? 'not null' : 'null'}`,
+            ),
+        [Symbol.asyncDispose]: async () => {
+          connection.close();
+        },
+      };
+    },
+  },
+  {
+    engine: 'postgres',
+    earlier:
+      'CREATE SCHEMA app; CREATE TABLE app.model_cache (key text PRIMARY KEY, vector bytea NOT NULL)',
+    shape: ['key text not null', 'value bytea not null'],
+    connect: async (): Promise<Connection> => {
+      const server = await new Postgres({
+        environment: process.env,
+      }).database();
+      const queryable = new NodePostgresQueryable(server.pool());
+      return {
+        database: (options) =>
+          new PostgresDatabase(queryable, { schema: 'app', ...options }),
+        run: async (sql) => {
+          await queryable.query(sql, []);
+        },
+        tables: async () =>
+          (
+            await queryable.query(
+              "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'app' ORDER BY table_name",
+              [],
+            )
+          ).map((row) => String(row['name'])),
+        columns: async (table) =>
+          (
+            await queryable.query(
+              "SELECT column_name AS name, data_type AS type, is_nullable AS nullable FROM information_schema.columns WHERE table_schema = 'app' AND table_name = $1 ORDER BY ordinal_position",
+              [table],
+            )
+          ).map(
+            (row) =>
+              `${String(row['name'])} ${String(row['type'])} ${row['nullable'] === 'YES' ? 'null' : 'not null'}`,
+          ),
+        [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+      };
+    },
+  },
+  {
+    engine: 'sqlserver',
+    earlier:
+      "EXEC (N'CREATE SCHEMA app'); CREATE TABLE [app].[model_cache] ([key] VARCHAR(64) NOT NULL PRIMARY KEY, vector VARBINARY(MAX) NOT NULL)",
+    shape: ['key varchar(64) not null', 'value varbinary(-1) not null'],
+    connect: async (): Promise<Connection> => {
+      const server = await new SqlServer({
+        environment: process.env,
+      }).database();
+      const source = new SqlServerDataSource(server.config);
+      return {
+        database: (options) =>
+          new SqlServerDatabase(source, { schema: 'app', ...options }),
+        run: async (sql) => {
+          await source.query(sql, {});
+        },
+        tables: async () =>
+          (
+            await source.query(
+              "SELECT name FROM sys.tables WHERE SCHEMA_NAME(schema_id) = N'app' ORDER BY name",
+              {},
+            )
+          ).map((row) => String(row['name'])),
+        columns: async (table) =>
+          (
+            await source.query(
+              "SELECT COLUMN_NAME AS name, DATA_TYPE AS type, CHARACTER_MAXIMUM_LENGTH AS length, IS_NULLABLE AS nullable FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'app' AND TABLE_NAME = @table ORDER BY ORDINAL_POSITION",
+              { table },
+            )
+          ).map(
+            (row) =>
+              `${String(row['name'])} ${String(row['type'])}(${String(row['length'])}) ${row['nullable'] === 'YES' ? 'null' : 'not null'}`,
+          ),
+        [Symbol.asyncDispose]: async () => {
+          await source[Symbol.asyncDispose]();
+          await server[Symbol.asyncDispose]();
+        },
+      };
+    },
+  },
+] as const;
+
+// A real embedding model cannot run in CI. The AI SDK's own mock model stands
+// in for it at the provider boundary: it gives the vector that the test names
+// for each text and records each call.
+function model(
+  vectors: Record<string, readonly number[]>,
+): MockEmbeddingModelV4 {
+  return new MockEmbeddingModelV4({
+    maxEmbeddingsPerCall: 100,
+    doEmbed: async ({ values }) => ({
+      embeddings: values.map((text) => {
+        const vector = vectors[text];
+        if (vector === undefined)
+          throw new Error(`The test names no vector for ${text}`);
+        return [...vector];
+      }),
+      warnings: [],
+    }),
+  });
+}
+
+// A key of the middleware is a sha256 in hex, 64 characters.
+const k = 'f'.repeat(64);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a hit from the store gives exactly the numbers that the model gave`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const numbers = [
+      0.1,
+      1 / 3,
+      -1e-300,
+      123456.789,
+      -0,
+      Infinity,
+      -Infinity,
+      5e-324,
+      NaN,
+    ];
+    const fake = model({ a: numbers });
+    const cached = wrapEmbeddingModel({
+      model: fake,
+      middleware: embeddingCacheMiddleware({
+        store: new ModelCacheStore(connection.database({ migrate: true }), {
+          table: 'model_cache',
+        }),
+      }),
+    });
+    await embedMany({ model: cached, values: ['a'] });
+
+    // Act
+    const { embeddings } = await embedMany({ model: cached, values: ['a'] });
+
+    // Assert
+    assert.deepEqual(
+      fake.doEmbedCalls.map(({ values }) => values),
+      [['a']],
+    );
+    assert.deepEqual(embeddings, [numbers]);
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: the store keeps the first value that it got for a key`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    await store.set(new Map([[k, new Uint8Array([1, 0])]]));
+
+    // Act
+    await store.set(new Map([[k, new Uint8Array([0, 1])]]));
+
+    // Assert
+    assert.deepEqual(
+      await store.get([k]),
+      new Map([[k, new Uint8Array([1, 0])]]),
+    );
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: the store gives only the keys that it holds, a short key among them`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    await store.set(new Map([['k', new Uint8Array([1])]]));
+
+    // Act
+    const found = await store.get(['k', 'other']);
+
+    // Assert
+    assert.deepEqual(found, new Map([['k', new Uint8Array([1])]]));
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: one get of several keys gives each stored key with its value, and no absent key`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    const first = 'a'.repeat(64);
+    const second = 'b'.repeat(64);
+    const third = 'c'.repeat(64);
+    await store.set(
+      new Map([
+        [first, new Uint8Array([1])],
+        [second, new Uint8Array([2])],
+        [third, new Uint8Array([3])],
+      ]),
+    );
+
+    // Act
+    const found = await store.get([first, k, second, third]);
+
+    // Assert
+    assert.deepEqual(
+      found,
+      new Map([
+        [first, new Uint8Array([1])],
+        [second, new Uint8Array([2])],
+        [third, new Uint8Array([3])],
+      ]),
+    );
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a change to the bytes that the caller gave or got does not change the stored value`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    const given = new Uint8Array([1, 2]);
+    await store.set(new Map([['k', given]]));
+    const got = (await store.get(['k'])).get('k');
+
+    // Act
+    given[0] = 9;
+    if (got !== undefined) got[1] = 9;
+
+    // Assert
+    assert.deepEqual(
+      await store.get(['k']),
+      new Map([['k', new Uint8Array([1, 2])]]),
+    );
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: the store rejects a get or a set with an aborted signal with its reason, and writes nothing`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    const reason = new Error('the host stops');
+    const signal = AbortSignal.abort(reason);
+
+    // Act
+    const get = store.get(['k'], { signal });
+    const set = store.set(new Map([['k', new Uint8Array([1])]]), { signal });
+
+    // Assert
+    await assert.rejects(get, (error) => error === reason);
+    await assert.rejects(set, (error) => error === reason);
+    assert.deepEqual(await store.get(['k']), new Map());
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a value of no bytes round-trips through the store`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    await store.set(new Map([['k', new Uint8Array()]]));
+
+    // Act
+    const found = await store.get(['k']);
+
+    // Assert
+    assert.deepEqual(found, new Map([['k', new Uint8Array()]]));
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a store of a new database over the same connection reads the entries of an earlier one`, async () => {
+    // Arrange
+    await using connection = await connect();
+    await embedMany({
+      model: wrapEmbeddingModel({
+        model: model({ a: [0.1, 0.2] }),
+        middleware: embeddingCacheMiddleware({
+          store: new ModelCacheStore(connection.database({ migrate: true }), {
+            table: 'model_cache',
+          }),
+        }),
+      }),
+      values: ['a'],
+    });
+    const later = model({});
+
+    // Act
+    const { embeddings } = await embedMany({
+      model: wrapEmbeddingModel({
+        model: later,
+        middleware: embeddingCacheMiddleware({
+          store: new ModelCacheStore(connection.database({ migrate: true }), {
+            table: 'model_cache',
+          }),
+        }),
+      }),
+      values: ['a'],
+    });
+
+    // Assert
+    assert.deepEqual(embeddings, [[0.1, 0.2]]);
+    assert.equal(later.doEmbedCalls.length, 0);
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: a reserved word such as order works as the table name`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const fake = model({ a: [1, 0] });
+    const cached = wrapEmbeddingModel({
+      model: fake,
+      middleware: embeddingCacheMiddleware({
+        store: new ModelCacheStore(connection.database({ migrate: true }), {
+          table: 'order',
+        }),
+      }),
+    });
+    await embedMany({ model: cached, values: ['a'] });
+
+    // Act
+    const { embeddings } = await embedMany({ model: cached, values: ['a'] });
+
+    // Assert
+    assert.deepEqual(embeddings, [[1, 0]]);
+    assert.equal(fake.doEmbedCalls.length, 1);
+  }),
+);
+
+void test.each(engines, ({ engine, shape, connect }) =>
+  test(`${engine}: the first operation of the store makes its table and the ledger of schema-drift in the place of the database`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: true }), {
+      table: 'model_cache',
+    });
+    const before = await connection.tables();
+
+    // Act
+    await store.get([k]);
+
+    // Assert
+    assert.deepEqual(before, []);
+    assert.deepEqual(await connection.tables(), [
+      'model_cache',
+      'zukhruf_schema_drift',
+    ]);
+    assert.deepEqual(await connection.columns('model_cache'), shape);
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: with migrate false the first operation on a database with no table rejects with SchemaDriftError that names it as missing, and makes no table`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const store = new ModelCacheStore(connection.database({ migrate: false }), {
+      table: 'model_cache',
+    });
+
+    // Act
+    const read = store.get([k]);
+
+    // Assert
+    await assert.rejects(read, (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(
+        error.objects
+          .filter(({ kind }) => kind === 'table')
+          .map(({ drift }) => drift),
+        ['missing'],
+      );
+      return true;
+    });
+    assert.deepEqual(await connection.tables(), []);
+  }),
+);
+
+void test.each(engines, ({ engine, earlier, connect }) =>
+  test(`${engine}: with migrate false a table of the earlier embedding cache, with its vector column, rejects with SchemaDriftError that names it as stale, so a host takes a new table`, async () => {
+    // Arrange
+    await using connection = await connect();
+    await connection.run(earlier);
+    const store = new ModelCacheStore(connection.database({ migrate: false }), {
+      table: 'model_cache',
+    });
+
+    // Act
+    const read = store.get([k]);
+
+    // Assert
+    await assert.rejects(read, (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(
+        error.objects
+          .filter(({ kind }) => kind === 'table')
+          .map(({ drift }) => drift),
+        ['stale'],
+      );
+      return true;
+    });
+  }),
+);
+
+void test.each(engines, ({ engine, connect }) =>
+  test(`${engine}: the store refuses a table name that is not one identifier, and sends no SQL`, async () => {
+    // Arrange
+    await using connection = await connect();
+    const database = connection.database({ migrate: true });
+    const refused = (error: unknown) =>
+      Error.isError(error) && error instanceof TypeError;
+
+    // Act
+    const create = (table: string) => () =>
+      new ModelCacheStore(database, { table });
+
+    // Assert
+    assert.throws(create('main.model_cache'), refused);
+    assert.throws(create('1cache'), refused);
+    assert.throws(create('cache; DROP TABLE x'), refused);
+    assert.deepEqual(await connection.tables(), []);
+  }),
+);
+
+test('sqlite: a store whose table the host names in another case reads and writes the same table', async () => {
   // Arrange
-  const store = new MemoryModelCacheStore();
-  await store.set(new Map([['k', new Uint8Array([1, 0])]]));
+  await using connection = await engines[0].connect();
+  await new ModelCacheStore(connection.database({ migrate: true }), {
+    table: 'Model_Cache',
+  }).set(new Map([[k, new Uint8Array([1])]]));
 
   // Act
-  await store.set(new Map([['k', new Uint8Array([0, 1])]]));
+  const found = await new ModelCacheStore(
+    connection.database({ migrate: true }),
+    { table: 'model_cache' },
+  ).get([k]);
 
   // Assert
-  assert.deepEqual(
-    await store.get(['k']),
-    new Map([['k', new Uint8Array([1, 0])]]),
-  );
-});
-
-test('the memory store gives only the keys that it holds', async () => {
-  // Arrange
-  const store = new MemoryModelCacheStore();
-  await store.set(new Map([['k', new Uint8Array([1])]]));
-
-  // Act
-  const found = await store.get(['k', 'other']);
-
-  // Assert
-  assert.deepEqual(found, new Map([['k', new Uint8Array([1])]]));
-});
-
-test('a change to the bytes that the caller gave or got does not change the stored value', async () => {
-  // Arrange
-  const store = new MemoryModelCacheStore();
-  const given = new Uint8Array([1, 2]);
-  await store.set(new Map([['k', given]]));
-  const got = (await store.get(['k'])).get('k');
-
-  // Act
-  given[0] = 9;
-  if (got !== undefined) got[1] = 9;
-
-  // Assert
-  assert.deepEqual(
-    await store.get(['k']),
-    new Map([['k', new Uint8Array([1, 2])]]),
-  );
-});
-
-test('the memory store rejects a get or a set with an aborted signal with its reason, and keeps nothing', async () => {
-  // Arrange
-  const store = new MemoryModelCacheStore();
-  const reason = new Error('the host stops');
-  const signal = AbortSignal.abort(reason);
-
-  // Act
-  const get = store.get(['k'], { signal });
-  const set = store.set(new Map([['k', new Uint8Array([1])]]), { signal });
-
-  // Assert
-  await assert.rejects(get, (error) => error === reason);
-  await assert.rejects(set, (error) => error === reason);
-  assert.deepEqual(await store.get(['k']), new Map());
+  assert.deepEqual(found, new Map([[k, new Uint8Array([1])]]));
 });

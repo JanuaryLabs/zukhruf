@@ -10,9 +10,11 @@ import {
   MockRerankingModelV4,
 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
 import {
-  MemoryModelCacheStore,
-  type ModelCacheStore,
+  ModelCacheStore,
   cacheMiddleware,
   embeddingCacheMiddleware,
   rerankingCacheMiddleware,
@@ -21,19 +23,20 @@ import {
   wrapTranscriptionModel,
 } from './index.ts';
 
-// A store that records each key that a cache reads, over a memory store.
+// A store that records each key that a cache reads, over a SQLite database
+// in memory.
 function recording(): { store: ModelCacheStore; keys: string[] } {
-  const memory = new MemoryModelCacheStore();
   const keys: string[] = [];
   return {
     keys,
-    store: {
-      get: (read) => {
+    store: new (class extends ModelCacheStore {
+      override async get(
+        read: readonly string[],
+      ): Promise<ReadonlyMap<string, Uint8Array>> {
         keys.push(...read);
-        return memory.get(read);
-      },
-      set: (entries) => memory.set(entries),
-    },
+        return super.get(read);
+      }
+    })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
   };
 }
 

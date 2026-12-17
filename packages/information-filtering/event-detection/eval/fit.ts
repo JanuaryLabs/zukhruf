@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -9,11 +10,7 @@ import { DAY_MS } from '../src/day.ts';
 import type { Design } from '../src/index.ts';
 import { readMetadata, readSet, sha256 } from './answer-key.ts';
 import { changeOfMainScore } from './bootstrap.ts';
-import {
-  embeddingModel,
-  vectorCache,
-  withCollectionTables,
-} from './embedding-model.ts';
+import { embeddingModel, vectorCache } from './embedding-model.ts';
 import { reportsOf } from './feed.ts';
 import { analysedAsFed } from './fit/analysed.ts';
 import { type Evaluation, evaluate } from './fit/candidate.ts';
@@ -286,8 +283,10 @@ async function load(
       ...rule.candidates.map((candidate) => candidate.recipe),
       reference,
     ]) {
-      using cache = withCollectionTables(open(vectorCache(design, name)));
-      await new Collection({ database: cache, model: modelOf(design) }).upsert(
+      using cache = open(vectorCache(design, name));
+      await new Collection(new SqliteDatabase(cache), {
+        model: modelOf(design),
+      }).upsert(
         [...analysedAsFed(reportsOf(set.rows, texts), design).values()].flatMap(
           ({ id, text, day }) =>
             text === null

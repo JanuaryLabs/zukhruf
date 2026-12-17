@@ -48,6 +48,7 @@
   "devDependencies": {
     "@ai-sdk/openai-compatible": "3.0.105",
     "@mozilla/readability": "0.6.0",
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/embeddings": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",

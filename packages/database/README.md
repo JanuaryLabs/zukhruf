@@ -73,7 +73,7 @@ class SqliteDatabase {
       readonly statements: readonly string[];
     },
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
-  ): Promise<void>;
+  ): void; // synchronous, as node:sqlite is
 }
 
 // @zukhruf/database/postgres
@@ -107,7 +107,7 @@ class PostgresDatabase {
 type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a store narrows by `engine`
 ```
 
-`provision` is for store authors: the store calls it before its first statement. A host never calls it.
+`provision` is for store authors: the store calls it before its first statement. A host never calls it. On SQLite it is synchronous, so a store whose reads are synchronous, such as `Collection` of `@zukhruf/embeddings`, provisions in each of them, and a failure throws at the call; a store over the `Database` union writes `await database.provision(…)` for every engine (ADR 0002).
 
 ## What each call does
 
@@ -115,7 +115,7 @@ type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a stor
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `new SqliteDatabase(connection)`                              | Nothing runs. The database keeps the connection and an empty map of provisions.                                                                                                                                                                                                                                                                                                                                                 |
 | `new ModelCacheStore(database, { table })`                    | Nothing runs. The store writes the statements of its tables for the engine of `database`.                                                                                                                                                                                                                                                                                                                                       |
-| first `store.get(keys)`                                       | `database.provision(declaration, { rows: 'keep' })`: the database builds the declaration of schema-drift, with its ledger in the database's `schema`; with `migrate`, its `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. Then the read.                                                                                                                                                         |
+| first `store.get(keys)`                                       | `database.provision(declaration, { rows: 'keep' })`: the database builds the declaration of schema-drift, with its ledger in the database's `schema`; with `migrate`, its `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. On SQLite this runs before `provision` returns, and a drift, a name with other statements or an aborted signal throws. Then the read.                                  |
 | a later operation of any store with the same declaration name | The provision is already settled: no query. A failed provision is not kept, so the next operation tries again.                                                                                                                                                                                                                                                                                                                  |
 | `database.transaction(work)`                                  | The transaction of the queryable of `@zukhruf/sql` (sql ADR 0006); on SQLite, `BEGIN IMMEDIATE` on the connection, one transaction at a time. A transaction of a bound database joins it, as in sql ADR 0013. `work` gets a database that shares the provisions of its root.                                                                                                                                                    |
 | `store.in(transaction)`                                       | A view of the store whose statements run in the transaction. On Postgres and SQL Server its provision runs on the root queryable, outside the transaction: SQL Server full-text DDL cannot run in one (schema-drift ADR 0019). On SQLite it runs inside the open transaction, and a rollback drops it (ADR 0003). On SQLite the connection is one session, so the provision runs in the transaction, and a rollback forgets it. |

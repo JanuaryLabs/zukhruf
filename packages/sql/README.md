@@ -331,18 +331,18 @@ A login that the server refuses carries its number, 18456, or 18470, 18486, 1848
 
 The changes that callers see:
 
-| #   | Before                                                                  | After                                                                                                                                                    |
-| --- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'` | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores                                                                      |
-| 2   | A hand-written `sqlServerSession(pool)` over mssql                      | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is                                                            |
-| 3   | Parameters `Record<string, unknown>`                                    | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)                                                             |
-| 4   | `transaction(work)` gives `Promise<void>`                               | `transaction<T>(work, { signal, isolationLevel })` gives the work's value; the work gets a `SqlServerQueryable`, and a stub returns `work(x)` (ADR 0017) |
-| 5   | `Object(error).number`, `mssql.RequestError`                            | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`                                                                     |
-| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                 | No limit: pass `AbortSignal.timeout(ms)`                                                                                                                 |
-| 7   | `XACT_ABORT` as the server default                                      | Every session runs `XACT_ABORT ON`                                                                                                                       |
-| 8   | mssql's `SELECT 1` on each borrow                                       | mssql's socket check on each borrow                                                                                                                      |
-| 9   | An mssql pool of one connection as a pinned session                     | `transaction()`                                                                                                                                          |
-| 10  | A `Date` parameter as `DateTime`                                        | A `Date` parameter as `DateTime2(7)`                                                                                                                     |
+| #   | Before                                                                  | After                                                                                         |
+| --- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'` | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores           |
+| 2   | A hand-written `sqlServerSession(pool)` over mssql                      | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is |
+| 3   | Parameters `Record<string, unknown>`                                    | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)  |
+| 4   | `transaction(work)`                                                     | `transaction(work, { signal, isolationLevel })`; the work gets a `SqlServerQueryable`         |
+| 5   | `Object(error).number`, `mssql.RequestError`                            | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`          |
+| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                 | No limit: pass `AbortSignal.timeout(ms)`                                                      |
+| 7   | `XACT_ABORT` as the server default                                      | Every session runs `XACT_ABORT ON`                                                            |
+| 8   | mssql's `SELECT 1` on each borrow                                       | mssql's socket check on each borrow                                                           |
+| 9   | An mssql pool of one connection as a pinned session                     | `transaction()`                                                                               |
+| 10  | A `Date` parameter as `DateTime`                                        | A `Date` parameter as `DateTime2(7)`                                                          |
 
 ## The same concepts in other systems
 

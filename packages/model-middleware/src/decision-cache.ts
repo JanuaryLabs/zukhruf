@@ -1,5 +1,5 @@
 import type { DecisionModelMiddleware } from './decision.ts';
-import { bytesOf, cacheKey, keyInput } from './key.ts';
+import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 
@@ -24,7 +24,7 @@ export function decisionCacheMiddleware({
       const input = keyInput(params);
       const state = input.state.map((part) =>
         part.type === 'file' && part.data.type === 'data'
-          ? { ...part, data: { ...part.data, data: bytesOf(part.data.data) } }
+          ? { ...part, data: { ...part.data, data: toBytes(part.data.data) } }
           : part,
       );
       return throughCache({

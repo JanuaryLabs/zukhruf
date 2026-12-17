@@ -1,6 +1,6 @@
 import type { TranscriptionModelV4CallOptions } from '@ai-sdk/provider';
 
-import { bytesOf, cacheKey, keyInput } from './key.ts';
+import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
@@ -47,5 +47,5 @@ export function transcriptionKeyInput(
   params: TranscriptionModelV4CallOptions,
 ): Omit<TranscriptionModelV4CallOptions, 'abortSignal' | 'headers'> {
   const input = keyInput(params);
-  return { ...input, audio: bytesOf(input.audio) };
+  return { ...input, audio: toBytes(input.audio) };
 }

@@ -8,7 +8,8 @@ import type {
 } from '@ai-sdk/provider';
 
 import { cacheKey, keyInput } from './key.ts';
-import { type ModelCacheStore, storeOptions } from './store.ts';
+import type { ModelCacheStore } from './store.ts';
+import { storeOptions } from './store/cache-table.ts';
 import { storedAnswer, throughCache } from './through-cache.ts';
 
 /** What a hit gives back. The stored answer has no `request`. */

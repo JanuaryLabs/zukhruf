@@ -787,6 +787,12 @@ test('a thrown 500 logs at error, its error with the stack', async () => {
   assert.match(String(error.stack), /^Error: The pool is closed\n\s+at /);
 });
 
+test('the wide event names the route that answered, not the middleware that logs it', async () => {
+  const event = await wideEventOfThrow("new Error('The pool is closed')");
+
+  assert.equal(event['route'], '/api/probe');
+});
+
 test('the log files go to LOG_DIR, and pretty output follows LOG_PRETTY, with no environment label', async () => {
   const tree = generatorTree();
 

@@ -34,6 +34,9 @@
     },
     {
       "path": "../../random/tsconfig.lib.json"
+    },
+    {
+      "path": "../../database/tsconfig.lib.json"
     }
   ]
 }

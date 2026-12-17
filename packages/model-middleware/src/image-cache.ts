@@ -4,7 +4,7 @@ import type {
   ImageModelV4Middleware,
 } from '@ai-sdk/provider';
 
-import { bytesOf, cacheKey, keyInput } from './key.ts';
+import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { throughCache } from './through-cache.ts';
 
@@ -54,5 +54,5 @@ export function imageKeyInput(
 }
 
 function fileBytes(file: ImageModelV4File): ImageModelV4File {
-  return file.type === 'file' ? { ...file, data: bytesOf(file.data) } : file;
+  return file.type === 'file' ? { ...file, data: toBytes(file.data) } : file;
 }

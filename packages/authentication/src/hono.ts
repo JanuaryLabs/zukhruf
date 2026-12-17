@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { createMiddleware } from 'hono/factory';
+import { defineMiddleware } from 'hono/handler';
 import { HTTPException } from 'hono/http-exception';
 
 /**
@@ -70,7 +70,7 @@ export function requireSession<S extends { user: object }>(
   auth: SessionSource<S>,
   options?: RequireSessionOptions<S>,
 ): MiddlewareHandler<{ Variables: { session: S } }> {
-  return createMiddleware<{ Variables: { session: S } }>(async (c, next) => {
+  return defineMiddleware<{ Variables: { session: S } }>(async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (session === null) {
       // RFC 9110 §15.5.2: a 401 MUST carry a challenge. No registered scheme

@@ -2,7 +2,8 @@ import type { EmbeddingModelV4Middleware } from '@ai-sdk/provider';
 
 import { decodeFloat64, encodeFloat64 } from './float64.ts';
 import { cacheKey } from './key.ts';
-import { type ModelCacheStore, storeOptions } from './store.ts';
+import type { ModelCacheStore } from './store.ts';
+import { storeOptions } from './store/cache-table.ts';
 
 // The value is the vector as float64s, little-endian (docs/adr/0004).
 const FORMAT = 1;

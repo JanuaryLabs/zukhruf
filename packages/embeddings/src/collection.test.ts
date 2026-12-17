@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
@@ -42,11 +43,15 @@ function day(n: number): Date {
 }
 
 describe('Collection', () => {
-  test('a collection over a database with no tables throws the SchemaDriftError of its documents first, which names the table and the index as missing, and makes none', () => {
+  test('with migrate false the first upsert over a database with no tables rejects with the SchemaDriftError of its documents, which names the table and the index as missing, and makes none', async () => {
     using database = open(':memory:');
+    const collection = new Collection(
+      new SqliteDatabase(database, { migrate: false }),
+      { model: model({ a: [1, 0] }) },
+    );
 
-    assert.throws(
-      () => new Collection({ database, model: model({}) }),
+    await assert.rejects(
+      collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]),
       (error) => {
         assert.ok(error instanceof SchemaDriftError);
         assert.deepEqual(error.objects, [
@@ -66,46 +71,40 @@ describe('Collection', () => {
     );
   });
 
-  test('a collection whose host applied only the declaration of the documents throws SchemaDriftError that names the cache table as missing, and does not make it', () => {
+  test('the first upsert makes the documents and the cache tables, with their index', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1, 0] }),
+    });
 
-    assert.throws(
-      () => new Collection({ database, model: model({}) }),
-      (error) => {
-        assert.ok(error instanceof SchemaDriftError);
-        assert.deepEqual(error.objects, [
-          { name: 'model_cache', kind: 'table', drift: 'missing' },
-        ]);
-        return true;
-      },
-    );
-    assert.equal(
+    await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
+
+    assert.deepEqual(
       database
         .prepare(
-          "SELECT count(*) AS tables FROM sqlite_schema WHERE name = 'model_cache'",
+          "SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name <> 'zukhruf_schema_drift' ORDER BY name",
         )
-        .get()?.tables,
-      0,
+        .all()
+        .map(({ name }) => name),
+      ['embedding_document', 'embedding_document_published_at', 'model_cache'],
     );
+    assert.equal(collection.count(), 1);
   });
 
-  test('after a new shape of the documents table, an apply of both declarations keeps the cache, and the next upsert of the same text calls no model', async () => {
+  test('after a new shape of the documents table, the next upsert makes the documents again and keeps the cache, and the next upsert of the same text calls no model', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    await new Collection({ database, model: model({ a: [1, 0] }) }).upsert([
-      { id: 'a', text: 'a', publishedAt: day(1) },
-    ]);
+    await new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1, 0] }),
+    }).upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
     // Before #3134 (ba803520), the package made embedding_document with a
     // hash column: a release that changes the table finds this one stale.
     database.exec(`DROP TABLE embedding_document;
       CREATE TABLE embedding_document (id TEXT PRIMARY KEY, hash TEXT NOT NULL, published_at INTEGER NOT NULL, vector BLOB NOT NULL) STRICT;
       CREATE INDEX embedding_document_published_at ON embedding_document (published_at);`);
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     const fake = model({ a: [1, 0] });
-    const collection = new Collection({ database, model: fake });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
 
     await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
 
@@ -113,23 +112,25 @@ describe('Collection', () => {
     assert.equal(collection.count(), 1);
   });
 
-  test('a collection over a table of an older shape throws SchemaDriftError that names it as stale', () => {
+  test('with migrate false the first upsert over a table of an older shape rejects with SchemaDriftError that names it as stale', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     // Before #3134 (ba803520), the package made embedding_document with a
     // hash column.
-    database.exec(`DROP TABLE embedding_document;
-      CREATE TABLE embedding_document (id TEXT PRIMARY KEY, hash TEXT NOT NULL, published_at INTEGER NOT NULL, vector BLOB NOT NULL) STRICT;
+    database.exec(`CREATE TABLE embedding_document (id TEXT PRIMARY KEY, hash TEXT NOT NULL, published_at INTEGER NOT NULL, vector BLOB NOT NULL) STRICT;
       CREATE INDEX embedding_document_published_at ON embedding_document (published_at);`);
+    const collection = new Collection(
+      new SqliteDatabase(database, { migrate: false }),
+      { model: model({ a: [1, 0] }) },
+    );
 
-    assert.throws(
-      () => new Collection({ database, model: model({}) }),
+    await assert.rejects(
+      collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]),
       (error) => {
         assert.ok(error instanceof SchemaDriftError);
-        assert.deepEqual(error.objects, [
-          { name: 'embedding_document', kind: 'table', drift: 'stale' },
-        ]);
+        assert.deepEqual(
+          error.objects.filter(({ kind }) => kind === 'table'),
+          [{ name: 'embedding_document', kind: 'table', drift: 'stale' }],
+        );
         return true;
       },
     );
@@ -137,10 +138,7 @@ describe('Collection', () => {
 
   test('an upsert whose vectors have another dimension fails and stores none of its documents', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [1, 0, 0], c: [0, 1] }),
     });
     await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
@@ -162,17 +160,13 @@ describe('Collection', () => {
 
   test('an upsert that replaces only some documents cannot change their dimension', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    await new Collection({
-      database,
+    await new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [1, 0] }, { modelId: 'small' }),
     }).upsert([
       { id: 'a', text: 'a', publishedAt: day(1) },
       { id: 'b', text: 'b', publishedAt: day(1) },
     ]);
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [0, 1, 0] }, { modelId: 'large' }),
     });
 
@@ -189,10 +183,7 @@ describe('Collection', () => {
 
   test('an upsert fails and stores none of its documents when the model gives a vector of length zero', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], zero: [0, 0] }),
     });
 
@@ -212,17 +203,13 @@ describe('Collection', () => {
 
   test('an upsert that replaces every document may change the dimension', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    await new Collection({
-      database,
+    await new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [0, 1] }, { modelId: 'small' }),
     }).upsert([
       { id: 'a', text: 'a', publishedAt: day(1) },
       { id: 'b', text: 'b', publishedAt: day(1) },
     ]);
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0, 0], b: [1, 1, 0] }, { modelId: 'large' }),
     });
 
@@ -236,9 +223,9 @@ describe('Collection', () => {
 
   test('an unknown id is an UnknownDocumentError', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({ database, model: model({ a: [1] }) });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1] }),
+    });
     await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
 
     assert.throws(
@@ -255,10 +242,7 @@ describe('Collection', () => {
 
   test('nearest gives the k most similar other documents, and equal similarities in id order', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({
         query: [1, 0],
         far: [0, 1],
@@ -289,10 +273,7 @@ describe('Collection', () => {
 
   test('nearest compares only documents published at most withinDays before or after the document', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ query: [1, 0], doc: [1, 0] }),
     });
     const at = (date: Date, id: string) => ({
@@ -316,8 +297,6 @@ describe('Collection', () => {
 
   test('the neighbour graph gives each document of the range exactly what nearest gives it, also for equal similarities and at the window edges', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     // Equal vectors give equal similarities. The hours put documents exactly
     // on the edges of the window of 2 days and one minute outside them.
     const texts = {
@@ -327,7 +306,9 @@ describe('Collection', () => {
       near: [3, 1],
       far: [-1, 2],
     };
-    const collection = new Collection({ database, model: model(texts) });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model(texts),
+    });
     const documents = [
       ['d01', 'east', 10, 12, 0],
       ['d02', 'east', 12, 12, 0],
@@ -368,10 +349,7 @@ describe('Collection', () => {
 
   test('a document outside the range of the neighbour graph has no entry, but is a neighbour of the documents in the range', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({
         before: [1, 0.2],
         first: [1, 0],
@@ -408,10 +386,10 @@ describe('Collection', () => {
 
   test('an upsert after the publish date changed moves the document in the window without embedding it again', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     const fake = model({ query: [1, 0], doc: [1, 0] });
-    const collection = new Collection({ database, model: fake });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
     await collection.upsert([
       { id: 'query', text: 'query', publishedAt: day(10) },
       { id: 'doc', text: 'doc', publishedAt: day(1) },
@@ -432,16 +410,18 @@ describe('Collection', () => {
     const vectors = { a: [1, 0], b: [0, 1], c: [1, 1] };
     {
       using database = open(path);
-      Collection.declaration.apply(database, { rows: 'replace' });
-      Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-      await new Collection({ database, model: model(vectors) }).upsert([
+      await new Collection(new SqliteDatabase(database), {
+        model: model(vectors),
+      }).upsert([
         { id: 'a', text: 'a', publishedAt: day(1) },
         { id: 'b', text: 'b', publishedAt: day(1) },
       ]);
     }
     using database = open(path);
     const fake = model(vectors);
-    const collection = new Collection({ database, model: fake });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
 
     await collection.upsert([
       { id: 'a', text: 'a', publishedAt: day(1) },
@@ -455,10 +435,10 @@ describe('Collection', () => {
 
   test('a changed text is embedded again, and the search uses its new vector', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     const fake = model({ query: [1, 0], old: [0, 1], new: [1, 0] });
-    const collection = new Collection({ database, model: fake });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
     await collection.upsert([
       { id: 'query', text: 'query', publishedAt: day(1) },
       { id: 'doc', text: 'old', publishedAt: day(1) },
@@ -475,14 +455,11 @@ describe('Collection', () => {
 
   test('a new provider or a new model id embeds an unchanged text again', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
     const documents = [
       { id: 'a', text: 'a', publishedAt: day(1) },
       { id: 'b', text: 'b', publishedAt: day(1) },
     ];
-    await new Collection({
-      database,
+    await new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [0, 1] }, { provider: 'p1', modelId: 'm1' }),
     }).upsert(documents);
     const provider = model(
@@ -494,12 +471,15 @@ describe('Collection', () => {
       { provider: 'p2', modelId: 'm2' },
     );
 
-    await new Collection({ database, model: provider }).upsert(documents);
-    const afterProvider = new Collection({
-      database,
+    await new Collection(new SqliteDatabase(database), {
+      model: provider,
+    }).upsert(documents);
+    const afterProvider = new Collection(new SqliteDatabase(database), {
       model: provider,
     }).similarity('a', 'b');
-    const collection = new Collection({ database, model: modelId });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: modelId,
+    });
     await collection.upsert(documents);
 
     assert.deepEqual(embedded(provider), ['a', 'b']);
@@ -510,10 +490,7 @@ describe('Collection', () => {
 
   test('similarity is the cosine of the two documents, whatever the length of their vectors', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [3, 4], b: [40, 30] }),
     });
     await collection.upsert([
@@ -527,10 +504,7 @@ describe('Collection', () => {
 
   test('query gives the similarity of a vector of any length to each document published in the range, the highest first and equal similarities in id order', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({
         east: [1, 0],
         north: [0, 1],
@@ -567,10 +541,7 @@ describe('Collection', () => {
 
   test('a query with no date range gives the similarity of a vector to every document, whatever its publish date', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ east: [1, 0], north: [0, 1] }),
     });
     // The ids sort the other way from the similarities, so an order by id
@@ -590,10 +561,7 @@ describe('Collection', () => {
 
   test('a query vector of another dimension is a DimensionMismatchError, and an empty collection gives no match', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0] }),
     });
     const range = { from: day(1), to: day(30) };
@@ -612,10 +580,7 @@ describe('Collection', () => {
 
   test('fetch gives the stored unit vector of each id in the order of the ids, and one unknown id fails the call', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [3, 4], b: [0, 2] }),
     });
     await collection.upsert([
@@ -641,10 +606,7 @@ describe('Collection', () => {
 
   test('a vector that fetch gives is a copy, so a change to it does not change the stored vector', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [1, 0] }),
     });
     await collection.upsert([
@@ -659,10 +621,7 @@ describe('Collection', () => {
 
   test('delete removes the documents from every search and from the count, and a delete of an unknown or deleted id does nothing', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [1, 1], c: [0, 1] }),
     });
     await collection.upsert(
@@ -688,10 +647,7 @@ describe('Collection', () => {
 
   test('count gives the number of stored documents, and an upsert of a stored id does not add one', async () => {
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       model: model({ a: [1, 0], b: [0, 1], new: [1, 1] }),
     });
     const empty = collection.count();
@@ -704,5 +660,100 @@ describe('Collection', () => {
 
     assert.equal(empty, 0);
     assert.equal(collection.count(), 2);
+  });
+
+  test('nearest on a fresh database finds no document', () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    assert.throws(
+      () => collection.nearest('a', { k: 1, withinDays: 1 }),
+      UnknownDocumentError,
+    );
+  });
+
+  test('similarity on a fresh database finds no document', () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    assert.throws(() => collection.similarity('a', 'b'), UnknownDocumentError);
+  });
+
+  test('neighbourGraph on a fresh database gives no entry', () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    const graph = [
+      ...collection.neighbourGraph({
+        from: day(1),
+        to: day(2),
+        k: 1,
+        withinDays: 1,
+      }),
+    ];
+
+    assert.deepEqual(graph, []);
+  });
+
+  test('fetch on a fresh database finds no document', () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    assert.throws(() => collection.fetch(['a']), UnknownDocumentError);
+  });
+
+  test('delete on a fresh database does nothing', () => {
+    using database = open(':memory:');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    assert.doesNotThrow(() => {
+      collection.delete(['a']);
+    });
+  });
+
+  test('after the documents table changes shape, the next operation makes it again with no rows', async () => {
+    using database = open(':memory:');
+    await new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1, 0] }),
+    }).upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
+    // Another release's documents table, with one more column and the row
+    // that this one stored.
+    database.exec('ALTER TABLE embedding_document ADD COLUMN hash TEXT');
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: model({}),
+    });
+
+    const count = collection.count();
+
+    assert.equal(count, 0);
+  });
+
+  test('after the cache table changes shape, it keeps its rows, so the next upsert of a cached text calls no model', async () => {
+    using database = open(':memory:');
+    await new Collection(new SqliteDatabase(database), {
+      model: model({ a: [1, 0] }),
+    }).upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
+    // Another release's cache table, with one more column and the vector
+    // that this one cached.
+    database.exec('ALTER TABLE model_cache ADD COLUMN created_at INTEGER');
+    const fake = model({ a: [1, 0] });
+    const collection = new Collection(new SqliteDatabase(database), {
+      model: fake,
+    });
+
+    await collection.upsert([{ id: 'a', text: 'a', publishedAt: day(1) }]);
+
+    assert.deepEqual(embedded(fake), []);
+    assert.equal(collection.count(), 1);
   });
 });

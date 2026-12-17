@@ -17,6 +17,8 @@ const DRIFT_PACKAGES = new Set([
   '@zukhruf/schema-drift',
   '@zukhruf/sqlite-drift',
 ]);
+/** The package whose databases provision a store's declaration (root ADR 0016). */
+const DATABASE_PACKAGES = new Set(['@zukhruf/database']);
 const DRIFT_IMPORT = /^@zukhruf\/(?:schema-drift|sqlite-drift)(?:\/|$)/;
 const DECLARATION_CLASS = /^(?:Sqlite|Postgres|SqlServer)Declaration$/;
 const DECLARATION_IMPORT = /^(?:Sqlite|Postgres|SqlServer)?Declaration$/;
@@ -76,13 +78,33 @@ function keptDdl(text: string): Statement[] {
 }
 
 /**
- * Whether `declaration` is in @zukhruf/schema-drift or @zukhruf/sqlite-drift:
- * a called `apply` declared there is the apply of a declaration.
+ * Whether `declaration` is in one of `packages`: a called `apply` declared in
+ * @zukhruf/schema-drift or @zukhruf/sqlite-drift is the apply of a declaration.
  */
-function isInDriftPackage(declaration: ts.Declaration | undefined): boolean {
+function isInPackage(
+  declaration: ts.Declaration | undefined,
+  packages: ReadonlySet<string>,
+): boolean {
   if (declaration === undefined) return false;
   const owner = projectOf(declaration.getSourceFile().fileName)?.name;
-  return owner !== undefined && DRIFT_PACKAGES.has(owner);
+  return owner !== undefined && packages.has(owner);
+}
+
+/**
+ * Whether `property` names a method of a class of @zukhruf/database. A call on
+ * its `Database` union names the method of each engine's class.
+ */
+function isDatabaseMethod(property: ts.Node, checker: ts.TypeChecker): boolean {
+  const declarations = checker.getSymbolAtLocation(property)?.declarations;
+  return (
+    declarations !== undefined &&
+    declarations.length > 0 &&
+    declarations.every(
+      (declaration) =>
+        ts.isClassLike(declaration.parent) &&
+        isInPackage(declaration, DATABASE_PACKAGES),
+    )
+  );
 }
 
 /**
@@ -149,9 +171,9 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     },
     schema: [],
     messages: {
-      ddl: '`{{verb}} {{kind}}` in library code runs DDL at run time. Declare the object in a SqliteDeclaration, PostgresDeclaration or SqlServerDeclaration, export it for the host to apply, and call check() when the library opens (schema-drift ADR 0007).',
+      ddl: '`{{verb}} {{kind}}` in library code runs DDL at run time. Give its statements to the provision() of the @zukhruf/database that the store takes, at the first operation of the store, so the database applies or checks them (root ADR 0016).',
       apply:
-        'The host applies a declaration, from an exported install() that it calls; the library calls check() (schema-drift ADR 0007).',
+        'A library does not apply a declaration: a store gives its statements to the provision() of the @zukhruf/database that it takes (root ADR 0016).',
     },
   },
   create(context) {
@@ -310,15 +332,34 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         if (
           node.callee.type !== 'MemberExpression' ||
           node.callee.computed ||
-          node.callee.property.type !== 'Identifier' ||
-          node.callee.property.name !== 'apply'
+          node.callee.property.type !== 'Identifier'
         ) {
           return;
         }
+        // The database provisions the declaration that a store gives it.
+        if (node.callee.property.name === 'provision') {
+          const [declaration] = node.arguments;
+          if (
+            declaration !== undefined &&
+            isDatabaseMethod(
+              services.esTreeNodeToTSNodeMap.get(node.callee.property),
+              checker,
+            )
+          ) {
+            markDeclared(declaration);
+          }
+          return;
+        }
+        if (node.callee.property.name !== 'apply') return;
         const call = services.esTreeNodeToTSNodeMap.get(node);
         // An install entry point is the host's apply.
         if (isInInstall(call, checker)) return;
-        if (isInDriftPackage(checker.getResolvedSignature(call)?.declaration)) {
+        if (
+          isInPackage(
+            checker.getResolvedSignature(call)?.declaration,
+            DRIFT_PACKAGES,
+          )
+        ) {
           context.report({ node: node.callee.property, messageId: 'apply' });
         }
       },

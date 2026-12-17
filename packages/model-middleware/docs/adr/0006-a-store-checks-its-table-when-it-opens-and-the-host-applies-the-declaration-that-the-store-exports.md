@@ -1,5 +1,7 @@
 # A store checks its table when it opens, and the host applies the declaration that the store exports
 
+Superseded on 2026-12-17 (#9063) by root [ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): the store's first operation waits for the database to provision its table with `rows: 'keep'`; with `migrate: false` the database only checks it. The host applies no declaration, and the store has no static `declaration` or `open`.
+
 Amended on 2026-12-13 (#8012): the stores are `SqliteModelCacheStore` and `SqlServerModelCacheStore`, the column is `value`, and the schema-drift name is `@zukhruf/model-middleware/<engine>:<table>`. A new name is a new owner, so a host takes a new table, `model_cache`, and drops the old one with its own SQL ([ADR 0008](./0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)). The text below keeps the names of its day.
 
 Amended on 2026-12-10 (#6882): the package's own `SqlServerSession` is gone. `open` takes `queryable`, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, and the host applies the declaration through a queryable with `transaction`, such as `SqlServerDataSource`. The text below keeps the names of its day.

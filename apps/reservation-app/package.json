@@ -6,7 +6,7 @@
     "@zukhruf/fencing": "*",
     "@zukhruf/mutex": "*",
     "@zukhruf/sqlite-open": "*",
-    "hono": "^4.13.20"
+    "hono": "^5.0.3"
   },
   "devDependencies": {
     "@zukhruf/fs": "*",

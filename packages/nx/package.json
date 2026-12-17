@@ -196,13 +196,13 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@sdk-it/cli": "0.53.10",
-    "@sdk-it/hono": "0.53.10",
+    "@sdk-it/cli": "0.53.14",
+    "@sdk-it/hono": "0.53.14",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
-    "evlog": "2.35.1",
-    "hono": "4.13.20"
+    "evlog": "2.40.1",
+    "hono": "5.0.3"
   }
 }

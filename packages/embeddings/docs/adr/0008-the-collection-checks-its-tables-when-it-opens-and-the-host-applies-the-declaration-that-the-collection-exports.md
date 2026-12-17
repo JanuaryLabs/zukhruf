@@ -1,5 +1,7 @@
 # The collection checks its tables when it opens, and the host applies the declaration that the collection exports
 
+Superseded on 2026-12-17 (#9063) by root [ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): `new Collection(database, { model })` takes a `SqliteDatabase` of `@zukhruf/database`, each of its calls first provisions the documents (rows `replace`), and the cache provisions its table (rows `keep`) at its first read. The host applies no declaration, and `Collection.declaration` and `Collection.cacheDeclaration` are gone.
+
 Status: Accepted 2026-12-02 (backlog #6874).
 
 Decision-makers: Ezz, with the zukhruf session that built step R1b of #6874. Ezz ruled on 2026-12-01 (#2625): a package declares its tables and exports the declaration, the host applies it, and the open of the package only checks and throws a named error ([schema-drift ADR 0007](../../../schema-drift/docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)). On 2026-12-02 he ruled the shape for this package: `Collection.declaration` for the documents, `Collection.cacheDeclaration` for the embedding cache, and a constructor that checks both. The same day, the main session of #6874 split a first build that held the cache table in `Collection.declaration`, because rows `replace` then emptied the cache (see Considered Options). The build chose the tests below.

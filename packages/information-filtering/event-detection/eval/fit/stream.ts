@@ -1,12 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
 
 import { DAY_MS } from '../../src/day.ts';
 import type { Design } from '../../src/index.ts';
 import { type PairFeature, pairFeatures } from '../../src/pair-score.ts';
-import { vectorCache, withCollectionTables } from '../embedding-model.ts';
+import { vectorCache } from '../embedding-model.ts';
 import { feed, reportsOf } from '../feed.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { analysedAsFed } from './analysed.ts';
@@ -41,8 +42,11 @@ export class Stream {
     design: Pick<Design, 'embeddingModel' | 'lead' | 'vectorText'>,
     model: CollectionOptions['model'],
   ): Stream {
-    const database = withCollectionTables(open(':memory:'));
-    const vectors = new Collection({ database, model });
+    const database = open(':memory:');
+    const vectors = new Collection(new SqliteDatabase(database), { model });
+    // Every call of a collection provisions its documents first, so the copy
+    // below has a table to fill.
+    vectors.count();
     const ids = JSON.stringify(fold.rows.map((row) => row.id));
     for (const set of sets) {
       database

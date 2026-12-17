@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { Collection, UnknownDocumentError, VectorSearch } from './index.ts';
@@ -34,10 +35,7 @@ describe('VectorSearch', () => {
       { id: 'g', vector: [1, 0.1], publishedAt: day(16) },
     ];
     using database = open(':memory:');
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    const collection = new Collection({
-      database,
+    const collection = new Collection(new SqliteDatabase(database), {
       // A real embedding model cannot run in CI. The AI SDK's own mock model
       // gives the vector of each document, keyed by its text.
       model: new MockEmbeddingModelV4({

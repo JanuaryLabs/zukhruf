@@ -2,9 +2,11 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { embedMany, wrapEmbeddingModel } from 'ai';
 
-import { embeddingCacheMiddleware } from '@zukhruf/model-middleware';
-import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import {
+  ModelCacheStore,
+  embeddingCacheMiddleware,
+} from '@zukhruf/model-middleware';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { DimensionMismatchError, UnitVector, Vector } from '@zukhruf/vectors';
 import { fromSql, toSql } from '@zukhruf/vectors/sqlite';
@@ -21,8 +23,6 @@ export type Document = {
 };
 
 export type CollectionOptions = {
-  // The caller opens and closes the database.
-  readonly database: DatabaseSync;
   // A model object. A model id string goes through the global default
   // provider, so the cache cannot name its provider (docs/adr/0002).
   readonly model: Parameters<typeof wrapEmbeddingModel>[0]['model'];
@@ -31,54 +31,45 @@ export type CollectionOptions = {
 // The table of the embedding cache that a collection embeds through.
 const CACHE_TABLE = 'model_cache';
 
-// The embeddings of documents, one vector for each document, in a SQLite
-// database. The collection searches its table through a VectorSearch.
-export class Collection {
-  // The documents of a collection. The host applies it before the first
-  // collection opens (docs/adr/0008). Every row derives from a document of
-  // the caller and the model, so the host applies it with rows 'replace': a
-  // stale table is made again with no rows, and the next upsert of the
-  // caller fills it again from the cache (docs/adr/0003).
-  static readonly declaration = new SqliteDeclaration(
-    [
-      `CREATE TABLE embedding_document (
+// The documents of a collection. Every row derives from a document of the
+// caller and the model, so the database provisions it with rows 'replace': a
+// stale table is made again with no rows, and the next upsert of the caller
+// fills it again from the cache (docs/adr/0003, docs/adr/0008).
+const DOCUMENTS = {
+  name: '@zukhruf/embeddings/collection',
+  statements: [
+    `CREATE TABLE embedding_document (
   id TEXT PRIMARY KEY,
   -- Milliseconds since the Unix epoch.
   published_at INTEGER NOT NULL,
   -- A unit vector of float32 values, in the byte order of the platform.
   vector BLOB NOT NULL
 ) STRICT`,
-      `CREATE INDEX embedding_document_published_at ON embedding_document (published_at)`,
-    ],
-    { name: '@zukhruf/embeddings/collection' },
-  );
+    `CREATE INDEX embedding_document_published_at ON embedding_document (published_at)`,
+  ],
+};
 
-  // The embedding cache of a collection. The host applies it with rows
-  // 'keep', so the cache keeps its vectors when the documents are made
-  // again, and an upsert calls the model only for a new text (docs/adr/0002,
-  // docs/adr/0008).
-  static readonly cacheDeclaration =
-    SqliteModelCacheStore.declaration(CACHE_TABLE);
-
+// The embeddings of documents, one vector for each document, in a SQLite
+// database. The collection searches its table through a VectorSearch.
+export class Collection {
+  readonly #root: SqliteDatabase;
   readonly #database: DatabaseSync;
   readonly #model: ReturnType<typeof wrapEmbeddingModel>;
   readonly #search: VectorSearch;
 
-  // Throws SchemaDriftError of @zukhruf/schema-drift when a table or an index
-  // is missing or stale: first for the documents, then for the cache, whose
-  // store checks cacheDeclaration when it opens. The collection runs no DDL.
-  constructor(options: CollectionOptions) {
-    Collection.declaration.check(options.database);
-    this.#database = options.database;
+  // Runs no query. Each call provisions the documents first, so a read of a
+  // fresh database finds an empty collection; the cache keeps its rows, so an
+  // upsert after a new shape of the documents calls the model only for a new
+  // text (docs/adr/0008).
+  constructor(database: SqliteDatabase, options: CollectionOptions) {
+    this.#root = database;
+    this.#database = database.connection;
     // The cache in the same database calls the model only for a text that
     // this model did not embed before (docs/adr/0002).
     this.#model = wrapEmbeddingModel({
       model: options.model,
       middleware: embeddingCacheMiddleware({
-        store: new SqliteModelCacheStore({
-          database: this.#database,
-          table: CACHE_TABLE,
-        }),
+        store: new ModelCacheStore(database, { table: CACHE_TABLE }),
       }),
     });
     this.#search = new VectorSearch({
@@ -90,6 +81,7 @@ export class Collection {
   // Embeds the text of each document through the cache, and stores its
   // vector and publish date.
   async upsert(documents: readonly Document[]): Promise<void> {
+    this.#provision();
     const { embeddings } = await embedMany({
       model: this.#model,
       values: documents.map(({ text }) => text),
@@ -126,6 +118,7 @@ export class Collection {
     id: string,
     options: { readonly k: number; readonly withinDays: number },
   ): Neighbour[] {
+    this.#provision();
     return this.#search.nearest(id, options);
   }
 
@@ -136,11 +129,13 @@ export class Collection {
     readonly k: number;
     readonly withinDays: number;
   }): IteratorObject<[string, Neighbour[]]> {
+    this.#provision();
     return this.#search.neighbourGraph(options);
   }
 
   // The cosine similarity of two stored documents.
   similarity(a: string, b: string): number {
+    this.#provision();
     return this.#search.similarity(a, b);
   }
 
@@ -151,12 +146,14 @@ export class Collection {
     vector: readonly number[],
     range?: { readonly from: Date; readonly to: Date },
   ): Neighbour[] {
+    this.#provision();
     return this.#search.query(vector, range);
   }
 
   // The stored unit vector of each id, in the order of the ids. One unknown id
   // fails the call (docs/adr/0006).
   fetch(ids: readonly string[]): Map<string, Float32Array> {
+    this.#provision();
     const read = this.#database.prepare(
       'SELECT "vector" FROM "embedding_document" WHERE "id" = ?',
     );
@@ -172,6 +169,7 @@ export class Collection {
   // Removes the documents. An id that the collection does not store is not an
   // error, so a second delete of the same ids does nothing (docs/adr/0006).
   delete(ids: readonly string[]): void {
+    this.#provision();
     this.#database
       .prepare(
         'DELETE FROM "embedding_document" WHERE "id" IN (SELECT "value" FROM json_each(?))',
@@ -181,10 +179,15 @@ export class Collection {
 
   // The number of stored documents.
   count(): number {
+    this.#provision();
     const row = this.#database
       .prepare('SELECT count(*) AS "count" FROM "embedding_document"')
       .get();
     return Number(row?.count);
+  }
+
+  #provision(): void {
+    this.#root.provision(DOCUMENTS, { rows: 'replace' });
   }
 
   // Before the upsert, each stored vector has one dimension. The new vectors

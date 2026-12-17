@@ -17,8 +17,11 @@ import {
   MockRerankingModelV4,
 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
+
 import {
-  MemoryModelCacheStore,
+  ModelCacheStore,
   embeddingCacheMiddleware,
   embeddingInstructionMiddleware,
   instructionMiddleware,
@@ -126,7 +129,9 @@ test('embeddingInstructionMiddleware under the byte budget of the README keeps e
 test('embeddingInstructionMiddleware before the cache puts the instruction in the key, so two instructions over one store keep their vectors apart', async () => {
   // Arrange
   const inner = embeddingModel();
-  const store = new MemoryModelCacheStore();
+  const store = new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+    table: 'model_cache',
+  });
   const instructed = (instruction: string) =>
     wrapEmbeddingModel({
       model: inner,
@@ -172,7 +177,9 @@ test('rerankingInstructionMiddleware puts the instruction before the query and l
 test('rerankingInstructionMiddleware before the cache puts the instruction in the key, so two instructions over one store keep their scores apart', async () => {
   // Arrange
   const { model: inner, calls } = rerankingModel();
-  const store = new MemoryModelCacheStore();
+  const store = new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
+    table: 'model_cache',
+  });
   const instructed = (instruction: string) =>
     wrapRerankingModel({
       model: inner,

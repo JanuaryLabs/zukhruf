@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import type { MockEmbeddingModelV4 } from 'ai/test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
@@ -179,11 +180,10 @@ test('load refuses the config.json of a head that reads another reader', async (
     'vector-decisions-',
   );
   using database = open(join(directory.path, 'cache.sqlite'));
-  DecisionService.declaration.apply(database, { rows: 'keep' });
   const load = () =>
     DecisionService.load({
       model: venn(),
-      database,
+      database: new SqliteDatabase(database),
       directory: copy.path,
       registryPath: join(directory.path, 'calibrations.json'),
     });

@@ -116,11 +116,12 @@ The package does not port Venn's `ContextAbstention`, an older head that Venn re
 ```ts
 import { embedMany, wrapEmbeddingModel } from 'ai';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import {
+  ModelCacheStore,
   embeddingCacheMiddleware,
   embeddingValidationMiddleware,
 } from '@zukhruf/model-middleware';
-import { SqliteModelCacheStore } from '@zukhruf/model-middleware/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import {
   embeddingGemmaPrompt,
@@ -128,16 +129,12 @@ import {
 } from '@zukhruf/vector-decisions';
 
 using database = open('vectors.sqlite');
-SqliteModelCacheStore.declaration('model_cache').apply(database, {
-  rows: 'keep',
-});
 const reader = wrapEmbeddingModel({
   model, // any AI SDK embedding model of EmbeddingGemma 2, for example a llama.cpp server
   middleware: [
     embeddingGemmaPrompt('Classification'),
     embeddingCacheMiddleware({
-      store: new SqliteModelCacheStore({
-        database,
+      store: new ModelCacheStore(new SqliteDatabase(database), {
         table: 'model_cache',
       }),
     }),
@@ -163,14 +160,14 @@ The tests compare the vectors with the vectors of Venn's own `DecisionService.em
 ## Decide
 
 ```ts
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import { DecisionService } from '@zukhruf/vector-decisions';
 
 using database = open('vectors.sqlite');
-DecisionService.declaration.apply(database, { rows: 'keep' });
 const service = await DecisionService.load({
   model, // any AI SDK embedding model of EmbeddingGemma 2
-  database,
+  database: new SqliteDatabase(database),
   directory: 'venn-1/assets', // the head, as "Get the head" downloads it
   registryPath: 'calibrations.json', // the temperatures of registerCalibration
 });
@@ -201,7 +198,7 @@ answers.team; // { answer, probabilities: { 'Login problems', 'Checkout and paym
 1. It checks the model directory with `modelDirectory`.
 2. It reads `config.json`. The config must name the reader `google/embeddinggemma-2` at the revision `f9972ac22e696a105c482202646979e33e4b5a1e`, with 768 numbers, and give a `choice_temperature`. Another config throws an `InvalidModelArtifactError` for `config.json`.
 3. It reads the head from `universal.safetensors`.
-4. It puts the two middlewares of the reader around `model`: the `Classification` prompt, then the vector cache in `database`. The caller opens and closes the database, and applies `DecisionService.declaration`, the table `model_cache` of `@zukhruf/model-middleware`, before `load`. `load` throws `SchemaDriftError` of `@zukhruf/schema-drift` when the table is missing or stale ([model-middleware ADR 0006](../model-middleware/docs/adr/0006-a-store-checks-its-table-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md)).
+4. It puts the two middlewares of the reader around `model`: the `Classification` prompt, then the vector cache in `database`. The caller opens and closes the connection, and gives it in a `SqliteDatabase` of `@zukhruf/database`. The cache is the table `model_cache` of `@zukhruf/model-middleware`, which the database provisions at the first embedding; over a database built with `migrate: false`, that embedding rejects with `SchemaDriftError` of `@zukhruf/schema-drift` when the table is missing or stale (root [ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md)).
 5. It makes the directory of `registryPath` if it is not there, as Venn makes its store, and reads the temperatures of the file at `registryPath`, Venn's `registry_path`, if the file is there (see "Calibrate"). A file that is not JSON, not an object, or holds a temperature that is not a positive finite number throws a `TypeError` that names the file.
 
 `decide({ state, questions })` answers each named question about the state, as Venn's `decide` does (`venn/server.py:912`). The state is a text, `{ text }` or `{ vector }`, or a plural state: `{ texts }` with 1 to 512 texts, `{ vectors }` with 1 to 512 vectors, or `{ indexRef }`, the handle of an index of `registerIndex` (see "Indexes"). Each text or vector of a plural state, and each row of an index, is a row. A question has these fields:
@@ -472,11 +469,9 @@ function embeddingGemmaPrompt(prompt: ReaderPrompt): EmbeddingModelMiddleware;
 function vennUnitVectors(): EmbeddingModelMiddleware;
 
 class DecisionService {
-  // The table model_cache of @zukhruf/model-middleware. The host applies it before load.
-  static readonly declaration: SqliteDeclaration;
   static load(options: {
     readonly model: Parameters<typeof wrapEmbeddingModel>[0]['model'];
-    readonly database: DatabaseSync;
+    readonly database: SqliteDatabase; // of @zukhruf/database; holds the table model_cache
     readonly directory: string;
     readonly registryPath: string;
   }): Promise<DecisionService>;
