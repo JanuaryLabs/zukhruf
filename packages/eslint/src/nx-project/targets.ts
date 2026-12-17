@@ -33,6 +33,27 @@ export function projectTargets(manifest: AstNode, filename: string): Target[] {
   });
 }
 
+/** The target configurations of a `targetDefaults` value: one object or an array of them. */
+function targetEntries(value: unknown): unknown[] {
+  if (!isType(value, 'JSONArrayExpression')) return [value];
+  return Array.isArray(value['elements']) ? value['elements'] : [];
+}
+
+/**
+ * The target defaults of an `nx.json`. A key of `targetDefaults` names a
+ * target, a glob or an executor, and its value is a target configuration or,
+ * since Nx 22, an array of them that each apply under a `filter`.
+ */
+export function targetDefaults(nxJson: AstNode): Target[] {
+  const defaults = new Map(objectProperties(nxJson)).get('targetDefaults');
+  return objectProperties(defaults?.['value']).flatMap(([name, property]) => {
+    const value = property['value'];
+    return targetEntries(value).flatMap((target) =>
+      isType(target, 'JSONObjectExpression') ? [{ name, target }] : [],
+    );
+  });
+}
+
 const RUN_COMMANDS = 'nx:run-commands';
 
 function isString(node: unknown): node is AstNode {

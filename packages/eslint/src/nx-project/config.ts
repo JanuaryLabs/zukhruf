@@ -10,6 +10,7 @@ import noMissingCommandExecutor from './no-missing-command-executor.ts';
 import noMissingDependencyBuild from './no-missing-dependency-build.ts';
 import noMissingTestTimeout from './no-missing-test-timeout.ts';
 import noSerialTarget from './no-serial-target.ts';
+import noUnpinnedHfDownload from './no-unpinned-hf-download.ts';
 
 /** Rules of a target, wherever Nx reads it: project.json or the `nx` key of package.json. */
 const targetRules = {
@@ -18,10 +19,14 @@ const targetRules = {
   'no-generate-package-json': noGeneratePackageJson,
   'no-missing-test-timeout': noMissingTestTimeout,
   'no-serial-target': noSerialTarget,
+  'no-unpinned-hf-download': noUnpinnedHfDownload,
 };
 
 /** Rules of a target default, which `nx.json` gives every matching target. */
-const targetDefaultRules = { 'no-serial-target': noSerialTarget };
+const targetDefaultRules = {
+  'no-serial-target': noSerialTarget,
+  'no-unpinned-hf-download': noUnpinnedHfDownload,
+};
 
 const rules = {
   'no-missing-asset-input': noMissingAssetInput,

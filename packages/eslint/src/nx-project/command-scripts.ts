@@ -37,7 +37,7 @@ const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/;
  * The simple commands of a shell command line, each as its words: quotes are
  * removed, and `&&`, `||`, `;`, `|` and `&` end a command.
  */
-function simpleCommands(line: string): string[][] {
+export function simpleCommands(line: string): string[][] {
   const commands: string[][] = [[]];
   let word: string | undefined;
   let quote: string | undefined;
