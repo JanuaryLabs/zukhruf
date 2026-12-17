@@ -15,7 +15,6 @@ import {
   type ManifestPolicyOptions,
   manifestPolicy,
 } from './manifest-policy.ts';
-import { ProjectBuild } from './project-build.ts';
 
 const nxDependencyChecks = withInstalledVersions(
   ruleOf(nx, 'dependency-checks'),
@@ -81,13 +80,12 @@ const rule: Rule.RuleModule = {
     const graph = cachedProjectGraph();
     const node = graph && projectNodeAt(graph, project.root);
     if (!graph || !node) return {};
-    // Only a bundled app reads the file map, which is large in a big workspace.
-    const bundled = new ProjectBuild(graph, node).shape === 'bundled';
+    // Every project reads the file map: the files that only its build-time files import are left out.
     const options = manifestPolicy(
       graph,
       node,
       optionsOf(context.options[0]),
-      bundled ? cachedFileMap() : {},
+      cachedFileMap(),
     );
     const projectContext: Rule.RuleContext = Object.create(context, {
       options: { value: [options] },

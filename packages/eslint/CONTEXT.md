@@ -131,3 +131,6 @@ _Avoid_: Spec file, test module
 **Test support**:
 The code in a `testing/` folder that the project's manifest does not publish through `exports` or `files`, and, in a private package, the files that its `./testing` export maps to. Tests import it, and the project does not ship it. Its imports are not dependencies.
 _Avoid_: Test helpers (when the folder is meant)
+
+**Build-time file**:
+A file that a build tool runs when the project builds: a config (`*.config.*`), the build script at the project root, React Router's route config (`<appDirectory>/routes.ts`) in a project that uses React Router, and a module that only such files import, directly or through each other, which no entry that the build names reaches. Its imports are not dependencies.

@@ -10,9 +10,11 @@ import {
 } from '../nx-policy/dependency-policy.ts';
 import { fileMapReader } from '../workspace/nx-file-map.ts';
 import { buildOrderOnlyPackages } from './build-order.ts';
-import { BundleReach } from './bundle-reach.ts';
+import { BuildTimeFiles } from './build-time.ts';
+import { BundleReach, checkedFiles } from './bundle-reach.ts';
+import { ModuleImports } from './module-imports.ts';
 import { ProjectBuild } from './project-build.ts';
-import { testSupportFiles } from './test-support.ts';
+import { checkedProjects, testSupportFiles } from './test-support.ts';
 
 /** The project's shape decides `includeTransitiveDependencies`, so a repo does not set it. */
 export type ManifestPolicyOptions = Omit<
@@ -22,13 +24,15 @@ export type ManifestPolicyOptions = Omit<
 
 /**
  * The complete `@nx/dependency-checks` options for `project`: the shared
- * policy, the repo's switches, and what its shape demands. A bundled project declares the npm packages of the modules its
- * bundle loads, followed import by import from its shipped files through each
- * workspace package's `exports`, when `fileMap` (Nx's cached file map) is
- * given; without it, of every file of each workspace package it inlines. No
- * project declares the workspace packages its build inlines, what a project
- * it only builds after imports, or what a `testing/` folder that its manifest
- * does not publish imports.
+ * policy, the repo's switches, and what its shape demands. When `fileMap`
+ * (Nx's cached file map) is given, no project declares what only its
+ * build-time files import, transitively, and a bundled project declares the
+ * npm packages of the modules its bundle loads, followed import by import
+ * from its shipped files through each workspace package's `exports`; without
+ * it, of every file of each workspace package it inlines. No project declares
+ * the workspace packages its build inlines, what a project it only builds
+ * after imports, or what a `testing/` folder that its manifest does not
+ * publish imports.
  */
 export function manifestPolicy(
   graph: ProjectGraph,
@@ -53,10 +57,41 @@ export function manifestPolicy(
       ...(bundled ? buildOrderOnlyPackages(graph, project) : []),
     ],
   };
-  if (!bundled || Object.keys(fileMap).length === 0) return policy;
-  // Nx before 23.2 lacks the file map functions (april runs this rule on Nx 22.7.8): every file of an inlined package counts, as before.
+  if (Object.keys(fileMap).length === 0) return policy;
+  // Nx before 23.2 lacks the file map functions (april runs this rule on Nx 22.7.8): every file counts, as before.
   const nx = fileMapReader();
-  if (!nx) return policy;
-  const { unloaded } = new BundleReach(graph, fileMap, project, policy, nx);
-  return { ...policy, ignoredFiles: [...policy.ignoredFiles, ...unloaded] };
+  const counted = nx && checkedFiles(fileMap, project, policy, nx);
+  if (!nx || !counted) return policy;
+  const imports = new ModuleImports(graph, fileMap, policy.buildTargets);
+  const buildTime = {
+    ...policy,
+    ignoredFiles: [
+      ...policy.ignoredFiles,
+      ...checkedProjects(graph, project, bundled).flatMap(
+        (node) =>
+          new BuildTimeFiles(
+            node,
+            fileMap,
+            counted(node),
+            policy.buildTargets ?? ['build'],
+            imports,
+            nx,
+          ).globs,
+      ),
+    ],
+  };
+  if (!bundled) return buildTime;
+  const { unloaded, typeOnly } = new BundleReach(
+    graph,
+    fileMap,
+    project,
+    buildTime,
+    nx,
+    imports,
+  );
+  return {
+    ...buildTime,
+    ignoredFiles: [...buildTime.ignoredFiles, ...unloaded],
+    ignoredDependencies: [...buildTime.ignoredDependencies, ...typeOnly],
+  };
 }

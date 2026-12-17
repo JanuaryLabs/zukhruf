@@ -8,15 +8,24 @@ export interface DependencyPolicyOptions {
   buildTargets?: string[];
 }
 
+/**
+ * The files a build tool runs at build time: what they import runs there too,
+ * unless shipped code imports it as well (`manifest/dependency-checks` follows
+ * their imports).
+ */
+export const BUILD_TIME = [
+  ...CONFIG_FILES.map((glob) => `{projectRoot}/${glob}`),
+  // A build script at the root writes what ships and is not part of it, as a
+  // config is; a build.ts under src/ (git-hooks' Build step) ships.
+  '{projectRoot}/build.{js,cjs,mjs,ts,mts,cts}',
+];
+
 // Test and build-tool files never ship, so their imports are not dependencies.
 const NEVER_SHIPPED = [
   ...TESTS.map((glob) => `{projectRoot}/${glob}`),
   '{projectRoot}/**/{tests,test,e2e,__tests__,__mocks__}/**',
   '{projectRoot}/**/test-setup.{ts,tsx,mts,cts}',
-  ...CONFIG_FILES.map((glob) => `{projectRoot}/${glob}`),
-  // A build script at the root writes what ships and is not part of it, as a
-  // config is; a build.ts under src/ (git-hooks' Build step) ships.
-  '{projectRoot}/build.{js,cjs,mjs,ts,mts,cts}',
+  ...BUILD_TIME,
 ];
 
 /**

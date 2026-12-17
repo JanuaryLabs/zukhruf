@@ -1582,4 +1582,604 @@ describe('dependency checks', () => {
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
     assert.match(findings[0]?.message ?? '', /left-pad/);
   });
+
+  /**
+   * greet as sdk-it's @sdk-it/typescript is laid out: its exports name only
+   * dist, its esbuild config imports `runtime-module.mjs` at its root, and
+   * only that module imports left-pad, which greet lists in devDependencies.
+   * Its shipped source imports `runtime-module`, a virtual module that the
+   * esbuild config's plugin makes at build time and no package names. Its
+   * tsconfig.lib.json writes `src` to `dist`, which names `src/index.ts` as
+   * the entry behind `./dist/index.js`. `files` adds or replaces files.
+   */
+  const greetWithBuildTimeModule = (
+    index: string,
+    files: Record<string, string> = {},
+  ) => ({
+    ...workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetDependencies: {},
+      greetManifest: {
+        exports: { '.': './dist/index.js' },
+        devDependencies: { 'left-pad': '1.3.0' },
+      },
+      greetSource: { 'index.ts': index },
+    }),
+    'libs/greet/esbuild.config.mjs': `import { runtimeModule } from './runtime-module.mjs';\nexport default { define: { RUNTIME: runtimeModule() } };\n`,
+    'libs/greet/runtime-module.mjs': `import leftPad from 'left-pad';\nexport const runtimeModule = () => leftPad('runtime', 9);\n`,
+    'libs/greet/tsconfig.lib.json': JSON.stringify({
+      compilerOptions: { rootDir: 'src', outDir: 'dist' },
+    }),
+    ...files,
+  });
+
+  const VIRTUAL_IMPORT = `import runtime from 'runtime-module';\nexport const greet = () => runtime;\n`;
+
+  test('the imports of a module that only a build config imports are not dependencies of the package', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      greetWithBuildTimeModule(VIRTUAL_IMPORT),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a bundled app does not declare what a module that only a build config of a package it inlines imports', async () => {
+    // Arrange: greet's exports name dist only, so the app's bundle counts every shipped file of greet.
+    await using workspace = await fixtureWorkspace(
+      greetWithBuildTimeModule(VIRTUAL_IMPORT),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a package declares what a module imports that both its shipped source and a build config import', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      greetWithBuildTimeModule(
+        `import { runtimeModule } from '../runtime-module.mjs';\nexport const greet = () => runtimeModule();\n`,
+      ),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
+  void test.each(
+    [
+      ['app/routes.tsx', `export default {};\n`],
+      ['src/app/routes.ts', `export default { appDirectory: 'src/app' };\n`],
+    ] as const,
+    ([routes, config]) =>
+      test(`the imports of React Router's route config at ${routes}, under the appDirectory of react-router.config.ts, are not dependencies of the app`, async () => {
+        // Arrange: @react-router/dev loads the route config at build time; the app lists left-pad only in devDependencies.
+        const files = workspaceFiles({
+          apps: { web: { build: VITE_BUILD, imports: [] } },
+        });
+        const manifest = JSON.parse(files['apps/web/package.json'] ?? '{}');
+        await using workspace = await fixtureWorkspace({
+          ...files,
+          'apps/web/package.json': JSON.stringify({
+            ...manifest,
+            devDependencies: { 'left-pad': '1.3.0' },
+          }),
+          'apps/web/react-router.config.ts': config,
+          [`apps/web/${routes}`]: `import leftPad from 'left-pad';\nexport default [{ path: leftPad('/', 2), file: 'routes/home.tsx' }];\n`,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'a package that does not use React Router ships an app/routes.ts that its source re-exports',
+        {
+          'libs/greet/app/routes.ts': `import leftPad from 'left-pad';\nexport const routes = [leftPad('/', 2)];\n`,
+          'libs/greet/src/index.ts': `export { routes } from '../app/routes.ts';\n`,
+        },
+      ],
+      [
+        'a build config imports the entry that the build names',
+        {
+          'libs/greet/src/index.ts': `import leftPad from 'left-pad';\nexport const greet = () => leftPad('hi', 5);\n`,
+          'libs/greet/vite.config.ts': `import { greet } from './src/index.ts';\nconsole.log(greet);\nexport default {};\n`,
+        },
+      ],
+      [
+        'a build config imports a module that the entry reaches through an import cycle',
+        {
+          'libs/greet/src/index.ts': `export { greet } from './greet.ts';\n`,
+          'libs/greet/src/greet.ts': `import leftPad from 'left-pad';\nimport { NAME } from './name.ts';\nexport const greet = () => leftPad(NAME, 5);\n`,
+          'libs/greet/src/name.ts': `import type { greet } from './index.ts';\nexport const NAME = 'hi';\nexport type G = typeof greet;\n`,
+          'libs/greet/esbuild.config.mjs': `import { NAME } from './src/name.ts';\nexport default { define: { NAME } };\n`,
+          // Nothing imports runtime-module.mjs here, so it imports nothing: greet.ts alone imports left-pad.
+          'libs/greet/runtime-module.mjs': `export const runtimeModule = () => 'runtime';\n`,
+        },
+      ],
+      [
+        'the shipped entry loads modules by a pattern, which may name a module that only a build config imports',
+        {
+          'libs/greet/src/index.ts': `const modules = import.meta.glob('../*.mjs');\nexport const greet = () => modules;\n`,
+        },
+      ],
+      [
+        'the shipped entry imports a module that only a build config imports through a paths alias of a tsconfig that an extensionless extends names',
+        {
+          'libs/greet/src/index.ts': `import { runtimeModule } from '~/runtime-module.mjs';\nexport const greet = () => runtimeModule();\n`,
+          'libs/greet/tsconfig.base.json': JSON.stringify({
+            compilerOptions: { paths: { '~/*': ['./*'] } },
+          }),
+          'libs/greet/tsconfig.lib.json': JSON.stringify({
+            extends: './tsconfig.base',
+            compilerOptions: { rootDir: 'src', outDir: 'dist' },
+          }),
+        },
+      ],
+    ] as const,
+    ([when, files]) =>
+      test(`a package declares what its shipped code may import when ${when}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          greetWithBuildTimeModule(VIRTUAL_IMPORT, files),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  /**
+   * greet as sdk-it's @sdk-it/core is to apiref: its root re-exports
+   * `types.ts`, which imports left-pad only as a type, and `pad.ts`, which
+   * imports it as `padImport`. greet lists left-pad in its dependencies.
+   */
+  const greetWithTypeImport = (padImport: string) =>
+    workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetSource: {
+        'index.ts': `export * from './types.ts';\nexport * from './pad.ts';\n`,
+        'types.ts': `import type { Options } from 'left-pad';\nexport type PadOptions = Options;\n`,
+        'pad.ts': `${padImport}\nexport const pad = 'pad';\n`,
+      },
+    });
+
+  test('a bundled app does not declare a package that the modules its bundle loads import only as types', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      greetWithTypeImport(
+        `export type { Options as PadOptionsAgain } from 'left-pad';\nimport type { Options as Both } from 'left-pad';\nexport type Same = Both;`,
+      ),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  void test.each(
+    [
+      `import { type Options, padStart } from 'left-pad';\nconsole.log(padStart as Options);`,
+      `import 'left-pad';`,
+      `export { padStart } from 'left-pad';`,
+      `void import('left-pad');`,
+    ],
+    (padImport) =>
+      test(`a bundled app declares a package that a module its bundle loads imports as a value with ${padImport.split('\n')[0]}, though another imports it only as a type`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          greetWithTypeImport(padImport),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  /**
+   * greet as sdk-it's @sdk-it/core is: its exports name only dist, which its
+   * tsconfig.lib.json writes from src. Its root re-exports `types.ts`, which
+   * imports left-pad only as a type, and `index` is the rest of its root;
+   * `heavy.ts` imports left-pad as a value.
+   */
+  const greetBuiltToDist = (index: string) =>
+    workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetManifest: { exports: { '.': './dist/index.js' } },
+      greetSource: {
+        'index.ts': `export * from './types.ts';\n${index}`,
+        'types.ts': `import type { Options } from 'left-pad';\nexport type PadOptions = Options;\n`,
+        'heavy.ts': `import leftPad from 'left-pad';\nexport const heavy = () => leftPad('x', 2);\n`,
+      },
+    });
+
+  void test.each(
+    [
+      ['does not declare', '', 0],
+      ['declares', `export * from './heavy.ts';\n`, 1],
+    ] as const,
+    ([declares, index, count]) =>
+      test(`a bundled app ${declares} what the source that a package's built exports map back to imports as a value, by the package's tsconfig outDir and rootDir${count === 1 ? ', when its root reaches it' : ''}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...greetBuiltToDist(index),
+          'libs/greet/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { rootDir: 'src', outDir: 'dist' },
+          }),
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, count);
+        if (count === 1) assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'starts a worker from a literal new URL(…, import.meta.url)',
+        `export const worker = new URL('./worker.ts', import.meta.url);\n`,
+        `export const work = 'work';\n`,
+        0,
+      ],
+      [
+        'imports a module named by a variable, which no bundler resolves',
+        `export const load = (url: string) => import(url);\n`,
+        `export const work = 'work';\n`,
+        0,
+      ],
+      [
+        'starts a worker that imports a package from a literal new URL(…, import.meta.url)',
+        `export const worker = new URL('./worker.ts', import.meta.url);\n`,
+        `import rightPad from 'right-pad';\nexport const work = rightPad('w', 2);\n`,
+        1,
+      ],
+    ] as const,
+    ([loads, index, worker, count]) =>
+      test(`a bundled app follows a package that ${loads} to the files it names, not to all of the package`, async () => {
+        // Arrange: heavy.ts imports left-pad, and nothing loads it.
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetSource: {
+              'index.ts': index,
+              'worker.ts': worker,
+              'heavy.ts': `import leftPad from 'left-pad';\nexport const heavy = () => leftPad('x', 2);\n`,
+            },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, count);
+        if (count === 1) {
+          assert.match(findings[0]?.message ?? '', /right-pad/);
+          assert.doesNotMatch(findings[0]?.message ?? '', /left-pad/);
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      ['does not declare', 'no tsconfig maps', {}, 0],
+      [
+        'declares',
+        'a tsconfig paths key maps',
+        {
+          'libs/greet/tsconfig.json': JSON.stringify({
+            compilerOptions: {
+              paths: { 'runtime-module': ['../shout/src/heavy.ts'] },
+            },
+          }),
+        },
+        1,
+      ],
+    ] as const,
+    ([declares, mapping, files, count]) =>
+      test(`a bundled app ${declares} what an unloaded module of a package imports, when a package it inlines imports that package and a bare name that ${mapping}`, async () => {
+        // Arrange: greet imports shout's root and the virtual runtime-module; only shout's heavy.ts imports left-pad.
+        await using workspace = await fixtureWorkspace({
+          ...workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetSource: {
+              'index.ts': `import runtime from 'runtime-module';\nimport { shout } from '@fx/shout';\nexport const greet = () => shout(String(runtime));\n`,
+            },
+            shoutSource: {
+              'index.ts': `export const shout = (text: string) => text.toUpperCase();\n`,
+              'heavy.ts': `import leftPad from 'left-pad';\nexport const heavy = () => leftPad('x', 2);\n`,
+            },
+          }),
+          ...files,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, count);
+        if (count === 1) assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'does not declare',
+        `import type { Heavy } from './heavy.ts';\nexport type H = Heavy;\n`,
+        0,
+      ],
+      [
+        'declares',
+        `import { type Heavy, heavy } from './heavy.ts';\nexport const h: Heavy = heavy;\n`,
+        1,
+      ],
+    ] as const,
+    ([declares, index, count]) =>
+      test(`a bundled app ${declares} what a module imports that a module its bundle loads imports with ${index.split('\n')[0]}`, async () => {
+        // Arrange: only heavy.ts imports left-pad.
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetSource: {
+              'index.ts': index,
+              'heavy.ts': `import leftPad from 'left-pad';\nexport type Heavy = () => string;\nexport const heavy: Heavy = () => leftPad('x', 2);\n`,
+            },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, count);
+        if (count === 1) assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  /** A tsconfig with `verbatimModuleSyntax`, under which a bundle keeps `import { type A } from 'x'` as `import 'x'`. */
+  const VERBATIM = JSON.stringify({
+    compilerOptions: { verbatimModuleSyntax: true },
+  });
+  const HEAVY = `import leftPad from 'left-pad';\nexport type Heavy = () => string;\nexport const heavy: Heavy = () => leftPad('x', 2);\n`;
+
+  void test.each(
+    [
+      [
+        'a module it bundles imports the package with every binding marked type, under verbatimModuleSyntax',
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          greetSource: {
+            'index.ts': `export * from './pad.ts';\n`,
+            'pad.ts': `import { type Options } from 'left-pad';\nexport type Same = Options;\nexport const pad = 'pad';\n`,
+          },
+        }),
+      ],
+      [
+        'a module it bundles imports the module that imports the package with every binding marked type, under verbatimModuleSyntax',
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          greetSource: {
+            'index.ts': `import { type Heavy } from './heavy.ts';\nexport type H = Heavy;\n`,
+            'heavy.ts': HEAVY,
+          },
+        }),
+      ],
+      [
+        "it imports a module through a paths alias of the workspace root's tsconfig.base.json, which its own tsconfig does not extend",
+        {
+          ...workspaceFiles({
+            apps: {
+              web: { build: VITE_BUILD, imports: ['@fx/greet', 'greet-heavy'] },
+            },
+            greetSource: {
+              'index.ts': `export const greet = 'hi';\n`,
+              'heavy.ts': HEAVY,
+            },
+          }),
+          'tsconfig.base.json': JSON.stringify({
+            compilerOptions: {
+              paths: { 'greet-heavy': ['libs/greet/src/heavy.ts'] },
+            },
+          }),
+        },
+      ],
+      [
+        "a package it inlines exports a built root whose build's main is another source file than the tsconfig's outDir and rootDir name",
+        (() => {
+          const files = workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetManifest: { exports: { '.': './dist/index.js' } },
+            greetSource: {
+              'index.ts': `export type Greet = string;\n`,
+              'main.ts': `export { heavy } from './heavy.ts';\n`,
+              'heavy.ts': HEAVY,
+            },
+          });
+          const project = JSON.parse(files['libs/greet/project.json'] ?? '{}');
+          return {
+            ...files,
+            'libs/greet/project.json': JSON.stringify({
+              ...project,
+              targets: {
+                build: esbuild({ main: 'libs/greet/src/main.ts' }),
+              },
+            }),
+            'libs/greet/tsconfig.lib.json': JSON.stringify({
+              compilerOptions: { rootDir: 'src', outDir: 'dist' },
+            }),
+          };
+        })(),
+      ],
+    ] as const,
+    ([when, files]) =>
+      test(`a bundled app declares a package when ${when}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...files,
+          'libs/greet/tsconfig.json': VERBATIM,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  /**
+   * greet ships its source (`exports` names `./src/index.ts`) and lists
+   * left-pad only in devDependencies; `src` and `files` give its files.
+   */
+  const greetShippingSource = (
+    src: Record<string, string>,
+    files: Record<string, string>,
+    manifest: Record<string, unknown> = {},
+  ) => ({
+    ...workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetDependencies: {},
+      greetManifest: {
+        exports: { '.': './src/index.ts' },
+        devDependencies: { 'left-pad': '1.3.0' },
+        ...manifest,
+      },
+      greetSource: src,
+    }),
+    ...files,
+  });
+
+  void test.each(
+    [
+      [
+        'its shipped source imports a module that a variable names, and a build config imports a module beside it',
+        greetShippingSource(
+          {
+            'index.ts': `const target = './heavy.ts';\nexport const load = () => import(target);\n`,
+            'heavy.ts': HEAVY,
+          },
+          {
+            'libs/greet/vite.config.ts': `import { heavy } from './src/heavy.ts';\nconsole.log(heavy);\nexport default {};\n`,
+          },
+        ),
+      ],
+      [
+        'its shipped source reads a folder URL at run time, and a build config imports a module in that folder',
+        greetShippingSource(
+          {
+            'index.ts': `import { readdir } from 'node:fs/promises';\nconst dir = new URL('./plugins/', import.meta.url);\nexport const names = () => readdir(dir);\n`,
+            'plugins/heavy.ts': HEAVY,
+          },
+          {
+            'libs/greet/vite.config.ts': `import { heavy } from './src/plugins/heavy.ts';\nconsole.log(heavy);\nexport default {};\n`,
+          },
+        ),
+      ],
+      [
+        'its bin imports the built CLI, and its root build script imports a module that the CLI source imports',
+        greetShippingSource(
+          {
+            'index.ts': `export const greet = 'hi';\n`,
+            'cli.ts': `import { commands } from './commands.ts';\nconsole.log(commands);\n`,
+            'commands.ts': `import leftPad from 'left-pad';\nexport const commands = [leftPad('x', 2)];\n`,
+          },
+          {
+            'libs/greet/bin/greet.js': `#!/usr/bin/env node\nimport '../dist/cli.js';\n`,
+            'libs/greet/tsconfig.lib.json': JSON.stringify({
+              compilerOptions: { rootDir: 'src', outDir: 'dist' },
+            }),
+            'libs/greet/build.ts': `import { commands } from './src/commands.ts';\nconsole.log(commands);\n`,
+          },
+          { bin: { greet: './bin/greet.js' } },
+        ),
+      ],
+    ] as const,
+    ([when, files]) =>
+      test(`a package declares what its shipped code may load when ${when}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(files);
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  test('a package declares what its shipped source imports only as a type, which its declarations name', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+        greetSource: {
+          'index.ts': `import type { Options } from 'left-pad';\nexport type PadOptions = Options;\n`,
+        },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
 });

@@ -89,7 +89,7 @@ function testingFolders(
  * project itself and, when it is bundled, every project the graph's edges
  * reach from it, as Nx follows them.
  */
-function checkedProjects(
+export function checkedProjects(
   graph: ProjectGraph,
   project: ProjectGraphProjectNode,
   bundled: boolean,
