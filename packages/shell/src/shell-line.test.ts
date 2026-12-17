@@ -4771,6 +4771,168 @@ suite('environment', () => {
       }),
   );
 
+  // sh's export, readonly, local and unset, and the assignments before a special builtin
+  // (#8912, #8913). The comment of each row is what git, run as printenv, prints of the
+  // variable in /start of a root with an empty /etc (dash 0.5.13 and sh as bash 5.3.9, bash
+  // 5.3.9; /tmp/pkg-survey-2026-12-16/impl-8912/rows.out).
+  void test.each(
+    [
+      // dash and sh as bash: 1
+      ['posix', 'X=1; export X; git status', 'X', setTo('1')],
+      // dash and sh as bash: x
+      [
+        'posix',
+        'GIT_INDEX_FILE=x; export GIT_INDEX_FILE; git status',
+        'GIT_INDEX_FILE',
+        setTo('x'),
+      ],
+      // dash and sh as bash: 1
+      ['posix', 'export G=1; git status', 'G', setTo('1')],
+      // dash and sh as bash: `a  b`; an assignment's value does not split
+      ['posix', "x='a  b'; export G=$x; git status", 'G', setTo('a  b')],
+      // dash and sh as bash: a; a quoted name makes an operand, which splits
+      ['posix', `x='a  b'; export "G"=$x; git status`, 'G', setTo('a')],
+      // dash and sh as bash: 1
+      ['posix', "v='G=1 H=2'; export $v; git status", 'G', setTo('1')],
+      // bash: 1
+      ['bash', "v='G=1 H=2'; export $v; git status", 'G', setTo('1')],
+      // dash and sh as bash: *
+      ['posix', 'export G=*; git status', 'G', setTo('*')],
+      // dash and sh as bash: none
+      ['posix', 'readonly G=1; git status', 'G', undefined],
+      // dash and sh as bash: 1
+      ['posix', 'readonly G=1; export G; git status', 'G', setTo('1')],
+      // dash and sh as bash: none
+      ['posix', 'G=1; export G; unset G; git status', 'G', undefined],
+      // dash and sh as bash: 2
+      [
+        'posix',
+        'export G=1; f() { local G=2; git status; }; f',
+        'G',
+        setTo('2'),
+      ],
+      // dash and sh as bash: 1
+      ['posix', 'G=1 export G; git status', 'G', setTo('1')],
+      // dash: none; sh as bash: /x
+      ['posix', 'GIT_DIR=/x :; git status', 'GIT_DIR', MAYBE_UNSET],
+      // dash: none; sh as bash: 1
+      ['posix', 'G=1 export H=2; git status', 'G', MAYBE_UNSET],
+      // dash and sh as bash: none; dash keeps G unexported, bash gives it back
+      ['posix', 'f() { G=1 local H; git status; }; f', 'G', undefined],
+      // dash: 1; sh as bash: none
+      [
+        'posix',
+        'f() { G=1 local H; }; f; export G; git status',
+        'G',
+        MAYBE_UNSET,
+      ],
+      // dash and sh as bash: 1; G stays exported
+      ['posix', 'export G=0; G=1 :; git status', 'G', setTo('1')],
+      // dash and sh as bash: 1
+      ['posix', 'set -a; G=1 :; git status', 'G', setTo('1')],
+      // dash and sh as bash: none
+      ['posix', 'G=1 command :; git status', 'G', undefined],
+      // dash and sh as bash: none
+      ['posix', 'G=1 true; git status', 'G', undefined],
+      // dash: none; sh as bash: 1, while eval runs
+      ['posix', "G=1 eval 'git status'", 'G', MAYBE_UNSET],
+      // dash: none; sh as bash: 1
+      ['posix', 'for i in 1; do G=1 break; done; git status', 'G', MAYBE_UNSET],
+      // dash: none; sh as bash: 1
+      ['posix', 'G=1 . /dev/null; git status', 'G', MAYBE_UNSET],
+      // bash: none
+      ['bash', 'G=1 :; git status', 'G', undefined],
+      // bash: 1
+      ['bash', 'set -o posix; G=1 :; git status', 'G', setTo('1')],
+      // bash: 1
+      ['bash', 'POSIXLY_CORRECT=1 G=1 :; git status', 'G', setTo('1')],
+    ] as const,
+    ([variant, text, name, value]) =>
+      test(`the environment of a ${variant} git after ${text} holds what the shell passes of ${name}`, async () => {
+        // Act
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX)
+              .parse(text, variant)
+              .walk({ cwd: '/start', environment: CLEAN }),
+          )
+        )
+          .filter((item) => item.kind === 'program')
+          .filter((item) => item.name === 'git')
+          .at(-1);
+
+        // Assert
+        assert.ok(command?.place.kind === 'local');
+        assert.deepEqual(command.place.environment.variables.get(name), value);
+      }),
+  );
+
+  // The comment of each row is the folder `pwd` prints in place of git (dash 0.5.13, sh as
+  // bash 5.3.9, bash 5.3.9; /tmp/pkg-survey-2026-12-16/impl-8912/rows3.out).
+  void test.each(
+    [
+      // dash and sh as bash: /b/c; the prefix of a special builtin stays
+      [
+        'posix',
+        'G=/c :; cd /b$G && git status',
+        START,
+        [
+          '0:posix /start inherited :',
+          '0:posix /start inherited cd /b/c',
+          '0:posix /b/c inherited git status',
+        ],
+      ],
+      // dash: /b/c; sh as bash: /b; dash's local is a special builtin, bash's is not
+      [
+        'posix',
+        'f() { G=/c local H; }; f; cd /b$G && git status',
+        START,
+        [
+          '0:posix /start inherited f',
+          '0:posix /start inherited cd /b$G',
+          '0:posix null inherited git status',
+        ],
+      ],
+      // bash: /b/c
+      [
+        'bash',
+        'G=/c export H; cd /b$G && git status',
+        startWith([['SHELLOPTS', setTo('posix')]]),
+        ['0:bash /start inherited cd /b/c', '0:bash /b/c inherited git status'],
+      ],
+      // bash: /b
+      [
+        'bash',
+        'G=/c :; cd /b$G && git status',
+        startWith([['POSIXLY_CORRECT', MAYBE_UNSET]]),
+        [
+          '0:bash /start inherited :',
+          '0:bash /start inherited cd /b$G',
+          '0:bash null inherited git status',
+        ],
+      ],
+      // dash and sh as bash: sub; sh's export is no command, and the prefix's
+      // substitution runs
+      [
+        'posix',
+        'G=$(git log) export G; git status',
+        START,
+        [
+          '0:posix /start redirected git log',
+          '0:posix /start inherited git status',
+        ],
+      ],
+    ] as const,
+    ([variant, text, start, expected]) =>
+      test(`walks ${variant} ${text} with the variables a declaration and a special builtin's prefix leave`, async () => {
+        // Act
+        const seen = await commands(text, start, variant);
+
+        // Assert
+        assert.deepEqual(seen, expected);
+      }),
+  );
+
   // `env -i <shell> -c env` in /start, in a root with an empty /etc: bash 5.3.9 prints
   // PWD=/start, SHLVL=0 and `_`, as sh as bash does; dash 0.5.13 PWD=/start alone, and the
   // SHLVL and `_` its environment gives; zsh 5.9.1 -f HOME=/, LOGNAME=, SHLVL=0,
@@ -8860,7 +9022,27 @@ suite('files the host reads', () => {
           '0 null git push G=1',
         ],
       ],
-      // sh reads export as a command, whose export the walk does not follow (#8912).
+      // dash: none-during|noenv; sh as bash: 2|2 (#8913,
+      // /tmp/pkg-survey-2026-12-16/impl-8912/probe3.sh)
+      [
+        'sh G=2 . of a file, which dash keeps unexported and bash exported',
+        'posix',
+        'G=2 . ./env.sh; git push',
+        ['0 /start . ./env.sh G=2', '0 /start git fetch', '0 /start git push'],
+      ],
+      // bash: 2|2
+      [
+        'bash in POSIX mode G=2 . of a file, which it keeps exported',
+        'bash',
+        'set -o posix; G=2 . ./env.sh; git push',
+        [
+          '0 /start set -o posix',
+          '0 /start . ./env.sh G=2',
+          '0 /start git fetch G=2',
+          '0 /start git push G=2',
+        ],
+      ],
+      // dash and sh as bash: the file's export of G holds after it (#8912)
       [
         'sh . of a file that cds, exports and declares a function',
         'posix',
@@ -8868,10 +9050,9 @@ suite('files the host reads', () => {
         [
           '0 /start . ./a.sh',
           '0 /start cd /tmp',
-          '0 null export G=1',
-          '0 null pwd',
-          '0 null f',
-          '0 null git push',
+          '0 null pwd G=1',
+          '0 null f G=1',
+          '0 null git push G=1',
         ],
       ],
       // bash: f-ran

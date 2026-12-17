@@ -11,6 +11,7 @@ import {
   CaseOperator,
   type CmdSubst,
   type Command,
+  type DeclClause,
   type File,
   type ForClause,
   type IfClause,
@@ -27,7 +28,7 @@ import {
 } from 'sh-syntax/sync';
 
 import { conditionalStatus, testStatus } from './conditional.ts';
-import { declare, saveOptions } from './declarations.ts';
+import { declare, posixDeclaration, saveOptions } from './declarations.ts';
 import {
   MAYBE_UNSET,
   UNKNOWN,
@@ -93,6 +94,7 @@ import { ShellSyntaxError } from './shell-syntax-error.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import { unread, unreadEnds, unreadFrom } from './unread.ts';
 import {
+  type KeptPrefix,
   assignVariable,
   elementName,
   exportVariable,
@@ -101,6 +103,7 @@ import {
   forgetAll,
   forgetNumber,
   holdsNoWrite,
+  keepPrefix,
   posixFollows,
   setShellOptions,
   setVariable,
@@ -695,6 +698,10 @@ function* command(
   feedGroup(walker, stmt, compoundLists(cmd), scope);
   switch (cmd.type) {
     case 'CallExpr': {
+      const clause =
+        scope.options.variant === 'posix' ? posixDeclaration(cmd) : null;
+      if (clause !== null)
+        return yield* declClause(walker, stmt, clause, scope, filtered);
       yield* substitutions(walker, stmt, cmd.assigns, scope);
       yield* substitutions(walker, stmt, cmd.args, scope);
       if (cmd.args.length === 0) {
@@ -871,43 +878,8 @@ function* command(
       }
       return next(scope);
     }
-    case 'DeclClause': {
-      yield* substitutions(walker, stmt, cmd.args, scope);
-      if (POSIX_SPECIAL.includes(cmd.variant?.value ?? ''))
-        keepsPosixlyCorrect(
-          posixlyPrefix(
-            cmd.assigns.flatMap((assign) =>
-              assign.name === null
-                ? []
-                : [
-                    {
-                      name: assign.name.value,
-                      value: assignedWord(walker.source, assign, scope),
-                    },
-                  ],
-            ),
-          ),
-          scope,
-        );
-      // mvdan/sh reads `export`, `declare`, `local`, `typeset` and `readonly` as a clause,
-      // but bash runs a function of the name in their place.
-      const called =
-        cmd.variant === null
-          ? undefined
-          : lookupFunction(cmd.variant.value, scope);
-      if (called === undefined || cmd.variant === null)
-        return next(declare(walker, cmd, scope));
-      return yield* clauseCall(
-        walker,
-        stmt,
-        [litWord(cmd.variant), ...cmd.args.map(assignWord)],
-        cmd.assigns,
-        called,
-        scope,
-        filtered,
-        (other) => next(declare(walker, cmd, other)),
-      );
-    }
+    case 'DeclClause':
+      return yield* declClause(walker, stmt, cmd, scope, filtered);
     case 'ArithmCmd': {
       // A write a value hides may come after an assignment the text shows, and change it.
       const hidden = hidesWrites(walker, [cmd.x], scope);
@@ -2183,6 +2155,47 @@ function* functionRuns(
   );
 }
 
+// `export`, `declare`, `local`, `typeset` or `readonly`, a clause of mvdan/sh, or one the
+// walk reads from a call of sh (see posixDeclaration). The assignments before it stay
+// after it where the shell keeps them (see keptPrefix).
+function* declClause(
+  walker: Walker,
+  stmt: Stmt,
+  cmd: DeclClause,
+  scope: Scope,
+  filtered: boolean,
+): Steps<Ends> {
+  yield* substitutions(walker, stmt, cmd.assigns, scope);
+  yield* substitutions(walker, stmt, cmd.args, scope);
+  const keeps = keptPrefix(
+    scope.options,
+    cmd.variant?.value ?? '',
+    cmd.assigns.some((assign) => assign.name?.value === 'POSIXLY_CORRECT'),
+  );
+  const after =
+    keeps === false
+      ? (ends: Ends) => ends
+      : keepPrefix(walker, cmd.assigns, keeps, scope);
+  // mvdan/sh reads `export`, `declare`, `local`, `typeset` and `readonly` as a clause,
+  // but bash runs a function of the name in their place.
+  const called =
+    cmd.variant === null ? undefined : lookupFunction(cmd.variant.value, scope);
+  if (called === undefined || cmd.variant === null)
+    return after(next(declare(walker, cmd, scope)));
+  return after(
+    yield* clauseCall(
+      walker,
+      stmt,
+      [litWord(cmd.variant), ...cmd.args.map(assignWord)],
+      cmd.assigns,
+      called,
+      scope,
+      filtered,
+      (other) => next(declare(walker, cmd, other)),
+    ),
+  );
+}
+
 // A clause that mvdan/sh reads (`export`, `declare`, `local`, `typeset`, `readonly`,
 // `let`) where a function of its name may run: the call is yielded as a command of its
 // words, and on the paths where no function of the name is declared the clause does what
@@ -2428,52 +2441,72 @@ function* builtinCall(
   const skipped = isShadowed(scope.shadowed, name)
     ? next(clone(scope))
     : new Map<Edge, Scope>();
+  const prefix = posixlyPrefix(command.assignments);
   // `command` and `builtin` take a special builtin's special properties away (probed:
-  // `POSIXLY_CORRECT=1 command eval :; echo of=~/x` expands the ~).
-  const special =
-    POSIX_SPECIAL.includes(name) &&
-    !wrappedBy(kept.wrappers, 'command', 'builtin');
-  return merge(
-    yield* posixlyPrefixed(
-      posixlyPrefix(command.assignments),
-      special,
+  // `POSIXLY_CORRECT=1 command eval :; echo of=~/x` expands the ~, `G=1 command :` keeps
+  // no G in dash and sh as bash).
+  const keeps = wrappedBy(kept.wrappers, 'command', 'builtin')
+    ? false
+    : keptPrefix(scope.options, name, prefix !== undefined);
+  const runs = (prefixed: readonly Assign[]) =>
+    builtinRuns(
+      walker,
+      stmt,
+      words,
+      found,
+      builtin,
+      command,
+      prefixed,
       scope,
-      () =>
-        builtinRuns(
-          walker,
-          stmt,
-          words,
-          found,
-          builtin,
-          command,
-          assigns,
-          scope,
-          filtered,
-          kept.wrappers,
-        ),
-    ),
+      filtered,
+      kept.wrappers,
+    );
+  if (keeps !== false) {
+    const after = keepPrefix(walker, assigns, keeps, scope);
+    return merge(after(yield* runs([])), skipped);
+  }
+  return merge(
+    yield* posixlyPrefixed(prefix, scope, () => runs(assigns)),
     skipped,
   );
 }
 
-// A POSIXLY_CORRECT prefix sets the variable, exported, while its builtin runs, and with
-// it POSIX mode (variables.c sv_strict_posix; probed: `POSIXLY_CORRECT=1 eval 'echo
-// of=~/x'` and the same with `command eval` print of=~/x). A special builtin keeps it
-// after (see keepsPosixlyCorrect); after any other the variable is what it was, and the
-// mode with it, or, where the builtin changed it (`unset POSIXLY_CORRECT` in eval's text
-// unsets both, probed), the join of the two.
+// How the shell keeps the assignments before the builtin `name` (see KeptPrefix), or
+// false where it gives them back after it: it keeps them after a POSIX special builtin in
+// POSIX mode, which dash is always in and bash is in as `set -o posix` or a
+// POSIXLY_CORRECT says, one of the prefix too (`posixly`; probed: `POSIXLY_CORRECT=1 G=1
+// :` keeps G in bash). dash's `local` is special too and bash's is not (probed: `f() {
+// G=1 local H; }; f; echo ${G-u}` prints 1 in dash, u in sh as bash). The `.` of zsh and
+// mksh is left to sourcePrefix.
+function keptPrefix(
+  options: ShellOptions,
+  name: string,
+  posixly: boolean,
+): KeptPrefix | false {
+  if (!isBashOptions(options)) return false;
+  const posix = posixly || options.posix;
+  if (options.variant === 'bash')
+    return POSIX_SPECIAL.includes(name) && posix !== false
+      ? { kept: posix, exported: true }
+      : false;
+  if (POSIX_SPECIAL.includes(name))
+    return { kept: posix === true ? true : null, exported: null };
+  return name === 'local' ? { kept: null, exported: false } : false;
+}
+
+// A POSIXLY_CORRECT prefix of a builtin that does not keep it (see keptPrefix) sets the
+// variable, exported, while the builtin runs, and with it POSIX mode (variables.c
+// sv_strict_posix; probed: `POSIXLY_CORRECT=1 command eval 'echo of=~/x'` prints
+// of=~/x). After it the variable is what it was, and the mode with it, or, where the
+// builtin changed it (`unset POSIXLY_CORRECT` in eval's text unsets both, probed), the
+// join of the two.
 function* posixlyPrefixed(
   prefix: Word | undefined,
-  special: boolean,
   scope: Scope,
   runs: () => Steps<Ends>,
 ): Steps<Ends> {
   if (prefix === undefined || !isBashOptions(scope.options))
     return yield* runs();
-  if (special) {
-    exportPrefix(prefix, scope);
-    return yield* runs();
-  }
   const held = scope.variables.get('POSIXLY_CORRECT');
   exportPrefix(prefix, scope);
   const during = scope.variables.get('POSIXLY_CORRECT');
@@ -2538,7 +2571,8 @@ function* builtinRuns(
   else if (name === 'unalias') unalias(walker, builtin, scope);
   else if (name === 'set')
     setShellOptions(scope, setCommand(scope.options, values(builtin)));
-  // sh reads `local` as a command, not a declaration (mvdan/sh LangPOSIX).
+  // A `local` of sh that the walk does not read as a declaration (`command local -`, see
+  // posixDeclaration).
   else if (name === 'local' && scope.options.variant === 'posix')
     saveOptions(
       scope,
@@ -2909,17 +2943,6 @@ function shellStart(walker: Walker, by: ProgramCommand): NestedStart {
         remote: walker.remote,
         entrypoint: walker.entrypoint,
       };
-}
-
-// A POSIXLY_CORRECT prefix turns bash's POSIX mode on before the command runs, and in
-// POSIX mode the prefix of a special builtin stays set, and exported, after it (XCU
-// 2.9.1.2), so bash and dash stay in POSIX mode after `POSIXLY_CORRECT=1 :`; on any other
-// command the prefix goes with it and the mode with it (probed: `POSIXLY_CORRECT=1 :;
-// echo of=~/x` keeps of=~/x, `POSIXLY_CORRECT=1 :; bash -c 'echo $POSIXLY_CORRECT'`
-// prints 1, `POSIXLY_CORRECT=1 true; echo of=~/x` expands it).
-function keepsPosixlyCorrect(prefix: Word | undefined, scope: Scope): void {
-  if (prefix !== undefined && isBashOptions(scope.options))
-    exportPrefix(prefix, scope);
 }
 
 // Sets POSIXLY_CORRECT as a prefix sets it, exported, and POSIX mode with it.
@@ -3539,8 +3562,9 @@ function sourceFailed(
 // POSIX mode, in sh and in zsh with posix_builtins, keeps them (probed: `X=1; X=2 . ./x.sh`
 // in bash, bash --posix, zsh and `emulate sh`; a file that sets X does not change what
 // bash and zsh give back). Where the walk does not know which, each is the join of the two.
-// POSIXLY_CORRECT is left to posixlyPrefixed. Gives the function that sets the paths out
-// of the command as the assignments leave them.
+// POSIXLY_CORRECT is left to posixlyPrefixed, and the assignments that bash or sh may keep
+// after a `.` to keepPrefix, before it runs (see builtinCall), which leaves none here.
+// Gives the function that sets the paths out of the command as the assignments leave them.
 function sourcePrefix(
   walker: Walker,
   name: string,

@@ -16,9 +16,10 @@ import {
   type Unlisted,
   type Variable,
   type Variables,
+  joinVariable,
   weaker,
 } from './variables.ts';
-import type { Walker } from './walker.ts';
+import type { Ends, Walker } from './walker.ts';
 import { DECIMAL, nodeText, wordValue } from './words.ts';
 
 // The variable that a write to `name` changes: the one a nameref names, past a nameref that
@@ -388,6 +389,60 @@ export function exportVariable(scope: Scope, name: string): void {
     ...variable,
     exported: 'all',
   }));
+}
+
+// How a shell keeps the assignments before a POSIX special builtin, which stay set after
+// it in POSIX mode (XCU 2.9.1.2) and hold while it runs: `kept` is true where the shell
+// keeps them, null where the walk does not know whether it does. `exported` is true where
+// it is bash, which keeps each exported, false where only dash may keep them, which keeps
+// each as a plain write leaves it (exported only where it was, or `set -a` exports it),
+// and null where it may be either, as sh (probed: `G=1 :; printenv G` passes no G in dash
+// and G=1 in sh as bash, `G=1 eval 'printenv G'` the same while eval runs).
+export interface KeptPrefix {
+  readonly kept: true | null;
+  readonly exported: OptionState;
+}
+
+// Writes the assignments before a special builtin as the shell keeps them (`keeps`); a
+// POSIXLY_CORRECT among them turns bash's POSIX mode on. Gives the function that sets the
+// paths out of the builtin as the assignments leave them: where the walk does not know
+// whether the shell keeps them, each variable is the join of what it held before and what
+// the builtin left.
+export function keepPrefix(
+  walker: Walker,
+  assigns: readonly Assign[],
+  keeps: KeptPrefix,
+  scope: Scope,
+): (ends: Ends) => Ends {
+  const held = new Map<string, Variable>();
+  for (const assign of assigns) {
+    const name = assign.name === null ? null : target(scope, assign.name.value);
+    if (name === null) {
+      forgetAll(scope);
+      continue;
+    }
+    if (!held.has(name)) held.set(name, scope.variables.get(name));
+    assignVariable(walker, assign, scope);
+    if (keeps.exported !== false)
+      scope.variables.update(name, (variable) => ({
+        ...variable,
+        exported:
+          keeps.exported === true || variable.exported === 'all'
+            ? 'all'
+            : 'some',
+      }));
+  }
+  const posixly = held.has('POSIXLY_CORRECT');
+  if (posixly) posixFollows(scope);
+  if (keeps.kept === true) return (ends) => ends;
+  return (ends) => {
+    for (const at of ends.values()) {
+      for (const [name, was] of held)
+        at.variables.put(name, joinVariable(was, at.variables.get(name)));
+      if (posixly) posixFollows(at);
+    }
+    return ends;
+  };
 }
 
 // The variable `name` is no longer exported. Once zsh exported IFS, it passes no IFS on

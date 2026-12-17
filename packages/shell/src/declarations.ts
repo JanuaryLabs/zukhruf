@@ -1,5 +1,5 @@
 // What `declare`, `export`, `local`, `typeset` and `readonly` do to the scope.
-import type { DeclClause } from 'sh-syntax/sync';
+import type { Assign, CallExpr, DeclClause, Lit, Word } from 'sh-syntax/sync';
 
 import { globally, hidden } from './frames.ts';
 import { isBashOptions } from './options.ts';
@@ -19,7 +19,92 @@ import {
   writtenValue,
 } from './variable-writes.ts';
 import type { Walker } from './walker.ts';
-import { wordValue } from './words.ts';
+import { wordFields, wordValue } from './words.ts';
+
+// sh's declaration utilities: export and readonly (XCU 2.9.1.1), and local, which dash and
+// bash have.
+const POSIX_DECLARATIONS: ReadonlySet<string> = new Set([
+  'export',
+  'readonly',
+  'local',
+]);
+
+// The clause of a call of sh that runs export, readonly or local, as mvdan/sh's LangBash
+// reads the same words (its LangPOSIX reads them as a call), or null for any other call.
+// A word that starts with a name and an unquoted `=` is an assignment, whose value neither
+// splits nor globs, and any other word is an operand, which does (probed in dash 0.5.13
+// and sh as bash 5.3: `x='a  b'; export G=$x` exports `a  b`, `export "G"=$x` exports a,
+// `v='G=1 H=2'; export $v` exports G=1 and H=2, `export G=*` exports `*`).
+export function posixDeclaration(cmd: CallExpr): DeclClause | null {
+  const [first, ...words] = cmd.args;
+  const variant = first?.parts.length === 1 ? first.parts[0] : undefined;
+  if (variant?.type !== 'Lit' || !POSIX_DECLARATIONS.has(variant.value))
+    return null;
+  return {
+    type: 'DeclClause',
+    start: cmd.start,
+    end: cmd.end,
+    variant,
+    args: words.map(declarationArg),
+    assigns: cmd.assigns,
+  };
+}
+
+// A word of a declaration as mvdan/sh's LangBash reads it: `NAME=value`, a naked NAME, or
+// any other word, naked.
+function declarationArg(word: Word): Assign {
+  const arg = {
+    type: 'Assign',
+    start: word.start,
+    end: word.end,
+    append: false,
+    index: null,
+    array: null,
+  } as const;
+  const [head, ...tail] = word.parts;
+  if (head?.type !== 'Lit')
+    return { ...arg, naked: true, name: null, value: word };
+  const assignment = /^([A-Za-z_]\w*)=/.exec(head.value);
+  if (assignment === null) {
+    if (tail.length === 0 && /^[A-Za-z_]\w*$/.test(head.value))
+      return { ...arg, naked: true, name: head, value: null };
+    return { ...arg, naked: true, name: null, value: word };
+  }
+  const name = assignment[1]!;
+  const after = name.length + 1;
+  const parts =
+    head.value.length === after
+      ? tail
+      : [litFrom(head, after, head.value.slice(after)), ...tail];
+  return {
+    ...arg,
+    naked: false,
+    name: litFrom(head, 0, name),
+    value:
+      parts.length === 0
+        ? null
+        : { type: 'Word', start: parts[0]!.start, end: word.end, parts },
+  };
+}
+
+// The literal `value`, which starts `offset` bytes into the literal `lit`.
+function litFrom(lit: Lit, offset: number, value: string): Lit {
+  const start = lit.start + offset;
+  const end = start + Buffer.byteLength(value);
+  const at = (to: number) => ({
+    offset: to,
+    line: lit.valuePos.line,
+    column: lit.valuePos.column + to - lit.start,
+  });
+  return {
+    type: 'Lit',
+    start,
+    end,
+    valuePos: at(start),
+    valueEnd: at(end),
+    value,
+  };
+}
 
 // What `declare`, `export`, `local`, `typeset` or `readonly` does to the scope. bash and
 // sh refuse `local` outside a function, which then assigns nothing (bash 5.3); zsh and
@@ -100,8 +185,9 @@ interface WrittenArg {
   readonly append: boolean;
 }
 
-// The words of a clause, past its options, that bash reads as a name or an assignment once
-// expanded; null when one of them is a word the walk does not know.
+// The fields of a clause's operand words, past its options, that bash reads as a name or
+// an assignment once expanded (`v='G=1 H=2'; export $v` writes G and H, probed); null when
+// the walk does not know the fields of one of them.
 function writtenArgs(
   walker: Walker,
   cmd: DeclClause,
@@ -110,19 +196,21 @@ function writtenArgs(
   const written: WrittenArg[] = [];
   for (const { name, value } of cmd.args) {
     if (name !== null || value === null) continue;
-    const text = wordValue(walker.source, value, scope, 'word');
-    if (text === null) return null;
-    if (/^[-+]/.test(text)) continue;
-    const assignment = /^([^=]*?)(\+?)=(.*)$/s.exec(text);
-    written.push(
-      assignment === null
-        ? { name: text, value: undefined, append: false }
-        : {
-            name: assignment[1]!,
-            value: assignment[3]!,
-            append: assignment[2] === '+',
-          },
-    );
+    const fields = wordFields(walker.source, value, scope, 'word');
+    if (fields === null) return null;
+    for (const text of fields) {
+      if (/^[-+]/.test(text)) continue;
+      const assignment = /^([^=]*?)(\+?)=(.*)$/s.exec(text);
+      written.push(
+        assignment === null
+          ? { name: text, value: undefined, append: false }
+          : {
+              name: assignment[1]!,
+              value: assignment[3]!,
+              append: assignment[2] === '+',
+            },
+      );
+    }
   }
   return written;
 }
