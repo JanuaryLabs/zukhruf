@@ -40,6 +40,9 @@ build/Release
 # zig's local cache: sqlite-open's native target runs zig cc (zig init ignores it too)
 .zig-cache/
 
+# The venn-1 head that vector-decisions' venn-head target downloads with the hf CLI
+packages/vector-decisions/.venn-head/
+
 # Dependency directories
 node_modules/
 jspm_packages/

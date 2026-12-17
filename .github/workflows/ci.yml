@@ -77,6 +77,14 @@ jobs:
         background: true
         uses: $/.github/actions/setup-zig
 
+      # vector-decisions' venn-head target, which test-network depends on,
+      # downloads the venn-1 head with the hf CLI of huggingface_hub. pipx is
+      # on GitHub's Ubuntu images.
+      - name: Install the hf CLI
+        id: hf
+        background: true
+        run: pipx install huggingface_hub==2.8.0
+
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
         with: &nx-cache-inputs
@@ -120,6 +128,9 @@ jobs:
 
       - name: Check that nx migrate and init keep each peer of a published package in its range
         run: npx nx run peer-dependencies:check
+
+      - name: Wait for the hf CLI
+        wait: hf
 
       # The test jobs run the test targets. test-network stays here: it is
       # short, and it reads the network instead of the cache.

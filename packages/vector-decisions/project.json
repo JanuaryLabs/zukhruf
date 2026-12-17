@@ -5,9 +5,17 @@
   "projectType": "library",
   "tags": ["layer:island", "std:base"],
   "targets": {
+    "venn-head": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "hf download markrussinovich/venn-1 --revision e618a6919e5a15c6ced46c9874424363c2955283 --include 'assets/*' --local-dir .venn-head"
+      }
+    },
     "test-network": {
       "executor": "nx:run-commands",
-      "dependsOn": ["build", "^build"],
+      "dependsOn": ["build", "^build", "venn-head"],
       "cache": false,
       "options": {
         "cwd": "{projectRoot}",

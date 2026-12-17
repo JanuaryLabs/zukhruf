@@ -1,6 +1,6 @@
 # @zukhruf/vector-decisions
 
-> **Status: in progress.** Units 0 to 4, 5a, 5b, 6, 7 and 8a of 17 are done: the package downloads the venn-1 head, checks it, reads its weights, gives the logits of a question for state vectors, makes those vectors from text through a reader with Venn's prompt and cache, and answers Choice, Score and Noul questions about one state, and IndexApply questions about each row of a plural state or of a registered index, with `DecisionService`, which also prepares a question for many decisions, fits the temperature of the questions of a family to labelled logits, streams the answers of an index in batches, and answers NearestReference questions from a labelled index. `DecisionServiceModel` answers the questions of the AI SDK's `experimental_decide` with the service. The decisions are in [ADR 0001](docs/adr/0001-port-the-library-core-of-venn-at-one-commit-one-unit-at-a-time.md).
+> **Status: in progress.** Units 0 to 4, 5a, 5b, 6, 7 and 8a of 17 are done: the package checks the venn-1 head, reads its weights, gives the logits of a question for state vectors, makes those vectors from text through a reader with Venn's prompt and cache, and answers Choice, Score and Noul questions about one state, and IndexApply questions about each row of a plural state or of a registered index, with `DecisionService`, which also prepares a question for many decisions, fits the temperature of the questions of a family to labelled logits, streams the answers of an index in batches, and answers NearestReference questions from a labelled index. `DecisionServiceModel` answers the questions of the AI SDK's `experimental_decide` with the service. The decisions are in [ADR 0001](docs/adr/0001-port-the-library-core-of-venn-at-one-commit-one-unit-at-a-time.md).
 
 A program often needs a decision about a text, not new text: which team owns a ticket, how urgent it is, or if it is a defect. A decision model such as Jev reads the text again for each question. This package answers the same typed questions from vectors. A reader embeds each text one time. Then a small head compares the vector of the text with the vectors of the options. This package is a TypeScript port of the library core of [Venn](https://github.com/markrussinovich/venn-vdm) (commit `7b2042e`).
 
@@ -14,7 +14,7 @@ Each unit works and has tests alone, and it composes with the units before it.
 | ---- | -------------------------------------------------------------------------------------------- | ----------------------------------- | ------- |
 | U0   | The package                                                                                  | -                                   | done    |
 | U1   | Reads the tensors of a `.safetensors` file                                                   | `runtime.load_weights`              | done    |
-| U2   | Downloads the files of a model at one revision and checks their SHA-256                      | `runtime.model_directory`           | done    |
+| U2   | Checks the SHA-256 of the files of a model                                                   | `runtime.model_directory`           | done    |
 | U3   | The head: the option logits and the "none" logit of a state                                  | `heads/abstention.py`, `index/*.py` | done    |
 | U4   | The reader: the Classification prefix and the vector cache, around an AI SDK embedding model | `reader.py`, `server.py`            | done    |
 | U5a  | `DecisionService.decide` for one state: Choice, Score and Noul                               | `server.py`                         | done    |
@@ -55,24 +55,22 @@ The tests compare `loadWeights` with safetensors 0.8.0, bit for bit, on files th
 
 ## Get the head
 
+The package does not ship the venn-1 head (`markrussinovich/venn-1`) and does not download it. Download its `assets` folder at the commit `e618a6919e5a15c6ced46c9874424363c2955283` with the `hf` CLI of [`huggingface_hub`](https://huggingface.co/docs/huggingface_hub/guides/cli), as Venn's `cli.download_head` does with `hf_hub_download` (`venn/cli.py:50`):
+
+```sh
+hf download markrussinovich/venn-1 --revision e618a6919e5a15c6ced46c9874424363c2955283 --include 'assets/*' --local-dir venn-1
+```
+
+The revision is a commit, so the files cannot change. Then check the folder and read the weights:
+
 ```ts
 import { join } from 'node:path';
 
-import {
-  downloadHead,
-  loadWeights,
-  modelDirectory,
-} from '@zukhruf/vector-decisions';
+import { loadWeights, modelDirectory } from '@zukhruf/vector-decisions';
 
-const directory = await modelDirectory(
-  await downloadHead({ clock: globalThis }),
-);
+const directory = await modelDirectory('venn-1/assets');
 const weights = await loadWeights(join(directory, 'universal.safetensors'));
 ```
-
-`downloadHead({ cacheDir?, clock })` downloads the files of the venn-1 head (`markrussinovich/venn-1`) at the commit `e618a6919e5a15c6ced46c9874424363c2955283`, as Venn's `cli.download_head` does (`venn/cli.py:50`). It downloads `manifest.json` first, then each file that the manifest lists, and gives their directory. The download goes through `@huggingface/hub`, into the cache of Hugging Face: `cacheDir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`. Python's `huggingface_hub` uses the same folder in the same order, so Python and this package share one copy. The revision is a commit, so a file that the cache already holds needs no network.
-
-Processes that download the head at once into one cache download each file once. Each download holds a lock on a file in `.locks/models--markrussinovich--venn-1` of the cache, as `huggingface_hub` does, because `@huggingface/hub` writes each file to one `.incomplete` path for every process. A process that waits for the lock tries again every 50 ms on `clock`: give `globalThis`, or a fake clock in a test. The lock of `huggingface_hub` is another kind of lock, so it does not keep a Python download and this one apart.
 
 `modelDirectory(path)` reads `manifest.json` in the directory and compares the SHA-256 of each file that it lists with its digest, as Venn's `runtime.model_directory` does (`venn/runtime.py:11`). Then it gives the directory back. It throws an `InvalidModelArtifactError` with the name of the file when:
 
@@ -166,14 +164,14 @@ The tests compare the vectors with the vectors of Venn's own `DecisionService.em
 
 ```ts
 import { open } from '@zukhruf/sqlite-open';
-import { DecisionService, downloadHead } from '@zukhruf/vector-decisions';
+import { DecisionService } from '@zukhruf/vector-decisions';
 
 using database = open('vectors.sqlite');
 DecisionService.declaration.apply(database, { rows: 'keep' });
 const service = await DecisionService.load({
   model, // any AI SDK embedding model of EmbeddingGemma 2
   database,
-  directory: await downloadHead({ clock: globalThis }),
+  directory: 'venn-1/assets', // the head, as "Get the head" downloads it
   registryPath: 'calibrations.json', // the temperatures of registerCalibration
 });
 const { answers, vector } = await service.decide({
@@ -446,10 +444,6 @@ type Tensor = {
   readonly values: Float32Array;
 };
 
-function downloadHead(options: {
-  readonly cacheDir?: string;
-  readonly clock: Clock; // of @zukhruf/async
-}): Promise<string>;
 function modelDirectory(path: string): Promise<string>;
 
 class CosineAbstention {

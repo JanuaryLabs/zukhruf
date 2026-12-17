@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
 
-import { DecisionService, downloadHead } from '../index.ts';
+import { DecisionService } from '../index.ts';
+import { VENN_HEAD } from './venn-head.ts';
 
 // The prefix that the reader of DecisionService puts before each text.
 const PREFIX = 'task: classification | query: ';
@@ -30,19 +31,15 @@ export function goldenReader(
   });
 }
 
-// A service over the venn-1 head, which the repository does not ship, so it
-// is downloaded into the cache of Hugging Face. With no file at
-// `registryPath`, each question divides by choice_temperature.
+// A service over the venn-1 head. With no file at `registryPath`, each
+// question divides by choice_temperature.
 export async function goldenService(options: {
   readonly registryPath: string;
   readonly database: DatabaseSync;
   readonly model: MockEmbeddingModelV4;
 }): Promise<DecisionService> {
   DecisionService.declaration.apply(options.database, { rows: 'keep' });
-  return DecisionService.load({
-    ...options,
-    directory: await downloadHead({ clock: globalThis }),
-  });
+  return DecisionService.load({ ...options, directory: VENN_HEAD });
 }
 
 // Compares each number to `tolerance` of max(1, |Venn's|), and each other

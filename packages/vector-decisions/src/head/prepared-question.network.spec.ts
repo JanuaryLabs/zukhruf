@@ -3,15 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-
 import {
   CosineAbstention,
   PreparedQuestion,
-  downloadHead,
   loadWeights,
   modelDirectory,
 } from '../index.ts';
+import { VENN_HEAD } from '../testing/venn-head.ts';
 
 // Venn's logits in float64 (fixtures/generate.py) and the package's differ
 // by at most 3e-15 of max(1, |logit|) (measured 2026-11-14).
@@ -28,13 +26,8 @@ const golden: {
   readFileSync(join(import.meta.dirname, 'fixtures/venn-1.json'), 'utf8'),
 );
 
-test('the venn-1 head, downloaded, checked and read, gives the logits of Venn', async () => {
-  await using cache = await new TemporaryFiles().directory(
-    'vector-decisions-hub-',
-  );
-  const directory = await modelDirectory(
-    await downloadHead({ cacheDir: cache.path, clock: globalThis }),
-  );
+test('the venn-1 head, checked and read, gives the logits of Venn', async () => {
+  const directory = await modelDirectory(VENN_HEAD);
   const head = CosineAbstention.fromWeights(
     await loadWeights(join(directory, 'universal.safetensors')),
   );

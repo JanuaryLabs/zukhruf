@@ -16,13 +16,10 @@ import {
   type Decision,
   type DecisionRequest,
   DecisionService,
-  downloadHead,
 } from '../index.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
-
-// The tests need the venn-1 head, which the repository does not ship, so
-// they download it into the cache of Hugging Face.
+import { VENN_HEAD } from '../testing/venn-head.ts';
 
 // Venn computes the logits and the probabilities in float32, and the package
 // in float64: the probabilities of the fixture differ by at most 1.5e-7 (a
@@ -159,15 +156,14 @@ test('load refuses the config.json of a head that reads another reader', async (
   await using copy = await new TemporaryFiles().directory(
     'vector-decisions-head-',
   );
-  const head = await downloadHead({ clock: globalThis });
   await copyFile(
-    join(head, 'universal.safetensors'),
+    join(VENN_HEAD, 'universal.safetensors'),
     join(copy.path, 'universal.safetensors'),
   );
   const config: { readonly reader: Readonly<Record<string, unknown>> } =
-    JSON.parse(await readFile(join(head, 'config.json'), 'utf8'));
+    JSON.parse(await readFile(join(VENN_HEAD, 'config.json'), 'utf8'));
   const manifest: { readonly sha256: Readonly<Record<string, string>> } =
-    JSON.parse(await readFile(join(head, 'manifest.json'), 'utf8'));
+    JSON.parse(await readFile(join(VENN_HEAD, 'manifest.json'), 'utf8'));
   // Writes config.json with its SHA-256 in manifest.json, as the publisher
   // of a head does.
   const publish = async (text: string) => {

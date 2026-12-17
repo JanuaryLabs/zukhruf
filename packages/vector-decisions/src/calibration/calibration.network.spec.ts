@@ -21,9 +21,6 @@ import {
   goldenService,
 } from '../testing/venn-golden.ts';
 
-// The tests need the venn-1 head, which the repository does not ship, so
-// they download it into the cache of Hugging Face.
-
 // The fit gives Venn's temperatures within 9.1e-11 of their size (measured
 // 2026-11-14, "separable rows"); without the float32 rounding of the logits,
 // they differ by up to 1.3e-8.

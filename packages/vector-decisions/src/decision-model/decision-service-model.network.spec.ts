@@ -18,9 +18,6 @@ import { DecisionServiceModel } from '../index.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 
-// The tests need the venn-1 head, which the repository does not ship, so
-// they download it into the cache of Hugging Face.
-
 // Venn computes the probabilities in float32, and the package in float64:
 // the answers of the fixture differ by at most 5.2e-8 of max(1, |Venn's|)
 // (measured 2026-11-14).
