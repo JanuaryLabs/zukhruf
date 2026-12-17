@@ -1,6 +1,6 @@
 # Listening servers are found by the package with its own lsof and ss parse
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from the measurement below. The architect of 2026-12-17 called listener discovery a host concern; the session rejected that, because which program listens on which port is a fact of the operating system that every served discoverer needs (#8876, DESIGN AGREED).
 

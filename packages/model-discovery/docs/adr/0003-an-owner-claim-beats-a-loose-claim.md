@@ -1,6 +1,6 @@
 # An owner claim beats a loose claim
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from LocalAI's rule and the Mac mini walk below. Ezz agreed on 2026-12-17 (#8876, DESIGN AGREED: "an owner Stored beats a scanner Stored").
 

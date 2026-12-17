@@ -2,7 +2,7 @@
 
 Superseded in part on 2026-12-17 (#8876) for the errors of a file read and the abort. Every error that `@huggingface/gguf` throws with no errno `code` is `gguf-unparsed`; `ELOOP` is a part that went away, and `EDEADLK` joins `EACCES` and `EPERM` as `file-unreadable`, for a part and for a served `runs: { kind: 'file' }` path alike; an abort settles `list` at once with the signal's reason and leaves a stat or a read in flight behind ([README, Departure 15](../../README.md#departures-from-8876)).
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from the generator semantics and the measurement below. Ezz agreed to yielded problems on 2026-12-17 (#8876, DESIGN AGREED).
 

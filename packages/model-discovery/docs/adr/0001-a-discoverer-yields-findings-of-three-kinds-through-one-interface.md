@@ -1,6 +1,6 @@
 # A discoverer yields findings of three kinds through one interface
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: Ezz, on 2026-12-17 (#8876, DESIGN AGREED): one list of sources with one interface; he rejected two lists (stores and servers), because Ollama and LM Studio are both a store and a server. The zukhruf session 1b97a075 chose the pattern and the names from the leaders below.
 

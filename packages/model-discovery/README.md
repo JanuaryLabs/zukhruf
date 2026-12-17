@@ -1,6 +1,6 @@
 # @zukhruf/model-discovery
 
-> **Built and published, for review.** Every unit of the paper is built: the types, the classifier, `ModelInventory`, `ProcessListeners`, the eight discoverers and `defaultRoots` (units 1 to 4), and the package is public on npm since 2026-12-17. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
+> **Built, published and accepted.** Every unit of the paper is built: the types, the classifier, `ModelInventory`, `ProcessListeners`, the eight discoverers and `defaultRoots` (units 1 to 4), and the package is public on npm since 2026-12-17. The design was agreed with Ezz on 2026-12-17, audited against the house rules (#8876), and Ezz accepted ADRs 0001 to 0009 on 2026-12-17. Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
 
 Find the local AI models of one machine. A **discoverer** reads one kind of source: the Hugging Face cache, Ollama, LM Studio, a llama.cpp router, the folders where apps keep models, a walk of the disk, or Spotlight. Each yields **findings**: a stored model with its files, a served model with what it runs, or a problem. `ModelInventory` merges the findings of the discoverers that the host gives into one **inventory**: each model once, known by the device and inode of its files, with every name that a source gives it, the servers that run it, and its format read from its bytes.
 
@@ -569,5 +569,5 @@ hosts              agent-plugin models CLI (fleet, SSH, table) · elt SpeechMode
 @zukhruf/model-discovery   discoverers ─ ModelInventory: merge by (dev, ino) · owner beats loose · classify · join served
                    ─────────────────────────────── depends on ↓
 base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (isErrno) · @zukhruf/process (Command) · @zukhruf/tcc
-npm                ollama · @huggingface/gguf · zod
+npm                @huggingface/gguf · zod
 ```

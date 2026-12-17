@@ -1,6 +1,6 @@
 # LM Studio is read through its REST API, not its SDK
 
-Status: Proposed 2026-12-17 (backlog #8876). Amended in unit 3: a `<publisher>/<repo>/` folder gives a model per GGUF quantization, `<publisher>/<repo>:<QUANT>`, with its `mmproj` GGUF as a `projector`, as the Hugging Face cache groups a revision (ADR 0006), and one model `<publisher>/<repo>` of its other model files; a served id joins a stored model only when it equals that model's id ([README, Departure 19](../../README.md#departures-from-8876)).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876). Amended in unit 3: a `<publisher>/<repo>/` folder gives a model per GGUF quantization, `<publisher>/<repo>:<QUANT>`, with its `mmproj` GGUF as a `projector`, as the Hugging Face cache groups a revision (ADR 0006), and one model `<publisher>/<repo>` of its other model files; a served id joins a stored model only when it equals that model's id ([README, Departure 19](../../README.md#departures-from-8876)).
 
 Decision-makers: the zukhruf session 1b97a075, from the probe below.
 

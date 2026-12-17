@@ -2,7 +2,7 @@
 
 Superseded in part on 2026-12-17 (#8876) for the codes of a stat. `ELOOP` (a link loop) joins `ENOENT` and `ENOTDIR` as a part that went away, and `EDEADLK` joins `EACCES` and `EPERM` as `file-unreadable` ([README, Departure 15](../../README.md#departures-from-8876)).
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from the probe below. Ezz agreed on 2026-12-17 (#8876, DESIGN AGREED).
 

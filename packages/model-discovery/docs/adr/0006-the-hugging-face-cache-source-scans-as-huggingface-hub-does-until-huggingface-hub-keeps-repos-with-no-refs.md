@@ -1,6 +1,6 @@
 # The Hugging Face cache source scans as huggingface_hub does until @huggingface/hub keeps repos with no refs
 
-Status: Proposed 2026-12-17 (backlog #8876, #8807). Amended in unit 3 for the ids of a revision, a linked repo folder and LM Studio: only the commit that `refs/main` names has the bare repo id; a commit that other refs name is `org/repo@<ref>`, the first ref by code units (`org/repo@refs/pr/1`); a repo folder that is a link is read, as `scan_cache_dir` does; and LM Studio groups a `<publisher>/<repo>/` folder by the same rules ([README, Departure 19](../../README.md#departures-from-8876)).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876, #8807). Amended in unit 3 for the ids of a revision, a linked repo folder and LM Studio: only the commit that `refs/main` names has the bare repo id; a commit that other refs name is `org/repo@<ref>`, the first ref by code units (`org/repo@refs/pr/1`); a repo folder that is a link is read, as `scan_cache_dir` does; and LM Studio groups a `<publisher>/<repo>/` folder by the same rules ([README, Departure 19](../../README.md#departures-from-8876)).
 
 Decision-makers: the zukhruf session 1b97a075, on the brief of 2026-12-17 for this paper. It departs from the house-rules audit of #8876 (R12: "HfCache uses scanCacheDir of @huggingface/hub, gated on elt #8807"); see the README, [Departures from #8876](../../README.md#departures-from-8876).
 

@@ -1,6 +1,6 @@
 # The clock, the environment, the folders and the platform are inputs with no default
 
-Status: Proposed 2026-12-17 (backlog #8876).
+Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from root [ADR 0004](../../../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md).
 
