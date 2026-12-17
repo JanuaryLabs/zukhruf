@@ -99,6 +99,7 @@
       "@zukhruf/eslint",
       "@zukhruf/evals",
       "@zukhruf/event-detection",
+      "@zukhruf/evlog",
       "@zukhruf/fencing",
       "@zukhruf/fs",
       "@zukhruf/git-hooks",

@@ -1,7 +1,6 @@
 {
   "name": "@zukhruf/evlog",
   "version": "0.8.70",
-  "private": true,
   "description": "Set up evlog the same way in every Node server that uses Hono: the log level from the HTTP status, redaction, sinks over evlog's adapters, the route template on each wide event, and one wide event for work outside a request.",
   "license": "MIT",
   "repository": {
