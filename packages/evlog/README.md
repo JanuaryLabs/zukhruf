@@ -177,7 +177,7 @@ await withWideEvent('database.migrate', async (log) => {
 });
 ```
 
-The event has the name, the duration and the outcome. A throw logs the error at `error` and throws it again. Inside the work, `useLogger()` gives the same logger. Every plugin runs on the event, as on a request.
+The event names the work as evlog's own `eve` integration names a turn: `method` is `INTERNAL` (OpenTelemetry's span kind for work with no remote caller) and `path` is the name, so an OTLP sink exports them as `http.request.method` and `url.path`. It has evlog's duration, and a throw sets the error, its status (500 by default) and the level `error`, and is thrown again. Inside the work, `useLogger()` of `evlog/hono` gives the same logger: the work runs in evlog's Hono storage. Every plugin runs on the event, as on a request.
 
 ## Take logs from the browser
 
@@ -324,7 +324,7 @@ export class LogsDroppedWarning extends Error {
 
 export function withWideEvent<T>(
   name: string,
-  work: (log: RequestLogger) => Promise<T>,
+  work: (log: AuditableLogger) => Promise<T>,
 ): Promise<T>;
 
 // @zukhruf/evlog/hono: hono is an optional peer; the app registers hono/context-storage

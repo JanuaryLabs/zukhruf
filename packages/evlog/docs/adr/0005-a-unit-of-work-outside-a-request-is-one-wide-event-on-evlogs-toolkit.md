@@ -1,5 +1,7 @@
 # A unit of work outside a request is one wide event on evlog's toolkit
 
+Amended on 2026-12-17 (#6717) when unit 3 was built: the work's name is the event's `path`, with `method` `INTERNAL`, because `createMiddlewareLogger` requires both and evlog's own `eve` integration names a turn the same way (`dist/eve/index.mjs:516`); `createLoggerStorage` comes from `evlog/toolkit/storage`, because its `evlog/toolkit` re-export is deprecated and removed in evlog 3 (`dist/toolkit.mjs:37-39`); the work gets evlog's `AuditableLogger`, the type `useLogger()` of `evlog/hono` returns.
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz on the name ("withWideEvent", 2026-12-17); the zukhruf session of 2026-12-17 on the rest.
