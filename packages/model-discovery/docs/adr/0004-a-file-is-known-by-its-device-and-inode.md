@@ -29,4 +29,4 @@ One model file has many paths. The Hugging Face cache names a blob through a sna
 
 - Probe on the Mac mini, 2026-12-17: `fs.promises.realpath` canonicalises case, `fs.realpathSync` does not; `(dev, ino)` joins hard links (#8876).
 - Node: `stat(path, { bigint: true })` gives `BigIntStats` with `dev` and `ino` as `bigint`.
-- Tests to write: a symbolic link, a hard link and the file itself are one model file; a part removed before the stat leaves the model with no problem.
+- Tests in `src/model-inventory.test.ts` (84346ed8), mutation-proved: the symbolic-link and hard-link tests of ADR 0003 (an `lstat` or a `realpath` key in place of `(dev, ino)` fails them), "a part that went away before the stat leaves its model with no problem", "a link loop is a part that went away, and a served file behind one is unresolved". The device half of the key is untested: a temporary folder sits on one device.

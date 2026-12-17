@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { pbkdf2 } from 'node:crypto';
 import { once } from 'node:events';
-import { chmod, link, mkdir, symlink } from 'node:fs/promises';
+import { chmod, link, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -335,6 +335,97 @@ test('a served model that runs a file by another path is served by the model of 
   assert.deepEqual(unattached, []);
   assert.deepEqual(problems, []);
 });
+
+test('a served model that runs a folder, by a link to it, is served by the model one of whose files lies in it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('models-');
+  await mkdir(join(folder.path, 'other'));
+  await mkdir(join(folder.path, 'qwen'));
+  await writeFile(join(folder.path, 'other', 'model.gguf'), llama);
+  await writeFile(join(folder.path, 'qwen', 'model.gguf'), llama);
+  await symlink(join(folder.path, 'qwen'), join(folder.path, 'linked'));
+  const running = served({ kind: 'folder', path: join(folder.path, 'linked') });
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored(
+        'disk walk',
+        'other',
+        'loose',
+        join(folder.path, 'other', 'model.gguf'),
+      ),
+      stored(
+        'disk walk',
+        'qwen',
+        'loose',
+        join(folder.path, 'qwen', 'model.gguf'),
+      ),
+    ]),
+    discoverer('omlx', [running]),
+  ]);
+
+  // Act
+  const { models, unattached, problems } = await inventory.list(
+    new AbortController().signal,
+  );
+
+  // Assert
+  assert.deepEqual(
+    models.map((model) => [model.names[0].id, model.servedBy]),
+    [
+      ['other', []],
+      ['qwen', [running]],
+    ],
+  );
+  assert.deepEqual(unattached, []);
+  assert.deepEqual(problems, []);
+});
+
+void test.each(
+  [
+    {
+      name: 'a folder whose name the model folder only starts with',
+      folder: 'qw',
+    },
+    { name: 'a folder that is not there', folder: 'gone' },
+  ],
+  ({ name, folder: runsIn }) =>
+    test(`a served model that runs ${name} is unresolved`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('models-');
+      await mkdir(join(folder.path, 'qw'));
+      await mkdir(join(folder.path, 'qwen'));
+      await writeFile(join(folder.path, 'qwen', 'model.gguf'), llama);
+      const running = served({
+        kind: 'folder',
+        path: join(folder.path, runsIn),
+      });
+      const inventory = new ModelInventory([
+        discoverer('disk-walk', [
+          stored(
+            'disk walk',
+            'qwen',
+            'loose',
+            join(folder.path, 'qwen', 'model.gguf'),
+          ),
+        ]),
+        discoverer('omlx', [running]),
+      ]);
+
+      // Act
+      const { models, problems } = await inventory.list(
+        new AbortController().signal,
+      );
+
+      // Assert
+      assert.deepEqual(
+        models.map((model) => model.servedBy),
+        [[]],
+      );
+      assert.deepEqual(problems, [
+        { kind: 'runs-unresolved', served: running },
+      ]);
+    }),
+);
 
 test('a served model that runs a stored name of its own discoverer is served by that model', async () => {
   // Arrange

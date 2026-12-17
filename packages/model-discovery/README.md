@@ -1,6 +1,6 @@
 # @zukhruf/model-discovery
 
-> **Design for review.** This is the API on paper. Unit 1 is built: the types, the classifier and `ModelInventory`; the discoverers follow. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
+> **Design for review.** This is the API on paper. Units 1 and 2 are built: the types, the classifier, `ModelInventory`, `ProcessListeners` and the served discoverers `LlamaCppRouter` and `Omlx`; the other discoverers follow. The design was agreed with Ezz on 2026-12-17 and audited against the house rules (#8876). Each place where the paper differs from #8876 is listed in [Departures from #8876](#departures-from-8876), and each question left is in [Open for review](#open-for-review). The paper was written on 2026-12-17 from #8876, the prior-art research of 2026-12-17 and the two copies it replaces.
 
 Find the local AI models of one machine. A **discoverer** reads one kind of source: the Hugging Face cache, Ollama, LM Studio, a llama.cpp router, the folders where apps keep models, a walk of the disk, or Spotlight. Each yields **findings**: a stored model with its files, a served model with what it runs, or a problem. `ModelInventory` merges the findings of the discoverers that the host gives into one **inventory**: each model once, known by the device and inode of its files, with every name that a source gives it, the servers that run it, and its format read from its bytes.
 
@@ -9,6 +9,8 @@ The package reads. It never downloads, loads, moves or deletes a model.
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
 ## Use it
+
+The package is `"private": true` until every discoverer is built, so npm does not serve it yet; inside the zukhruf workspace it is linked. Once it is public:
 
 ```sh
 npm install @zukhruf/model-discovery
@@ -62,16 +64,16 @@ The output that the design asks for, on the Mac mini of 2026-12-17: the Hugging 
 
 The host builds the list at its composition root. No discoverer has a default input ([ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md)).
 
-| Discoverer                                    | Claim | Stored from                                                                                                           | Served from                                                                                               |
-| --------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `HuggingFaceCache({ cacheDir })`              | owner | `models--*/snapshots/<commit>/`, `refs/` optional, as `huggingface_hub` `scan_cache_dir` ([ADR 0006])                 | none                                                                                                      |
-| `Ollama({ modelsDir, endpoint, clock })`      | owner | `manifests/*/*/*/*`, as Ollama globs them; the layers name the blobs                                                  | `ps()` of npm `ollama`; runs `{ kind: 'stored', source: 'Ollama', id }`                                   |
-| `LmStudio({ modelsDir, endpoint, clock })`    | owner | `<publisher>/<repo>/` folders                                                                                         | GET `/api/v0/models`, `state: 'loaded'` ([ADR 0007])                                                      |
-| `LlamaCppRouter({ endpoint, clock })`         | none  | none                                                                                                                  | GET `/v1/models`; runs from `status.args` `--model`/`-m` or preset `model =`                              |
-| `Omlx({ endpoint, clock })`                   | none  | none                                                                                                                  | GET `/v1/models` of oMLX (today's `servers.ts:7`); runs from an `id` that starts with `/`, else `unknown` |
-| `AppFolders({ home, applications })`          | owner | the table of app folders below, and the models inside each `<App>.app/` under `applications` (today's `owners.ts:22`) | none                                                                                                      |
-| `DiskWalk({ roots, clock, env })`             | loose | a walk of each root in a child process that the package can kill                                                      | none                                                                                                      |
-| `Spotlight({ home, clock, env })`, macOS only | loose | `mdfind -onlyin <home>` for the model extensions                                                                      | none                                                                                                      |
+| Discoverer                                    | Claim | Stored from                                                                                                           | Served from                                                                                                                                                    |
+| --------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HuggingFaceCache({ cacheDir })`              | owner | `models--*/snapshots/<commit>/`, `refs/` optional, as `huggingface_hub` `scan_cache_dir` ([ADR 0006])                 | none                                                                                                                                                           |
+| `Ollama({ modelsDir, endpoint, clock })`      | owner | `manifests/*/*/*/*`, as Ollama globs them; the layers name the blobs                                                  | `ps()` of npm `ollama`; runs `{ kind: 'stored', source: 'Ollama', id }`                                                                                        |
+| `LmStudio({ modelsDir, endpoint, clock })`    | owner | `<publisher>/<repo>/` folders                                                                                         | GET `/api/v0/models`, `state: 'loaded'` ([ADR 0007])                                                                                                           |
+| `LlamaCppRouter({ endpoint, clock })`         | none  | none                                                                                                                  | GET `/v1/models`; runs from `status.args` `--model`/`-m` or preset `model =`                                                                                   |
+| `Omlx({ endpoint, clock })`                   | none  | none                                                                                                                  | GET `/v1/models` of oMLX (today's `servers.ts:7`); status `unreported`; an `id` that starts with `/` runs that model folder (`kind: 'folder'`), else `unknown` |
+| `AppFolders({ home, applications })`          | owner | the table of app folders below, and the models inside each `<App>.app/` under `applications` (today's `owners.ts:22`) | none                                                                                                                                                           |
+| `DiskWalk({ roots, clock, env })`             | loose | a walk of each root in a child process that the package can kill                                                      | none                                                                                                                                                           |
+| `Spotlight({ home, clock, env })`, macOS only | loose | `mdfind -onlyin <home>` for the model extensions                                                                      | none                                                                                                                                                           |
 
 [ADR 0006]: ./docs/adr/0006-the-hugging-face-cache-source-scans-as-huggingface-hub-does-until-huggingface-hub-keeps-repos-with-no-refs.md
 [ADR 0007]: ./docs/adr/0007-lm-studio-is-read-through-its-rest-api-not-its-sdk.md
@@ -99,7 +101,7 @@ The Hugging Face, Ollama and LM Studio rows of `owners.ts` leave the table: thei
 A served discoverer takes an `Endpoint`:
 
 - `{ kind: 'fixed', origin: 'http://127.0.0.1:11434' }`: one server. A refused or silent server is a `server-unreachable` problem.
-- `{ kind: 'listening', listeners }`: each listener of the discoverer's own programs (`ollama`; `lm studio`, `lms`; `llama`, `llama-server`), at `http://127.0.0.1:<port>`. No listener is no problem: the server does not run. `ProcessListeners` leaves out a listener whose parent is another listener, such as the child server of a llama.cpp router ([ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md)).
+- `{ kind: 'listening', listeners }`: each listener of the discoverer's own programs (`ollama`; `lm studio`, `lms`; `llama`, `llama-server`; `omlx`), at the address it listens on: `*` and `0.0.0.0` are asked at `127.0.0.1`, `[::]` at `[::1]`, and `[::1]` or a specific address as it is. A port with an IPv4 and an IPv6 listener is asked once, at `127.0.0.1`. No listener is no problem: the server does not run. `ProcessListeners` leaves out a listener whose parent is another listener, such as the child server of a llama.cpp router ([ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md)).
 
 Each request waits at most 2 s on the discoverer's clock.
 
@@ -151,6 +153,7 @@ const speech = inventory.models.filter((model) =>
 | `Ollama#discover`                         | `fs.glob('manifests/*/*/*/*')` under `modelsDir`, each manifest parsed with zod; layers of the media types `…image.model`, `…image.projector`, `…image.adapter` become parts at `blobs/sha256-<hex>`. Then `new Ollama({ host: origin, fetch })` of npm `ollama`, whose `fetch` carries a 2 s timeout signal on the clock; `ps()` (GET `/api/ps`).        |
 | `LmStudio#discover`                       | The folders of `modelsDir`, grouped as a model folder; then GET `/api/v0/models` with `fetch`.                                                                                                                                                                                                                                                            |
 | `LlamaCppRouter#discover`                 | GET `/v1/models`. `status.value` and `status.failed` give the status; `--model`/`-m` in `status.args`, then `model =` in `status.preset`, then an `id` that starts with `/` give `runs: { kind: 'file' }` (today's `servers.ts:140-148`).                                                                                                                 |
+| `Omlx#discover`                           | GET `/v1/models`, as `LlamaCppRouter#discover` does (a copy, [docs/copied-code.md](./docs/copied-code.md)). Each `id` is a served model with the status `unreported`; an `id` that starts with `/` gives `runs: { kind: 'folder' }`, which `ModelInventory` joins to the model one of whose files lies in that folder, by real paths.                     |
 | `AppFolders#discover`                     | `fs.glob` of each row under `home`; an `opendir` of each match, at any depth, in this process.                                                                                                                                                                                                                                                            |
 | `DiskWalk#discover`                       | `new Command(process.execPath, [walker, ...roots], { env: { ...env, UV_THREADPOOL_SIZE: '64' }, clock })` of `@zukhruf/process`; the walker writes JSON lines. A folder that makes no progress for 15 s is blocked; when every open folder is blocked, or the signal aborts, the package sends SIGKILL to the walker's group (today's `probe.ts:44-151`). |
 | `Spotlight#discover`                      | `mdfind -onlyin <home>` with `kMDItemFSName == "*.gguf"c \|\| …` for each model extension (elt's `#indexed`, `speech-models.ts:73`).                                                                                                                                                                                                                      |
@@ -206,6 +209,9 @@ Each place where this paper differs from #8876 (DESIGN AGREED, HOUSE-RULES AUDIT
 14. **Decided in review, 2026-12-17 (main session):** (a) an `Omlx({ endpoint, clock })` discoverer keeps today's oMLX served entries (`servers.ts:7`); dropping them would lose what a source finds today. (b) `AppFolders` takes `applications` and reads the models inside each `<App>.app/` as owner claims of that app (`owners.ts:22`). (c) A `runs: { kind: 'stored' }` resolves only against the `Stored` findings of the same discoverer instance, so two `Ollama` instances never join across.
 
 15. **Decided in review of unit 1, 2026-12-17 (main session):** (a) every error that `@huggingface/gguf` throws with no errno `code` is `gguf-unparsed { message }`, and an error with one goes the errno route; (b) only a regular file is opened, so a FIFO, a socket or a device is no model; (c) an abort settles `list` at once with the signal's reason, and a stat or a read in flight is left behind; (d) the names of a model are in a canonical order (by source, then by id, by UTF-16 code units; no key for the claim, because the owner filter leaves no model with both an owner and a loose name), and `ModelFile.path` comes from the same order, so the order of the discoverers changes nothing ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)); (e) `ELOOP` is a part that went away and `EDEADLK` is `file-unreadable`, for a part and for a served `runs: { kind: 'file' }` path; (f) the `._` AppleDouble guard holds for every rule that reads only the name, Core ML as well as ONNX external data.
+
+16. **Decided in unit 2, 2026-12-17 (implementer, for review):** (a) `LlamaCppRouter` names the source `llama.cpp`; `Omlx` names it `oMLX`, is the discoverer `omlx` and asks the listeners of the program `omlx`, as today's program set does (`servers.ts:7`); (b) each `Omlx` served model is `loaded`: oMLX's list has no status, and today's code gives `loaded` to an entry with none (`servers.ts:198`); (c) a `server-unreachable` problem has one of four codes: `ECONNREFUSED`, `ECONNRESET`, `UND_ERR_SOCKET` (undici: the server closed the connection before it answered) and `TimeoutError` (2 s on the clock, for the answer and its body); any other failure of `fetch`, such as a name that does not resolve, propagates; (d) an answer that is not a 2xx, not JSON or not the schema lists nothing and is no problem, as today (`servers.ts:150-175`); (e) a socket that `ss` shows with several processes gives a listener for each of them; (f) a `listening` endpoint asks each port once, and a discoverer asks its servers at once (`ErrGroup.map`).
+17. **Ruled in the review of unit 2, 2026-12-17 (Ezz, through the main session):** (a) an answer whose bytes are not HTTP (undici's `HTTPParserError`, `HPE_*`) is treated as a non-JSON answer: nothing is listed and it is no problem, since it is not a model server; this replaces the throw of 16(c) for it. (b) A `Listener` carries its local address and a `listening` endpoint builds the origin from it: `*`, `0.0.0.0` and `[::]` are asked at loopback (`127.0.0.1`, or `[::1]` for an IPv6 wildcard alone), `[::1]` and a specific address stay; this replaces `http://127.0.0.1:<port>` for every listener, which reported a server bound to `::1` as `server-unreachable`. (c) `Runs` has the variant `{ kind: 'folder'; path }`: `Omlx` gives it for an `id` that is a path, since oMLX's ids are model folders, and `ModelInventory` joins it to the first model one of whose files lies in that folder, by real paths and whole path segments (`/a/b` does not hold `/a/bc/x`), else `runs-unresolved`. (d) `Status` has `unreported` for a server whose list gives no state; `Omlx` uses it, which replaces 16(b); `LlamaCppRouter` keeps `loaded` for an entry with no status, as a lone llama-server gives. (e) A `status.value` outside llama.cpp's four is `unreported`, so it no longer rejects the list. (f) The read of `/v1/models` is two copies, in `LlamaCppRouter` and `Omlx`, with a ledger in [docs/copied-code.md](./docs/copied-code.md): the extraction of `served()` at the second place broke the Rule of Three. A fix to one is made in both and the commit names both files; the third served discoverer extracts it. The `ss` and `ps` stand-ins of `src/process-listeners.test.ts` and `src/served.test.ts` are two copies in the same ledger.
 
 ## Open for review
 
@@ -306,10 +312,14 @@ export interface Stored {
   readonly parts: readonly [Part, ...Part[]];
 }
 
-export type Status = 'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed';
+/** `unreported`: the server's list gives no state, as oMLX's, or one outside the others. */
+export type Status =
+  'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed' | 'unreported';
 
 export type Runs =
   | { readonly kind: 'file'; readonly path: string }
+  /** A model folder, as an oMLX id: the model one of whose files lies in it. */
+  | { readonly kind: 'folder'; readonly path: string }
   | { readonly kind: 'stored'; readonly source: string; readonly id: string }
   | { readonly kind: 'unknown' };
 
@@ -361,6 +371,8 @@ export type Platform = 'darwin' | 'linux';
 
 export interface Listener {
   readonly program: string;
+  /** The local address as the listing prints it, with no zone: `127.0.0.1`, `*`, `0.0.0.0`, `[::1]`, `[::]`. */
+  readonly address: string;
   readonly port: number;
   readonly pid: number;
 }

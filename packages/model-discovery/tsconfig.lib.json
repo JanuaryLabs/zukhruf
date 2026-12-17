@@ -16,6 +16,12 @@
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../macos/tcc/tsconfig.lib.json"
     }
   ]
 }

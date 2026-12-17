@@ -25,10 +25,14 @@ export interface Stored {
   readonly parts: readonly [Part, ...Part[]];
 }
 
-export type Status = 'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed';
+/** `unreported`: the server's list gives no state, as oMLX's, or one outside the others. */
+export type Status =
+  'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed' | 'unreported';
 
 export type Runs =
   | { readonly kind: 'file'; readonly path: string }
+  /** A model folder, as an oMLX id: the model one of whose files lies in it. */
+  | { readonly kind: 'folder'; readonly path: string }
   | { readonly kind: 'stored'; readonly source: string; readonly id: string }
   | { readonly kind: 'unknown' };
 

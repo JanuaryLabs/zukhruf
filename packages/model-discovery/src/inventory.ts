@@ -41,7 +41,7 @@ export interface Model {
   readonly names: readonly [Name, ...Name[]];
   readonly files: readonly [ModelFile, ...ModelFile[]];
   readonly bytes: number;
-  /** Each Served whose runs names a file or a name of this model. */
+  /** Each Served whose runs names a file of this model, a folder that holds one, or a name of it. */
   readonly servedBy: readonly Served[];
 }
 
@@ -61,7 +61,7 @@ export type InventoryProblem =
       readonly message: string;
     }
   | {
-      /** Its runs names a file or a stored name that no model has. */
+      /** Its runs names a file, a folder or a stored name that no model has. */
       readonly kind: 'runs-unresolved';
       readonly served: Served;
     };

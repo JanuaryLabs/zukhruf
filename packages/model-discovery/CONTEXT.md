@@ -47,11 +47,11 @@ A model that a server lists: its source, the server's origin, the model's name, 
 _Avoid_: Running, loaded (a status), deployed
 
 **Status**:
-The state of a served model, in the words of the llama.cpp router's `/v1/models` `status.value`: `loaded`, `loading`, `unloaded`, `sleeping`, and `failed` when `status.failed` is true.
+The state of a served model, in the words of the llama.cpp router's `/v1/models` `status.value`: `loaded`, `loading`, `unloaded`, `sleeping`, and `failed` when `status.failed` is true; and `unreported` when the server's list gives no state, as oMLX's, or a value outside these.
 _Avoid_: State, health
 
 **Runs**:
-What a served model runs: a file (`kind: 'file'`, from the router's `--model` argument or preset), a stored model of a source (`kind: 'stored'`, Ollama's and LM Studio's names), or nothing that the server says (`kind: 'unknown'`).
+What a served model runs: a file (`kind: 'file'`, from the router's `--model` argument or preset), a model folder (`kind: 'folder'`, an oMLX id that is a path: the model one of whose files lies in it), a stored model of a source (`kind: 'stored'`, Ollama's and LM Studio's names), or nothing that the server says (`kind: 'unknown'`).
 _Avoid_: Model path, backing file
 
 **Discovery problem**:

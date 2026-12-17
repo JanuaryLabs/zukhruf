@@ -9,9 +9,9 @@ A model server can listen on any port: a llama.cpp router on 9931, Ollama on 114
 ## Decision
 
 - `Endpoint = { kind: 'fixed'; origin } | { kind: 'listening'; listeners: ProcessListeners }`.
-- `new ProcessListeners({ platform, clock, env })`. `list(programs, signal)` gives each TCP listener whose program name, in lower case, is in `programs`, with `program`, `port` and `pid`. It leaves out a listener whose parent is another listener of the result.
+- `new ProcessListeners({ platform, clock, env })`. `list(programs, signal)` gives each TCP listener whose program name, in lower case, is in `programs`, with `program`, `address` (the local address as the listing prints it, with no zone), `port` and `pid`. It leaves out a listener whose parent is another listener of the result.
 - macOS: `lsof -nP -iTCP -sTCP:LISTEN +c 0 -Fpcn` (exit 1 means no socket). Linux: `ss -ltnpH`. Parents: `ps -o pid=,ppid= -p <pids>` (exit 1 means a pid ended), only when there are two listeners or more. The parse is today's `servers.ts:23-124`.
-- A served discoverer with a `listening` endpoint asks the listeners of its own programs: `Ollama` asks `ollama`; `LmStudio` asks `lm studio` and `lms`; `LlamaCppRouter` asks `llama` and `llama-server`. No listener is no problem: the server does not run.
+- A served discoverer with a `listening` endpoint asks the listeners of its own programs: `Ollama` asks `ollama`; `LmStudio` asks `lm studio` and `lms`; `LlamaCppRouter` asks `llama` and `llama-server`; `Omlx` asks `omlx`. Each server is asked at the address it listens on, a wildcard at loopback (`*` and `0.0.0.0` at `127.0.0.1`, `[::]` at `[::1]`), each port once. No listener is no problem: the server does not run.
 
 ## Considered Options
 
@@ -28,4 +28,4 @@ A model server can listen on any port: a llama.cpp router on 9931, Ollama on 114
 
 - Devbox, 2026-12-17: `systeminformation` 6.0.2 `networkConnections()` pid null for 51/51 listeners; `ss -ltnpH` pid for 30 (#8876, R12).
 - `servers.ts:111` (the router-child filter) and the Mac mini runs of `models` since bce342d.
-- Tests to write: a parse of recorded `lsof -Fpcn` and `ss -ltnpH` output; two listeners where one is the parent of the other give only the parent.
+- Tests in `src/process-listeners.test.ts` (unit 2): "a socket that this process listens on is a listener with its address, port and pid" (real `ss` or `lsof`), the `ss -ltnpH` rows (captured lines, each address form: `127.0.0.1`, `[::1]`, `*`, `0.0.0.0`, `[::]`, a zone), the `lsof -Fpcn` rows (an `lsof` stand-in that cuts a command to 9 characters without `+c 0` and refuses a call without `-sTCP:LISTEN` and `-Fpcn`), "a child of another listener is left out, as a llama.cpp router's child server" (both platforms), "a listener that ended before ps read its parent stays a listener", the ExitError rows of `ss`, `lsof` and `ps`, and "an abort while ps runs rejects the list with its reason". In `src/served.test.ts`: "a listening endpoint asks the listeners of the discoverer programs, and leaves out a router child", "a listening endpoint asks a lone llama-server" (and a lone `omlx`), "a listening endpoint asks a port with an IPv6 and an IPv4 listener once, at 127.0.0.1", "a listening endpoint asks a server bound only to ::1 at [::1]".

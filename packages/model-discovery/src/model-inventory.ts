@@ -1,4 +1,5 @@
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute, relative, sep } from 'node:path';
 
 import { ErrGroup, untilAborted } from '@zukhruf/async';
 
@@ -191,6 +192,8 @@ export class ModelInventory {
         let draft: Draft | undefined;
         if (each.runs.kind === 'stored') {
           draft = byStored.get(discoverer)?.get(storedKey(each.runs));
+        } else if (each.runs.kind === 'folder') {
+          draft = await holding(each.runs.path, sorted);
         } else {
           const location = await locate(each.runs.path);
           draft =
@@ -242,6 +245,37 @@ async function locate(path: string): Promise<Location> {
   } catch (error) {
     return unreached(error, path);
   }
+}
+
+/**
+ * The first model one of whose files lies in `folder`, by real paths and a
+ * whole segment at a time, so `/a/b` holds `/a/b/c` and not `/a/bc`.
+ */
+async function holding(
+  folder: string,
+  drafts: readonly Draft[],
+): Promise<Draft | undefined> {
+  let real: string;
+  try {
+    real = await realpath(folder);
+  } catch (error) {
+    unreached(error, folder);
+    return undefined;
+  }
+  return drafts.find((draft) =>
+    draft.files.some(({ realPath }) => isInside(real, realPath)),
+  );
+}
+
+/** Whether `path` lies below `folder`: its relative path stays down and is not `..`-led by a segment. */
+function isInside(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return (
+    inside !== '' &&
+    inside !== '..' &&
+    !inside.startsWith(`..${sep}`) &&
+    !isAbsolute(inside)
+  );
 }
 
 function located(
