@@ -1,5 +1,7 @@
 # The generated code reads explicit settings, and never NODE_ENV
 
+Superseded in part on 2026-12-17 (#6701) for decision 4: the environment label is explicit. evlog took it from NODE_ENV, so every event said `production`. `logging.ts` sets `env.environment` from `DEPLOYMENT_ENVIRONMENT`, which `env.ts` requires (`local`, `test` or `production`) and `.env.example` sets to `local`, and `env.commitHash` from `BUILD_SHA`. The file sink is the `FileSink` of `@zukhruf/evlog`, still only when `LOG_DIR` is set.
+
 Status: Accepted 2026-11-19 by Ezz (backlog #4825, step #4833). It supersedes in part [ADR 0014](./0014-the-auth-generator-adds-better-auth-to-a-backend-and-its-db-package.md) decisions 7 and 17.
 
 NODE_ENV is `production` on a laptop, in CI, in tests and in production, and code never decides anything on it (https://ezz.sh/posts/nodeenv-does-not-mean-what-you-think-it-means). A behavior that differs between setups reads its own setting, and fails loudly when that setting points at nothing. Tools may read NODE_ENV, and a target may set it for them. `zukhruf/no-node-env` of @zukhruf/eslint (#4832) refuses every read of NODE_ENV in code, so the code that the generators write must pass it.

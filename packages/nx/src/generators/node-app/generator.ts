@@ -27,7 +27,7 @@ import {
   rootDependencyNames,
   settleRootDependencies,
 } from '../root-dependencies.ts';
-import { appPackageVersions as versions } from '../versions.ts';
+import { appPackageVersions as versions, zukhrufVersion } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
   appTestTs,
@@ -308,6 +308,7 @@ function writeProjectPackageJson(
         '@godaddy/terminus': versions['@godaddy/terminus'],
         '@hono/node-server': versions['@hono/node-server'],
         '@sdk-it/hono': versions['@sdk-it/hono'],
+        '@zukhruf/evlog': zukhrufVersion,
         evlog: versions.evlog,
         hono: versions.hono,
         zod: versions.zod,

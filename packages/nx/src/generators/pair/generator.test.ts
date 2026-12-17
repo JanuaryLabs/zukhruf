@@ -147,7 +147,7 @@ test('the UI route reads index.html of UI_ROOT at startup, and the process exits
   assert.match(uiRoute, /return c\.html\(html\);/);
   assert.match(
     uiRoute,
-    /error\.code === 'ENOENT'\)\)\s+\{\n\s+throw error;\n\s+\}\n\s+logError\(\n\s+\{\n\s+event: 'ui\.build\.missing',\n\s+message: `UI_ROOT names no web build: \$\{path\} does not exist\. Build the web app, or unset UI_ROOT\.`,\n\s+\},\n\s+error,\n\s+\);\n\s+process\.exit\(1\);/,
+    /error\.code === 'ENOENT'\)\)\s+\{\n\s+throw error;\n\s+\}\n\s+log\.error\(\{\n\s+event: 'ui\.build\.missing',\n\s+message: `UI_ROOT names no web build: \$\{path\} does not exist\. Build the web app, or unset UI_ROOT\.`,\n\s+error,\n\s+\}\);\n\s+await flushLogs\(\);\n\s+process\.exit\(1\);/,
   );
   assert.doesNotMatch(uiRoute, /process\.env/);
 });

@@ -52,7 +52,7 @@ import type { Hono } from 'hono';
 import { compress } from 'hono/compress';
 import { etag } from 'hono/etag';
 
-import { logError } from '../logging.ts';
+import { flushLogs, log } from '../logging.ts';
 
 // Same-origin SPA shell from the web build in \`root\` (UI_ROOT): hashed
 // assets are immutable (served precompressed when the web build emitted
@@ -89,13 +89,12 @@ async function readIndexHtml(path: string): Promise<string> {
     if (!(Error.isError(error) && 'code' in error && error.code === 'ENOENT')) {
       throw error;
     }
-    logError(
-      {
-        event: 'ui.build.missing',
-        message: \`UI_ROOT names no web build: \${path} does not exist. Build the web app, or unset UI_ROOT.\`,
-      },
+    log.error({
+      event: 'ui.build.missing',
+      message: \`UI_ROOT names no web build: \${path} does not exist. Build the web app, or unset UI_ROOT.\`,
       error,
-    );
+    });
+    await flushLogs();
     process.exit(1);
   }
 }

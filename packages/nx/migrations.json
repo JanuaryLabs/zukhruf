@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.637",
+      "version": "0.8.639",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -156,9 +156,19 @@
       "implementation": "./dist/migrations/update-0-8-587/remove-root-lint-hook-steps.js"
     },
     "move-backends-to-hono-5": {
-      "version": "0.8.637",
-      "description": "node-app writes Hono 5 (#8159). In each backend that node-app wrote (a project with sdk-it.config.ts), hono, evlog, @sdk-it/hono and @hono/node-server that its package.json declares move to node-app's pins, in their section and never down, because nx migrate writes the root package.json only and an @sdk-it/hono before 0.53.14 brings a hono 4 of its own (#7272). Hono 5 restores c.req.routeIndex when next() returns, so the routePath() that node-app wrote after await next() in evlogRequestContext stamps that middleware's own route on every wide event: a src/logging.ts with that step as node-app wrote it gets the step node-app writes now, the first matched route whose handler takes no next; a logging.ts that calls routePath() in another form stays, and each call is logged with its file and line. Each move is logged.",
-      "implementation": "./dist/migrations/update-0-8-637/move-backends-to-hono-5.js"
+      "version": "0.8.639",
+      "description": "node-app writes Hono 5 (#8159). In each backend that node-app wrote (a project with sdk-it.config.ts), hono, evlog, @sdk-it/hono and @hono/node-server that its package.json declares move to node-app's pins, in their section and never down, because nx migrate writes the root package.json only and an @sdk-it/hono before 0.53.14 brings a hono 4 of its own (#7272). Hono 5 restores c.req.routeIndex when next() returns, so the routePath() that node-app wrote after await next() in evlogRequestContext stamps that middleware's own route on every wide event: a src/logging.ts with that step as node-app wrote it gets a step that stamps the first matched route whose handler takes no next, through matchedRoutes() of hono/route; a logging.ts that calls routePath() in another form stays, and each call is logged with its file and line. Each move is logged.",
+      "implementation": "./dist/migrations/update-0-8-639/move-backends-to-hono-5.js"
+    },
+    "move-backends-to-zukhruf-evlog": {
+      "version": "0.8.639",
+      "description": "node-app's logging.ts imports @zukhruf/evlog in place of the evlog setup it wrote (#6701): serverPreset() sets the level from the status and redacts secrets, and requestLogging() of @zukhruf/evlog/hono stamps the request id and the route that answered. In each backend that node-app wrote (a project with sdk-it.config.ts), src/logging.ts, src/app.ts, src/env.ts, src/server.ts and pair's src/routes/ui.route.ts get what the generators write now: logging.ts exports config, flushLogs and log, and stamps DEPLOYMENT_ENVIRONMENT and BUILD_SHA on each event; app.ts registers contextStorage() then requestLogging(config); env.ts requires DEPLOYMENT_ENVIRONMENT (local, test or production) and logs a failed check with log.error and flushes it; server.ts logs an uncaught error with log.error. The backend's package.json gets @zukhruf/evlog, and its .env.example and .env get DEPLOYMENT_ENVIRONMENT=local. A logging.ts that is not the one node-app wrote, an app.ts, env.ts or server.ts that lost the lines node-app wrote, or another module that imports logError, evlogMiddlewareOptions or evlogRequestContext from logging.ts, leaves the whole backend as it is, each file logged. A deployment of a moved backend must set DEPLOYMENT_ENVIRONMENT: add-deployment-environment-to-dokploy-stack sets it in the main.tf of the dokploy generator.",
+      "implementation": "./dist/migrations/update-0-8-639/move-backends-to-zukhruf-evlog.js"
+    },
+    "add-deployment-environment-to-dokploy-stack": {
+      "version": "0.8.639",
+      "description": "node-app's env.ts requires DEPLOYMENT_ENVIRONMENT (#6701), so a deployed backend without it exits at boot. The infra/src/environments/production/main.tf that the dokploy generator wrote gets DEPLOYMENT_ENVIRONMENT = \"production\" in the env map of module \"stack\", above the marker line, with the comment the generator writes now. A main.tf that sets DEPLOYMENT_ENVIRONMENT keeps its value; a main.tf without the marker is left as it is, and the line to add is logged.",
+      "implementation": "./dist/migrations/update-0-8-639/add-deployment-environment-to-dokploy-stack.js"
     }
   },
   "packageJsonUpdates": {
@@ -316,8 +326,8 @@
         }
       }
     },
-    "0.8.637": {
-      "version": "0.8.637",
+    "0.8.639": {
+      "version": "0.8.639",
       "packages": {
         "hono": {
           "version": "5.0.3",

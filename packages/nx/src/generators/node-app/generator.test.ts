@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import { readJson, writeJson } from '@nx/devkit';
+import * as ts from 'typescript';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
@@ -16,7 +17,7 @@ import {
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import prismaGenerator from '../prisma/generator.ts';
-import { appPackageVersions, nxVersion } from '../versions.ts';
+import { appPackageVersions, nxVersion, zukhrufVersion } from '../versions.ts';
 import { clientManifest, clientTsconfig } from './files.ts';
 import nodeAppGenerator, { createRequireBanner } from './generator.ts';
 
@@ -199,6 +200,7 @@ test('the manifest and the portless domain come from the app and the workspace s
     '@godaddy/terminus': appPackageVersions['@godaddy/terminus'],
     '@hono/node-server': appPackageVersions['@hono/node-server'],
     '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
+    '@zukhruf/evlog': zukhrufVersion,
     evlog: appPackageVersions.evlog,
     hono: appPackageVersions.hono,
     zod: appPackageVersions.zod,
@@ -691,13 +693,15 @@ test('a 500 answers with a fixed body, and the error goes only to the log', asyn
 });
 
 // The wide event of one request to the app and logging modules that node-app
-// writes, run in a child process on the packages they import: a probe route
-// throws `thrown`, an expression with HTTPException in scope, and the event
-// is read back from the log file in LOG_DIR. NODE_ENV is production, as the
-// generated serve and image set it (ADR 0016), so evlog keeps whole stacks.
+// writes, run in a child process on the packages they import, @zukhruf/evlog
+// from its source: a probe route throws `thrown`, an expression with
+// HTTPException in scope, and the event is read back from the log file in
+// LOG_DIR. NODE_ENV is production, as the generated serve and image set it
+// (ADR 0016), so evlog keeps whole stacks. The probe prints the X-Request-Id
+// of the response.
 async function wideEventOfThrow(
   thrown: string,
-): Promise<Record<string, unknown>> {
+): Promise<{ event: Record<string, unknown>; requestId: string }> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const written = (path: string) =>
@@ -716,28 +720,36 @@ import { flushLogs } from './src/logging.ts';
 app.get('/api/probe', () => {
   throw ${thrown};
 });
-await app.request('/api/probe');
+const response = await app.request('/api/probe');
 await flushLogs();
+process.stdout.write(response.headers.get('x-request-id') ?? '');
 `,
   };
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
     files,
   });
-  for (const name of ['evlog', 'hono', '@sdk-it/hono']) {
-    const manifest =
-      findPackageJSON(import.meta.resolve(name)) ??
-      assert.fail(`${name} is not installed`);
-    const link = join(folder.path, 'node_modules', name);
-    await mkdir(dirname(link), { recursive: true });
-    await symlink(dirname(manifest), link);
-  }
+  await linkPackages(folder.path, [
+    '@zukhruf/evlog',
+    'evlog',
+    'hono',
+    '@sdk-it/hono',
+  ]);
   const logDir = join(folder.path, 'logs');
 
-  const run = await new Command(process.execPath, ['probe.ts'], {
-    env: { LOG_DIR: logDir, NODE_ENV: 'production' },
-    clock: globalThis,
-    cwd: folder.path,
-  }).run();
+  const run = await new Command(
+    process.execPath,
+    ['--conditions=@zukhruf/source', 'probe.ts'],
+    {
+      env: {
+        LOG_DIR: logDir,
+        NODE_ENV: 'production',
+        DEPLOYMENT_ENVIRONMENT: 'test',
+        BUILD_SHA: 'c0ffee',
+      },
+      clock: globalThis,
+      cwd: folder.path,
+    },
+  ).run();
 
   assert.equal(run.exitCode, 0, run.stderr);
   const events: unknown[] = [];
@@ -755,11 +767,26 @@ await flushLogs();
   assert.equal(events.length, 1, JSON.stringify(events));
   const [event] = events;
   assert.ok(typeof event === 'object' && event !== null);
-  return { ...event };
+  return { event: { ...event }, requestId: run.stdout };
+}
+
+/**
+ * Links each package into `folder`'s node_modules from where this test
+ * resolves it, as npm installs it: @zukhruf/evlog is the workspace package.
+ */
+async function linkPackages(folder: string, names: string[]): Promise<void> {
+  for (const name of names) {
+    const manifest =
+      findPackageJSON(name, import.meta.url) ??
+      assert.fail(`${name} is not installed`);
+    const link = join(folder, 'node_modules', name);
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(dirname(manifest), link);
+  }
 }
 
 test('a thrown 4xx logs at warn, its error with no stack, and nothing beside it', async () => {
-  const event = await wideEventOfThrow(
+  const { event } = await wideEventOfThrow(
     "new HTTPException(422, { message: 'The dose is not a number', cause: { code: 'api/invalid-dose' } })",
   );
 
@@ -776,7 +803,7 @@ test('a thrown 4xx logs at warn, its error with no stack, and nothing beside it'
 });
 
 test('a thrown 500 logs at error, its error with the stack', async () => {
-  const event = await wideEventOfThrow("new Error('The pool is closed')");
+  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
 
   assert.equal(event['level'], 'error');
   assert.equal(event['status'], 500);
@@ -788,12 +815,93 @@ test('a thrown 500 logs at error, its error with the stack', async () => {
 });
 
 test('the wide event names the route that answered, not the middleware that logs it', async () => {
-  const event = await wideEventOfThrow("new Error('The pool is closed')");
+  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
 
   assert.equal(event['route'], '/api/probe');
 });
 
-test('the log files go to LOG_DIR, and pretty output follows LOG_PRETTY, with no environment label', async () => {
+test('the X-Request-Id of the response finds the wide event', async () => {
+  const { event, requestId } = await wideEventOfThrow(
+    "new Error('The pool is closed')",
+  );
+
+  assert.notEqual(requestId, '');
+  assert.equal(event['requestId'], requestId);
+});
+
+test('each wide event names the deployment environment and the commit, from DEPLOYMENT_ENVIRONMENT and BUILD_SHA', async () => {
+  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+
+  assert.equal(event['environment'], 'test');
+  assert.equal(event['commitHash'], 'c0ffee');
+});
+
+// The modules that node-app writes type-check against @zukhruf/evlog's
+// source, through its @zukhruf/source condition, with the tsconfigs of
+// node-app and init: what a new app's typecheck sees once npm installs the
+// release.
+test('the app, env and logging modules that node-app writes type-check against @zukhruf/evlog', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const files: Record<string, string> = {};
+  for (const path of [
+    'tsconfig.base.json',
+    'apps/backend/tsconfig.app.json',
+    'apps/backend/src/app.ts',
+    'apps/backend/src/env.ts',
+    'apps/backend/src/logging.ts',
+    'apps/backend/src/routes/healthz.route.ts',
+  ]) {
+    files[path] =
+      tree.read(path, 'utf-8') ?? assert.fail(`node-app wrote no ${path}`);
+  }
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files,
+  });
+  await linkPackages(folder.path, [
+    '@zukhruf/evlog',
+    'evlog',
+    'hono',
+    '@sdk-it/hono',
+    'zod',
+    '@types/node',
+  ]);
+  const configPath = join(folder.path, 'apps/backend/tsconfig.app.json');
+  const config = ts.getParsedCommandLineOfConfigFile(
+    configPath,
+    { customConditions: ['@zukhruf/source'], noEmit: true },
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  assert.ok(config, `${configPath} does not parse`);
+  // server.ts imports @godaddy/terminus, which zukhruf does not install, and
+  // startup.ts only server.ts imports.
+  const roots = config.fileNames.filter(
+    (file) => !/\/src\/(server|startup)\.ts$/.test(file),
+  );
+
+  const program = ts.createProgram(roots, config.options);
+
+  const appFolder = join(folder.path, 'apps/backend/');
+  const diagnostics = ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => diagnostic.file?.fileName.startsWith(appFolder));
+  assert.deepEqual(
+    diagnostics.map((diagnostic) =>
+      ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+    ),
+    [],
+  );
+  assert.ok(
+    program
+      .getSourceFiles()
+      .some((file) =>
+        file.fileName.endsWith('/packages/evlog/src/hono/request-logging.ts'),
+      ),
+    'the program did not read the source of @zukhruf/evlog',
+  );
+});
+
+test('the log files go to LOG_DIR, and pretty output follows LOG_PRETTY, and the environment comes from DEPLOYMENT_ENVIRONMENT', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -802,15 +910,45 @@ test('the log files go to LOG_DIR, and pretty output follows LOG_PRETTY, with no
   assert.match(logging, /^const logDir = process\.env\.LOG_DIR;$/m);
   assert.match(
     logging,
-    /const fileDrain =\n\s+logDir === undefined\n\s+\? undefined\n\s+: createDrainPipeline<DrainContext>\(\{ batch: \{ size: 1 \} \}\)\(\n\s+createFsDrain\(\{\n\s+dir: logDir,/,
+    /const file =\n\s+logDir === undefined\n\s+\? undefined\n\s+: new FileSink\(\{\n\s+directory: logDir,/,
   );
   assert.match(logging, /^ {2}pretty: process\.env\.LOG_PRETTY === 'true',$/m);
-  assert.doesNotMatch(logging, /environment:|NODE_ENV/);
+  assert.match(
+    logging,
+    /^ {4}environment: process\.env\.DEPLOYMENT_ENVIRONMENT,$/m,
+  );
+  assert.doesNotMatch(logging, /NODE_ENV/);
   const env = tree.read('apps/backend/src/env.ts', 'utf-8') ?? '';
+  assert.match(
+    env,
+    /^ {2}DEPLOYMENT_ENVIRONMENT: z\.enum\(\['local', 'test', 'production'\]\),$/m,
+  );
   assert.match(env, /^ {2}LOG_DIR: z\.string\(\)\.min\(1\)\.optional\(\),$/m);
   assert.match(
     env,
     /^ {2}LOG_PRETTY: z\.enum\(\['true', 'false'\]\)\.optional\(\),$/m,
+  );
+  assert.match(
+    tree.read('apps/backend/.env.example', 'utf-8') ?? '',
+    /^DEPLOYMENT_ENVIRONMENT=local$/m,
+  );
+});
+
+test('logging.ts writes only the facts of the app: the level, the request id, the route and the redaction come from @zukhruf/evlog', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
+  assert.match(logging, /^ {2}extends: serverPreset\(\),$/m);
+  assert.doesNotMatch(
+    logging,
+    /levelFromStatus|requestId|routePath|matchedRoutes|logError|'password'|'token'/,
+  );
+  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
+  assert.match(
+    app,
+    /app\.use\(\n(?:\s+\/\/.*\n)*\s+contextStorage\(\),\n\s+requestLogging\(config\),/,
   );
 });
 

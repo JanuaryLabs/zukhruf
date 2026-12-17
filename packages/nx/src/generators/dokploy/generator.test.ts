@@ -500,14 +500,14 @@ test('a second run changes nothing', async () => {
   assert.deepEqual(changes(tree), firstRun);
 });
 
-test('a first run writes main.tf as a call of the dokploy-stack module at ref=main, with the marker as the last line of env', async () => {
+test('a first run writes main.tf as a call of the dokploy-stack module at ref=main, with DEPLOYMENT_ENVIRONMENT production and the marker as the last line of env', async () => {
   const tree = await workspace();
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
   assert.match(
     read(tree, `${production}/main.tf`),
-    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}PUBLIC_HOST {5}= local\.host\n {4}ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
+    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}PUBLIC_HOST {5}= local\.host\n {4}ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"\n {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
   );
   assert.match(
     read(tree, `${production}/outputs.tf`),

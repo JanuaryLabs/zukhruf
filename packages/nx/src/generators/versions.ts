@@ -60,7 +60,7 @@ export const appPackageVersions = {
   evlog: '2.40.1',
   hono: '5.0.3',
   zod: '4.6.7',
-  // pair: the generated client imports it. sdk-it 0.53.10 writes ^4.0.1 in
+  // pair: the generated client imports it. sdk-it 0.53.14 writes ^4.0.1 in
   // the client manifest, so the web app takes the same version.
   'fast-content-type-parse': '4.0.1',
   // react-app and ui-package: React, Vite, Tailwind, the React lint plugins

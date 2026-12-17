@@ -20,6 +20,18 @@ export const stackModuleSource =
 export const envMarker = '# Generators add env keys above this line.';
 
 /**
+ * The lines of the env map that label each log event of the deployed app
+ * production: node-app's env.ts requires DEPLOYMENT_ENVIRONMENT (#6701). The
+ * comment line ends the alignment group of tofu fmt, so the key keeps one
+ * space before its `=`. mainTf writes them, and a migration adds them above
+ * the marker of a main.tf that has no DEPLOYMENT_ENVIRONMENT.
+ */
+export const deploymentEnvironmentStackEnv = [
+  '# The environment on each log event of the app.',
+  'DEPLOYMENT_ENVIRONMENT = "production"',
+] as const;
+
+/**
  * The Postgres of the deployed stack. The prisma generator's compose.dev.yml
  * runs the same image, so development and production run one major version.
  */
@@ -393,6 +405,7 @@ ${databaseInput}${registryInput}
   env = {
     PUBLIC_HOST     = local.host
     ALLOWED_ORIGINS = "https://\${local.host}"
+    ${deploymentEnvironmentStackEnv.join('\n    ')}
     ${envMarker}
   }
 }

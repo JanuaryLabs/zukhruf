@@ -33,20 +33,22 @@ export function scriptsTsconfig(rootOffset: string) {
   };
 }
 
-export const appTs = `import { evlog } from 'evlog/hono';
+export const appTs = `import { requestLogging } from '@zukhruf/evlog/hono';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
 import { contextStorage } from 'hono/context-storage';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 
-import { evlogMiddlewareOptions, evlogRequestContext } from './logging.ts';
+import { config } from './logging.ts';
 
 const app = new Hono();
 
 app.use(
-  evlog(evlogMiddlewareOptions),
-  evlogRequestContext(),
+  // requestLogging() and the \`output\` helpers of @sdk-it/hono/runtime read
+  // the request through the context storage.
+  contextStorage(),
+  requestLogging(config),
   // A browser origin gets CORS only when ALLOWED_ORIGINS lists it, in every
   // setup.
   cors({
@@ -61,8 +63,6 @@ app.use(
     },
     credentials: true,
   }),
-  // Required by @sdk-it/hono/runtime's \`output\` helpers.
-  contextStorage(),
 );
 
 app.use('/api/*', compress());
@@ -87,8 +87,8 @@ app.notFound((c) =>
   ),
 );
 
-// The evlog middleware logs the error that reaches here, its cause included,
-// and logging.ts sets the level from the status.
+// requestLogging() logs the error that reaches here, its cause included, and
+// sets the level from the status.
 app.onError((error, c) => {
   if (error instanceof HTTPException) {
     return c.json({ error: error.message, cause: error.cause }, error.status);
@@ -130,7 +130,7 @@ test('rejects unknown API routes with a JSON cause', async () => {
 export function envTs(port: number): string {
   return `import z from 'zod';
 
-import { logError } from './logging.ts';
+import { flushLogs, log } from './logging.ts';
 
 const env = z.object({
   PORT: z.string().optional().default('${port}'),
@@ -144,22 +144,25 @@ const env = z.object({
   // Dockerfile). /api/healthz reports it, so a deploy can tell the new
   // container from the old one. A process that is not an image has none.
   BUILD_SHA: z.string().min(1).optional(),
-  // logging.ts reads these two before this check runs. The folder of the log
-  // files (unset: no file), and \`true\` for readable logs (unset: JSON lines).
+  // logging.ts reads these three, and BUILD_SHA, before this check runs. The
+  // environment on each log event, which evlog would otherwise take from the
+  // Node environment, production in every setup (ADR 0016). The folder of the
+  // log files (unset: no file), and \`true\` for readable logs (unset: JSON
+  // lines).
+  DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'test', 'production']),
   LOG_DIR: z.string().min(1).optional(),
   LOG_PRETTY: z.enum(['true', 'false']).optional(),
 });
 
 const parsed = env.safeParse(process.env);
 if (!parsed.success) {
-  logError(
-    {
-      event: 'environment.validation.failed',
-      message:
-        'Please check that all required environment variables are correctly set.',
-    },
-    parsed.error,
-  );
+  log.error({
+    event: 'environment.validation.failed',
+    message:
+      'Please check that all required environment variables are correctly set.',
+    error: parsed.error,
+  });
+  await flushLogs();
   process.exit(1);
 }
 // Reassigning process.env to a plain object keeps the parsed (non-string)
@@ -174,50 +177,14 @@ declare global {
 `;
 }
 
-/** The import of the route step of evlogRequestContext in logging.ts. */
-export const answeringRouteImport =
-  "import { matchedRoutes } from 'hono/route';";
-
-/**
- * The step of evlogRequestContext in logging.ts that stamps the route that
- * answered on the wide event, after `await next()`.
- */
-export const answeringRouteStep = `    // Hono 5 restores c.req.routeIndex when next() returns, so routePath()
-    // here names this middleware, and routePath(context, -1) the last matched
-    // route, such as the UI's catch-all. The route that answered is the first
-    // matched one whose handler takes no next, the test hono/route's own
-    // example uses to tell a handler from a middleware.
-    const answered = matchedRoutes(context).find(
-      ({ handler }) => handler.length < 2,
-    );
-    if (answered) {
-      requestLogger?.set({ route: answered.path });
-    }
-`;
-
 export function loggingTs(name: string): string {
-  return `import { randomUUID } from 'node:crypto';
-
-import {
-  type DrainContext,
-  type EnrichContext,
-  createLogger,
-  defineEvlog,
-  initLogger,
-  toLoggerConfig,
-  toMiddlewareOptions,
-} from 'evlog';
-import { createFsDrain } from 'evlog/fs';
-import type { EvlogHonoOptions, EvlogVariables } from 'evlog/hono';
-import { createDrainPipeline } from 'evlog/pipeline';
-import type { MiddlewareHandler } from 'hono';
-${answeringRouteImport}
+  return `import { FileSink, serverPreset } from '@zukhruf/evlog';
+import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
+import type { EvlogVariables } from 'evlog/hono';
 
 declare module 'hono' {
   interface ContextVariableMap {
-    // Optional: an \`exclude\`d route has no request logger at all.
-    log?: EvlogVariables['Variables']['log'];
-    requestId?: string;
+    log: EvlogVariables['Variables']['log'];
   }
 }
 
@@ -225,97 +192,37 @@ declare module 'hono' {
 // runs before the environment is validated and reads the raw variables. The
 // log files go to LOG_DIR when it is set.
 const logDir = process.env.LOG_DIR;
-const fileDrain =
+const file =
   logDir === undefined
     ? undefined
-    : createDrainPipeline<DrainContext>({ batch: { size: 1 } })(
-        createFsDrain({
-          dir: logDir,
-          maxFiles: 7,
-          maxSizePerFile: 10 * 1024 * 1024,
-        }),
-      );
+    : new FileSink({
+        directory: logDir,
+        maxFiles: 7,
+        maxBytesPerFile: 10 * 1024 * 1024,
+      });
 
-// evlog derives the level from the log calls, not from the response status:
-// its Hono middleware logs each error that onError handled at error, and a
-// handler that *returns* a 5xx logs at info. Enrichment runs after emit and
-// before output and drain, with a mutable event. As the OpenTelemetry HTTP
-// conventions treat a server span, a 4xx is the client's error: it logs at
-// warn, and its error keeps the name, message, status and cause, not the
-// stack.
-function levelFromStatus({ event, response }: EnrichContext): void {
-  const status = response?.status;
-  if (status === undefined) return;
-  if (status >= 500) {
-    event.level = 'error';
-  } else if (status >= 400 && event.level === 'error') {
-    event.level = 'warn';
-    if (typeof event.error === 'object' && event.error !== null) {
-      Reflect.deleteProperty(event.error, 'stack');
-    }
-  }
-}
-
-const config = defineEvlog({
+// serverPreset() sets the level from the status and redacts secrets.
+export const config = defineEvlog({
+  extends: serverPreset(),
   service: '${name}',
+  env: {
+    environment: process.env.DEPLOYMENT_ENVIRONMENT,
+    commitHash: process.env.BUILD_SHA,
+  },
   // Readable logs when LOG_PRETTY is true, JSON lines otherwise.
   pretty: process.env.LOG_PRETTY === 'true',
-  redact: {
-    paths: [
-      'authorization',
-      'cookie',
-      'set-cookie',
-      'password',
-      'token',
-      'apiKey',
-      'connectionString',
-      'databaseUrl',
-    ],
-  },
-  drain: fileDrain,
+  plugins: file === undefined ? [] : [file.plugin()],
   // evlog globs: \`*\` stops at \`/\`, \`**\` crosses it.
   exclude: ['/api/healthz', '/assets/**'],
-  enrich: levelFromStatus,
 });
 
 initLogger(toLoggerConfig(config));
 
-export const evlogMiddlewareOptions: EvlogHonoOptions =
-  toMiddlewareOptions(config);
-
 export async function flushLogs(): Promise<void> {
-  await fileDrain?.flush();
+  await file?.flush();
 }
 
-// Gives every request one id (inbound X-Request-Id or a fresh UUID) that is
-// echoed on the response, available as a context variable, and stamped on the
-// wide event together with the matched route template. Register right after
-// evlog() and before routes.
-export function evlogRequestContext(): MiddlewareHandler {
-  return async (context, next) => {
-    const requestId = context.req.header('x-request-id') ?? randomUUID();
-    context.set('requestId', requestId);
-    context.header('X-Request-Id', requestId);
-    const requestLogger = context.get('log');
-    requestLogger?.set({ requestId });
-
-    await next();
-
-${answeringRouteStep}  };
-}
-
-export function logError(
-  context: Record<string, unknown>,
-  error: unknown,
-): void {
-  const event = createLogger(context);
-  event.error(
-    Error.isError(error)
-      ? error
-      : new Error('Non-Error value thrown', { cause: error }),
-  );
-  event.emit();
-}
+export { log } from 'evlog';
 `;
 }
 
@@ -348,10 +255,9 @@ import './startup.ts';
 
 import { createTerminus } from '@godaddy/terminus';
 import { serve } from '@hono/node-server';
-import { log } from 'evlog';
 
 import app from './app.ts';
-import { flushLogs, logError } from './logging.ts';
+import { flushLogs, log } from './logging.ts';
 
 const port = Number.parseInt(process.env.PORT ?? '3000', 10);
 // HOST is required (env.ts). .env binds 127.0.0.1: the dual-stack wildcard
@@ -379,12 +285,12 @@ createTerminus(server, {
 });
 
 process.on('uncaughtException', (error) => {
-  logError({ event: 'server.uncaught-exception' }, error);
+  log.error({ event: 'server.uncaught-exception', error });
   process.kill(process.pid, 'SIGTERM');
 });
 
 process.on('unhandledRejection', (reason) => {
-  logError({ event: 'server.unhandled-rejection' }, reason);
+  log.error({ event: 'server.unhandled-rejection', error: reason });
   process.kill(process.pid, 'SIGTERM');
 });
 `;
@@ -394,6 +300,15 @@ export const startupTs = `import './env.ts';
 // Boot module: connect stores, run migrations, and start queues or workers here
 // before the app serves. Empty until the product needs it.
 export {};
+`;
+
+/**
+ * The lines of .env.example that set the environment on each log event. The
+ * generator ends the file with them, and a migration adds them to a file
+ * that has no DEPLOYMENT_ENVIRONMENT.
+ */
+export const deploymentEnvironmentEntry = `# The environment on each log event: local, test or production.
+DEPLOYMENT_ENVIRONMENT=local
 `;
 
 export function envExample(port: number, name: string): string {
@@ -412,7 +327,7 @@ ALLOWED_ORIGINS=
 LOG_DIR=.evlog/logs/${name}
 # true prints readable logs; unset prints JSON lines.
 LOG_PRETTY=true
-`;
+${deploymentEnvironmentEntry}`;
 }
 
 export interface DockerfileOptions {
@@ -495,7 +410,7 @@ node_modules
 `;
 
 /**
- * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.10) writes
+ * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.14) writes
  * it: sdk-it analyzes the Hono routes that the tsconfig reaches.
  */
 export function openapiTs(name: string): string {
@@ -514,7 +429,7 @@ export default defineOpenApi({
 }
 
 /**
- * The sdk-it config, as \`sdk-it init\` (0.53.10) writes it. \`name\` is the
+ * The sdk-it config, as \`sdk-it init\` (0.53.14) writes it. \`name\` is the
  * client's name (\`backend\` exports \`createBackend\`), and the client goes to
  * the default output, ./.sdk-it.
  */
@@ -546,7 +461,7 @@ export default defineConfig({
 export const buildDepsTarget = { dependsOn: ['^build'] };
 
 /**
- * The committed stub of the generated client. \`sdk-it generate\` (0.53.10,
+ * The committed stub of the generated client. \`sdk-it generate\` (0.53.14,
  * project mode) keeps an existing package.json and assigns only its own
  * fields into it: name, version 0.0.1, type, main, module, types,
  * \`publishConfig.access\`, the two \`exports\` entries, and the dependencies

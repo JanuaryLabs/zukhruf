@@ -42,6 +42,8 @@ async function migratedWorkspace(): Promise<Tree> {
     return manifest;
   });
   updateJson(tree, backendPath, (manifest: Manifest) => {
+    // Meddit's backend had no @zukhruf/evlog, which node-app pins since #6701.
+    delete manifest.dependencies['@zukhruf/evlog'];
     manifest.dependencies['@zukhruf/async'] = '0.8.74';
     manifest.dependencies['@zukhruf/authentication'] = '^0.8.61';
     manifest.devDependencies = {

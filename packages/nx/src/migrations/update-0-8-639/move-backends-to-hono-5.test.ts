@@ -6,7 +6,11 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { captureLogs } from '../../testing/logger.ts';
-import moveBackendsToHono5 from './move-backends-to-hono-5.ts';
+import moveBackendsToHono5, {
+  answeringRouteImport,
+  answeringRouteStep,
+} from './move-backends-to-hono-5.ts';
+import { loggingTsBefore } from './written-before-evlog.ts';
 
 const manifestPath = 'apps/backend/package.json';
 const loggingPath = 'apps/backend/src/logging.ts';
@@ -36,6 +40,9 @@ const hono4Step = `    await next();
     }
   };`;
 
+/** The logging.ts that node-app wrote for Hono 5, before @zukhruf/evlog (#6701). */
+const hono5Logging = loggingTsBefore('backend');
+
 /** A backend as node-app 0.8.633 wrote it: hono 4 pins and the routePath() step. */
 async function hono4Backend(): Promise<Tree> {
   const tree = generatorTree();
@@ -44,17 +51,13 @@ async function hono4Backend(): Promise<Tree> {
     ...manifest,
     dependencies: { ...manifest.dependencies, ...hono4Pins },
   }));
-  const logging = tree.read(loggingPath, 'utf-8') ?? '';
-  const step = logging.indexOf('    await next();\n');
-  const end = logging.indexOf('  };', step) + '  };'.length;
-  assert.ok(step !== -1, 'logging.ts has no await next()');
+  const hono5Step = `    await next();\n\n${answeringRouteStep}  };`;
+  assert.ok(hono5Logging.includes(hono5Step), 'logging.ts has no route step');
   tree.write(
     loggingPath,
-    logging
-      .slice(0, step)
-      .replace("import { matchedRoutes } from 'hono/route';", hono4Import) +
-      hono4Step +
-      logging.slice(end),
+    hono5Logging
+      .replace(answeringRouteImport, hono4Import)
+      .replace(hono5Step, hono4Step),
   );
   return tree;
 }
@@ -70,10 +73,7 @@ test('a backend that node-app wrote for hono 4 gets the pins and the route step 
     readJson<Manifest>(tree, manifestPath),
     readJson<Manifest>(today, manifestPath),
   );
-  assert.equal(
-    tree.read(loggingPath, 'utf-8'),
-    today.read(loggingPath, 'utf-8'),
-  );
+  assert.equal(tree.read(loggingPath, 'utf-8'), hono5Logging);
   assert.deepEqual(
     logs.info.map(([message]) => message),
     [

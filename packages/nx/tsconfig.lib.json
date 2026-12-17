@@ -28,6 +28,9 @@
     },
     {
       "path": "../testing/tsconfig.lib.json"
+    },
+    {
+      "path": "../evlog/tsconfig.lib.json"
     }
   ]
 }

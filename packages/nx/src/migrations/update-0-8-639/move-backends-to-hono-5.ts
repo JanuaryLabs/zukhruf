@@ -1,10 +1,6 @@
 import { type Tree, formatFiles, joinPathFragments, logger } from '@nx/devkit';
 import { lt, minVersion, validRange } from 'semver';
 
-import {
-  answeringRouteImport,
-  answeringRouteStep,
-} from '../../generators/node-app/files.ts';
 import { appPackageVersions } from '../../generators/versions.ts';
 import { projectRootsWith, updateJsonIfChanged } from '../workspace.ts';
 
@@ -31,6 +27,31 @@ const hono4Step = `    // routePath() with the default index reads the handler t
     const matchedPath = routePath(context);
     if (matchedPath) {
       requestLogger?.set({ route: matchedPath });
+    }
+`;
+
+/**
+ * The import of the route step of evlogRequestContext for Hono 5. node-app
+ * wrote it until the backend imported @zukhruf/evlog, whose requestLogging()
+ * stamps the route (#6701); move-backends-to-zukhruf-evlog replaces the file.
+ */
+export const answeringRouteImport =
+  "import { matchedRoutes } from 'hono/route';";
+
+/**
+ * The step of evlogRequestContext in logging.ts that stamps the route that
+ * answered on the wide event, after `await next()`, on Hono 5.
+ */
+export const answeringRouteStep = `    // Hono 5 restores c.req.routeIndex when next() returns, so routePath()
+    // here names this middleware, and routePath(context, -1) the last matched
+    // route, such as the UI's catch-all. The route that answered is the first
+    // matched one whose handler takes no next, the test hono/route's own
+    // example uses to tell a handler from a middleware.
+    const answered = matchedRoutes(context).find(
+      ({ handler }) => handler.length < 2,
+    );
+    if (answered) {
+      requestLogger?.set({ route: answered.path });
     }
 `;
 
