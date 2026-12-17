@@ -199,6 +199,9 @@
     },
     {
       "path": "./packages/model-discovery"
+    },
+    {
+      "path": "./packages/evlog"
     }
   ]
 }

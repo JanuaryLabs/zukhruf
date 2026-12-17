@@ -1,0 +1,96 @@
+{
+  "name": "@zukhruf/evlog",
+  "version": "0.8.70",
+  "private": true,
+  "description": "Set up evlog the same way in every Node server that uses Hono: the log level from the HTTP status, redaction, sinks over evlog's adapters, the route template on each wide event, and one wide event for work outside a request.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/evlog"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/evlog#readme",
+  "keywords": [
+    "evlog",
+    "logging",
+    "wide-event",
+    "structured-logging",
+    "hono",
+    "opentelemetry",
+    "better-auth",
+    "google-cloud-logging",
+    "redaction"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./better-auth": {
+      "@zukhruf/source": "./src/better-auth/index.ts",
+      "types": "./dist/better-auth/index.d.ts",
+      "import": "./dist/better-auth/index.js",
+      "default": "./dist/better-auth/index.js"
+    },
+    "./google-cloud": {
+      "@zukhruf/source": "./src/google-cloud/index.ts",
+      "types": "./dist/google-cloud/index.d.ts",
+      "import": "./dist/google-cloud/index.js",
+      "default": "./dist/google-cloud/index.js"
+    },
+    "./hono": {
+      "@zukhruf/source": "./src/hono/index.ts",
+      "types": "./dist/hono/index.d.ts",
+      "import": "./dist/hono/index.js",
+      "default": "./dist/hono/index.js"
+    },
+    "./opentelemetry": {
+      "@zukhruf/source": "./src/opentelemetry/index.ts",
+      "types": "./dist/opentelemetry/index.d.ts",
+      "import": "./dist/opentelemetry/index.js",
+      "default": "./dist/opentelemetry/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "dependencies": {
+    "@zukhruf/async": "*"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "better-auth": "^1.7.30",
+    "evlog": "^2.40.1",
+    "hono": "^5.0.3"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "better-auth": "^1.7.30",
+    "evlog": "^2.40.1",
+    "hono": "^5.0.3"
+  },
+  "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "better-auth": {
+      "optional": true
+    },
+    "hono": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
