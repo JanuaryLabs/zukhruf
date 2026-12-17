@@ -1,0 +1,34 @@
+# Three gaps of evlog are worked around here until evlog fixes them
+
+Status: Accepted 2026-12-17 (backlog #6717).
+
+Decision-makers: Ezz ("Inside our package and document that this is till the upstream work is merged", 2026-12-17).
+
+evlog 2.40.1 has no extension point for three needs of the servers:
+
+1. **Fields on every event.** `initLogger` keeps only 5 `env` fields (`service`, `environment`, `version`, `commitHash`, `region`; `audit-*.mjs:769-780`), and a bare event runs no plugin (`audit-*.mjs:872-913`). text2sql needs a `component` field on every event (`packages/logging/src/index.ts:260-274`). pino has `base` for this (`pino.d.ts:635`).
+2. **The keys of a Node error.** The serializer keeps a fixed list of keys (`serialize-error-*.mjs:5-16`), so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. An enricher never sees the original error (`EnrichContext`, `audit-*.d.mts:382-396`). text2sql keeps them with its own code (`index.ts:125-168`). pino-std-serializers copies each own key (`lib/err.js:24-37`).
+3. **Google Cloud Logging.** evlog has no adapter for it. virtual-care writes one (`gcp-drain.ts:20-114`).
+
+## Decision
+
+The package works around each gap until evlog merges a fix:
+
+1. `serverPreset({ fields })` adds the fields in an enricher, for request events and `withWideEvent()` events. `LogSinks` adds them to each event that it delivers, so a bare event also has them in each sink, but not in evlog's own console output.
+2. `serverPreset()` holds an `extendLogger` plugin that copies the Node keys into the event before evlog serializes the error, as text2sql does (`index.ts:81-92`). A bare `log.error()` still loses them.
+3. `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout.
+
+Each workaround is listed in the README with its evidence. When evlog ships a fix, the package removes the workaround and keeps its own API, so no app changes.
+
+## Considered Options
+
+- **Pull requests to evlog first, and wait for them.** The servers would wait for an outside release.
+- **Leave the gaps.** The fields, the error keys and the Cloud Logging sink would stay copied in the apps.
+
+## Consequences
+
+- Each workaround is code that evlog should own. Each evlog release is read for a fix that lets the package drop one.
+
+## Confirmation
+
+- The evlog 2.40.1 lines above, read on 2026-12-17.

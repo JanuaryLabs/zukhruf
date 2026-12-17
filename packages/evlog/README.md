@@ -1,0 +1,315 @@
+# @zukhruf/evlog
+
+> **Design for review.** This is the API on paper. No code exists yet. Ezz reviewed it in chat on 2026-12-17 and ruled on each open split (backlog #6717). The paper was written from a survey of 22 Hono servers in 20 repos on 2026-12-17 and from the source of evlog 2.40.1, the latest stable release.
+
+Set up [evlog](https://github.com/hugorcd/evlog) the same way in every Node server that uses Hono. evlog writes one **wide event** for each request: one structured record with every field that the request collected. This package gives the parts that each server wrote again for itself: the log level from the HTTP status, the redaction rules, the sinks that send events to a log store, the route template on each event, and one wide event for work outside a request. An app keeps only its own facts: its service name, its excluded routes, its own redaction paths and the field list that it sends to a remote store.
+
+The package uses only evlog's own extension points: an evlog config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`), evlog's adapters, and evlog's toolkit for a unit of work. Where evlog has no extension point for a need, the package works around it until evlog fixes it upstream. [Workarounds until evlog fixes them](#workarounds-until-evlog-fixes-them) lists each one.
+
+The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
+
+## Use it
+
+```sh
+npm install @zukhruf/evlog evlog hono
+```
+
+```ts title="src/logging.ts"
+import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
+
+import { LogSinks, serverPreset } from '@zukhruf/evlog';
+
+const sinks = new LogSinks({
+  file: {
+    directory: '.evlog/logs/api',
+    maxFiles: 7,
+    maxBytesPerFile: 10 * 2 ** 20,
+  },
+});
+
+export const config = defineEvlog({
+  extends: serverPreset(),
+  service: 'api',
+  env: {
+    environment: process.env.DEPLOYMENT_ENVIRONMENT,
+    commitHash: process.env.BUILD_SHA,
+  },
+  plugins: sinks.plugins(),
+  exclude: ['/api/healthz', '/assets/**'],
+});
+
+initLogger(toLoggerConfig(config));
+export { sinks };
+export { log } from 'evlog';
+```
+
+```ts title="src/app.ts"
+import { Hono } from 'hono';
+import { contextStorage } from 'hono/context-storage';
+
+import { requestLogging } from '@zukhruf/evlog/hono';
+
+import { config } from './logging.ts';
+
+const app = new Hono();
+app.use(contextStorage(), requestLogging(config));
+```
+
+The `@zukhruf/nx` node-app generator writes these two files. The app owns them after that.
+
+## Set up logging in a Hono server
+
+`requestLogging(config)` is one middleware. Inside it, the order is fixed: evlog's Hono middleware, then Hono's `requestId()`, then the route template, then the status of a request that the client left. An app cannot put these parts in the wrong order ([ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)).
+
+| Part               | What it does                                                                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| evlog's middleware | Starts the wide event. It reads an incoming `x-request-id`, or makes one. It logs the error that the app's `onError` handled (`evlog/hono` `index.mjs:55`), so `onError` never logs it again.      |
+| request id         | Hono's `requestId()` with a generator that returns evlog's id. The `X-Request-Id` that a client reads finds the wide event.                                                                        |
+| route template     | After the handler, sets `route` to the matched route (`routePath()`), the OpenTelemetry `http.route`. A route that a handler set earlier wins, such as an auth operation behind a catch-all route. |
+| client left        | When the request's signal is aborted, the response is 499 (client closed request), and the level rule logs it at `warn`.                                                                           |
+
+The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
+
+`wideEventRoute()` gives the route of the current wide event. An OpenTelemetry HTTP middleware uses it to name the server span, so the span and the logs group by the same route:
+
+```ts
+httpInstrumentationMiddleware({ getRoute: () => wideEventRoute() });
+```
+
+## Choose the log level from the status
+
+`serverPreset()` holds the plugin `level-from-status` ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)):
+
+| Response                | Level                                       | Error on the event                              |
+| ----------------------- | ------------------------------------------- | ----------------------------------------------- |
+| 5xx, returned or thrown | `error`                                     | kept, with its stack                            |
+| 4xx, thrown             | `warn`                                      | kept: name, message, status, cause; no stack    |
+| 4xx, returned           | the level of the log calls (`info` if none) | kept without the stack, if a handler logged one |
+| 1xx to 3xx              | the level of the log calls                  | unchanged                                       |
+
+The rule runs only inside evlog's request pipeline, a wide event of `withWideEvent()` included. evlog runs no plugin on an event of a bare `log.info()`.
+
+## Enrich each request
+
+`serverPreset()` registers evlog's default enrichers as the plugin `default-enrichers` (`createDefaultEnrichers()` of `evlog/enrichers`): the user agent, the request and response sizes, the trace context of an incoming `traceparent` header, and the geo data of platform headers. They are on in every app, Meddit included (Ezz, 2026-12-17; [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md)). They are a plugin, not the `enrich` option, because `toLoggerConfig()` keeps `plugins` and drops `enrich` (`define-*.mjs:93-112`).
+
+## Redact secrets
+
+`serverPreset()` turns on redaction with:
+
+- evlog's built-in maskers: `bearer`, `iban`, `creditCard`, `email`, `ipv4`, `phone`, `jwt`, `secrets`, and the ones that evlog leaves off: `urlPassword`, `privateKey`, `apiKeys`.
+- The paths of every server: `authorization`, `cookie`, `set-cookie`, `apiKey`, `connectionString`, `databaseUrl`, `pwd`, `api_key`, `*_api_key`.
+- Patterns for secrets in free text: an environment assignment (`TOKEN=…`), a `key: value` secret, a `--password` flag, a header line, a token in a query string.
+
+An app adds its own paths in its config. evlog concatenates `redact.paths` and `redact.patterns` of the config with those of the preset (`defineEvlog` `extends`).
+
+## Send events to a log store
+
+`LogSinks` takes evlog's own adapters. It writes no adapter of its own, except the one that evlog does not have ([ADR 0003](./docs/adr/0003-log-sinks-compose-evlog-adapters-report-drops-as-a-warning-and-flush-remote-sinks-first.md)).
+
+```ts
+import { createBetterStackDrain } from 'evlog/better-stack';
+import { createOTLPDrain } from 'evlog/otlp';
+import { createSentryDrain } from 'evlog/sentry';
+
+import { AllowedFields, LogSinks } from '@zukhruf/evlog';
+
+const sinks = new LogSinks({
+  file: {
+    directory: process.env.LOG_DIR,
+    maxFiles: 7,
+    maxBytesPerFile: 10 * 2 ** 20,
+  },
+  remote: {
+    otlp: {
+      send: createOTLPDrain({
+        recordShape: 'compact',
+        semanticConventions: false,
+      }),
+      fields: new AllowedFields([
+        'route',
+        'status',
+        'error.name',
+        'error.code',
+      ]),
+    },
+    'better-stack': { send: createBetterStackDrain() },
+    sentry: { send: createSentryDrain({ issues: true }) },
+  },
+});
+```
+
+For each sink, `LogSinks`:
+
+1. Wraps the adapter in evlog's `createDrainPipeline`, and registers it as `drainPlugin(<name>)`.
+2. Gives a remote sink the event projected to its `AllowedFields`, when it has them. The file sink keeps the whole event: it stays on the machine.
+3. Creates the file sink's folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
+4. Reports each batch that a pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A batch that a remote sink drops is also written as an event into the file sink.
+5. On `flush()` and on `[Symbol.asyncDispose]()`, flushes the remote sinks first, then the file sink, so the file also holds the record of a remote drop.
+
+Call `sinks.flush()` from the shutdown hook of the server (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error.
+
+## Log work outside a request
+
+`withWideEvent(name, work)` writes one wide event for one unit of work: a boot phase, a job, a shutdown ([ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md)).
+
+```ts
+await withWideEvent('database.migrate', async (log) => {
+  log.set({ migrations: pending.length });
+  await migrate();
+});
+```
+
+The event has the name, the duration and the outcome. A throw logs the error at `error` and throws it again. Inside the work, `useLogger()` gives the same logger. Every plugin runs on the event, as on a request.
+
+## Take logs from the browser
+
+`clientLogs({ budget, clock })` is a Hono route that takes events from the app's own pages ([ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md)):
+
+```ts
+app.route(
+  '/api/client-logs',
+  clientLogs({ budget: { events: 500, windowMs: 60_000 }, clock }),
+);
+```
+
+It follows the contract of evlog's own ingest route for Nuxt (`runtime/server/routes/_evlog/ingest.post.mjs`): it refuses a request whose `sec-fetch-site` is not `same-origin` (403), checks the payload and its level, emits each event with `source: 'client'`, and calls the `onClientLog` hook of each plugin. It adds a budget of events for each time window (429 past it), because a broken page can send without end. The clock is an input (root [ADR 0004](../../docs/adr/0004-a-library-that-waits-takes-the-clock-as-an-input.md)).
+
+## Link logs to traces
+
+`traceContext()` of `@zukhruf/evlog/opentelemetry` sets `traceId` and `spanId` of each wide event from the active OpenTelemetry span. evlog's own trace enricher reads only an incoming `traceparent` header, so a request's server span and a job's span do not reach the event without this plugin. Register it after `serverPreset()`'s plugins, so it overwrites the ids that the header gave.
+
+## Name auth operations
+
+better-auth answers every auth call under one catch-all route (`/api/auth/*`). Call `nameAuthOperation(ctx)` of `@zukhruf/evlog/better-auth` in the app's `hooks.before`. It sets `route` to the endpoint's template, such as `/api/auth/reset-password/:token`, so no token reaches the log. A better-auth plugin cannot do it: the app's own `hooks.before` runs before the hooks of a plugin (better-auth `dispatch.mjs:162-188`).
+
+`betterAuthLogger()` gives better-auth's `logger` option, so better-auth's own messages become evlog events.
+
+## Log from a CLI or a daemon
+
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `LogSinks` and `withWideEvent()` only.
+
+## Log from a library
+
+A library that logs declares `evlog` as a peer dependency of the host's major version. It calls `log`, `createLogger` or `useLogger`, and never `initLogger`. evlog keeps one config for the whole process (`globalThis[Symbol.for('evlog.registry.v2')]`), and the last `initLogger` clears the drains of every copy. A library needs nothing from this package.
+
+## Workarounds until evlog fixes them
+
+Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
+
+| Gap in evlog 2.40.1                                                                                                                                                  | Evidence                               | Workaround here                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                           | `audit-*.mjs:769-780, 872-913`         | `serverPreset({ fields })` adds the fields in an enricher (request and `withWideEvent()` events), and `LogSinks` adds them to each event that it delivers (bare `log.*` events). |
+| The error serializer keeps a fixed list of keys, so `errno`, `syscall`, `path`, `exitCode`, `signalName`, `command` and the members of an `AggregateError` are lost. | `serialize-error-*.mjs:5-16`           | `serverPreset()` holds an `extendLogger` plugin that copies those keys into the event before evlog serializes the error. A bare `log.error()` still loses them.                  |
+| evlog has no adapter for Google Cloud Logging.                                                                                                                       | `dist/adapters/` lists no such adapter | `createCloudLoggingDrain()` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines to stdout (`severity`, `logging.googleapis.com/trace`).                |
+
+## Errors
+
+| Error                | When                                                                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LogsDroppedWarning` | A sink's pipeline dropped a batch: the store refused it, or the buffer was full. It is emitted with `process.emitWarning`, not thrown. Listen to the process `'warning'` event to route it elsewhere. |
+
+## What the package does not do
+
+- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `LogSinks` takes them.
+- **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them.
+- **It has no browser logger.** The browser side is `evlog/browser`.
+- **It does not choose which fields leave the machine.** Each app gives its own `AllowedFields`.
+- **It does not route alerts.** An alert channel, such as ntfy, is a sink that the app gives to `LogSinks`.
+- **It does not support a framework other than Hono.** Every server in scope uses Hono (#6717).
+
+## Who uses it
+
+| Consumer                                                      | How                                                                                                  | Record                            |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
+| Meddit backend                                                | Every part: sinks with OTLP and file, `traceContext()`, `nameAuthOperation()`                        | meddit #9017                      |
+| text2sql (`@stdlib/logging`)                                  | `serverPreset({ fields })`, OTLP sink, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
+| semantic-layer server                                         | Better Stack and Sentry sinks                                                                        | semantic-layer #9018              |
+| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
+| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
+| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `LogSinks` file sink                                             | agent-plugin #9019                |
+
+datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
+
+## The same concepts in other systems
+
+| Concept                              | Other systems                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Level from the HTTP status           | Serilog.AspNetCore `RequestLoggingOptions.GetLevel`; the OpenTelemetry HTTP semantic conventions (a 4xx leaves a server span's status unset) |
+| One request-logging middleware       | ASP.NET Core `app.UseHttpLogging()`; Serilog `app.UseSerilogRequestLogging()`                                                                |
+| Fields on every event                | pino `base` (`pino.d.ts:635`); Go `slog.Logger.With`                                                                                         |
+| Keep every key of an error           | pino-std-serializers `err` copies each own key and the members of an `AggregateError` (`lib/err.js:24-37`)                                   |
+| Trace ids on log records             | `@opentelemetry/instrumentation-pino` reads `trace.getSpan(context.active())` (`instrumentation.mjs:80`)                                     |
+| Sinks and a report of their failures | Serilog sinks and `SelfLog`; the OpenTelemetry `BatchLogRecordProcessor`                                                                     |
+| One event for a unit of work         | evlog `withEvlog` (Workers only, `dist/workers.d.mts:107`); OpenTelemetry `tracer.startActiveSpan(name, fn)`; .NET `ILogger.BeginScope`      |
+
+## Why no npm package does this
+
+`npm search evlog` on 2026-12-17 gave 25 packages. evlog's own (`@evlog/cli`, `@evlog/telemetry` for one event for each CLI run, `@evlog/eve`, `@evlog/nuxthub`, `@evlog/signals`) do not set up a Hono server. The others are presets of one company for its own stack (`@equipe-tech/observability-evlog`, `@open-infra/telemetry-evlog`, `@patronage/launch-logging` for Workers, `@withsummon/observability`), or an alpha of one app (`@raypx-kit/logger` 0.0.0-alpha.5).
+
+## API
+
+```ts
+// @zukhruf/evlog: imports evlog and @zukhruf/async only
+export function serverPreset(options?: {
+  fields?: Readonly<Record<string, string>>;
+}): EvlogConfig;
+
+export class LogSinks implements AsyncDisposable {
+  constructor(options: {
+    file?: { directory: string; maxFiles: number; maxBytesPerFile: number };
+    remote?: Readonly<
+      Record<string, { send: DrainFn; fields?: AllowedFields }>
+    >;
+  });
+  plugins(): EvlogPlugin[];
+  flush(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+export class AllowedFields {
+  constructor(keys: readonly string[]);
+}
+
+export class LogsDroppedWarning extends Error {
+  readonly sink: string;
+  readonly count: number;
+  readonly reason: string;
+}
+
+export function withWideEvent<T>(
+  name: string,
+  work: (log: RequestLogger) => Promise<T>,
+): Promise<T>;
+
+// @zukhruf/evlog/hono: hono is an optional peer; the app registers hono/context-storage
+export function requestLogging(config: EvlogConfig): MiddlewareHandler;
+export function wideEventRoute(): string | undefined;
+export function clientLogs(options: {
+  budget: { events: number; windowMs: number };
+  clock: Clock;
+}): Hono;
+
+// @zukhruf/evlog/opentelemetry: @opentelemetry/api is an optional peer
+export function traceContext(): EvlogPlugin;
+
+// @zukhruf/evlog/better-auth: better-auth is an optional peer
+export function nameAuthOperation(ctx: AuthMiddlewareContext): void;
+export function betterAuthLogger(): BetterAuthOptions['logger'];
+
+// @zukhruf/evlog/google-cloud: until evlog has a Cloud Logging adapter (ADR 0006)
+export function createCloudLoggingDrain(): DrainFn;
+```
+
+## Documentation
+
+**Decisions**
+
+- [ADR 0001](./docs/adr/0001-the-package-sets-up-evlog-for-node-servers-with-hono-on-evlogs-own-extension-points.md): the package sets up evlog for Node servers with Hono, on evlog's own extension points.
+- [ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md): the level of a request follows its HTTP status.
+- [ADR 0003](./docs/adr/0003-log-sinks-compose-evlog-adapters-report-drops-as-a-warning-and-flush-remote-sinks-first.md): log sinks compose evlog adapters, report drops as a warning, and flush remote sinks first.
+- [ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md): request logging is one middleware that reads the request through Hono's context storage.
+- [ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md): a unit of work outside a request is one wide event on evlog's toolkit.
+- [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md): three gaps of evlog are worked around here until evlog fixes them.
+- [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app.
