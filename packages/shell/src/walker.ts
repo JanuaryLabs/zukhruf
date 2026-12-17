@@ -153,9 +153,6 @@ export interface Walker {
   readonly script: Script;
   // The statements a `time` keyword holds, whose words begin with time's options.
   readonly timed: Set<Stmt>;
-  // The statements whose status an `&&`, an `||` or a condition tests: a cd there keeps
-  // its path that moved apart from its path that failed (see `tested`).
-  readonly tested: Set<Stmt>;
   // The script that the left side of a pipe writes, by the statement on its right side
   // (null when it is not literal text): a shell there with no script of its own runs it.
   readonly piped: Map<Stmt, string | null>;

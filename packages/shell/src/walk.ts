@@ -310,7 +310,6 @@ function* walkScript(
     repeated,
     script,
     timed: new Set(),
-    tested: new Set(),
     piped: new Map(),
     path: [],
     substitution: null,
@@ -1035,7 +1034,6 @@ function* tested(
   const folderVariables = ['PWD', 'OLDPWD'].map(
     (name) => [name, scope.variables.get(name)] as const,
   );
-  if (stmt !== null) walker.tested.add(stmt);
   const jumped = yield* statementEnds(walker, stmt, scope, filtered);
   // The paths where the command is known to fail leave on its failed side alone, and
   // those where it is known to pass on its passed side alone.
@@ -1050,8 +1048,9 @@ function* tested(
   // A declaration of a function passes; a zsh function with no name is its call.
   if (stmt?.cmd?.type === 'FuncDecl' && !isAnonymous(stmt.cmd))
     return status(join(fallen, knownPassed), knownFailed);
-  // A command that fails may have failed before it changed the folder: a `cd` that
-  // fails stays where it was, and PWD and OLDPWD hold what they held, or what it wrote.
+  // A command that fails may have failed before it changed the folder (a function that
+  // runs cd), and PWD and OLDPWD hold what they held, or what it wrote. cd itself gives
+  // its failed path apart (see `changeFolder`).
   const failed = clone(fallen);
   if (failed.cwd !== cwd) failed.cwd = null;
   for (const [name, was] of folderVariables)
@@ -2556,7 +2555,6 @@ function* functionBody(
     repeated: walker.repeated,
     script: declaration.script,
     timed: new Set(),
-    tested: new Set(),
     piped: new Map(
       stdin.kind === 'none'
         ? []
@@ -2767,7 +2765,7 @@ function* builtinRuns(
       : FOLDER_BUILTINS.get(name);
   if (folder !== undefined) {
     yield* runs(walker, stmt, words.slice(found.at), command, scope, filtered);
-    return next(changeFolder(walker, stmt, builtin, folder, command, scope));
+    return changeFolder(builtin, folder, command, scope);
   }
   if (name === 'unset') unset(builtin, scope);
   else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
@@ -4737,20 +4735,20 @@ const FOLDER_BUILTINS = new Map<string, FolderCommand>([
   ['popd', popd],
 ]);
 
-// The scope after cd, pushd or popd (see folder.ts), which read the variables with the
-// command's own assignments. Each may fail and stay where it is: where an `&&`, an `||`
-// or a condition tests it, `tested` keeps that path apart; after any other separator the
-// next command runs where either path leaves it (ADR 0008). Each writes PWD and OLDPWD,
-// and zsh and dash export both, as maintained.ts says. A PWD or OLDPWD the command
-// assigns is unknown after it: bash keeps what cd wrote, zsh puts the old value back.
+// The paths out of cd, pushd or popd (see folder.ts), which read the variables with the
+// command's own assignments. Each may fail and stay where it is, with the folder, PWD and
+// OLDPWD it had: that path is `failed` and the one where it moved `passed`, so the side
+// of an `&&`, an `||` or a condition that runs where it failed runs in the old folder,
+// and after any other separator the next command runs where either path leaves it
+// (ADR 0008). Each writes PWD and OLDPWD, and zsh and dash export both, as maintained.ts
+// says. A PWD or OLDPWD the command assigns is unknown after it: bash keeps what cd
+// wrote, zsh puts the old value back.
 function changeFolder(
-  walker: Walker,
-  stmt: Stmt,
   builtin: readonly Lexeme[],
   change: FolderCommand,
   command: ProgramCommand,
   scope: Scope,
-): Scope {
+): Ends {
   const variables = scope.variables.clone();
   for (const { name, value } of command.assignments)
     variables.put(name, {
@@ -4765,7 +4763,7 @@ function changeFolder(
     { cwd: scope.cwd, variables, options: scope.options },
     builtin.slice(1).map(({ value }) => value),
   );
-  if (changed.kind === 'stays') return scope;
+  if (changed.kind === 'stays') return next(scope);
   const moved = clone(scope);
   for (const [name, text] of [
     ['OLDPWD', changed.oldpwd],
@@ -4783,7 +4781,10 @@ function changeFolder(
   for (const { name } of command.assignments)
     if (name === 'PWD' || name === 'OLDPWD') setVariable(moved, name, null);
   moved.cwd = changed.folder;
-  return walker.tested.has(stmt) ? moved : join(scope, moved);
+  return new Map([
+    ['failed', scope],
+    ['passed', moved],
+  ]);
 }
 
 // The text a statement writes to stdout when the command says it in full: the heredoc

@@ -1205,6 +1205,39 @@ suite('walk', () => {
         [['ls', 'push']],
       ],
       [
+        'arithmetic that reads a name no path sets',
+        'x=ls; echo $(( start )); $x push',
+        'bash',
+        [
+          ['echo', '$(( start ))'],
+          ['ls', 'push'],
+        ],
+      ],
+      [
+        'arithmetic that reads a name unset by name',
+        'x=ls; unset s; (( s )); $x push',
+        'bash',
+        [
+          ['unset', 's'],
+          ['ls', 'push'],
+        ],
+      ],
+      [
+        'arithmetic that reads a name whose value names one no path sets',
+        'y=s; x=ls; (( y )); $x push',
+        'bash',
+        [['ls', 'push']],
+      ],
+      [
+        'arithmetic that reads a name a script the walk did not read may set',
+        'eval "$q"; IFS=" "; x=ls; (( s )); $x push',
+        'bash',
+        [
+          ['eval', '$q'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
         'an arithmetic assignment before a value that holds another',
         `y='x=7'; (( x = 5, y )); $x push`,
         'bash',
@@ -3349,7 +3382,7 @@ suite('folder', () => {
         'cd /nowhere || true; echo $PWD',
         [
           '0:bash /start inherited cd /nowhere',
-          '0:bash null inherited true',
+          '0:bash /start inherited true',
           '0:bash null inherited echo $PWD',
         ],
       ],
@@ -3437,7 +3470,7 @@ suite('folder', () => {
         'bash',
         'cd /etc && cd /r || exit; cd /r/nope/.. || echo $OLDPWD',
         START,
-        '0:bash /r inherited echo $OLDPWD',
+        '0:bash /r inherited echo /etc',
       ],
       // Finding 4: bash refuses an empty operand; zsh reads it as `.`.
       // bash: null directory, /etc, in /tmp
@@ -8491,9 +8524,9 @@ suite('control flow', () => {
         [
           '0:bash /start inherited test -n $A',
           '0:bash /start inherited cd /usr',
-          '0:bash null inherited exit',
+          '0:bash /start inherited exit',
           '0:bash /start inherited cd /usr',
-          '0:bash null inherited exit',
+          '0:bash /start inherited exit',
           '0:bash /usr inherited git push',
         ],
         {},
@@ -8759,6 +8792,45 @@ suite('control flow', () => {
         'cd nowhere || git push',
         [
           '0:bash /start inherited cd nowhere',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a cd that may fail before || where a cd moved before it',
+        'cd /a && cd nowhere || git push',
+        [
+          '0:bash /start inherited cd /a',
+          '0:bash /a inherited cd nowhere',
+          '0:bash null inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a pushd that may fail before ||',
+        'pushd /nowhere || git push',
+        [
+          '0:bash /start inherited pushd /nowhere',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a cd that may fail after a !',
+        '! cd /nowhere && git push',
+        [
+          '0:bash /start inherited cd /nowhere',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function that runs cd and may fail before ||',
+        'f() { cd /a || exit; }; f || git push',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start inherited cd /a',
+          '0:bash /start inherited exit',
           '0:bash null inherited git push',
         ],
         {},
@@ -8769,7 +8841,7 @@ suite('control flow', () => {
         [
           '0:bash /start inherited cd nowhere',
           '0:bash /start/nowhere inherited a',
-          '0:bash null inherited git push',
+          '0:bash /start inherited git push',
         ],
         {},
       ],
@@ -8778,8 +8850,8 @@ suite('control flow', () => {
         'until cd nowhere; do git push; break; done',
         [
           '0:bash /start inherited cd nowhere',
-          '0:bash null inherited git push',
-          '0:bash null inherited break',
+          '0:bash /start inherited git push',
+          '0:bash /start inherited break',
         ],
         {},
       ],
@@ -9377,7 +9449,7 @@ suite('control flow', () => {
         '() { cd /tmp || exit; }; pwd',
         [
           '0:zsh /start inherited cd /tmp',
-          '0:zsh null inherited exit',
+          '0:zsh /start inherited exit',
           '0:zsh /tmp inherited pwd',
         ],
       ],

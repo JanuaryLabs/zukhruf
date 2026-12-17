@@ -185,13 +185,15 @@ const NAME_DEPTH = 16;
 
 // Whether bash, evaluating `text` as arithmetic, writes no variable. It evaluates the value
 // of a variable an expression reads as an expression too (`y='x=5'; (( y ))` sets x), so
-// only an empty text, a number, or a name whose known value is one of these is known to
-// hold no assignment.
+// only an empty text, a number, or a name that is unset or whose known value is one of
+// these is known to hold no assignment (an unset name reads as 0, or fails under
+// `set -u`).
 export function holdsNoWrite(scope: Scope, text: string, depth = 0): boolean {
   const value = text.trim();
   if (value === '' || /^(?:0[Xx][\dA-Fa-f]+|\d+(?:#[\w@]+)?)$/.test(value))
     return true;
   if (!/^[A-Za-z_]\w*$/.test(value) || depth === NAME_DEPTH) return false;
+  if (scope.variables.surelyUnset(value)) return true;
   const named = scope.variables.value(value) ?? null;
   return named !== null && holdsNoWrite(scope, named, depth + 1);
 }
