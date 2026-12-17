@@ -81,7 +81,7 @@ The pair `(dev, ino)` of a bigint stat. Two paths with one identity are one file
 _Avoid_: Real path (kept for display only), inode (half of the pair)
 
 **Classification**:
-What the inventory reads from a file's bytes: its format, and for GGUF its architecture and quantization.
+What the inventory reads from a file's bytes: its format, and for GGUF its architecture, quantization and name (`general.name`).
 _Avoid_: Detection, sniff (the first step only), type
 
 **Unattached**:
