@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-01 (backlog #2625).
 
+Superseded on 2026-12-17 for the stores by [root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): a store is one class for each concept, its constructor takes a database that the host builds once, and the database applies or checks the store's tables on its first operation, with one `migrate` or `check` policy for the whole database. The host no longer applies a store's declaration or gives its `rows`.
+
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01 (#2625 triage): the package declares its tables and exports the declaration, the host applies it, and the open of a store only checks and throws a named error. This ruling replaces his ruling of 2026-11-27, "Async open() creates them" ([ADR 0011](./0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md)). The build of step S3 (session ab798a6e) chose the shape of the static members and the tests below.
 
 Each SQL store keeps two tables, `zukhruf_checkpoints` and `zukhruf_checkpoint_states`. Up to this decision, the store made them when it opened. The SQLite constructor applied a `SqliteDeclaration` with rows `keep`. `PostgresCheckpointStore.open` and `SqlServerCheckpointStore.open` ran `CREATE TABLE IF NOT EXISTS` (SQL Server: `IF OBJECT_ID(…) IS NULL CREATE TABLE`) under an advisory lock or an application lock. This has three costs:
