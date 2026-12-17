@@ -25,7 +25,7 @@ One batch API and the model it runs: the model and provider options that a reque
 _Avoid_: Provider (the AI SDK's provider id, which a route's API carries), endpoint, lane
 
 **Sending**:
-How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls.
+How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls, ends without answering some requests, or its route refuses to start a batch; and what a send rejects with once its last route refused (`refused(last, earlier)`: WaitForEnd its route's own error, Failover an AggregateError of every refusal).
 _Avoid_: Strategy, policy, mode
 
 **Attempt**:
