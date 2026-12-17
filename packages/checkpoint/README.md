@@ -254,10 +254,11 @@ It logs, and does not change:
 - the body of a `write`, and each function typed with a removed write type: its argument is now a database (`.connection` on SQLite, `.queryable` on Postgres and SQL Server), and a SQLite write returns `undefined`;
 - `CheckpointStore<unknown>`, `ConsumerGroup<unknown>` and a type argument that is a type parameter of the host (`CheckpointStore<W>`): a store is invariant in its engine, so a function that takes the store of any engine takes a type parameter `E extends Engine`;
 - a class that `implements CheckpointStore`: the port is gone, and a spy reads the effect in the database (`SELECT total_changes()`, the rows of `zukhruf_checkpoint_states`, a trigger `RAISE(ABORT, …)` for a refusal);
-- an `open` with a `signal`, which it drops: the signal goes to the first operation;
+- an `open` with a `signal`: the signal goes to the first operation;
+- an `open` that is not awaited, an `open` or `new SqliteCheckpointStore` with options it cannot read, a declaration used other than in an apply, a check or a spread, an engine argument that names no engine, and an import of a removed subpath that is a re-export, a dynamic import or a namespace import;
 - a file that wraps the same expression in `new SqliteDatabase(…)` more than once: one connection takes one `SqliteDatabase`.
 
-It adds `@zukhruf/database`, at the range of `@zukhruf/checkpoint`, to the `dependencies` of each project whose files it rewrites, and runs `formatFiles` once.
+It adds `@zukhruf/database`, at the range of `@zukhruf/checkpoint`, to the nearest `package.json` that declares `@zukhruf/checkpoint`, in the same section (`dependencies` or `devDependencies`), logs a file whose project has no such manifest, and runs `formatFiles` once.
 
 ## API
 

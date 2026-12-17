@@ -91,5 +91,5 @@ The number of reports that a new cluster and an old event have in common. An old
 _Avoid_: Intersection, match
 
 **Declaration**:
-The CREATE statements of the tables and indexes of the detector. The detector gives them to the `provision` of the `SqliteDatabase` of `@zukhruf/database` that it takes, with rows `replace`, before each `add` and `events`. The host applies nothing.
+The CREATE statements of a set of tables and indexes, which their owner gives to the `provision` of the `SqliteDatabase` of `@zukhruf/database`, with rows `replace`. There are two: the detector's (`event_report`, its indexes and `event_clock`), which the detector provisions before each `add` and `events`, and the template segments' (`event_segment`, `src/templates.ts`), which the detector provisions after its own and the template segments provision again before each use. The host applies nothing.
 _Avoid_: Migration, schema setup, install
