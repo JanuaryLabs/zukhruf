@@ -87,7 +87,7 @@ tau; // { statistic: 0.7476962054560591, p: 0.0031432901263645247 }
 
 ## A person who gives one grade
 
-The SciFact judge-check of capricious has 277 pairs. The human grade of each pair is 1, because the SciFact qrels mark each relevant document with 1. The judge (UMBRELA's prompt on DeepSeek) gives 0 three times, 1 ninety times, 2 fifty times and 3 a hundred and thirty-four times. Kappa and alpha read only the count of each pair of grades, so the order of the pairs does not change them:
+The SciFact judge-check of capricious had 277 pairs in its check `e5708928` of 2026-12-12. The human grade of each pair is 1, because the SciFact qrels mark each relevant document with 1. The judge (UMBRELA's prompt on DeepSeek) gave 0 three times, 1 ninety times, 2 fifty times and 3 a hundred and thirty-four times. Kappa and alpha read only the count of each pair of grades, so the order of the pairs does not change them:
 
 ```py title="scifact.py"
 # /// script

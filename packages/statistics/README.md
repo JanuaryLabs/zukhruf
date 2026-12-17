@@ -230,7 +230,7 @@ A statistic with no value is `undefined`, never NaN. scikit-learn, krippendorff 
 - alpha is `undefined` when no unit has two values, or when every pairable value is the same;
 - tau-b is `undefined` when x or y has one value only, or when there are fewer than two pairs.
 
-A rater who gives one label against a rater who gives several labels is not such a case for kappa and alpha. The SciFact judge-check of capricious has 277 pairs. The human grade is always 1, and the judge gives 0 three times, 1 ninety times, 2 fifty times and 3 a hundred and thirty-four times:
+A rater who gives one label against a rater who gives several labels is not such a case for kappa and alpha. The SciFact judge-check of capricious had 277 pairs in its check `e5708928` of 2026-12-12. The human grade is always 1, and the judge gave 0 three times, 1 ninety times, 2 fifty times and 3 a hundred and thirty-four times:
 
 ```ts
 // The count of each judge grade, 0 to 3.
