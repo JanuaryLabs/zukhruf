@@ -18,11 +18,10 @@ import type {
   StoredValue,
 } from '../checkpoint.ts';
 import { CheckpointFencedError, CorruptCheckpointError } from '../errors.ts';
+import { PAGE_BYTES, PAGE_ROWS } from '../pages.ts';
 
 /** The write of a commit: it runs in the commit's transaction. */
 export type SqlServerWrite = (transaction: SqlServerQueryable) => Promise<void>;
-
-const PAGE = 1000;
 
 /**
  * Keeps checkpoints in two tables of a SQL Server schema (ADR 0011). A key of
@@ -138,15 +137,33 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
   ): AsyncIterable<readonly [string, StoredValue]> {
     let after: Buffer = Buffer.alloc(32);
     for (;;) {
+      // The server sums the text of the rows in key order, and keeps each
+      // row that the rows before it leave under PAGE_BYTES.
       const rows = await this.#queryable.query(
-        `SELECT TOP (${PAGE}) key_id, [key], version, value FROM ${this.#states}
-         WHERE id = @id AND state_id = @stateId AND key_id > @after ORDER BY key_id`,
+        `SELECT key_id, [key], version, value FROM (
+           SELECT TOP (${PAGE_ROWS}) key_id, [key], version, value,
+             SUM(DATALENGTH([key]) + DATALENGTH(value)) OVER (ORDER BY key_id ROWS UNBOUNDED PRECEDING) AS bytes
+           FROM ${this.#states}
+           WHERE id = @id AND state_id = @stateId AND key_id > @after
+           ORDER BY key_id
+         ) page
+         WHERE bytes - DATALENGTH([key]) - DATALENGTH(value) < ${PAGE_BYTES}
+         ORDER BY key_id`,
         { id: checkpointId(key), stateId: digest(state), after },
         signalOf(options),
       );
-      for (const row of rows) yield [named(key, row), value(key, row)];
+      // DATALENGTH counts the UTF-16 bytes of an nvarchar: two for each
+      // code unit of a JavaScript string.
+      let bytes = 0;
+      for (const row of rows) {
+        bytes +=
+          2 * (text(key, row, 'key').length + text(key, row, 'value').length);
+        yield [named(key, row), value(key, row)];
+      }
+      // A page that PAGE_BYTES did not end and that holds fewer rows than
+      // PAGE_ROWS is the last.
+      if (rows.length < PAGE_ROWS && bytes < PAGE_BYTES) return;
       const last = rows.at(-1)?.['key_id'];
-      if (rows.length < PAGE) return;
       // A scan that stopped here would read the keys after it as gone.
       if (!Buffer.isBuffer(last))
         throw new CorruptCheckpointError(key, 'key_id is not bytes');
@@ -343,14 +360,22 @@ function integer(
   throw new CorruptCheckpointError(key, `${column} is not an integer`);
 }
 
+function text(
+  key: CheckpointKey,
+  row: Record<string, unknown>,
+  column: string,
+): string {
+  const cell = row[column];
+  if (typeof cell === 'string') return cell;
+  throw new CorruptCheckpointError(key, `${column} is not text`);
+}
+
 function json(
   key: CheckpointKey,
   row: Record<string, unknown>,
   column: string,
 ): Json {
-  const source = row[column];
-  if (typeof source !== 'string')
-    throw new CorruptCheckpointError(key, `${column} is not text`);
+  const source = text(key, row, column);
   try {
     return toJson(JSON.parse(source));
   } catch (error) {

@@ -55,7 +55,7 @@ for await (const page of readMessages(from)) {
 
 `readMessages` and `insertRows` are the reader's own code. The rows and the position commit in one SQLite transaction, or neither does. The host applies the tables of the store before the store opens (see the next section).
 
-The SQLite store reads `entries` and `list` in pages of 1000 rows and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates.
+The SQLite store reads `entries` and `list` in pages of 1000 rows and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates. The Postgres and SQL Server stores read `entries` in pages of at most 20,000 rows, one round trip each, and a page also ends after the row that brings its key and value text to 4 MiB ([ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)).
 
 ## Apply the tables before a store opens
 
@@ -471,9 +471,10 @@ export class SqlServerCheckpointStore implements CheckpointStore<SqlServerWrite>
 - [ADR 0008](./docs/adr/0008-a-newer-claim-fences-an-older-one-and-a-commit-of-a-fenced-claim-throws-and-writes-nothing.md): a newer claim fences an older one, and a commit of a fenced claim throws and writes nothing.
 - [ADR 0009](./docs/adr/0009-a-consumer-group-lists-and-resets-its-checkpoints-and-a-reset-fences-the-live-owner.md): a consumer group lists and resets its checkpoints, and a reset fences the live owner.
 - [ADR 0010](./docs/adr/0010-a-tracker-gives-the-highest-position-below-which-every-record-is-done.md): a tracker gives the highest position below which every record is done.
-- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own (superseded in part by ADR 0014).
+- [ADR 0011](./docs/adr/0011-the-package-has-a-memory-store-and-stores-for-sqlite-postgres-and-sql-server-and-a-host-can-write-its-own.md): the package has a memory store and stores for SQLite, Postgres and SQL Server, and a host can write its own (superseded in part by ADR 0014 and ADR 0017).
 - [ADR 0012](./docs/adr/0012-the-package-owns-three-error-classes-one-for-each-next-step.md): the package owns three error classes, one for each next step (superseded in part by ADR 0014).
 - [ADR 0013](./docs/adr/0013-the-package-is-in-the-base-layer.md): the package is in the base layer.
 - [ADR 0014](./docs/adr/0014-a-store-checks-its-tables-when-it-opens-and-the-host-applies-the-declaration-that-the-store-exports.md): a store checks its tables when it opens, and the host applies the declaration that the store exports (superseded for the stores by [root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) on 2026-12-17).
-- [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction (amended in part by ADR 0016).
+- [ADR 0015](./docs/adr/0015-a-commit-writes-the-state-changes-in-batches-of-at-most-1000-rows-and-4-mib-in-its-one-transaction.md): a commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction (amended in part by ADR 0016, superseded in part by ADR 0017).
 - [ADR 0016](./docs/adr/0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md): a Postgres commit sends the statements that need no reply together, and waits once for each batch.
+- [ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md): a scan of the Postgres and SQL Server stores reads pages of at most 20,000 rows and 4 MiB.

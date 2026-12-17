@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
+import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
   NodePostgresQueryable,
@@ -317,6 +317,113 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
   );
 });
 
+// A host's scan over NodePostgresQueryable, in a process: it reads every value
+// of the map state and writes how many it read.
+const largeScan = `
+  const { default: pg } = await import(process.env.PG);
+  const { NodePostgresQueryable } = await import(process.env.SQL);
+  const { ConsumerGroup } = await import(process.env.ENTRY);
+  const { PostgresCheckpointStore } = await import(process.env.STORE);
+  const pool = new pg.Pool({ connectionString: process.env.CONNECTION, pipeline: true });
+  const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
+  try {
+    const group = new ConsumerGroup('copy', await PostgresCheckpointStore.open({ queryable: new NodePostgresQueryable(pool) }));
+    const context = await group.claim({ stream: 'messages', partition: 'inbox' }, format);
+    let read = 0;
+    for await (const [, value] of context.state('seen', format).entries())
+      if (value.length === Number(process.env.SIZE)) read++;
+    if (read !== Number(process.env.KEYS)) throw new Error('read ' + read);
+  } finally {
+    await pool.end();
+  }
+`;
+
+test('a scan of a map state larger than the heap reads every value in a heap of 48 MB', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  await PostgresCheckpointStore.declaration().apply(
+    new NodePostgresQueryable(pool),
+    { rows: 'keep' },
+  );
+  // A page with no bound of bytes holds all 64 MiB at once. Node keeps a
+  // string that it decodes from a buffer of about 1 MB or more outside the
+  // heap, so the values are smaller than that.
+  const keys = 1024;
+  const size = 64 * 1024;
+  const writer = await new ConsumerGroup(
+    'copy',
+    await PostgresCheckpointStore.open({
+      queryable: new NodePostgresQueryable(pool),
+    }),
+  ).claim(inbox, position);
+  const body = 'x'.repeat(size);
+  for (let key = 0; key < keys; key++)
+    writer.state('seen', text).set(String(key), body);
+  await writer.commit(1);
+
+  await inSmallHeap(largeScan, 48, 'postgres', {
+    PG: import.meta.resolve('pg'),
+    SQL: import.meta.resolve('@zukhruf/sql/postgres'),
+    CONNECTION: database.connectionString,
+    KEYS: String(keys),
+    SIZE: String(size),
+  });
+});
+
+// Each page of a scan is a round trip, in sequence. A page holds 20,000 rows,
+// and ends early after the row that brings its key and value text to 4 MiB.
+// The values of 1 MiB are JSON strings of 1 MiB and 2 bytes, so four of them
+// fill a page.
+void test.each(
+  [
+    { values: 40_001, size: 8, pages: [20_000, 20_000, 1] },
+    { values: 9, size: 1024 * 1024, pages: [4, 4, 1] },
+  ],
+  ({ values, size, pages }) =>
+    test(`a scan of ${values} values of ${size} characters reads them in pages of ${pages.join(', ')} rows`, async () => {
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await PostgresCheckpointStore.declaration().apply(
+        new NodePostgresQueryable(database.pool({ pipeline: true })),
+        { rows: 'keep' },
+      );
+      const read: number[] = [];
+      let recording = false;
+      const inner = new NodePostgresQueryable(
+        database.pool({ pipeline: true }),
+      );
+      const recorded: PostgresQueryable = {
+        query: async (sql, parameters, options) => {
+          const rows = await inner.query(sql, parameters, options);
+          if (recording) read.push(rows.length);
+          return rows;
+        },
+        transaction: (work, options) => inner.transaction(work, options),
+      };
+      const group = new ConsumerGroup(
+        'copy',
+        await PostgresCheckpointStore.open({ queryable: recorded }),
+      );
+      const writer = await group.claim(inbox, position);
+      const body = 'x'.repeat(size);
+      for (let key = 0; key < values; key++)
+        writer.state('seen', text).set(String(key), body);
+      await writer.commit(1);
+      const reader = await group.claim(inbox, position);
+
+      recording = true;
+      let count = 0;
+      for await (const _ of reader.state('seen', text).entries()) count++;
+      recording = false;
+
+      assert.equal(count, values);
+      assert.deepEqual(read, pages);
+    }),
+);
+
 test('a commit whose last batch the table refuses writes none of its batches, and keeps the checkpoint and the map state as they were', async () => {
   await using database = await new Postgres({
     environment: process.env,
@@ -529,7 +636,8 @@ test('a commit whose position the table refuses rejects with that error, not wit
 // through p generators (#7610: a million values took 45.9 s against 0.2 s for
 // a loop). The stack of each query after the first is the same when the scan
 // reads its pages in one loop; the first runs in the first step of the
-// reader, whose stack differs.
+// reader, whose stack differs. 80,001 keys take five pages of at most
+// 20,000 rows.
 test('a scan of many pages sends the query of each page after the first from the same stack depth', async () => {
   await using database = await new Postgres({
     environment: process.env,
@@ -556,7 +664,7 @@ test('a scan of many pages sends the query of each page after the first from the
     { stream: 'messages', partition: 'inbox' },
     position,
   );
-  const keys = Array.from({ length: 4001 }, (_, index) => `key ${index}`);
+  const keys = Array.from({ length: 80_001 }, (_, index) => `key ${index}`);
   for (const key of keys) writer.state('seen', text).set(key, key);
   await writer.commit(1);
   const reader = await group.claim(

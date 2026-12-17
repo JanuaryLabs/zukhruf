@@ -19,11 +19,10 @@ import type {
   StoredValue,
 } from '../checkpoint.ts';
 import { CheckpointFencedError, CorruptCheckpointError } from '../errors.ts';
+import { PAGE_BYTES, PAGE_ROWS } from '../pages.ts';
 
 /** The write of a commit: it runs in the commit's transaction. */
 export type PostgresWrite = (transaction: PostgresQueryable) => Promise<void>;
-
-const PAGE = 1000;
 
 /**
  * Keeps checkpoints in two tables of a Postgres schema (ADR 0011). A
@@ -136,18 +135,36 @@ export class PostgresCheckpointStore implements CheckpointStore<PostgresWrite> {
     state: string,
     options?: { readonly signal?: AbortSignal },
   ): AsyncIterable<readonly [string, StoredValue]> {
-    let after: Buffer | null = null;
+    // The empty bytea sorts before every key hash.
+    let after: Buffer = Buffer.alloc(0);
     for (;;) {
+      // The server sums the text of the rows in key order, and keeps each
+      // row that the rows before it leave under PAGE_BYTES.
       const rows = await this.#queryable.query(
-        `SELECT key_id, key, version, value FROM ${this.#states}
-         WHERE id = $1 AND state_id = $2 AND ($3::bytea IS NULL OR key_id > $3)
-         ORDER BY key_id LIMIT ${PAGE}`,
+        `SELECT key_id, key, version, value FROM (
+           SELECT key_id, key, version, value,
+             sum(octet_length(key) + octet_length(value)) OVER (ORDER BY key_id ROWS UNBOUNDED PRECEDING) AS bytes
+           FROM ${this.#states}
+           WHERE id = $1 AND state_id = $2 AND key_id > $3
+           ORDER BY key_id LIMIT ${PAGE_ROWS}
+         ) page
+         WHERE bytes - octet_length(key) - octet_length(value) < ${PAGE_BYTES}
+         ORDER BY key_id`,
         [checkpointId(key), digest(state), after],
         signalOf(options),
       );
-      for (const row of rows) yield [named(key, row), value(key, row)];
+      // octet_length counts the UTF-8 bytes of the text.
+      let bytes = 0;
+      for (const row of rows) {
+        bytes +=
+          Buffer.byteLength(text(key, row, 'key')) +
+          Buffer.byteLength(text(key, row, 'value'));
+        yield [named(key, row), value(key, row)];
+      }
+      // A page that PAGE_BYTES did not end and that holds fewer rows than
+      // PAGE_ROWS is the last.
+      if (rows.length < PAGE_ROWS && bytes < PAGE_BYTES) return;
       const last = rows.at(-1)?.['key_id'];
-      if (rows.length < PAGE) return;
       // A scan that stopped here would read the keys after it as gone.
       if (!Buffer.isBuffer(last))
         throw new CorruptCheckpointError(key, 'key_id is not bytes');

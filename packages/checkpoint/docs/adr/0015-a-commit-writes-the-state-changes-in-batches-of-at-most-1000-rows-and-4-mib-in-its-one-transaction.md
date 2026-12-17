@@ -1,5 +1,7 @@
 # A commit writes the state changes in batches of at most 1000 rows and 4 MiB, in its one transaction
 
+Superseded in part on 2026-12-17 (#9085) for the read side. The batches of a commit keep 1000 rows, but 1000 rows are no longer the page of a read: `scan` of the Postgres and SQL Server stores reads pages of at most 20,000 rows and 4 MiB ([ADR 0017](./0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)).
+
 Status: Accepted 2026-12-10 (elt backlog #7611, part b). Amended in part by [ADR 0016](./0016-a-postgres-commit-sends-the-statements-that-need-no-reply-together-and-waits-once-for-each-batch.md) on 2026-12-10: a batch of the Postgres store holds the changes of every map state of the commit, and goes out with the position and the cleared map states.
 
 Decision-makers: Ezz ruled on 2026-12-10 (#7611): every store writes the state changes of a commit in bounded batches, by rows and by bytes, inside its one transaction, so that no statement and no parameter grows with the state. A store must not need memory in proportion to its whole state to commit it. The implementer session of 2026-12-10 chose the bounds from the measures below.

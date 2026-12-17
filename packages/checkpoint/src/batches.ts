@@ -3,8 +3,8 @@
 // batch of small values hold rows past what one statement needs, so a batch
 // ends at whichever comes first.
 
-// 1000 rows: the page of each read of the stores. Past it, a Postgres commit
-// of small values gains little; see ADR 0015 for the measure.
+// 1000 rows: past it, a Postgres commit of small values gains little; see
+// ADR 0015 for the measure.
 const ROWS = 1000;
 
 // 4 MiB of encoded values: 1000 values of 4 KiB fill it, and a larger batch
