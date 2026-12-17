@@ -1,8 +1,7 @@
 {
   "name": "@zukhruf/model-discovery",
   "version": "0.8.70",
-  "private": true,
-  "description": "Find the local AI models of one machine: discoverers read the Hugging Face cache, Ollama, LM Studio, a llama.cpp router, app folders, a disk walk or Spotlight; ModelInventory merges their findings, each model once by the device and inode of its files, with its names, servers and format.",
+  "description": "Find the local AI models of one machine: discoverers read the Hugging Face cache, Ollama, LM Studio, llama.cpp, app folders, a disk walk or Spotlight, and ModelInventory merges them, each model once by device and inode.",
   "license": "MIT",
   "repository": {
     "type": "git",

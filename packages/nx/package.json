@@ -99,6 +99,7 @@
       "@zukhruf/keyring",
       "@zukhruf/launchd",
       "@zukhruf/lease",
+      "@zukhruf/model-discovery",
       "@zukhruf/model-middleware",
       "@zukhruf/mutex",
       "@zukhruf/net",
