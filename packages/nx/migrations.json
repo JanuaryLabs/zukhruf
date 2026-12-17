@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.639",
+      "version": "0.8.645",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -174,6 +174,11 @@
       "version": "0.8.642",
       "description": "@zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions, @zukhruf/event-detection and @zukhruf/database (0.8.638 for the model cache, 0.8.641 for EventDetector) keep the model cache and the tables of EventDetector in a Database of @zukhruf/database, which the store or the detector provisions at its first operation (zukhruf root ADR 0016). In each TypeScript file of the repo that git does not ignore: a statement that applies or checks SqliteModelCacheStore.declaration(…), SqlServerModelCacheStore.declaration(…), Collection.declaration, Collection.cacheDeclaration, DecisionService.declaration or EventDetector.declaration goes; new SqliteModelCacheStore({ database, table }) becomes new ModelCacheStore(new SqliteDatabase(database), { table }); await SqlServerModelCacheStore.open({ queryable, table: 'schema.name' }) becomes new ModelCacheStore(new SqlServerDatabase(queryable, { schema: 'schema' }), { table: 'name' }); new MemoryModelCacheStore() becomes a ModelCacheStore over new SqliteDatabase(new DatabaseSync(':memory:')) with table 'model_cache'; new Collection({ database, … }) and new EventDetector({ database, … }) become new Collection(new SqliteDatabase(database), { … }) and new EventDetector(new SqliteDatabase(database), { … }); DecisionService.load takes database: new SqliteDatabase(database). The imports follow: the gone stores and the subpaths /sqlite and /sqlserver of @zukhruf/model-middleware leave, and ModelCacheStore, SqliteDatabase, SqlServerDatabase and DatabaseSync of node:sqlite join. The nearest package.json up from each changed file that declares @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions or @zukhruf/event-detection gets @zukhruf/database at that range, in that section. A declaration whose apply gives a value or that a variable holds, an open that is not awaited, passes a signal or names a table that is not a literal schema.name, options that are not an object literal of their own keys, a DecisionService.load in a file that imports SqliteDatabase already, a class that implements ModelCacheStore, and any other use of a gone store or subpath stay, each logged with its file, its line and the step to take by hand. Each change is logged.",
       "implementation": "./dist/migrations/update-0-8-642/move-model-cache-to-database.js"
+    },
+    "move-backends-to-sdk-it-field-builder": {
+      "version": "0.8.645",
+      "description": "node-app writes @sdk-it/* 0.53.17, whose validate() is a field builder (sdk-it 0.53.15), and the packageJsonUpdates entry of 0.8.645 moves @sdk-it/cli, @sdk-it/hono and @sdk-it/openapi in the root package.json. node-app pins @sdk-it/hono in the backend alone, so in each backend that node-app wrote (a project with sdk-it.config.ts) a declared @sdk-it/hono below node-app's pin moves to it, in its section and never down; a pin at or above it, or one that is not semver, stays. The routes node-app, pair and auth write hold no { select, against } field, so no generated file changes; Nx runs sdk-it's own use-field-builder migration only in a repo whose root package.json declares @sdk-it/hono, so each moved backend is logged with the rewrite its own routes need (#9136).",
+      "implementation": "./dist/migrations/update-0-8-645/move-backends-to-sdk-it-field-builder.js"
     }
   },
   "packageJsonUpdates": {
@@ -352,6 +357,23 @@
         },
         "@sdk-it/openapi": {
           "version": "0.53.14",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "0.8.645": {
+      "version": "0.8.645",
+      "packages": {
+        "@sdk-it/cli": {
+          "version": "0.53.17",
+          "alwaysAddToPackageJson": false
+        },
+        "@sdk-it/hono": {
+          "version": "0.53.17",
+          "alwaysAddToPackageJson": false
+        },
+        "@sdk-it/openapi": {
+          "version": "0.53.17",
           "alwaysAddToPackageJson": false
         }
       }

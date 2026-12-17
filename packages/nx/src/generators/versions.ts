@@ -49,10 +49,10 @@ export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@godaddy/terminus': '4.12.1',
   '@hono/node-server': '2.1.13',
-  '@sdk-it/cli': '0.53.14',
-  '@sdk-it/hono': '0.53.14',
+  '@sdk-it/cli': '0.53.17',
+  '@sdk-it/hono': '0.53.17',
   // openapi.ts imports defineOpenApi. It releases with the CLI.
-  '@sdk-it/openapi': '0.53.14',
+  '@sdk-it/openapi': '0.53.17',
   esbuild: '0.28.2',
   // The Nx generators add these two with a range.
   '@types/node': '26.6.6',
@@ -60,7 +60,7 @@ export const appPackageVersions = {
   evlog: '2.40.1',
   hono: '5.0.3',
   zod: '4.6.7',
-  // pair: the generated client imports it. sdk-it 0.53.14 writes ^4.0.1 in
+  // pair: the generated client imports it. sdk-it 0.53.17 writes ^4.0.1 in
   // the client manifest, so the web app takes the same version.
   'fast-content-type-parse': '4.0.1',
   // react-app and ui-package: React, Vite, Tailwind, the React lint plugins

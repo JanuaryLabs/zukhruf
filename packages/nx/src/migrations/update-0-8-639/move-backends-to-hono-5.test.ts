@@ -79,7 +79,7 @@ test('a backend that node-app wrote for hono 4 gets the pins and the route step 
     [
       `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.3`,
       `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.40.1`,
-      `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.14`,
+      `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.17`,
       `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.1.13`,
       `move-backends-to-hono-5: ${loggingPath} stamps the route that answered, not its own, on Hono 5`,
     ],
