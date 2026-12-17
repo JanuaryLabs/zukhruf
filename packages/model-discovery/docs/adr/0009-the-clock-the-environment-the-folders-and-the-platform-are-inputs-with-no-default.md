@@ -31,3 +31,4 @@ Today's code reads the machine where it runs: `globalThis` as the clock and `pro
 
 - Root ADR 0004: "The clock is a required input … It has no default."
 - `@zukhruf/process` `CommandOptions`: `readonly env: Environment; readonly clock: Clock` (`etc/process.api.md`).
+- Tests in `src/disk-walk.test.ts` (unit 4): "the default roots of Linux are the top-level folders of / that the operating system does not own, and /usr/local", "the default roots of macOS are the folders people and their programs use"; in `src/spotlight.test.ts`, `Spotlight` runs its `df`, `mdutil` and `mdfind` stand-ins from the `env` it takes, with no change to the process.

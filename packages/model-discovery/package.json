@@ -33,6 +33,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./walker": {
+      "@zukhruf/source": "./src/walker.ts",
+      "types": "./dist/walker.d.ts",
+      "import": "./dist/walker.js",
+      "default": "./dist/walker.js"
     }
   },
   "files": [

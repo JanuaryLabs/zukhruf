@@ -7,7 +7,7 @@ import type { Clock } from '@zukhruf/async';
 
 import type { Endpoint } from './endpoint.ts';
 import type { Discoverer, Finding, Served } from './finding.ts';
-import { type FolderProblem, folderProblem } from './folder-problem.ts';
+import { type ReadProblem, folderProblem } from './folder-problem.ts';
 import { readTree } from './folder-tree.ts';
 import { quantizations } from './quantizations.ts';
 import { getJson, servedFindings } from './server-lists.ts';
@@ -98,7 +98,7 @@ export class LmStudio implements Discoverer {
   /** The folders in `folder`, by name, or the problem of its read. */
   async #folders(
     folder: string,
-  ): Promise<{ folders: string[]; problems: FolderProblem[] }> {
+  ): Promise<{ folders: string[]; problems: ReadProblem[] }> {
     try {
       const folders = (await readdir(folder, { withFileTypes: true }))
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))

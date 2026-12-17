@@ -32,8 +32,12 @@ async function standIns(
 ): Promise<Record<string, string | undefined>> {
   const bin = join(folder, 'bin');
   await mkdir(bin);
-  const ss = `process.stdout.write(${JSON.stringify(input.output)});
-process.exitCode = ${input.exitCode ?? 0};
+  const ss = `if (process.argv.slice(2).join(' ') === '-ltnpH') {
+  process.stdout.write(${JSON.stringify(input.output)});
+  process.exitCode = ${input.exitCode ?? 0};
+} else {
+  process.exitCode = 3;
+}
 `;
   const lsof = `const args = process.argv.slice(2);
 if (args.includes('-sTCP:LISTEN') && args.includes('-Fpcnt')) {

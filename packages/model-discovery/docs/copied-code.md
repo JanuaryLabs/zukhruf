@@ -19,6 +19,7 @@ This package keeps the copies of code inside itself listed below, each with its 
 - Same: an `ss` that prints the given `ss -ltnpH` lines, and a `ps -o pid=,ppid= -p` that prints the parent of each asked pid it knows and exits with 1 when one is missing, each written as a Node script with a shebang into a `bin` folder of a temporary folder.
 - Changed: `standIns` also writes an `lsof` that checks its arguments and cuts a command to 9 characters without `+c 0`, takes an exit code for each tool, and can make `ps` wait on a connection; `listeningEnv` writes only what a listening endpoint on Linux needs.
 - A fix to one copy is made in both, and the commit names both files. A third test file that needs the stand-ins extracts them.
+- Third place, kept on purpose: `standIns` of `src/spotlight.test.ts` (unit 4 of #8876) writes `df`, `mdutil` and `mdfind` stand-ins the same way (a Node script with a shebang in a `bin` folder first on the PATH). It is not extracted here: Ezz ruled on 2026-11-17 that no `src/testing/` folder is made, and any other module under `src/` ships in `dist`. A test primitive for fake programs belongs in `@zukhruf/testing`, which changes that package's API and waits for Ezz's go (#8917). Until then, a fix to the shared mechanism is made in all three files.
 
 **A port that nothing listens on, and an HTTP server of fixed JSON answers (test code).**
 

@@ -22,12 +22,15 @@ export type {
 } from './inventory.ts';
 export { ModelInventory } from './model-inventory.ts';
 export { AppFolders } from './app-folders.ts';
+export { defaultRoots } from './default-roots.ts';
+export { DiskWalk } from './disk-walk.ts';
 export type { Endpoint } from './endpoint.ts';
 export { HuggingFaceCache } from './hugging-face-cache.ts';
 export { LlamaCppRouter } from './llama-cpp-router.ts';
 export { LmStudio } from './lm-studio.ts';
 export { Ollama } from './ollama.ts';
 export { Omlx } from './omlx.ts';
+export { Spotlight } from './spotlight.ts';
 export {
   type Listener,
   type Platform,

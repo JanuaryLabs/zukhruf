@@ -152,7 +152,9 @@ async function listeningEnv(
 ): Promise<Record<string, string | undefined>> {
   const bin = join(folder, 'bin');
   await mkdir(bin);
-  const ss = `process.stdout.write(${JSON.stringify(lines.map((line) => `${line}\n`).join(''))});\n`;
+  const ss = `if (process.argv.slice(2).join(' ') === '-ltnpH') process.stdout.write(${JSON.stringify(lines.map((line) => `${line}\n`).join(''))});
+else process.exitCode = 3;
+`;
   const ps = `const parents = ${JSON.stringify(parents)};
 const asked = process.argv[process.argv.indexOf('-p') + 1].split(',');
 const known = asked.filter((pid) => pid in parents);
@@ -229,6 +231,15 @@ void test.each(
       },
       status: 'loaded',
       runs: { kind: 'file', path: '/models/gemma.gguf' },
+    },
+    {
+      name: '--model as the last of status.args, with no value, gives way to an id that is a path',
+      entry: {
+        id: '/models/fallback.gguf',
+        status: { value: 'loaded', args: ['llama-server', '--model'] },
+      },
+      status: 'loaded',
+      runs: { kind: 'file', path: '/models/fallback.gguf' },
     },
     {
       name: '-m in status.args is the file it runs',
@@ -687,6 +698,34 @@ test('a listening endpoint asks a port with an IPv6 and an IPv4 listener once, a
     },
   ]);
   assert.equal(server.requests(), 1);
+});
+
+test('a listening endpoint asks a wildcard listener that ss prints as * at 127.0.0.1', async (t) => {
+  // Arrange
+  await using server = await modelServer({ data: [{ id: 'gemma' }] });
+  await using folder = await new TemporaryFiles().directory('listening-');
+  const env = await listeningEnv(folder.path, [
+    ssLine('llama-server', server.port, 8124, '*'),
+  ]);
+  const router = new LlamaCppRouter({
+    endpoint: listening(env),
+    clock: globalThis,
+  });
+
+  // Act
+  const findings = await discover(router, t.signal);
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'served',
+      source: 'llama.cpp',
+      origin: server.origin,
+      name: 'gemma',
+      status: 'loaded',
+      runs: { kind: 'unknown' },
+    },
+  ]);
 });
 
 test('a listening endpoint asks a server bound only to ::1 at [::1]', async (t) => {

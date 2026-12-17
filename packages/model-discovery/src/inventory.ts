@@ -25,6 +25,8 @@ export interface GgufFile extends FileBase {
   readonly architecture: string;
   /** From general.file_type: 'Q4_K_M'; absent when the file does not say. */
   readonly quantization?: string;
+  /** general.name: 'Parakeet Arabic'; absent when the file does not say. */
+  readonly name?: string;
 }
 export interface OtherFile extends FileBase {
   readonly format: Exclude<Format, 'gguf'>;

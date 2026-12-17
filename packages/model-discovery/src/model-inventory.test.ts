@@ -387,13 +387,18 @@ void test.each(
       folder: 'qw',
     },
     { name: 'a folder that is not there', folder: 'gone' },
+    { name: 'the model file itself', folder: 'qwen/model.gguf' },
+    {
+      name: 'a folder below the folder of the model file',
+      folder: 'qwen/sub',
+    },
   ],
   ({ name, folder: runsIn }) =>
     test(`a served model that runs ${name} is unresolved`, async () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('models-');
       await mkdir(join(folder.path, 'qw'));
-      await mkdir(join(folder.path, 'qwen'));
+      await mkdir(join(folder.path, 'qwen/sub'), { recursive: true });
       await writeFile(join(folder.path, 'qwen', 'model.gguf'), llama);
       const running = served({
         kind: 'folder',
@@ -426,6 +431,69 @@ void test.each(
       ]);
     }),
 );
+
+test('a served model that runs a folder that holds two models is served by the first in sorted order', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('models-', {
+    files: { 'shared/a.gguf': llama, 'shared/b.gguf': llama },
+  });
+  const running = served({ kind: 'folder', path: join(folder.path, 'shared') });
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored('disk walk', 'b', 'loose', join(folder.path, 'shared/b.gguf')),
+      stored('disk walk', 'a', 'loose', join(folder.path, 'shared/a.gguf')),
+    ]),
+    discoverer('omlx', [running]),
+  ]);
+
+  // Act
+  const { models } = await inventory.list(new AbortController().signal);
+
+  // Assert
+  assert.deepEqual(
+    models.map((model) => [model.names[0].id, model.servedBy]),
+    [
+      ['a', [running]],
+      ['b', []],
+    ],
+  );
+});
+
+test('a served model that runs a folder is served by a model whose file is a link into it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('models-', {
+    files: { 'store/blob.gguf': llama },
+  });
+  await mkdir(join(folder.path, 'named'));
+  await symlink(
+    join(folder.path, 'store/blob.gguf'),
+    join(folder.path, 'named/model.gguf'),
+  );
+  const running = served({ kind: 'folder', path: join(folder.path, 'store') });
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored(
+        'disk walk',
+        'model',
+        'loose',
+        join(folder.path, 'named/model.gguf'),
+      ),
+    ]),
+    discoverer('omlx', [running]),
+  ]);
+
+  // Act
+  const { models, problems } = await inventory.list(
+    new AbortController().signal,
+  );
+
+  // Assert
+  assert.deepEqual(
+    models.map((model) => model.servedBy),
+    [[running]],
+  );
+  assert.deepEqual(problems, []);
+});
 
 test('a served model that runs a stored name of its own discoverer is served by that model', async () => {
   // Arrange
@@ -623,6 +691,65 @@ test('a gguf file with no file type has no quantization', async () => {
     format: 'gguf',
     architecture: 'whisper',
     bytes: whisper.byteLength,
+  });
+});
+
+test('a gguf file whose general.name is not a string has no name', async () => {
+  // Arrange
+  const numbered = gguf({
+    'general.architecture': 'llama',
+    'general.name': 7,
+  });
+  await using folder = await new TemporaryFiles().directory('models-', {
+    files: { 'model.gguf': numbered },
+  });
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored('disk walk', 'model', 'loose', join(folder.path, 'model.gguf')),
+    ]),
+  ]);
+
+  // Act
+  const { models } = await inventory.list(new AbortController().signal);
+
+  // Assert
+  assert.deepEqual(models[0]?.files[0], {
+    path: join(folder.path, 'model.gguf'),
+    realPath: join(folder.path, 'model.gguf'),
+    role: 'model',
+    format: 'gguf',
+    architecture: 'llama',
+    bytes: numbered.byteLength,
+  });
+});
+
+test('a gguf file gives its general.name as its name', async () => {
+  // Arrange
+  const parakeet = gguf({
+    'general.architecture': 'parakeet',
+    'general.name': 'Parakeet Arabic',
+  });
+  await using folder = await new TemporaryFiles().directory('models-', {
+    files: { 'model.gguf': parakeet },
+  });
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored('disk walk', 'model', 'loose', join(folder.path, 'model.gguf')),
+    ]),
+  ]);
+
+  // Act
+  const { models } = await inventory.list(new AbortController().signal);
+
+  // Assert
+  assert.deepEqual(models[0]?.files[0], {
+    path: join(folder.path, 'model.gguf'),
+    realPath: join(folder.path, 'model.gguf'),
+    role: 'model',
+    format: 'gguf',
+    architecture: 'parakeet',
+    name: 'Parakeet Arabic',
+    bytes: parakeet.byteLength,
   });
 });
 

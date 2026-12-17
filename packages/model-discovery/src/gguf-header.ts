@@ -5,11 +5,12 @@ export type GgufHeader =
       readonly kind: 'parsed';
       readonly architecture: string;
       readonly quantization: string | undefined;
+      readonly name: string | undefined;
     }
   | { readonly kind: 'unparsed'; readonly message: string };
 
 /**
- * `general.architecture` and the name of `general.file_type` of the GGUF at
+ * `general.architecture`, the name of `general.file_type` and `general.name` of the GGUF at
  * `path`. A truncated header parses with no metadata at all, so a header
  * without the required architecture is unparsed too.
  */
@@ -34,9 +35,11 @@ export async function ggufHeader(path: string): Promise<GgufHeader> {
     };
   }
   const fileType = metadata['general.file_type'];
+  const name = metadata['general.name'];
   return {
     kind: 'parsed',
     architecture,
+    name: typeof name === 'string' ? name : undefined,
     quantization:
       fileType === undefined ? undefined : GGMLFileQuantizationType[fileType],
   };

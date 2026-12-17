@@ -1,6 +1,6 @@
 # Model discovery
 
-> **Design for review.** The glossary of the paper of 2026-12-17 (#8876).
+> The glossary of `@zukhruf/model-discovery` (#8876): every unit of the paper of 2026-12-17 is built.
 
 Find the local AI models of one machine: the files that stores keep, the models that servers have loaded, and how they join. The words are the leaders' where they have one: Prometheus "discovery" and "discoverer", Ansible "inventory", LocalAI "loose files", Ollama's layer media types, llama.cpp's router status. The words below have one meaning each in the documents of this package.
 
@@ -9,7 +9,7 @@ Find the local AI models of one machine: the files that stores keep, the models 
 ### The sources
 
 **Discoverer**:
-One kind of source of models, as a class: `HuggingFaceCache`, `Ollama`, `LmStudio`, `LlamaCppRouter`, `AppFolders`, `DiskWalk`, `Spotlight`. Its `discover(signal)` yields findings. Prometheus `Discoverer` (`discovery/discovery.go:35`); OpenTelemetry `resource.Detector`.
+One kind of source of models, as a class: `HuggingFaceCache`, `Ollama`, `LmStudio`, `LlamaCppRouter`, `Omlx`, `AppFolders`, `DiskWalk`, `Spotlight`. Its `discover(signal)` yields findings. Prometheus `Discoverer` (`discovery/discovery.go:35`); OpenTelemetry `resource.Detector`.
 _Avoid_: Provider, scanner (only some discoverers scan), plugin, detector (OTel's detector describes its own process)
 
 **Source**:
@@ -55,7 +55,7 @@ What a served model runs: a file (`kind: 'file'`, from the router's `--model` ar
 _Avoid_: Model path, backing file
 
 **Discovery problem**:
-A fact of the machine that stopped part of a discoverer, as data: `folder-blocked`, `folder-unreadable`, `folder-protected`, `server-unreachable`.
+A fact of the machine that stopped part of a discoverer, as data: `folder-blocked`, `folder-unreadable`, `file-unreadable`, `folder-protected`, `spotlight-off`, `server-unreachable`.
 _Avoid_: Error (an error is thrown), warning
 
 **Protected folder**:

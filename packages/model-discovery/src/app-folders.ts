@@ -1,22 +1,34 @@
-import { readdir, realpath } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { Discoverer, Finding } from './finding.ts';
-import { folderProblem } from './folder-problem.ts';
-import { groupTree, readGlob, readTree } from './folder-tree.ts';
+import {
+  folderProblem,
+  folderRefusal,
+  refusalProblem,
+} from './folder-problem.ts';
+import { groupTree, isCandidate, readGlob, readTree } from './folder-tree.ts';
 
-/** A glob relative to `home`; each match is a folder that one app keeps. */
+/**
+ * A glob relative to `home`; each match is a folder that one app keeps, or a
+ * model file that the folder holding it keeps.
+ */
 type Row =
   /** The app is the row's own. */
   | { readonly pattern: string; readonly source: string }
-  /** The app is the name of the match's parent folder, as `<app>` in `Application Support/<app>/models`. */
-  | { readonly pattern: string; readonly sourceIsParent: true };
+  /**
+   * The app is the name of a folder of the match: its parent, as `<app>` in
+   * `Application Support/<app>/models`, or the match itself, as `<app>` in
+   * `Models/<app>`. A match that is a file is a model of the folder that holds
+   * it: a model file directly in `~/Models` is a model of `Models`.
+   */
+  | { readonly pattern: string; readonly sourceFrom: 'parent' | 'match' };
 
 /**
  * Where apps keep their models, relative to a home folder: today's
- * `owners.ts` rows, the rows of agent-plugin #7593, and elt's
- * `Application Support/*` glob (`speech-models.ts:64`), which comes last so a
- * named row keeps its folder.
+ * `owners.ts` rows, the rows of agent-plugin #7593, elt's
+ * `Application Support/*` glob (`speech-models.ts:64`) and its `Models/**`
+ * (`speech-models.ts:65`), which come last so a named row keeps its folder.
  */
 const rows: readonly Row[] = [
   { pattern: '.omlx', source: 'oMLX' },
@@ -35,7 +47,8 @@ const rows: readonly Row[] = [
   { pattern: 'Library/Trial', source: 'macOS' },
   { pattern: 'Library/Caches/com.apple.*', source: 'macOS' },
   { pattern: 'Library/Application Support/Codex', source: 'Codex' },
-  { pattern: 'Library/Application Support/*/models', sourceIsParent: true },
+  { pattern: 'Library/Application Support/*/models', sourceFrom: 'parent' },
+  { pattern: 'Models/*', sourceFrom: 'match' },
 ];
 
 /**
@@ -66,8 +79,10 @@ export class AppFolders implements Discoverer {
       yield* glob.problems;
       for (const folder of glob.matches) {
         let real;
+        let isFile;
         try {
           real = await realpath(folder);
+          isFile = (await stat(real)).isFile();
         } catch (error) {
           const problem = folderProblem(error, this.name, folder);
           if (problem !== undefined) yield problem;
@@ -77,7 +92,17 @@ export class AppFolders implements Discoverer {
         // volume that ignores case still finds it claimed.
         if (claimed.some((each) => isWithin(each, real))) continue;
         claimed.push(real);
-        const app = 'source' in row ? row.source : basename(dirname(folder));
+        if (isFile) {
+          yield* this.#file(
+            folder,
+            'source' in row ? row.source : basename(dirname(folder)),
+          );
+          continue;
+        }
+        const app =
+          'source' in row
+            ? row.source
+            : basename(row.sourceFrom === 'parent' ? dirname(folder) : folder);
         yield* this.#folder(folder, app, signal);
       }
     }
@@ -101,6 +126,28 @@ export class AppFolders implements Discoverer {
         );
       }
     }
+  }
+
+  /** A match that is a file: a model of its own when it is a candidate of a folder read. */
+  async *#file(path: string, source: string): AsyncGenerator<Finding> {
+    let candidate;
+    try {
+      candidate = await isCandidate(path, basename(path));
+    } catch (error) {
+      const refusal = folderRefusal(error);
+      if (refusal !== 'absent')
+        yield refusalProblem(refusal, this.name, path, 'file');
+      return;
+    }
+    if (!candidate) return;
+    const tree = {
+      candidates: [path],
+      configured: new Set<string>(),
+      onlyFolders: new Set<string>(),
+      problems: [],
+    };
+    for (const { id, parts } of groupTree(tree))
+      yield { kind: 'stored', source, id, claim: 'owner', parts };
   }
 
   async *#folder(

@@ -61,12 +61,26 @@ export type DiscoveryProblem =
       readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
     }
   | {
-      /** macOS: EPERM from TCC or SIP. */
+      /** A file that may be a model refused the `stat` that tells whether it is one. */
+      readonly kind: 'file-unreadable';
+      readonly discoverer: string;
+      readonly path: string;
+      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
+    }
+  | {
+      /** macOS: EPERM from TCC or SIP, on a folder or a file. */
       readonly kind: 'folder-protected';
       readonly discoverer: string;
       readonly path: string;
       /** The sentence of @zukhruf/tcc FullDiskAccess.remedy. */
       readonly remedy: string;
+    }
+  | {
+      /** `mdutil -s` says that Spotlight does not index the volume of the home folder, so `mdfind` would find nothing. */
+      readonly kind: 'spotlight-off';
+      readonly discoverer: string;
+      /** The mount point, as `mdutil -s` names it: '/System/Volumes/Data'. */
+      readonly volume: string;
     }
   | {
       readonly kind: 'server-unreachable';

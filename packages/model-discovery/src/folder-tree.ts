@@ -1,10 +1,17 @@
-import { opendir, readdir, stat } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
+import { lstat, opendir, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, matchesGlob } from 'node:path';
 
 import { isErrno } from '@zukhruf/fs';
 
 import type { Part } from './finding.ts';
-import { type FolderProblem, folderProblem } from './folder-problem.ts';
+import {
+  type ReadProblem,
+  type Refusal,
+  folderProblem,
+  folderRefusal,
+  refusalProblem,
+} from './folder-problem.ts';
 
 /** The files and Core ML folders under one folder that may be models, with what grouping needs to know. */
 export interface FolderTree {
@@ -13,7 +20,7 @@ export interface FolderTree {
   readonly configured: ReadonlySet<string>;
   /** Folders that hold only folders, as an org folder of a hub cache. */
   readonly onlyFolders: ReadonlySet<string>;
-  readonly problems: readonly FolderProblem[];
+  readonly problems: readonly ReadProblem[];
 }
 
 /** A group of parts that one store names as one model. */
@@ -23,7 +30,7 @@ export interface Group {
 }
 
 /** Extensions that make a file a candidate at any size (today's `formats/*.ts`). */
-const modelExtensions = new Set([
+export const modelExtensions: ReadonlySet<string> = new Set([
   '.gguf',
   '.ggml',
   '.safetensors',
@@ -42,12 +49,20 @@ const modelExtensions = new Set([
 ]);
 
 /** Extensions that a model shares with other data: such a file, or one with none, is a candidate from 1 MiB. */
-const ambiguousExtensions = new Set(['.bin', '.dat', '.model', '.weights']);
+export const ambiguousExtensions: ReadonlySet<string> = new Set([
+  '.bin',
+  '.dat',
+  '.model',
+  '.weights',
+]);
 
 const ambiguousLeastBytes = 1024 * 1024;
 
 /** A Core ML model that is a folder: a part of its own, never walked into. */
-const coremlFolders = new Set(['.mlmodelc', '.mlpackage']);
+export const coremlFolders: ReadonlySet<string> = new Set([
+  '.mlmodelc',
+  '.mlpackage',
+]);
 
 const onnxExternalDataSuffixes = ['.onnx_data', '.onnx.data'];
 
@@ -64,7 +79,7 @@ function hasModelExtension(name: string): boolean {
 }
 
 /** Whether the name alone can make a file a candidate, so its size is worth a stat. */
-function candidateName(name: string): boolean {
+export function candidateName(name: string): boolean {
   const extension = extname(name).toLowerCase();
   return (
     extension === '' ||
@@ -73,13 +88,103 @@ function candidateName(name: string): boolean {
   );
 }
 
+/** What one read of a folder finds. */
+export interface FolderListing {
+  /** Its subfolders to read next: not `.git`, not a Core ML folder, not a link. */
+  readonly folders: readonly string[];
+  readonly candidates: readonly string[];
+  /** It holds a `config.json` file. */
+  readonly configured: boolean;
+  /** It holds no entry but folders and hidden entries. */
+  readonly onlyFolders: boolean;
+  /** Files that may be models by their name and refused the `stat` that tells. */
+  readonly unreadable: readonly FileRefusal[];
+}
+
+/** A file that refused its `stat`, and why. */
+export interface FileRefusal {
+  readonly path: string;
+  readonly code: Refusal;
+}
+
+/** An entry by what it is: a file system that gives no type in its listing (`DT_UNKNOWN`) is asked with `lstat`. */
+async function entryKind(
+  entry: Dirent,
+  path: string,
+): Promise<'folder' | 'file' | 'link' | 'other'> {
+  if (entry.isDirectory()) return 'folder';
+  if (entry.isFile()) return 'file';
+  if (entry.isSymbolicLink()) return 'link';
+  if (
+    entry.isBlockDevice() ||
+    entry.isCharacterDevice() ||
+    entry.isFIFO() ||
+    entry.isSocket()
+  )
+    return 'other';
+  const stats = await lstat(path);
+  if (stats.isDirectory()) return 'folder';
+  if (stats.isFile()) return 'file';
+  return stats.isSymbolicLink() ? 'link' : 'other';
+}
+
 /**
- * Reads `root` at any depth in this process, breadth first, and keeps the
- * files that may be models (today's `walk.ts` candidates): a model extension
- * at any size, else no extension or an ambiguous one from 1 MiB. A link is
- * judged by its target and never walked into. A root that is not there gives
- * an empty tree; a folder that refuses its read is a problem, and the walk
- * goes on.
+ * Reads one folder and keeps the files that may be models (today's `walk.ts`
+ * candidates): a model extension at any size, else no extension or an
+ * ambiguous one from 1 MiB. A link is judged by its target and never walked
+ * into; a Core ML folder is a candidate, never walked into. `progressed` runs
+ * after each step that ends one fs call. A failure of the folder's read
+ * propagates; an entry that went away since the listing is left out; a file
+ * that refuses its `stat` (a folder that lists but does not let the walker
+ * through, or a link past one) is `unreadable`, never dropped.
+ */
+export async function readFolder(
+  folder: string,
+  progressed: () => void,
+): Promise<FolderListing> {
+  const folders: string[] = [];
+  const candidates: string[] = [];
+  let configured = false;
+  let onlyFolders = true;
+  const unreadable: FileRefusal[] = [];
+  for await (const entry of await opendir(folder, { bufferSize: 256 })) {
+    progressed();
+    const path = join(folder, entry.name);
+    let kind;
+    try {
+      kind = await entryKind(entry, path);
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].some((code) => isErrno(error, code))) continue;
+      throw error;
+    }
+    if (kind === 'folder') {
+      if (coremlFolders.has(extname(entry.name).toLowerCase()))
+        candidates.push(path);
+      else if (entry.name !== '.git') folders.push(path);
+      continue;
+    }
+    if (!entry.name.startsWith('.')) onlyFolders = false;
+    if (entry.name === 'config.json' && kind === 'file') configured = true;
+    if (kind === 'other' || !candidateName(entry.name)) continue;
+    let candidate;
+    try {
+      candidate = await isCandidate(path, entry.name);
+    } catch (error) {
+      const refusal = folderRefusal(error);
+      if (refusal !== 'absent') unreadable.push({ path, code: refusal });
+      continue;
+    } finally {
+      progressed();
+    }
+    if (candidate) candidates.push(path);
+  }
+  return { folders, candidates, configured, onlyFolders, unreadable };
+}
+
+/**
+ * Reads `root` at any depth in this process, breadth first, with
+ * `readFolder`. A root that is not there gives an empty tree; a folder that
+ * refuses its read is a problem, and the read goes on.
  */
 export async function readTree(
   root: string,
@@ -89,7 +194,7 @@ export async function readTree(
   const candidates: string[] = [];
   const configured = new Set<string>();
   const onlyFolders = new Set<string>();
-  const problems: FolderProblem[] = [];
+  const problems: ReadProblem[] = [];
   const queue = [root];
   for (
     let folder = queue.shift();
@@ -97,25 +202,14 @@ export async function readTree(
     folder = queue.shift()
   ) {
     signal.throwIfAborted();
-    let holdsOnlyFolders = true;
     try {
-      for await (const entry of await opendir(folder)) {
-        const path = join(folder, entry.name);
-        const hidden = entry.name.startsWith('.');
-        if (entry.isDirectory()) {
-          if (coremlFolders.has(extname(entry.name).toLowerCase()))
-            candidates.push(path);
-          else if (entry.name !== '.git') queue.push(path);
-          continue;
-        }
-        if (!hidden) holdsOnlyFolders = false;
-        if (entry.name === 'config.json' && entry.isFile())
-          configured.add(folder);
-        if (!(entry.isFile() || entry.isSymbolicLink())) continue;
-        if (!candidateName(entry.name)) continue;
-        if (await isCandidate(path, entry.name)) candidates.push(path);
-      }
-      if (holdsOnlyFolders) onlyFolders.add(folder);
+      const listing = await readFolder(folder, () => undefined);
+      queue.push(...listing.folders);
+      candidates.push(...listing.candidates);
+      if (listing.configured) configured.add(folder);
+      if (listing.onlyFolders) onlyFolders.add(folder);
+      for (const { path, code } of listing.unreadable)
+        problems.push(refusalProblem(code, discoverer, path, 'file'));
     } catch (error) {
       const problem = folderProblem(error, discoverer, folder);
       if (problem !== undefined) problems.push(problem);
@@ -133,7 +227,7 @@ export async function readTree(
 /** The paths that a glob matches under its root, and the folders that refused their read. */
 export interface GlobMatches {
   readonly matches: readonly string[];
-  readonly problems: readonly FolderProblem[];
+  readonly problems: readonly ReadProblem[];
 }
 
 /**
@@ -151,7 +245,7 @@ export async function readGlob(
   signal: AbortSignal,
 ): Promise<GlobMatches> {
   let paths = [root];
-  const problems: FolderProblem[] = [];
+  const problems: ReadProblem[] = [];
   for (const segment of pattern.split('/')) {
     if (!/[*?[{]/.test(segment)) {
       paths = paths.map((path) => join(path, segment));
@@ -173,18 +267,20 @@ export async function readGlob(
   return { matches: paths.toSorted(), problems };
 }
 
-/** Whether the file at `path`, a link followed, is a candidate by its name and size. */
-async function isCandidate(path: string, name: string): Promise<boolean> {
+/**
+ * Whether the file at `path`, a link followed, is a candidate by its name and
+ * size. A link that leads nowhere or in a loop is none; a `stat` that refuses
+ * (`EACCES`, `EPERM`, `EDEADLK`) propagates, for the caller to report.
+ */
+export async function isCandidate(
+  path: string,
+  name: string,
+): Promise<boolean> {
   let stats;
   try {
     stats = await stat(path);
   } catch (error) {
-    // A link that leads nowhere, in a loop, or past a folder that refuses.
-    if (
-      ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].some((code) =>
-        isErrno(error, code),
-      )
-    )
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].some((code) => isErrno(error, code)))
       return false;
     throw error;
   }

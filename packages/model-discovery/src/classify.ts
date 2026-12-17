@@ -10,7 +10,10 @@ import type { GgufFile, InventoryProblem, OtherFile } from './inventory.ts';
 
 /** What the bytes of one file identity say, before a part gives it a path and a role. */
 export type Content =
-  | Pick<GgufFile, 'format' | 'architecture' | 'quantization' | 'bytes'>
+  | Pick<
+      GgufFile,
+      'format' | 'architecture' | 'quantization' | 'name' | 'bytes'
+    >
   | Pick<OtherFile, 'format' | 'bytes'>;
 
 export type Classified =
@@ -110,13 +113,17 @@ async function read(path: string): Promise<Classified> {
     };
   }
   const { architecture, quantization } = header;
+  const title = header.name;
   return {
     kind: 'model',
     realPath,
-    content:
-      quantization === undefined
-        ? { format, bytes, architecture }
-        : { format, bytes, architecture, quantization },
+    content: {
+      format,
+      bytes,
+      architecture,
+      ...(quantization === undefined ? {} : { quantization }),
+      ...(title === undefined ? {} : { name: title }),
+    },
   };
 }
 

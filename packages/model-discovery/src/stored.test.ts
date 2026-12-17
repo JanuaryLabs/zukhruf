@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmod, mkdir, symlink } from 'node:fs/promises';
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -1092,4 +1092,107 @@ test('an app folder of a wildcard row whose parent refuses its read is a folder-
   } finally {
     await chmod(locked, 0o755);
   }
+});
+
+test('a Hugging Face revision gives each whisper.cpp ggml-<size>.bin file, in any case, as a model of its own, beside the model of its other files', async (t) => {
+  // Arrange
+  await using home = await new TemporaryFiles().directory('home-');
+  const cacheDir = join(home.path, 'hub');
+  const repo = join(cacheDir, 'models--ggerganov--whisper.cpp');
+  const at = await snapshot(repo, commits.main, [
+    'config.json',
+    'ggml-base.bin',
+    'GGML-TINY.BIN',
+    'ggml-large-v3.bin',
+    'pytorch_model.bin',
+  ]);
+  await mkdir(join(repo, 'refs'), { recursive: true });
+  await writeFile(join(repo, 'refs/main'), commits.main);
+
+  // Act
+  const findings = await discover(new HuggingFaceCache({ cacheDir }), t.signal);
+
+  // Assert
+  const owner = (id: string, ...names: string[]) => ({
+    kind: 'stored' as const,
+    source: 'Hugging Face',
+    id,
+    claim: 'owner' as const,
+    parts: names.map((name) => ({ path: at(name), role: 'model' as const })),
+  });
+  assert.deepEqual(findings, [
+    owner('ggerganov/whisper.cpp:TINY', 'GGML-TINY.BIN'),
+    owner('ggerganov/whisper.cpp:base', 'ggml-base.bin'),
+    owner('ggerganov/whisper.cpp:large-v3', 'ggml-large-v3.bin'),
+    owner('ggerganov/whisper.cpp', 'config.json', 'pytorch_model.bin'),
+  ]);
+});
+
+test('app folders give each folder of ~/Models as an owner model of the app it names, and each model file directly in ~/Models as an owner model of Models', async (t) => {
+  // Arrange
+  await using home = await new TemporaryFiles().directory('home-', {
+    files: {
+      'Models/Voice/whisper.gguf': 'x',
+      'Models/Voice/notes.txt': 'x',
+      'Models/loose.gguf': 'x',
+      'Models/notes.txt': 'x',
+    },
+  });
+
+  // Act
+  const findings = await discover(
+    new AppFolders({ home: home.path, applications: [] }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'stored',
+      source: 'Voice',
+      id: 'whisper',
+      claim: 'owner',
+      parts: [
+        { path: join(home.path, 'Models/Voice/whisper.gguf'), role: 'model' },
+      ],
+    },
+    {
+      kind: 'stored',
+      source: 'Models',
+      id: 'loose',
+      claim: 'owner',
+      parts: [{ path: join(home.path, 'Models/loose.gguf'), role: 'model' }],
+    },
+  ] satisfies Finding[]);
+});
+
+test('a folder of ~/Models that a named row of the table also reaches keeps the app of the named row', async (t) => {
+  // Arrange
+  await using home = await new TemporaryFiles().directory('home-', {
+    files: { 'models/handy/whisper.gguf': 'x' },
+  });
+  await mkdir(join(home.path, 'Models'));
+  await symlink(
+    join(home.path, 'models/handy'),
+    join(home.path, 'Models/Speech'),
+  );
+
+  // Act
+  const findings = await discover(
+    new AppFolders({ home: home.path, applications: [] }),
+    t.signal,
+  );
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'stored',
+      source: 'Handy',
+      id: 'whisper',
+      claim: 'owner',
+      parts: [
+        { path: join(home.path, 'models/handy/whisper.gguf'), role: 'model' },
+      ],
+    },
+  ] satisfies Finding[]);
 });

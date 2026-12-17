@@ -4,6 +4,9 @@ import type { Part, Role, Stored } from './finding.ts';
 
 const shard = /-\d{5}-of-\d{5}$/;
 
+/** A whisper.cpp model, as `ggerganov/whisper.cpp` names each size: `ggml-base.bin`, `ggml-large-v3.bin`. */
+const whisperCpp = /^ggml-.+\.bin$/i;
+
 /** The quantization at the end of a GGUF file's stem, as llama.cpp and Llama.app name it (`Q4_K_M`, `BF16`). */
 const quantization =
   /(?:^|[-_.])((?:UD-)?(?:I?Q\d(?:_[A-Z\d]+)*|TQ\d_\d|BF16|F16|F32|FP16|FP32|MXFP4(?:_MOE)?))$/i;
@@ -18,8 +21,9 @@ const companions: ReadonlyArray<readonly [RegExp, Role]> = [
 /**
  * The models of one repo's files, as today's `layouts/hf-hub.ts` groups a
  * repo (ADR 0006): a model `<id>:<QUANT>` per GGUF quantization, with the
- * `mmproj-`, `tokenizer-` and `vocoder-` GGUFs joined to the first, and one
- * model `<id>` of the other files. A Hugging Face revision and an LM Studio
+ * `mmproj-`, `tokenizer-` and `vocoder-` GGUFs joined to the first, a model
+ * `<id>:<size>` per whisper.cpp file `ggml-<size>.bin`, and one model `<id>`
+ * of the other files. A Hugging Face revision and an LM Studio
  * `<publisher>/<repo>/` folder hold the same files.
  */
 export function quantizations(
@@ -28,7 +32,10 @@ export function quantizations(
   files: readonly string[],
 ): Stored[] {
   const gguf = files.filter((path) => /\.gguf$/i.test(path));
-  const others = files.filter((path) => !gguf.includes(path));
+  const ggml = files.filter((path) => whisperCpp.test(basename(path)));
+  const others = files.filter(
+    (path) => !gguf.includes(path) && !ggml.includes(path),
+  );
   const companionRole = (path: string): Role =>
     companions.find(([pattern]) => pattern.test(basename(path)))?.[1] ??
     'model';
@@ -52,6 +59,12 @@ export function quantizations(
         ...(index === 0 && weights.length > 0
           ? joining.map((path): Part => ({ path, role: companionRole(path) }))
           : []),
+      ]),
+    );
+  for (const path of ggml)
+    models.push(
+      stored(source, `${id}:${basename(path).slice(5, -4)}`, [
+        { path, role: 'model' },
       ]),
     );
   if (others.length > 0)
