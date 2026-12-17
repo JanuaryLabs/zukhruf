@@ -274,6 +274,7 @@ void test.each(
         ...copies,
         'tools/nx/test.json': await source('../../test.json'),
         'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+        'tools/nx/src/mod/mods.ts': await source('../mod/mods.ts'),
         'tools/nx/src/inputs/workspace-input.ts': await source(
           '../inputs/workspace-input.ts',
         ),
@@ -356,6 +357,7 @@ void test.each(
         ...copies,
         'tools/nx/test.json': await source('../../test.json'),
         'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
+        'tools/nx/src/mod/mods.ts': await source('../mod/mods.ts'),
         'tools/nx/src/inputs/workspace-input.ts': await source(
           '../inputs/workspace-input.ts',
         ),

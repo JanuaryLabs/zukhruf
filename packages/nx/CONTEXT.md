@@ -105,7 +105,7 @@ The start of each OpenTofu target that reads the encrypted state: it stops when 
 _Avoid_: Secret check, env check
 
 **Generate target**:
-The target `generate` that the `prisma` area gives. It runs `prisma generate` in the project root. Nx caches it on the `*.prisma` files, `prisma.config.ts` and the Prisma packages, and restores the `output` folders of the generator blocks. `typecheck`, `build`, `test`, `lint` and `dev` depend on it through the `targetDefaults` that `init` writes (ADR 0019).
+The target `generate` that writes code that is not committed. The `prisma` area's runs `prisma generate` in the project root; Nx caches it on the `*.prisma` files, `prisma.config.ts` and the Prisma packages, and restores the `output` folders of the generator blocks. The `mod` area's makes Claude Code write the types of a mod (ADR 0036). `typecheck`, `build`, `test`, `lint` and `dev` depend on it through the `targetDefaults` that `init` writes (ADR 0019).
 _Avoid_: Codegen target, prisma target (text2sql has a different target with that name)
 
 **Generator**:
@@ -183,3 +183,11 @@ _Avoid_: Migrate, seed, reset
 **Shadow database**:
 The empty database on which `prisma migrate diff --from-migrations` replays the migrations, to compare them with the schema. For Postgres, Prisma empties it on each use and never creates it, so `migrate:check` and `migrate:create` take a new one from `@zukhruf/testing/postgres` for each run and drop it after. For SQLite, Prisma uses an in-memory database when no shadow URL is set, so the two targets give none (ADR 0018).
 _Avoid_: Dev database (that one keeps its data), test database
+
+**Mod**:
+A Claude Code plugin whose hooks file has a `modules` array, which names the TypeScript that Claude Code loads in the session. The `mod` area gives `generate`, `typecheck` and `test` to the project that owns it, and the `test` area gives that project no `node --test` (ADR 0036).
+_Avoid_: Hook module (the file that `modules` names), plugin (a plugin with no `modules` is no mod)
+
+**Plugin root**:
+The folder that holds a plugin's `.claude-plugin/plugin.json`. Claude Code writes a mod's types to `.claude-plugin/types/` there, and a `tsconfig.json` beside them when the plugin has none. It is the project root of a mod, or a folder above it (agent-plugin's `apps/coding` above `apps/coding/mods`).
+_Avoid_: Mod root, plugin dir

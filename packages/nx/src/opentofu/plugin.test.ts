@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 import { Command, ExitError } from '@zukhruf/process';
 
-import { workspace as temporaryWorkspace } from '../testing/workspace.ts';
+import {
+  projectJson,
+  workspace as temporaryWorkspace,
+} from '../testing/workspace.ts';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/opentofu'));
 const formatEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/format'));
@@ -54,7 +57,6 @@ async function workspace(
   };
 }
 
-const projectJson = (name: string) => `{ "name": "${name}" }\n`;
 const config = 'output "name" {\n  value = "probe"\n}\n';
 const guard =
   ': "${TF_ENCRYPTION_PASSPHRASE:?TF_ENCRYPTION_PASSPHRASE missing: set it in the environment or in the .env file of the project}" && TF_VAR_tf_encryption_passphrase="$TF_ENCRYPTION_PASSPHRASE"';

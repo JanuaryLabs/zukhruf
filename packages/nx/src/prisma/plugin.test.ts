@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { workspace as temporaryWorkspace } from '../testing/workspace.ts';
+import {
+  projectJson,
+  workspace as temporaryWorkspace,
+} from '../testing/workspace.ts';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/prisma'));
 
@@ -46,7 +49,6 @@ async function workspace(signal: AbortSignal, files: Record<string, string>) {
   return probe;
 }
 
-const projectJson = (name: string) => `{ "name": "${name}" }\n`;
 const prismaConfig =
   "import { defineConfig } from 'prisma/config';\n\nexport default defineConfig({ schema: '.' });\n";
 const schema = (output?: string) =>

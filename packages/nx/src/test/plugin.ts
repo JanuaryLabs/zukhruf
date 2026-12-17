@@ -12,6 +12,7 @@ import { getNamedInputs } from '@nx/devkit/internal';
 
 import test from '../../test.json' with { type: 'json' };
 import { workspaceInput } from '../inputs/workspace-input.ts';
+import { modFiles, mods } from '../mod/mods.ts';
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 import { documentation } from './documentation.ts';
 import { testFile } from './test-file.ts';
@@ -142,7 +143,7 @@ function runnerInputs(workspaceRoot: string) {
  * `--test-concurrency` and no `--test-isolation=none` (ADR 0026).
  */
 export const createNodes: CreateNodes<TestOptions> = [
-  '{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}}',
+  `{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts},${modFiles}}`,
   async (files, options, context) => {
     // The defaults of ADR 0004: the timeout of test.json, 300 s, is the sum of
     // the readiness bounds of @zukhruf/testing that one test can pay in a row
@@ -166,10 +167,15 @@ export const createNodes: CreateNodes<TestOptions> = [
     );
     const rootFiles = projectRootFiles(configFiles, context.workspaceRoot);
     const roots = new Set(rootFiles.map((file) => dirname(file)));
+    // The tests of a mod import `claude-code/testing`, so only `claude plugin
+    // test`, the test target of the mod area, runs them (ADR 0036).
+    const modRoots = new Set(
+      mods(files, roots, context.workspaceRoot).map(({ root }) => root),
+    );
     const owned = new Map<string, string[]>();
     for (const file of files.filter((file) => testFile.test(file))) {
       const root = nearestRoot(roots, dirname(file));
-      if (root !== undefined && root !== '.') {
+      if (root !== undefined && root !== '.' && !modRoots.has(root)) {
         owned.set(root, [...(owned.get(root) ?? []), relative(root, file)]);
       }
     }

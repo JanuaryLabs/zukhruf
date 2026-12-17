@@ -14,6 +14,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 | api-report       | `@zukhruf/nx/api-report`   | This README (#8368)                                                                                                                                                                            |
 | portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                                                      |
 | opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                                            |
+| mod              | `@zukhruf/nx/mod`          | This README (#8921)                                                                                                                                                                            |
 | generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081) |
 | migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                                            |
 | release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                            |
@@ -289,8 +290,9 @@ The plugin finds the test files. It does not read tags or imports. A project roo
 - The root has no `vitest.config.*`.
 - The root has no `vite.config.*` with a `test` key. `@nx/vitest` uses the same condition (`@nx/vitest/dist/src/plugins/plugin.js:132`).
 - The root is not the workspace root `.`.
+- The root owns no Claude Code mod. A test of a mod imports `claude-code/testing`, which only `claude plugin test` gives, so the [mod area](#mod) gives that project its `test` ([ADR 0036](./docs/adr/0036-a-claude-code-mod-project-gets-generate-typecheck-and-test-and-generate-asks-no-model.md)).
 
-The project roots are the same as for `format` (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). The plugin adds `**/*.test.{ts,mts,cts,js,mjs}` and `**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}` to the files that it reads. Thus Nx runs the plugin again when a test file or a Vite config changes. The plugin loads Vite from the workspace only for a root with a `vite.config.*`. Nx does not give the plugin the paths in `.gitignore`, so the plugin does not see `dist`.
+The project roots are the same as for `format` (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). The plugin adds `**/*.test.{ts,mts,cts,js,mjs}` and `**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}` to the files that it reads, and the plugin manifests `.claude-plugin/plugin.json` for the mod rule. Thus Nx runs the plugin again when a test file or a Vite config changes. The plugin loads Vite from the workspace only for a root with a `vite.config.*`. Nx does not give the plugin the paths in `.gitignore`, so the plugin does not see `dist`.
 
 A project with Vitest files and `node:test` files gets no `test` target from this plugin. `@nx/vitest` gives it its target, as today.
 
@@ -967,6 +969,78 @@ npx nx run @acme/db:migrate:check
 | factory  | not yet: its `nx.json` does not list `@zukhruf/nx/prisma`                         | #4611  |
 
 The backlog item of the area is #3339.
+
+## mod
+
+> Status: shipped (#8921).
+
+A Claude Code mod is a plugin whose hooks file has a `modules` key: TypeScript that Claude Code loads in the session. Claude Code writes the types of a mod, `.claude-plugin/types/` and a `tsconfig.json` in the plugin root, when it loads the plugin. Both are git-ignored, so lint and tsc of a fresh checkout have no types. Three projects in two repos copied the targets that write them: `coding-mods` and `personal-mods` of agent-plugin, and `backlog-tickets` of agent-backlog. The `mod` area is an Nx inference plugin. It gives the mod targets to each project that owns a mod.
+
+### Use the mod area
+
+You need Nx 24.0.6 or later, and the `claude` CLI on the PATH of the tasks. Add the plugin to `plugins` in `nx.json`, after `@nx/js/typescript` and `@zukhruf/nx/test`, and give each mod a `project.json` with a name:
+
+```jsonc
+{
+  "plugins": [
+    { "plugin": "@nx/js/typescript", "options": {} },
+    "@zukhruf/nx/test",
+    "@zukhruf/nx/mod",
+  ],
+}
+```
+
+The targets of a later plugin replace a target of the same name with another command, so the mod's `typecheck` replaces the one of `@nx/js/typescript`. The `targetDefaults` that `init` writes make `lint`, `typecheck` and `test` depend on `generate` and hash its output ([ADR 0019](./docs/adr/0019-a-task-that-reads-generated-code-runs-its-generator-first-and-hashes-its-output.md)), so the area adds no `dependsOn`. Keep `.claude-plugin/types/` in `.gitignore`, and the plugin root's `tsconfig.json` too unless the plugin commits its own.
+
+### Signature of the mod area
+
+```ts
+// @zukhruf/nx/mod
+export const createNodes: CreateNodes;
+```
+
+The plugin takes no options.
+
+### Which projects get the mod targets
+
+A hooks file makes its plugin a mod when its JSON has a `modules` array and the plugin loads it: it is the plugin's `hooks/hooks.json`, or a path of any file name that the `hooks` field (a string or an array) of `.claude-plugin/plugin.json` names. The plugin root is the folder that holds `.claude-plugin/plugin.json`. The project that owns the mod is the nearest project root above the hooks file, and it must be the plugin root or a folder inside it:
+
+| Layout              | Plugin root       | Hooks file                          | Project root       |
+| ------------------- | ----------------- | ----------------------------------- | ------------------ |
+| agent-plugin's mods | `apps/coding`     | `apps/coding/mods/hooks/hooks.json` | `apps/coding/mods` |
+| agent-backlog's mod | `backlog-tickets` | `backlog-tickets/hooks/hooks.json`  | `backlog-tickets`  |
+
+The project roots are the same as for the other areas, so a mod with no `project.json` gets no project ([ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). A hooks file that is missing or is not JSON is no mod. A plugin has one mods hooks file: Claude Code does not load a plugin with two. So a plugin with two stops the graph of the mod area with an error that names the plugin and both files, and the test area only gives their project no `node --test`.
+
+### What each mod target runs
+
+| Target      | Command                                                                                                        | Runs in         | Cached |
+| ----------- | -------------------------------------------------------------------------------------------------------------- | --------------- | ------ |
+| `generate`  | `node <package>/mod/scripts/generate.js <plugin root>`: `claude --plugin-dir <plugin root> -p /reload-plugins` | `{projectRoot}` | yes    |
+| `typecheck` | `tsc -p tsconfig.json`                                                                                         | `{projectRoot}` | yes    |
+| `test`      | `claude plugin test {projectRoot}`                                                                             | workspace root  | yes    |
+
+- `generate` deletes `.claude-plugin/types/`, then loads the plugin in a headless session with `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`, which makes Claude Code write the types (changelog 2.1.295). `/reload-plugins` is a local command: the session asks no model, needs no login and ends by itself, in 0.4 s. The session also gets `ANTHROPIC_BASE_URL=http://127.0.0.1:9` and `ANTHROPIC_API_KEY=invalid`, so a later Claude Code that sent the prompt to a model could not spend. It gets no `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`, whose routes would pass by the base URL.
+- `generate` fails when `claude-code/index.d.ts` is missing after the run, or when its first line is not `// Written by Claude Code <claude --version>.`. A run with no `CLAUDE_CODE_PLUGIN_DIR_WATCH` ends with exit code 0 and writes nothing. With no `claude` on the PATH, it fails with `needs the claude CLI on the PATH`.
+- The inputs of `generate` are the plugin's `.claude-plugin/plugin.json`, the hooks file and `claude --version`. The code of the hooks is no input: the types follow the version and the manifests. Its outputs are `.claude-plugin/types` of the plugin root, and the plugin root's `tsconfig.json` when Nx does not list it (it is git-ignored or missing). Claude Code writes that `tsconfig.json` only when the plugin has none, so a committed one is the plugin's own: it is no output, and a cache replay does not write over it.
+- `typecheck` reads the project's `tsconfig.json`: the one that Claude Code writes when the plugin root is the project, or the project's own, which extends `.claude-plugin/types/tsconfig.json`. Its inputs are the project files and the output of each task that it depends on.
+- `test` is keyed by the project files, the plugin's `.claude-plugin/plugin.json` (`claude plugin test` reads the defaults of its `userConfig`, and the manifest may sit above the project) and `claude --version`. The [test area](#test) gives a mod project no `node --test`.
+
+### Migrate a workspace to the mod area
+
+1. Add `@zukhruf/nx/mod` to `plugins` in `nx.json`, after `@nx/js/typescript` and `@zukhruf/nx/test`.
+2. Give each mod a `project.json` with its `name`, and delete the `types`, `lint`, `typecheck` and `test` targets that it copied. A project's own `tsconfig.json` and `eslint.config.mjs` stay.
+3. Check that `targetDefaults` of `lint`, `typecheck` and `test` depend on `generate`, as `init` writes them (ADR 0019).
+4. Compare `nx show project <project> --json` before and after, then run `nx run <project>:typecheck` with no `.claude-plugin/types`.
+
+### Who uses the mod area
+
+| Consumer      | How                                                               | Record |
+| ------------- | ----------------------------------------------------------------- | ------ |
+| agent-plugin  | not yet: `coding-mods` and `personal-mods` copy the targets (C18) | #8921  |
+| agent-backlog | not yet: `backlog-tickets` is no project                          | #8921  |
+
+The backlog item of the area is #8921.
 
 ## migrations
 
@@ -1855,6 +1929,7 @@ Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release
 - [ADR 0033](./docs/adr/0033-the-preset-hooks-keep-a-repo-on-the-newest-release-and-guard-what-a-commit-message-releases.md): the preset hooks keep a repo on the newest release and guard what a commit message releases.
 - [ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md): API Extractor writes one committed API report for each types entry of a published package.
 - [ADR 0035](./docs/adr/0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md): the workspace root is a project that lints the files no other project holds.
+- [ADR 0036](./docs/adr/0036-a-claude-code-mod-project-gets-generate-typecheck-and-test-and-generate-asks-no-model.md): a Claude Code mod project gets `generate`, `typecheck` and `test`, and `generate` asks no model.
 
 **Copied code**
 

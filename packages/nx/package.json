@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/nx",
   "version": "0.8.70",
-  "description": "The Nx part of the monorepo standard: inference plugins for format, test, lint, API report, opentofu and prisma targets, and generators for the root files, apps, UI and Node libraries, a db package, delivery, and the CI and npm release of a library repo.",
+  "description": "The Nx part of the monorepo standard: inference plugins for format, test, lint, API report, opentofu, prisma and Claude Code mod targets, and generators for root files, apps, UI and Node libraries, a db package, delivery, and library CI and npm release.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,6 +29,7 @@
     "opentofu",
     "terraform",
     "prisma",
+    "claude-code",
     "generator",
     "preset",
     "dokploy"
@@ -73,6 +74,12 @@
       "types": "./dist/api-report/plugin.d.ts",
       "import": "./dist/api-report/plugin.js",
       "default": "./dist/api-report/plugin.js"
+    },
+    "./mod": {
+      "@zukhruf/source": "./src/mod/plugin.ts",
+      "types": "./dist/mod/plugin.d.ts",
+      "import": "./dist/mod/plugin.js",
+      "default": "./dist/mod/plugin.js"
     }
   },
   "generators": "./generators.json",

@@ -41,6 +41,9 @@ interface Manifest {
   bin?: string | Record<string, string>;
 }
 
+/** A `project.json` that only names its project, for the `files` of a workspace. */
+export const projectJson = (name: string) => `{ "name": "${name}" }\n`;
+
 /**
  * An npm workspace in a temp folder that the returned workspace owns: hold it
  * with `await using`. It has `packages/*` as its workspace globs, `plugins` in
