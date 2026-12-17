@@ -85,8 +85,8 @@ The directory entries of one folder that `readDir` gives, sorted by the UTF-8 by
 _Avoid_: Tree (the Hub's word for a recursive listing), ls, scan
 
 **Glob**:
-A pattern of names with the syntax of Go's `path.Match` (`*`, `?`, `[...]`, `\`), matched one folder at a time, so `*` never crosses a `/`. `glob(fileSystem, pattern)` gives the names that match, as Go's `fs.Glob` does (ADR 0017).
-_Avoid_: Wildcard, minimatch pattern (it has `**`, braces and extglobs), regex
+A pattern of paths that Node's `path.posix.matchesGlob` reads: `*` and `?` stay in one folder, `**` crosses folders, as fsspec's `glob` reads the `data_files` of a Hugging Face dataset. `glob(fileSystem, pattern)` lists the folders that the pattern can reach and gives the paths that match (ADR 0017).
+_Avoid_: Wildcard, regex, Go pattern (Go's `path.Match` has no `**`)
 
 **Revision**:
 The 40-character commit of a Hub repository that an `HfFileSystem` reads, as the Hub and MTEB's task metadata name it.
