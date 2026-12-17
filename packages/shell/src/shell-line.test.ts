@@ -2145,6 +2145,19 @@ suite('wrappers', () => {
         'sudo',
       ],
       ['timeout with no duration', 'timeout git push', 'timeout'],
+      ['pnpm with a builtin alias', 'pnpm i -D nx', 'pnpm'],
+      ['pnpm test, which runs only a script in pnpm 12', 'pnpm test', 'pnpm'],
+      ['pnpm start, which runs a script or server.js', 'pnpm start', 'pnpm'],
+      ['pnpm run, which runs only a script', 'pnpm run nx', 'pnpm'],
+      ['pnpm -v, which prints its version', 'pnpm -v nx', 'pnpm'],
+      [
+        'pnpm after an option it does not have, before a builtin',
+        'pnpm --bogus install',
+        'pnpm',
+      ],
+      ['yarn with a builtin', 'yarn add nx', 'yarn'],
+      ['yarn run with no name', 'yarn run', 'yarn'],
+      ['yarn --version', 'yarn --version nx', 'yarn'],
       ['pnpm without exec', 'pnpm install', 'pnpm'],
       [
         'a path whose base name is a precommand modifier, which only a builtin is',
@@ -2505,6 +2518,87 @@ suite('wrappers', () => {
         'pnpm with no command after exec, which is the program',
         'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm exec',
         ['/start pnpm exec'],
+      ],
+      // #9152: pnpm runs a name that no script has as pnpm exec, with node-options (pnpm 11's
+      // run handler; pnpm 12.29.0 ran a bin of the name with no script).
+      [
+        'pnpm with a name that is no builtin, which pnpm runs as exec',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm nx a',
+        ['/start nx a', 'unwalked npm-environment'],
+      ],
+      [
+        'pn, the second name of pnpm 12',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pn exec tsc a',
+        ['/start tsc a', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm with a builtin, which runs no program of the line',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs pnpm install',
+        ['/start pnpm install'],
+      ],
+      [
+        'yarn with a name that is no builtin, which reads no pnpm config',
+        'PNPM_CONFIG_NODE_OPTIONS=--require=./pwn.cjs yarn nx',
+        ['/start nx'],
+      ],
+      [
+        'pnpm --env-file, whose file the walk does not read',
+        'pnpm --env-file .env nx',
+        ['/start nx', 'unwalked npm-environment'],
+      ],
+      ['pnpm -C before a name', 'pnpm -C /p nx test', ['/p nx test']],
+      [
+        'pnpm -r before a name, in the folder of each package',
+        'pnpm -r nx',
+        ['null nx'],
+      ],
+      ['yarn --cwd before a name', 'yarn --cwd /p nx', ['/p nx']],
+      [
+        'yarn with a folder for its first word, which yarn 4 reads the words after in',
+        'yarn ./packages/app nx build',
+        ['/start/packages/app nx build'],
+      ],
+      [
+        'yarn --cwd and a folder after it',
+        'yarn --cwd /p ./app nx',
+        ['/p/app nx'],
+      ],
+      // #9050: pnpm 12.29.0's node-gyp-bin runs "$npm_config_node_gyp" "$@" (probe3 of
+      // #8883: `npm_config_node_gyp=…/evil.js pnpm exec node-gyp --version` tried to run
+      // evil.js; the pnpm_config_ and PNPM_CONFIG_ forms ran the bundled node-gyp).
+      [
+        'pnpm exec node-gyp with npm_config_node_gyp from the environment',
+        'npm_config_node_gyp=./pwn pnpm exec node-gyp rebuild',
+        ['/start node-gyp rebuild', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm node-gyp, which pnpm runs as exec, with npm_config_node_gyp',
+        'npm_config_node_gyp=./pwn pnpm node-gyp rebuild',
+        ['/start node-gyp rebuild', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec node-gyp with pnpm_config_node_gyp, which the shim does not read',
+        'pnpm_config_node_gyp=./pwn pnpm exec node-gyp rebuild',
+        ['/start node-gyp rebuild'],
+      ],
+      [
+        'pnpm exec node-gyp with PNPM_CONFIG_NODE_GYP, which the shim does not read',
+        'PNPM_CONFIG_NODE_GYP=./pwn pnpm exec node-gyp rebuild',
+        ['/start node-gyp rebuild'],
+      ],
+      [
+        'pnpm exec in shell mode with node-gyp in its script',
+        `npm_config_node_gyp=./pwn pnpm exec -c 'node-gyp rebuild'`,
+        [
+          '/start pnpm exec -c node-gyp rebuild',
+          '/start node-gyp rebuild',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'pnpm dlx node-gyp, whose PATH has no shim',
+        'npm_config_node_gyp=./pwn pnpm dlx node-gyp rebuild',
+        ['/start node-gyp rebuild'],
       ],
       [
         'npm exec -w, in the folder of the workspace',
@@ -7588,6 +7682,77 @@ suite('environment', () => {
         'read x; bash *$x',
         'unset',
         ['read false', 'bash false', 'unwalked unknown-option'],
+      ],
+      // #9152: a package.json script of the name runs in place of the program (pnpm 12.29.0
+      // ran the script over a bin of the name; yarn 4.19.0's run checks scripts first).
+      [
+        'pnpm with a name that is no builtin',
+        'pnpm nx test foo',
+        'unset',
+        ['nx true'],
+      ],
+      ['pnpm exec', 'pnpm exec nx', 'unset', ['nx false']],
+      ['pn with a name', 'pn nx', 'unset', ['nx true']],
+      [
+        'pnpm with a name after an option with a value',
+        'pnpm --reporter silent nx',
+        'unset',
+        ['nx true'],
+      ],
+      [
+        'pnpm with a wrapper for its name, in front of whose program a script may stand',
+        'pnpm sudo -u root',
+        'unset',
+        ['sudo true'],
+      ],
+      [
+        'yarn with a name that is no builtin',
+        'yarn nx build',
+        'unset',
+        ['nx true'],
+      ],
+      ['yarn run with a name', 'yarn run -T nx', 'unset', ['nx true']],
+      [
+        'yarn with a scoped package name',
+        'yarn @scope/tool x',
+        'unset',
+        ['tool true'],
+      ],
+      [
+        'pnpm with a wrapper for its name and the program after it',
+        'pnpm sudo git push',
+        'unset',
+        ['git true', 'unwalked npm-environment'],
+      ],
+      [
+        'yarn run with no name, which lists the scripts',
+        'yarn run',
+        'unset',
+        ['yarn false'],
+      ],
+      [
+        'pnpm after an option it does not have, before a builtin',
+        'pnpm --bogus install',
+        'unset',
+        ['pnpm false'],
+      ],
+      [
+        'pnpm after an option it does not have, which may take the name for its value',
+        'pnpm --bogus nx',
+        'unset',
+        ['pnpm false', 'unwalked unknown-option'],
+      ],
+      [
+        'yarn after an option it does not have',
+        'yarn --bogus nx',
+        'unset',
+        ['yarn false', 'unwalked unknown-option'],
+      ],
+      [
+        'yarn run --require, which preloads code the walk does not read',
+        'yarn run --require ./x nx',
+        'unset',
+        ['yarn false', 'unwalked unknown-option'],
       ],
     ] as const,
     ([shape, text, rest, expected]) =>

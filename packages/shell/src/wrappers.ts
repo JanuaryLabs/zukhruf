@@ -130,13 +130,21 @@ function joinPreserved(a: Preserved, b: Preserved): Preserved {
 
 const NO_EDITS = (): readonly EnvironmentEdit[] => [];
 
-// A word whose options are followed by one of its subcommands, each a wrapper of its
-// own (pnpm exec, pnpm dlx).
+// A package manager, whose options are followed by a command: one of its `builtins`, after
+// which it is the program; one of its `subcommands`, each a wrapper of its own (pnpm exec,
+// pnpm dlx); one of its `scripts` subcommands, whose options are followed by a name (yarn
+// run); or any other name. A name runs the package.json script of that name, or else the
+// program it names (pnpm's implicit exec, yarn's run), which the walk cannot tell apart
+// without the package.json. `paths` says what a name with a slash does: pnpm runs the
+// program at that path, and yarn 4 reads the words after it again in that folder.
 interface SubcommandWrapper {
   readonly kind: 'subcommands';
   readonly grammar: Grammar;
   readonly meanings: Readonly<Partial<Record<string, Effect>>>;
   readonly subcommands: ReadonlyMap<string, CommandWrapper>;
+  readonly scripts: ReadonlyMap<string, CommandWrapper>;
+  readonly builtins: ReadonlySet<string>;
+  readonly paths: 'program' | 'folder';
 }
 
 // npx and `npm exec`, whose words npm-exec.ts reads with npm's own parser. npm reads an
@@ -379,6 +387,369 @@ const PNPM_DLX = command(
     '--allow-build': 'inert',
   },
 );
+// pnpm 12's own commands with their aliases (`pnpm help --all`, 12.29.0), each probed with
+// `pnpm NAME --help` in a project with no scripts: test and stop run only a script, and
+// start runs a script or server.js. A script of the name runs in place of some of them
+// (clean, deploy, rebuild, setup), as `pnpm run` runs one. exec and dlx are subcommands.
+const PNPM_BUILTINS: ReadonlySet<string> = new Set([
+  'access',
+  'add',
+  'adduser',
+  'approve',
+  'approve-builds',
+  'audit',
+  'bin',
+  'bugs',
+  'c',
+  'cache',
+  'cat-file',
+  'cat-index',
+  'catalog',
+  'change',
+  'ci',
+  'clean',
+  'clean-install',
+  'completion',
+  'completion-server',
+  'config',
+  'create',
+  'dedupe',
+  'deploy',
+  'deprecate',
+  'dislink',
+  'dist-tag',
+  'dist-tags',
+  'docs',
+  'doctor',
+  'edit',
+  'env',
+  'fetch',
+  'find',
+  'find-hash',
+  'fund',
+  'get',
+  'help',
+  'home',
+  'i',
+  'ic',
+  'ignored-builds',
+  'import',
+  'info',
+  'init',
+  'install',
+  'install-clean',
+  'install-test',
+  'issues',
+  'it',
+  'la',
+  'lane',
+  'licences',
+  'licenses',
+  'link',
+  'list',
+  'll',
+  'ln',
+  'login',
+  'logout',
+  'ls',
+  'm',
+  'multi',
+  'outdated',
+  'owner',
+  'owners',
+  'pack',
+  'pack-app',
+  'patch',
+  'patch-commit',
+  'patch-remove',
+  'peers',
+  'permissions',
+  'ping',
+  'pipeline',
+  'pkg',
+  'prefix',
+  'profile',
+  'prune',
+  'publish',
+  'purge',
+  'rb',
+  'rebuild',
+  'recursive',
+  'remove',
+  'repo',
+  'restart',
+  'rm',
+  'root',
+  'rt',
+  'run',
+  'run-script',
+  'runtime',
+  's',
+  'sbom',
+  'se',
+  'search',
+  'self-update',
+  'set',
+  'set-script',
+  'setup',
+  'shim',
+  'show',
+  'ss',
+  'stage',
+  'star',
+  'stars',
+  'start',
+  'stop',
+  'store',
+  't',
+  'tasks',
+  'team',
+  'test',
+  'token',
+  'tst',
+  'un',
+  'undeprecate',
+  'uni',
+  'uninstall',
+  'unlink',
+  'unpublish',
+  'unstar',
+  'up',
+  'update',
+  'upgrade',
+  'v',
+  'version',
+  'view',
+  'whoami',
+  'why',
+  'with',
+]);
+// pnpm (and pn, the second name pnpm 12 installs for itself) with its options before its
+// command (`pnpm help --all`, 12.29.0): -r, -w, --filter and --filter-prod run the command
+// in the folder of each package they select, and --env-file sets variables from a file the
+// walk does not read. Any other name runs a script of that name, or else the program
+// (pnpm.io/cli/exec: "The exec part is actually optional when the command is not in
+// conflict with a builtin pnpm command"; pnpm.io/cli/run; pnpm 11's run handler falls
+// back to exec when no script has the name; pnpm 12 probed with a script and a bin).
+const PNPM: SubcommandWrapper = {
+  kind: 'subcommands',
+  grammar: {
+    short: 'rwC:F:svhy',
+    long: [
+      { name: 'recursive', arg: 'none', alias: 'r' },
+      { name: 'workspace-root', arg: 'none', alias: 'w' },
+      { name: 'dir', arg: 'required', alias: 'C' },
+      { name: 'filter', arg: 'required', alias: 'F' },
+      { name: 'filter-prod', arg: 'required' },
+      { name: 'silent', arg: 'none', alias: 's' },
+      { name: 'version', arg: 'none', alias: 'v' },
+      { name: 'help', arg: 'none', alias: 'h' },
+      { name: 'yes', arg: 'none', alias: 'y' },
+      { name: 'env-file', arg: 'required' },
+      { name: 'store-dir', arg: 'required' },
+      { name: 'state-dir', arg: 'required' },
+      { name: 'npmrc-auth-file', arg: 'required' },
+      { name: 'workspace-packages', arg: 'required' },
+      { name: 'registry', arg: 'required' },
+      { name: 'https-proxy', arg: 'required' },
+      { name: 'http-proxy', arg: 'required' },
+      { name: 'no-proxy', arg: 'required' },
+      { name: 'color', arg: 'optional' },
+      { name: 'reporter', arg: 'required' },
+      { name: 'loglevel', arg: 'required' },
+      { name: 'test-pattern', arg: 'required' },
+      { name: 'changed-files-ignore-pattern', arg: 'required' },
+      { name: 'workspace-concurrency', arg: 'required' },
+      { name: 'ignore-workspace', arg: 'none' },
+      { name: 'no-progress', arg: 'none' },
+      { name: 'stream', arg: 'none' },
+      { name: 'aggregate-output', arg: 'none' },
+      { name: 'use-stderr', arg: 'none' },
+      { name: 'fail-if-no-match', arg: 'none' },
+      { name: 'no-fail-if-no-match', arg: 'none' },
+      { name: 'include-workspace-root', arg: 'none' },
+      { name: 'no-include-workspace-root', arg: 'none' },
+      { name: 'sort', arg: 'none' },
+      { name: 'no-sort', arg: 'none' },
+      { name: 'reverse', arg: 'none' },
+      { name: 'parallel', arg: 'none' },
+    ],
+    permute: false,
+  },
+  meanings: {
+    '-C': 'folder',
+    '-r': 'unknown-folder',
+    '-w': 'unknown-folder',
+    '-F': 'unknown-folder',
+    '--filter-prod': 'unknown-folder',
+    '--env-file': 'read-environment',
+    '-v': 'alone',
+    '-h': 'alone',
+    '-s': 'inert',
+    '-y': 'inert',
+    '--store-dir': 'inert',
+    '--state-dir': 'inert',
+    '--npmrc-auth-file': 'inert',
+    '--workspace-packages': 'inert',
+    '--registry': 'inert',
+    '--https-proxy': 'inert',
+    '--http-proxy': 'inert',
+    '--no-proxy': 'inert',
+    '--color': 'inert',
+    '--reporter': 'inert',
+    '--loglevel': 'inert',
+    '--test-pattern': 'inert',
+    '--changed-files-ignore-pattern': 'inert',
+    '--workspace-concurrency': 'inert',
+    '--ignore-workspace': 'inert',
+    '--no-progress': 'inert',
+    '--stream': 'inert',
+    '--aggregate-output': 'inert',
+    '--use-stderr': 'inert',
+    '--fail-if-no-match': 'inert',
+    '--no-fail-if-no-match': 'inert',
+    '--include-workspace-root': 'inert',
+    '--no-include-workspace-root': 'inert',
+    '--sort': 'inert',
+    '--no-sort': 'inert',
+    '--reverse': 'inert',
+    '--parallel': 'inert',
+  },
+  subcommands: new Map([
+    ['exec', PNPM_EXEC],
+    ['dlx', PNPM_DLX],
+  ]),
+  scripts: new Map(),
+  builtins: PNPM_BUILTINS,
+  paths: 'program',
+};
+// The commands of yarn 1 (1.22.22, lib/cli.js's command table and aliases) and of yarn 4
+// (4.19.0, the first word of each clipanion path), which the walk cannot tell apart: yarn
+// is the program after any of them. `yarn run NAME` and a NAME that is none of them run
+// the package.json script of that name, or else a binary of the project's dependencies
+// (yarnpkg.com/cli/run; classic and berry probed). A first word with a slash that is no
+// package name is a folder for yarn 4, which reads the words after it again there.
+const YARN: SubcommandWrapper = {
+  kind: 'subcommands',
+  grammar: {
+    short: 'vh',
+    long: [
+      { name: 'cwd', arg: 'required' },
+      { name: 'version', arg: 'none', alias: 'v' },
+      { name: 'help', arg: 'none', alias: 'h' },
+      { name: 'silent', arg: 'none' },
+      { name: 'offline', arg: 'none' },
+      { name: 'prefer-offline', arg: 'none' },
+      { name: 'json', arg: 'none' },
+      { name: 'verbose', arg: 'none' },
+      { name: 'no-progress', arg: 'none' },
+      { name: 'non-interactive', arg: 'none' },
+    ],
+    permute: false,
+  },
+  meanings: {
+    '--cwd': 'folder',
+    '-v': 'alone',
+    '-h': 'alone',
+    '--silent': 'inert',
+    '--offline': 'inert',
+    '--prefer-offline': 'inert',
+    '--json': 'inert',
+    '--verbose': 'inert',
+    '--no-progress': 'inert',
+    '--non-interactive': 'inert',
+  },
+  subcommands: new Map(),
+  // yarn 4's run: --require preloads a module in the binary's node, code the walk does
+  // not read.
+  scripts: new Map([
+    [
+      'run',
+      command(
+        {
+          short: 'TB',
+          long: [
+            { name: 'inspect', arg: 'optional' },
+            { name: 'inspect-brk', arg: 'optional' },
+            { name: 'top-level', arg: 'none', alias: 'T' },
+            { name: 'binaries-only', arg: 'none', alias: 'B' },
+            { name: 'require', arg: 'required' },
+            { name: 'silent', arg: 'none' },
+          ],
+          permute: false,
+        },
+        {
+          '--inspect': 'inert',
+          '--inspect-brk': 'inert',
+          '-T': 'inert',
+          '-B': 'inert',
+          '--require': 'refused',
+          '--silent': 'inert',
+        },
+      ),
+    ],
+  ]),
+  builtins: new Set([
+    'access',
+    'add',
+    'audit',
+    'autoclean',
+    'bin',
+    'cache',
+    'check',
+    'config',
+    'constraints',
+    'create',
+    'dedupe',
+    'dlx',
+    'exec',
+    'explain',
+    'generate-lock-entry',
+    'generateLockEntry',
+    'global',
+    'help',
+    'import',
+    'info',
+    'init',
+    'install',
+    'licenses',
+    'link',
+    'list',
+    'lockfile',
+    'login',
+    'logout',
+    'node',
+    'npm',
+    'outdated',
+    'owner',
+    'pack',
+    'patch',
+    'patch-commit',
+    'plugin',
+    'policies',
+    'prune',
+    'publish',
+    'rebuild',
+    'remove',
+    'search',
+    'set',
+    'stage',
+    'tag',
+    'team',
+    'unlink',
+    'unplug',
+    'up',
+    'upgrade',
+    'upgrade-interactive',
+    'upgradeInteractive',
+    'version',
+    'versions',
+    'why',
+    'workspace',
+    'workspaces',
+  ]),
+  paths: 'folder',
+};
 // xargs runs its command with more operands from stdin, so it is no wrapper: see the walk.
 export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
   ...PRECOMMANDS,
@@ -620,34 +991,9 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
   ['npx', { kind: 'npm', runs: 'npx' }],
   ['npm', { kind: 'npm', runs: 'npm' }],
   ['pnpx', PNPM_DLX],
-  [
-    'pnpm',
-    {
-      kind: 'subcommands',
-      // pnpm's options before its subcommand.
-      grammar: {
-        short: 'rwC:F:',
-        long: [
-          { name: 'recursive', arg: 'none', alias: 'r' },
-          { name: 'workspace-root', arg: 'none', alias: 'w' },
-          { name: 'dir', arg: 'required', alias: 'C' },
-          { name: 'filter', arg: 'required', alias: 'F' },
-        ],
-        permute: false,
-      },
-      // -r, -w and --filter run the subcommand in the folder of each package they select.
-      meanings: {
-        '-C': 'folder',
-        '-r': 'unknown-folder',
-        '-w': 'unknown-folder',
-        '-F': 'unknown-folder',
-      },
-      subcommands: new Map([
-        ['exec', PNPM_EXEC],
-        ['dlx', PNPM_DLX],
-      ]),
-    },
-  ],
+  ['pnpm', PNPM],
+  ['pn', PNPM],
+  ['yarn', YARN],
   // bun.com/docs/pm/bunx.
   [
     'bunx',
@@ -955,23 +1301,37 @@ function meant(
   };
 }
 
-// pnpm's options, then one of its subcommands with its own, as `unwrap` reads them, with
-// the subcommand that runs (`exec` of `pnpm -C a exec tsc`): null where pnpm's own
-// options end the words. An option pnpm does not have matters only when a subcommand
-// follows.
+// What runs past a package manager's options: the subcommand that runs (`exec` of `pnpm -C
+// a exec tsc`), null for a name; `script` says a package.json script of the program's name
+// may run in its place (`pnpm nx`, `yarn run nx`).
+export interface Subcommand {
+  readonly subcommand: string | null;
+  readonly script: boolean;
+  readonly next: Unwrapped | null;
+}
+
+// A package manager's options, then its command with its own options, as `unwrap` reads
+// them: null where the manager is the program (a builtin, or its options end the words).
+// After an option the manager does not have, the walk cannot tell its value from the
+// command, which matters only where a word after it may run a program.
 export function unwrapSubcommand(
   wrapper: SubcommandWrapper,
   words: readonly Lexeme[],
   from: number,
   source: (i: number) => string,
-): { readonly subcommand: string | null; readonly next: Unwrapped | null } {
+): Subcommand {
   const before = meant(wrapper, words, from, source);
-  const ends = (next: Unwrapped | null) => ({ subcommand: null, next });
+  const ends = (next: Unwrapped | null): Subcommand => ({
+    subcommand: null,
+    script: false,
+    next,
+  });
   if (before.kind === 'unknown-option')
     return ends(
-      words
-        .slice(from)
-        .some(({ written }) => wrapper.subcommands.has(unquote(written)))
+      words.slice(from).some(({ written }) => {
+        const word = unquote(written);
+        return !word.startsWith('-') && !wrapper.builtins.has(word);
+      })
         ? before
         : null,
     );
@@ -983,31 +1343,67 @@ export function unwrapSubcommand(
       script: before.call.script,
       folders: before.folders,
     });
-  const subcommand =
-    words[before.at] === undefined
-      ? undefined
-      : unquote(words[before.at]!.written);
-  const then =
-    subcommand === undefined ? undefined : wrapper.subcommands.get(subcommand);
-  if (subcommand === undefined || then === undefined) return ends(null);
-  const after = unwrap(then, words, before.at + 1, source);
-  if (
-    after === null ||
-    after.kind === 'split' ||
-    after.kind === 'unknown-option'
-  )
-    return { subcommand, next: after };
-  return {
-    subcommand,
-    next:
-      after.kind === 'next'
+  const word = words[before.at];
+  if (word === undefined) return ends(null);
+  const name = unquote(word.written);
+  if (wrapper.builtins.has(name)) return ends(null);
+  const joined = (after: Unwrapped | null): Unwrapped | null =>
+    after === null || after.kind === 'split' || after.kind === 'unknown-option'
+      ? after
+      : after.kind === 'next'
         ? {
             ...after,
             folders: [...before.folders, ...after.folders],
             options: [...before.options, ...after.options],
             edits: [...before.edits, ...after.edits],
           }
-        : { ...after, folders: [...before.folders, ...after.folders] },
+        : { ...after, folders: [...before.folders, ...after.folders] };
+  const then = wrapper.subcommands.get(name);
+  if (then !== undefined)
+    return {
+      subcommand: name,
+      script: false,
+      next: joined(unwrap(then, words, before.at + 1, source)),
+    };
+  const scripts = wrapper.scripts.get(name);
+  if (scripts !== undefined) {
+    const after = unwrap(scripts, words, before.at + 1, source);
+    return {
+      subcommand: name,
+      script: after?.kind === 'next',
+      next: joined(after),
+    };
+  }
+  // yarn 4 reads a first word with a slash that is no package name (@scope/name) as the
+  // folder to read the words after it in.
+  if (
+    wrapper.paths === 'folder' &&
+    /[\\/]/.test(name) &&
+    !/^@[^/]+\/[^/]+$/.test(name)
+  ) {
+    const again = unwrapSubcommand(wrapper, words, before.at + 1, source);
+    const after = again.next;
+    if (
+      after === null ||
+      after.kind === 'split' ||
+      after.kind === 'unknown-option'
+    )
+      return again;
+    return {
+      ...again,
+      next: joined({ ...after, folders: [word.value, ...after.folders] }),
+    };
+  }
+  return {
+    subcommand: null,
+    script: true,
+    next: {
+      kind: 'next',
+      at: before.at,
+      folders: before.folders,
+      options: before.options,
+      edits: before.edits,
+    },
   };
 }
 
