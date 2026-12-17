@@ -21,10 +21,13 @@ export type BatchApi = Extract<
 // always given: startBatch with no provider sends to the Vercel AI Gateway.
 // Its provider id names the provider that a result is priced for. A route
 // with no counter cannot be estimated, and one with no providerOptions sends
-// a request with none of its own without any.
+// a request with none of its own without any. providerOptions is public as the
+// model is: a caller that records what a route sends, such as a request hash,
+// reads it without sending a request.
 export class Route {
   readonly api: BatchApi;
   readonly model: string;
+  readonly providerOptions: ProviderOptions | undefined;
   readonly counter: TokenCounter | undefined;
   readonly #defaults: BatchDefaults;
 
@@ -41,6 +44,7 @@ export class Route {
   }) {
     this.api = api;
     this.model = model;
+    this.providerOptions = providerOptions;
     this.counter = counter;
     this.#defaults = new BatchDefaults({
       model,

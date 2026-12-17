@@ -190,6 +190,8 @@ export class Route {
     // (undocumented)
     readonly model: string;
     // (undocumented)
+    readonly providerOptions: ProviderOptions | undefined;
+    // (undocumented)
     request(request: BatchRequest): ModelRequest;
 }
 

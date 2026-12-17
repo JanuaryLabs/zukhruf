@@ -391,6 +391,10 @@ class Route {
     readonly providerOptions?: ProviderOptions;
     readonly counter?: TokenCounter;
   });
+  readonly api: BatchApi;
+  readonly model: string;
+  readonly providerOptions: ProviderOptions | undefined; // read what the route sends, e.g. for a request hash
+  readonly counter: TokenCounter | undefined;
 }
 
 interface Sending {
