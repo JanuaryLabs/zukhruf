@@ -408,8 +408,10 @@ async function updateLockfile(
 // lockfile moved it, after the lockfiles moved: those of the versions above
 // the one that the lockfile of `before` installs, up to the one that the
 // moved lockfile installs, as nx's own two phases do. The first phase reads
-// the migrations of the new version from the registry and writes
-// migrations.json only when the range holds one. Only then does the snapshot
+// the migrations of the new version from the registry, writes the
+// packageJsonUpdates of the range into package.json, which the lockfile then
+// takes, and writes migrations.json only when the range holds a migration.
+// Only then does the snapshot
 // link the packages of the moved lockfiles, so the second phase loads the
 // migrations of the new version. It installs nothing and commits nothing:
 // the bump commits what the migrations wrote. Gives a line for each folder
@@ -437,6 +439,12 @@ async function migrate(
       `--from=${MIGRATING}@${from}`,
       '--agentic=false',
     ]);
+    // The first phase writes the packageJsonUpdates of the range into
+    // package.json, such as a third-party pin that the release moves, so the
+    // lockfile takes them before npm installs it. In deepagents on 2026-12-17,
+    // 0.8.639's move of @sdk-it/hono left a lockfile that npm ci refused on
+    // every push (#9149).
+    await updateLockfile(bump, folder, ['install']);
     const plan = join(bump.folder, folder, 'migrations.json');
     if (!existsSync(plan)) continue;
     if (!relinked) await installMoved(bump);

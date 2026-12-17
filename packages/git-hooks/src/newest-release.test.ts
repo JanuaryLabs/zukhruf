@@ -1264,11 +1264,17 @@ type Migrations = 'applies' | 'throws' | 'none';
 // the registry, with an nx.json when `nxJson` is true, and a file
 // legacy.txt. Its first commit is on the remote, and its second, `local`, is
 // not. The registry serves @zukhruf/nx 1.0.0 and can release 1.1.0, whose
-// migrations are `migrations`.
+// migrations are `migrations`. With `movesPin`, the root also pins `pinned`
+// 1.0.0, a third party that the registry serves at 1.0.0 and 2.0.0, and the
+// packageJsonUpdates of @zukhruf/nx 1.1.0 move it to 2.0.0, as those of
+// 0.8.639 moved @sdk-it/hono in deepagents (#9149).
 async function migratingRepository(
   top: string,
   migrations: Migrations,
-  { nxJson = true }: { readonly nxJson?: boolean } = {},
+  {
+    nxJson = true,
+    movesPin = false,
+  }: { readonly nxJson?: boolean; readonly movesPin?: boolean } = {},
 ) {
   const packHome = join(top, 'pack-home');
   await mkdir(packHome);
@@ -1289,18 +1295,28 @@ async function migratingRepository(
           }
         : {}),
     },
+    ...(version === '1.1.0' && movesPin
+      ? {
+          packageJsonUpdates: {
+            '1.1.0': {
+              version: '1.1.0',
+              packages: {
+                pinned: { version: '2.0.0', alwaysAddToPackageJson: false },
+              },
+            },
+          },
+        }
+      : {}),
   });
   const packages: Published[] = await packedNx(top);
-  for (const version of ['1.0.0', '1.1.0']) {
-    const manifest = {
-      name: '@zukhruf/nx',
-      version,
-      'nx-migrations': { migrations: './migrations.json' },
-    };
-    await using source = await new TemporaryFiles().directory('pack-', {
-      parent: top,
+  const sources = [
+    ...['1.0.0', '1.1.0'].map((version) => ({
+      manifest: {
+        name: '@zukhruf/nx',
+        version,
+        'nx-migrations': { migrations: './migrations.json' },
+      },
       files: {
-        'package.json': JSON.stringify(manifest),
         'migrations.json': JSON.stringify(generators(version)),
         'migrations/write-stale.js': `exports.default = (tree) => tree.write('docs/stale.md', 'stale\\n');\n`,
         'migrations/migrate.js':
@@ -1316,6 +1332,16 @@ async function migratingRepository(
                 '',
               ].join('\n'),
       },
+    })),
+    ...(movesPin ? ['1.0.0', '2.0.0'] : []).map((version) => ({
+      manifest: { name: 'pinned', version },
+      files: {},
+    })),
+  ];
+  for (const { manifest, files } of sources) {
+    await using source = await new TemporaryFiles().directory('pack-', {
+      parent: top,
+      files: { 'package.json': JSON.stringify(manifest), ...files },
     });
     const pack = await new Command(
       'npm',
@@ -1328,11 +1354,16 @@ async function migratingRepository(
     ).run();
     if (pack.exitCode !== 0) throw new ExitError('npm pack', pack);
     packages.push({
-      name: '@zukhruf/nx',
-      version,
+      name: manifest.name,
+      version: manifest.version,
       dependencies: {},
       manifest,
-      tarball: await readFile(join(top, `zukhruf-nx-${version}.tgz`)),
+      tarball: await readFile(
+        join(
+          top,
+          `${manifest.name.replace(/^@/, '').replace('/', '-')}-${manifest.version}.tgz`,
+        ),
+      ),
     });
   }
   const npmRegistry = await registry(
@@ -1368,7 +1399,11 @@ async function migratingRepository(
       {
         name: 'probe',
         private: true,
-        devDependencies: { '@zukhruf/nx': '1.0.0', nx: nx?.version },
+        devDependencies: {
+          '@zukhruf/nx': '1.0.0',
+          nx: nx?.version,
+          ...(movesPin ? { pinned: '1.0.0' } : {}),
+        },
       },
       null,
       2,
@@ -1391,6 +1426,13 @@ async function migratingRepository(
     head: async () => (await repo.git('rev-parse', 'main')).trim(),
     remoteHead: async () =>
       (await repo.gitIn(repo.remote, 'rev-parse', 'main')).trim(),
+    // The version of `name` that the root lockfile of `commit` installs.
+    locked: async (commit: string, name: string) => {
+      const lockfile: LockfileJson = JSON.parse(
+        await repo.git('show', `${commit}:package-lock.json`),
+      );
+      return lockfile.packages[`node_modules/${name}`]?.version;
+    },
     // The paths that `commit` changed, with git's letter for each change.
     changed: async (commit: string) =>
       (await repo.git('diff', '--name-status', `${commit}^`, commit))
@@ -1434,6 +1476,38 @@ test('a push that moves @zukhruf/nx from 1.0.0 to 1.1.0 in a repo with an nx.jso
     'migrated\n',
   );
   assert.equal(existsSync(join(repo.root, 'legacy.txt')), false);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(await repo.remoteHead(), bump);
+});
+
+test('a move of @zukhruf/nx whose release moves a third-party pin in its packageJsonUpdates commits the pin and a lockfile that installs it, and the next push passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    movesPin: true,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 1 lockfile as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  const manifest: Manifest = JSON.parse(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.deepEqual(
+    [manifest.devDependencies?.['pinned'], await repo.locked(bump, 'pinned')],
+    ['2.0.0', '2.0.0'],
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
   assert.equal(again.code, 0, again.stderr);
   assert.equal(await repo.remoteHead(), bump);
 });
