@@ -32,7 +32,7 @@ import {
   PathNotFoundError,
   ReadOnlyPathError,
 } from './errors.ts';
-import type { Images } from './images.ts';
+import { type Images, splitReference } from './images.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
 import type { CancelOptions, Filters } from './options.ts';
 import { type ExecResult, type Output, readOutput } from './output.ts';
@@ -361,6 +361,45 @@ export class Container {
     });
     this.#throwUnless(response, method, path);
     return parseBody<EngineApi.ContainerWaitResponse>(response);
+  }
+
+  /**
+   * Makes an image of the filesystem and the configuration of the container,
+   * created, running or stopped, as `docker commit` does. reference:
+   * 'repository:tag'; with no tag, the engine tags it 'latest'; with no
+   * reference, the image has no name. changes: Dockerfile instructions, such
+   * as 'ENV A=1'. pause: the engine pauses a running container during the
+   * commit unless it is false. Images have no owner, so the caller removes it.
+   */
+  async commit(
+    options: CancelOptions & {
+      reference?: string;
+      comment?: string;
+      changes?: string[];
+      pause?: boolean;
+    } = {},
+  ): Promise<EngineApi.ImageID> {
+    const { reference, comment, changes, pause, signal } = options;
+    const { repository, tag } =
+      reference === undefined
+        ? { repository: undefined, tag: undefined }
+        : splitReference(reference);
+    const method = 'POST';
+    const path = '/commit';
+    const response = await this.#client.exchange(method, path, {
+      query: {
+        container: this.id,
+        repo: repository,
+        tag,
+        comment,
+        changes,
+        pause,
+      },
+      signal,
+    });
+    this.#throwUnless(response, method, path);
+    const { Id } = parseBody<{ Id: string }>(response);
+    return { ID: Id };
   }
 
   /**

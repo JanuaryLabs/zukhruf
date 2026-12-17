@@ -700,6 +700,76 @@ describe('container.kill()', () => {
   });
 });
 
+describe('container.commit()', () => {
+  test('a commit of a stopped container gives the ID of an image that holds the files of the container, and a new container from that image reads them', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    const reference = `zukhruf-test-${run}:template`;
+    try {
+      const container = await docker.containers.create(sleeper(run));
+      await container.start();
+      await container.writeFiles([
+        { path: '/template/ready', data: 'prepared once' },
+      ]);
+      await container.stop({ t: 0 });
+
+      // Act
+      const image = await container.commit({
+        reference,
+        comment: 'a sandbox template',
+        changes: ['ENV TEMPLATE=1'],
+      });
+
+      // Assert
+      const inspected = await docker.images.inspect(reference);
+      assert.equal(inspected?.Id, image.ID);
+      assert.equal(inspected?.Comment, 'a sandbox template');
+      assert.ok(inspected?.Config?.Env?.includes('TEMPLATE=1'));
+      const result = await docker.containers.run({
+        Image: reference,
+        Cmd: ['cat', '/template/ready'],
+        Labels: { [TEST_LABEL]: run },
+      });
+      assert.deepEqual(
+        { exitCode: result.exitCode, stdout: result.stdout },
+        { exitCode: 0, stdout: 'prepared once' },
+      );
+    } finally {
+      await removeLabeled(docker, run);
+      await docker.images.remove(reference);
+    }
+  });
+
+  test('a commit of a missing container is a ContainerNotFoundError with its ID, and no image gets the name', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    const reference = `zukhruf-test-${run}:missing`;
+    try {
+      const container = await docker.containers.create(sleeper(run));
+      await container.remove();
+
+      // Act
+      const committing = container.commit({ reference });
+
+      // Assert
+      await assert.rejects(committing, (error: unknown) => {
+        assert.ok(error instanceof ContainerNotFoundError);
+        assert.ok(error instanceof DockerEngineError);
+        assert.equal(error.container, container.id);
+        assert.equal(error.status, 404);
+        assert.deepEqual(error.request, { method: 'POST', path: '/commit' });
+        return true;
+      });
+      assert.equal(await docker.images.inspect(reference), undefined);
+    } finally {
+      await removeLabeled(docker, run);
+      await docker.images.remove(reference);
+    }
+  });
+});
+
 describe('container.port()', () => {
   test('a published port gives its host and port, and an unpublished port gives undefined', async (t) => {
     // Arrange

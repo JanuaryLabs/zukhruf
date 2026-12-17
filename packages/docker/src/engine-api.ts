@@ -283,6 +283,8 @@ export interface ImageInspect {
   RepoTags?: string[];
   RepoDigests?: string[];
   Created?: string;
+  /** The comment of a commit or an import. */
+  Comment?: string;
   Architecture?: string;
   Variant?: string;
   Os?: string;

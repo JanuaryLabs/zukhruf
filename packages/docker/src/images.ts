@@ -18,7 +18,7 @@ import { readProgress } from './progress.ts';
  * The repository and the tag of a reference. A reference with a digest has no
  * tag, and its repository is the whole reference.
  */
-function splitReference(reference: string): {
+export function splitReference(reference: string): {
   repository: string;
   tag: string | undefined;
 } {

@@ -103,6 +103,12 @@ export class Container {
         stdin?: boolean;
         ref?: boolean;
     }): Promise<ContainerProcess>;
+    commit(options?: CancelOptions & {
+        reference?: string;
+        comment?: string;
+        changes?: string[];
+        pause?: boolean;
+    }): Promise<EngineApi_2.ImageID>;
     exec(body: EngineApi_2.ExecConfig, options?: CancelOptions & {
         stdin?: string | Uint8Array;
     }): Promise<ExecResult>;
@@ -752,6 +758,7 @@ interface ImageID {
 interface ImageInspect {
     // (undocumented)
     Architecture?: string;
+    Comment?: string;
     // (undocumented)
     Config?: ContainerConfig;
     // (undocumented)

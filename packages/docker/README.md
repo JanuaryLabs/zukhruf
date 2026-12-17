@@ -410,6 +410,34 @@ await postgres.remove({ force: true, v: true });
 
 `stop()` and `restart()` keep the meaning of the engine: after `t` seconds, the engine kills the main process.
 
+## Commit a container to an image
+
+`container.commit()` makes an image of the filesystem and the configuration of a created, running or stopped container, as `docker commit` does, and gives its `ImageID` (`{ ID }`). Prepare a container once, commit it, and start each new container from the image.
+
+```ts
+await using template = await docker.containers.create({
+  Image: 'alpine:3',
+  Cmd: ['sleep', 'infinity'],
+});
+await template.start();
+await template.exec({ Cmd: ['apk', 'add', 'git'] });
+await template.stop({ t: 0 });
+const { ID } = await template.commit({
+  reference: 'example/sandbox:1',
+  comment: 'alpine with git',
+  changes: ['ENV TEMPLATE=1'],
+});
+await docker.containers.run({
+  Image: 'example/sandbox:1',
+  Cmd: ['git', '--version'],
+});
+```
+
+- `reference` is `repository:tag`, as `images.tag()` takes it. With no tag, the engine tags the image `latest`; with no `reference`, the image has no name.
+- `changes` are Dockerfile instructions that the engine applies to the configuration of the image, such as `ENV`, `CMD` or `WORKDIR`.
+- The engine pauses a running container during the commit, unless `pause` is `false`.
+- A missing container makes `commit()` reject with `ContainerNotFoundError`. The image has no owner, as each image: remove it with `images.remove()`.
+
 ## Volumes
 
 `volumes.create()` gives an `OwnedVolume`. Disposal of an owned volume removes it. A volume has no ID, so its name names it.
@@ -901,6 +929,15 @@ export class Container {
       condition?: 'not-running' | 'next-exit' | 'removed';
     },
   ): Promise<EngineApi.ContainerWaitResponse>;
+  /** An image of the container. reference: 'repository:tag'. */
+  commit(
+    options?: CancelOptions & {
+      reference?: string;
+      comment?: string;
+      changes?: string[];
+      pause?: boolean;
+    },
+  ): Promise<EngineApi.ImageID>;
   /** Resolves for 404. */
   remove(
     options?: CancelOptions & { force?: boolean; v?: boolean },
@@ -1297,6 +1334,7 @@ Each call sends these requests of the Engine API:
 | `containers.list()`                                                                    | `GET /containers/json`                                                                                                                                                                                                            |
 | `start()`, `stop()`, `restart()`, `kill()`, `pause()`, `unpause()`, `wait()`           | `POST /containers/{id}/start`, `/stop`, `/restart`, `/kill`, `/pause`, `/unpause`, `/wait`                                                                                                                                        |
 | `container.remove()`                                                                   | `DELETE /containers/{id}`                                                                                                                                                                                                         |
+| `container.commit()`                                                                   | `POST /commit`                                                                                                                                                                                                                    |
 | `container.logs()`, `followLogs()`                                                     | `GET /containers/{id}/logs`                                                                                                                                                                                                       |
 | `container.attach()`                                                                   | `POST /containers/{id}/attach` (hijacked)                                                                                                                                                                                         |
 | `container.exec()`, `spawn()`                                                          | `POST /containers/{id}/exec`, `POST /exec/{id}/start` (hijacked), `GET /exec/{id}/json`                                                                                                                                           |
