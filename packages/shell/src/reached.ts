@@ -273,7 +273,9 @@ export interface ProgramCommand extends SimpleCommand {
    * give, as a start or a remote place whose rest is `unknown` may in bash and sh; a
    * function or an alias a script the walk did not read may have defined (`source` of a
    * file it cannot read, `eval "$x"`, a startup file); or the image's ENTRYPOINT, to
-   * which `docker run` and `docker compose run` with no `--entrypoint` pass the words.
+   * which `docker run` and `docker compose run` with no `--entrypoint` pass the words; or,
+   * on another machine, the config of npm exec or pnpm exec that the environment there
+   * may set, in front of the runner's command.
    * The walk reads the program the words name, and the host's policy decides. Where a
    * function it cannot read is surely given (`export -f`, an environment's
    * `BASH_FUNC_name%%`, two bodies on two paths), the item is the function's word and an
@@ -301,7 +303,8 @@ export interface UnwalkedScript {
    * one that two paths declare with two bodies).
    * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
    * synopsis does not have, so the walk cannot tell the command after it.
-   * `npm-environment`: npx or npm exec, whose environment may set a key of npm's config
+   * `npm-environment`: npx or npm exec, whose environment on this machine (or the line on
+   * another) may set a key of npm's config
    * that names a program or code it reaches besides its command (`npm_config_*` or
    * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor),
    * or `call` with no command; or pnpm exec, whose environment may set node-options

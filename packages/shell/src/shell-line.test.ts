@@ -6952,7 +6952,7 @@ suite('environment', () => {
         'docker run with no command, which runs the CMD of the image',
         'docker run --rm img',
         'unset',
-        ['docker false', 'unwalked unknown-text'],
+        ['docker false'],
       ],
       [
         'the program docker exec runs with no shell',
@@ -6989,6 +6989,97 @@ suite('environment', () => {
         'eval "$x"; git push',
         'unset',
         ['eval false', 'unwalked unknown-text', 'git true'],
+      ],
+      // #9051: on another machine npm's config there is that machine's own.
+      [
+        "npx on another machine, whose environment there may set a key of npm's config",
+        `ssh h 'npx prettier --check .'`,
+        'unset',
+        ['ssh false', 'prettier true'],
+      ],
+      [
+        'npm exec on another machine',
+        `ssh h 'npm exec -- eslint .'`,
+        'unset',
+        ['ssh false', 'eslint true'],
+      ],
+      [
+        'pnpm exec on another machine',
+        `ssh h 'pnpm exec tsc'`,
+        'unset',
+        ['ssh false', 'tsc true'],
+      ],
+      [
+        'npx that docker exec starts in a container',
+        'docker exec c npx prettier .',
+        'unset',
+        ['docker false', 'prettier true'],
+      ],
+      [
+        "npx on another machine after a key of npm's config that the line sets there",
+        `ssh h 'npm_config_script_shell=/x npx prettier .'`,
+        'unset',
+        ['ssh false', 'prettier true', 'unwalked npm-environment'],
+      ],
+      [
+        "npx on another machine after the line there exports a key of npm's config",
+        `ssh h 'export NPM_CONFIG_NODE_OPTIONS="$o"; npx prettier .'`,
+        'unset',
+        [
+          'ssh false',
+          'export true',
+          'prettier true',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        "npx on this machine, whose environment may set a key of npm's config",
+        'npx prettier .',
+        'unknown',
+        ['prettier true', 'unwalked npm-environment'],
+      ],
+      [
+        'npx on this machine, whose environment sets none',
+        'npx prettier .',
+        'unset',
+        ['prettier false'],
+      ],
+      // #9051: a word that starts with `~` or a literal is the script file, not an option.
+      [
+        'bash on another machine with a script file under the home there',
+        `ssh h 'bash ~/x.sh'`,
+        'unset',
+        ['ssh false', 'bash true'],
+      ],
+      [
+        'zsh on another machine with a script file under the home there',
+        `ssh h 'zsh ~/x.sh a'`,
+        'unset',
+        ['ssh false', 'zsh true'],
+      ],
+      [
+        'bash on another machine with a word that may be an option',
+        `ssh h 'bash "$f"'`,
+        'unset',
+        ['ssh false', 'bash true', 'unwalked unknown-option'],
+      ],
+      [
+        'bash with a script file whose name starts with a literal',
+        'read x; bash ./$x',
+        'unset',
+        ['read false', 'bash false'],
+      ],
+      [
+        'bash with a word that starts with an expansion',
+        'read x; bash $x',
+        'unset',
+        ['read false', 'bash false', 'unwalked unknown-option'],
+      ],
+      [
+        'bash with a word that starts with a pattern, which may match an option',
+        'read x; bash *$x',
+        'unset',
+        ['read false', 'bash false', 'unwalked unknown-option'],
       ],
     ] as const,
     ([shape, text, rest, expected]) =>
@@ -7302,11 +7393,7 @@ suite('environment', () => {
         'docker run --rm img git push',
         ['docker local', 'git remote'],
       ],
-      [
-        'docker run with no command',
-        'docker run --rm img',
-        ['docker local', 'unwalked unknown-text'],
-      ],
+      ['docker run with no command', 'docker run --rm img', ['docker local']],
       [
         'docker run --entrypoint of a shell',
         `docker run --rm --entrypoint sh img -c 'rm -rf /'`,
@@ -7355,7 +7442,7 @@ suite('environment', () => {
       [
         'docker compose run with no command',
         'docker compose run svc',
-        ['docker local', 'unwalked unknown-text'],
+        ['docker local'],
       ],
       [
         'docker exec with a command',
@@ -10888,11 +10975,7 @@ suite('files the host reads', () => {
         'bash',
         `bash -i -c 'git push'`,
         { '/etc/bashrc': 'git status\n' },
-        [
-          '0 /start bash -i -c git push',
-          'unwalked unknown-text',
-          '1 null git push',
-        ],
+        ['0 /start bash -i -c git push', '1 null git push'],
       ],
       // bash: s
       [
@@ -11013,11 +11096,7 @@ suite('files the host reads', () => {
         'bash',
         `zsh -c 'git push'`,
         { '/etc/zsh/zshenv': 'git pull\n' },
-        [
-          '0 /start zsh -c git push',
-          'unwalked unknown-text',
-          '1 null git push',
-        ],
+        ['0 /start zsh -c git push', '1 null git push'],
       ],
       [
         'a nested zsh where only /etc/zsh/zshenv is there',
@@ -11477,7 +11556,53 @@ suite('files the host reads', () => {
         'bash',
         `env -u HOME zsh -c 'git push'`,
         {},
+        ['0 /start zsh -c git push', '1 null git push'],
+      ],
+      // #9051: env -i leaves no HOME, so the shell reads the file of the passwd entry's folder.
+      [
+        'a nested zsh after env -i, which reads the zshenv of the passwd entry',
+        'bash',
+        `env -i zsh -c 'git push'`,
+        {},
+        ['0 /start zsh -c git push', '1 null git push'],
+      ],
+      [
+        'a nested bash -i after env -i, which reads the bashrc of the passwd entry',
+        'bash',
+        `env -i bash -i -c 'git push'`,
+        {},
+        ['0 /start bash -i -c git push', '1 null git push'],
+      ],
+      [
+        'a nested bash -l after env -i, which reads the profile of the passwd entry',
+        'bash',
+        `env -i bash -l -c 'git push'`,
+        {},
         [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 null git push',
+        ],
+      ],
+      [
+        'a nested zsh whose HOME the walk does not know, which the line may have chosen',
+        'bash',
+        `read x; HOME="$x" zsh -c 'git push'`,
+        {},
+        [
+          '0 /start read x',
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+        ],
+      ],
+      [
+        'a nested zsh whose ZDOTDIR the walk does not know, which the line may have chosen',
+        'bash',
+        `read x; ZDOTDIR="$x" zsh -c 'git push'`,
+        {},
+        [
+          '0 /start read x',
           '0 /start zsh -c git push',
           'unwalked unknown-text',
           '1 null git push',
@@ -11734,22 +11859,14 @@ suite('files the host reads', () => {
         'bash',
         `zsh -c 'git push'`,
         { '/usr/local/etc/zshenv': 'git pull\n' },
-        [
-          '0 /start zsh -c git push',
-          'unwalked unknown-text',
-          '1 null git push',
-        ],
+        ['0 /start zsh -c git push', '1 null git push'],
       ],
       [
         'a nested zsh with an /etc/zshenv it cannot read and /etc/zsh/zshenv there',
         'bash',
         `zsh -c 'git push'`,
         { '/etc/zshenv': { code: 'EACCES' }, '/etc/zsh/zshenv': 'git pull\n' },
-        [
-          '0 /start zsh -c git push',
-          'unwalked unknown-text',
-          '1 null git push',
-        ],
+        ['0 /start zsh -c git push', '1 null git push'],
       ],
       [
         'a nested zsh whose only global zshenv it cannot read',

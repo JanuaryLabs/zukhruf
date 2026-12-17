@@ -1,5 +1,9 @@
 # The host may give a file reader, and the walk reads sourced and startup files with it
 
+Amended on 2026-12-17 (#9060, [ADR 0009](./0009-the-walk-reaches-a-fixpoint-in-loops-and-walks-functions-at-their-calls.md)'s #9060 amendment): a `.` or `source` with words gives them to the file as its positional parameters in bash and zsh, and dash passes none; zsh gives the caller's parameters back after it, and so does bash unless the file ran `set`. The Decision's "Its arguments are positional parameters, which the walk does not know in any script" is superseded by that.
+
+Amended on 2026-12-17 (#9051, [ADR 0014](./0014-a-word-an-unseen-layer-may-stand-in-front-of-is-the-program-it-names-with-a-flag.md)): a startup file in the passwd entry's folder (bash's `~/.bashrc` or `~/.bash_profile` and zsh's `.zshenv` where the start gives no HOME, as `env -i` does) and a build's file that the walk cannot tell (`/etc/bash.bashrc` or `/etc/bashrc`, more than one zshenv) are files it does not follow: the layer, with no item.
+
 Amended on 2026-12-17 (#9033, round 2): a startup file the walk does not follow (zsh's login and interactive files, mksh's) is the layer of ADR 0014 too, with no item; and a `.` or `source` on another machine (ssh's script, docker's shells) never reads the file with the host's reader, which gives this machine's file, not that host's: it stays an `UnwalkedScript` of reason `unknown-text`, as D5 says (`ssh h '. /etc/bashrc; git status'` read this machine's /etc/bashrc before).
 
 Amended on 2026-12-17 (#9033, [ADR 0014](./0014-a-word-an-unseen-layer-may-stand-in-front-of-is-the-program-it-names-with-a-flag.md)): code in a startup file that the walk cannot read (an `eval` or a `source` of text it does not know, a file mvdan/sh cannot parse) is a layer in front of the script and yields no item, and so are the startup files of a shell on another machine, which the walk no longer reads with the host's reader.

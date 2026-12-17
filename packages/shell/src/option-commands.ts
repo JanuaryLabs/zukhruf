@@ -4,7 +4,12 @@
 // flags a shell starts with (bash shell.c parse_shell_options, zsh Src/init.c
 // parseopts). Each takes the words of the command, its name first, each null where the
 // walk does not know it, and gives the options after it.
-import { type Grammar, type Option, readOptions } from './getopt.ts';
+import {
+  type Grammar,
+  type Option,
+  type Token,
+  readOptions,
+} from './getopt.ts';
 import {
   type ShellOptions,
   ZSH_DEFAULTS,
@@ -520,6 +525,13 @@ const BASH_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   '--init-file',
 ]);
 
+// The written start of a word whose value the walk does not know and whose first field
+// still starts with neither `-` nor `+`: a literal character, or a tilde-prefix, which
+// gives a home folder, a pathname (bash(1) Tilde Expansion: HOME's value or the passwd
+// entry's folder; sshd sets HOME to the passwd entry's on another machine). Not an
+// expansion, a quote, a pattern or a brace, whose field may start with `-`.
+const SCRIPT_FILE = /^[^-+$`"'\\*?[{]/;
+
 // The flags of a shell started by `words` (its name first). bash reads its long options
 // first, then `-` and `+` clusters, where each -o and -O takes the next word as a name, a
 // set -o name for -o and a shopt name for -O (shell.c; probed: `bash -oa physical` sets
@@ -529,8 +541,15 @@ const BASH_VALUE_OPTIONS: ReadonlySet<string> = new Set([
 // `+-chaselinks` off), and clusters, where -o takes the rest of the cluster or else the
 // next word (Src/init.c parseopts; probed: `zsh -ochaselinks`). A word the walk does not
 // know may be any option or none: the shell may still run the -c word or stdin after it,
-// so the walk reads on past it. After -c it is the script.
-export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
+// so the walk reads on past it, unless its written text starts with a character that no
+// option word starts with (see SCRIPT_FILE): then it is the script file, as a known word
+// that starts with no `-` or `+` is (#9051: `ssh h 'bash ~/x.sh'`). After -c it is the
+// script.
+export function shellFlags(
+  variant: ShellVariant,
+  tokens: readonly Token[],
+): ShellFlags {
+  const words: Words = tokens.map(({ value }) => value);
   const changes: Change[] = [];
   let runsString = false;
   let readsStdin = false;
@@ -576,7 +595,11 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
   for (; i < words.length; i += 1) {
     const word = words[i];
     if (word === null || word === undefined) {
-      if (runsString || word === undefined) {
+      if (
+        runsString ||
+        word === undefined ||
+        SCRIPT_FILE.test(tokens[i]!.written)
+      ) {
         operand = i;
         break;
       }

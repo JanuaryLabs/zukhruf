@@ -1752,7 +1752,58 @@ function simpleCommand(
           },
         ],
   );
-  const environment = processEnvironment(
+  const environment = commandEnvironment(walker, words, found, assigns, scope);
+  const shared = {
+    script: walker.script,
+    stmt,
+    depth: walker.depth,
+    place: walker.remote ?? localPlace(found.cwd, environment, scope),
+    assignments,
+    wrappers,
+    args: words
+      .slice(found.at + 1)
+      .flatMap(({ node }) => commandWords(walker.source, node, scope)),
+    redirects: stmt.redirs.map((node) => redirection(walker, node, scope)),
+    stdin: stdinText(walker.source, stmt),
+    stdout: filtered ? 'redirected' : 'inherited',
+    repeated: walker.repeated,
+    path: [...walker.path],
+    substitution: walker.substitution,
+  } as const;
+  const program = word(words[found.at]!);
+  if (program.kind === 'unknown')
+    return { ...shared, kind: 'unknown-program', program };
+  // A brace expansion, a pattern or a split in the program word makes words that the walk
+  // does not name (a split one is read again as its fields before it gets here).
+  const fields = wordFields(walker.source, program.node, scope, 'word');
+  return fields?.length === 1 && fields[0] === program.value
+    ? {
+        ...shared,
+        kind: 'program',
+        program,
+        name: baseName(program.value),
+        mayBeShadowed:
+          mayBeShadowed ||
+          walker.unseenLayer ||
+          (walker.remote !== null && found.runners.length > 0),
+      }
+    : {
+        ...shared,
+        kind: 'unknown-program',
+        program: { kind: 'unknown', text: program.text, node: program.node },
+      };
+}
+
+// What a command starts with: the scope's exports, its own `NAME=value` prefix and each
+// env wrapper's edits (see LocalPlace.environment).
+function commandEnvironment(
+  walker: Walker,
+  words: readonly Lexeme[],
+  found: Found,
+  assigns: readonly Assign[],
+  scope: Scope,
+): Environment {
+  return processEnvironment(
     exportedEnvironment(scope),
     assigns.map((assign): Setting => {
       const name = assign.name?.value ?? null;
@@ -1783,42 +1834,6 @@ function simpleCommand(
       }),
     ),
   );
-  const shared = {
-    script: walker.script,
-    stmt,
-    depth: walker.depth,
-    place: walker.remote ?? localPlace(found.cwd, environment, scope),
-    assignments,
-    wrappers,
-    args: words
-      .slice(found.at + 1)
-      .flatMap(({ node }) => commandWords(walker.source, node, scope)),
-    redirects: stmt.redirs.map((node) => redirection(walker, node, scope)),
-    stdin: stdinText(walker.source, stmt),
-    stdout: filtered ? 'redirected' : 'inherited',
-    repeated: walker.repeated,
-    path: [...walker.path],
-    substitution: walker.substitution,
-  } as const;
-  const program = word(words[found.at]!);
-  if (program.kind === 'unknown')
-    return { ...shared, kind: 'unknown-program', program };
-  // A brace expansion, a pattern or a split in the program word makes words that the walk
-  // does not name (a split one is read again as its fields before it gets here).
-  const fields = wordFields(walker.source, program.node, scope, 'word');
-  return fields?.length === 1 && fields[0] === program.value
-    ? {
-        ...shared,
-        kind: 'program',
-        program,
-        name: baseName(program.value),
-        mayBeShadowed: mayBeShadowed || walker.unseenLayer,
-      }
-    : {
-        ...shared,
-        kind: 'unknown-program',
-        program: { kind: 'unknown', text: program.text, node: program.node },
-      };
 }
 
 const quote = (text: string) => `'${text.replaceAll("'", String.raw`'\''`)}'`;
@@ -2140,18 +2155,26 @@ function* programRuns(
     return found.wrappers.every(({ name }) => SHELL_PRECOMMANDS.has(name))
       ? unreadEnds(walker, scope, walker.reach)
       : next(scope);
-  const runs = configuredRuns(found, command);
+  const environment = configEnvironment(
+    walker,
+    command,
+    words,
+    found,
+    assigns,
+    scope,
+  );
+  const runs = configuredRuns(found, command, environment);
   if (runs !== null) {
     yield* npmShimmed(
       found,
-      command,
+      environment,
       runner(walker, stmt, runs, command, scope, filtered),
     );
     return next(scope);
   }
   return yield* npmShimmed(
     found,
-    command,
+    environment,
     builtinCall(walker, stmt, words, found, command, assigns, scope, filtered),
   );
 }
@@ -3070,10 +3093,32 @@ function jumps(
 const isIntmax = (text: string): boolean =>
   DECIMAL.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text);
 
-// Whether the environment of `by` may hold a non-empty variable whose name `name` matches.
-function configMaySet(by: ProgramCommand, name: RegExp): boolean {
-  if (by.place.kind === 'remote') return true;
-  const { variables, rest } = by.place.environment;
+// The environment a package runner reads its config from, as far as the line can set it:
+// the command's on this machine; on another machine only the variables the line sets
+// there, as the rest is that machine's own, a layer in front of the runner's program that
+// flags it (see simpleCommand; #9051, ADR 0014), as an unseen function is.
+function configEnvironment(
+  walker: Walker,
+  command: ProgramCommand,
+  words: readonly Lexeme[],
+  found: Found,
+  assigns: readonly Assign[],
+  scope: Scope,
+): Environment {
+  if (command.place.kind === 'local') return command.place.environment;
+  const { variables } = commandEnvironment(
+    walker,
+    words,
+    found,
+    assigns,
+    scope,
+  );
+  return { variables, rest: 'unset' };
+}
+
+// Whether `environment` may hold a non-empty variable whose name `name` matches.
+function configMaySet(environment: Environment, name: RegExp): boolean {
+  const { variables, rest } = environment;
   if (rest !== 'unset') return true;
   return [...variables].some(
     ([variable, value]) =>
@@ -3085,9 +3130,9 @@ function configMaySet(by: ProgramCommand, name: RegExp): boolean {
 
 // Whether npm's environment may set a key of its config: @npmcli/config's loadEnv reads
 // each non-empty npm_config_* variable, in any case, with `_` for `-`.
-const npmConfigMaySet = (by: ProgramCommand, key: string): boolean =>
+const npmConfigMaySet = (environment: Environment, key: string): boolean =>
   configMaySet(
-    by,
+    environment,
     new RegExp(`^npm_config_${key.replaceAll('-', '[-_]')}$`, 'i'),
   );
 
@@ -3109,15 +3154,20 @@ const PNPM_NODE_OPTIONS =
 // include-workspace-root: a folder the walk does not know already), which package gives
 // the binary (package, yes, registry…), or how npm logs and installs, not the program.
 // pnpm exec reads node-options too (PNPM_NODE_OPTIONS).
-function configuredRuns(found: Found, by: ProgramCommand): Runs | null {
+function configuredRuns(
+  found: Found,
+  by: ProgramCommand,
+  environment: Environment,
+): Runs | null {
   if (found.runs?.kind === 'unknown-option') return found.runs;
   const npm =
     found.runners.includes('npm') &&
-    (PROGRAM_KEYS.some((key) => npmConfigMaySet(by, key)) ||
-      (found.runs?.kind === 'stdin' && npmConfigMaySet(by, 'call')) ||
-      (by.name === 'node-gyp' && npmConfigMaySet(by, 'node-gyp')));
+    (PROGRAM_KEYS.some((key) => npmConfigMaySet(environment, key)) ||
+      (found.runs?.kind === 'stdin' && npmConfigMaySet(environment, 'call')) ||
+      (by.name === 'node-gyp' && npmConfigMaySet(environment, 'node-gyp')));
   const pnpm =
-    found.runners.includes('pnpm exec') && configMaySet(by, PNPM_NODE_OPTIONS);
+    found.runners.includes('pnpm exec') &&
+    configMaySet(environment, PNPM_NODE_OPTIONS);
   return npm || pnpm ? { kind: 'npm-environment' } : found.runs;
 }
 
@@ -3130,10 +3180,13 @@ function configuredRuns(found: Found, by: ProgramCommand): Runs | null {
 // that starts node-gyp is code the walk does not read anyway (ADR 0006).
 function* npmShimmed<T>(
   found: Found,
-  by: ProgramCommand,
+  environment: Environment,
   steps: Steps<T>,
 ): Steps<T> {
-  if (!found.runners.includes('npm') || !npmConfigMaySet(by, 'node-gyp'))
+  if (
+    !found.runners.includes('npm') ||
+    !npmConfigMaySet(environment, 'node-gyp')
+  )
     return yield* steps;
   let step = steps.next();
   while (step.done !== true) {
@@ -3959,10 +4012,11 @@ const UNKNOWN_FILES: StartupFiles = { kind: 'unknown' };
 // `paths` the host's reader gives, and none where the reader gives none of them, as no
 // shell can read them (`first`; a null path is one the walk cannot name); or its build
 // reads one of `paths`, which the walk cannot tell, so where more than one is there the
-// file is not known (`build`); or its build may read one of `paths` or none, so where any
-// is there the file is not known (`maybe-build`); or files the walk does not follow (zsh's
-// login and interactive files, mksh's), which are a layer in front of the script, as code
-// in a file it reads that it cannot read is (ADR 0012, ADR 0014).
+// file is one it does not follow (`build`); or its build may read one of `paths` or none,
+// so where any is there the file is one it does not follow (`maybe-build`); or files the
+// walk does not follow (zsh's login and interactive files, mksh's), which are a layer in
+// front of the script, as code in a file it reads that it cannot read is (ADR 0012,
+// ADR 0014).
 type StartupFile = (at: Scope) => StartupTries;
 type StartupTries =
   | { readonly kind: 'first'; readonly paths: readonly (string | null)[] }
@@ -3978,11 +4032,12 @@ const first = (...paths: (string | null)[]): StartupTries => ({
 });
 
 // The first of `names` in the folder HOME names: bash and dash read `~/NAME`, which with
-// HOME unset is the passwd entry's folder, which the walk does not know.
+// HOME unset is the passwd entry's folder (see PASSWD_HOME).
 const homeFile =
   (...names: string[]): StartupFile =>
   (at) => {
     const home = variableText(at, 'HOME');
+    if (home === undefined) return PASSWD_HOME;
     return first(
       ...names.map((name) =>
         typeof home === 'string' ? fromFolder(at.cwd, `${home}/${name}`) : null,
@@ -4019,18 +4074,35 @@ const variableFile =
 
 // zsh's $ZDOTDIR/.zshenv, or $HOME/.zshenv with ZDOTDIR unset, or none with `rcs` off
 // (zsh(1) STARTUP/SHUTDOWN FILES; Src/init.c sourcehome). With both unset zsh takes the
-// passwd entry's folder, which the walk does not know (probed: `env -u HOME zsh -c`).
-const zdotFile: StartupFile = (at) => {
-  const rcs = at.options.variant === 'zsh' ? at.options.rcs : null;
-  if (rcs === false) return first();
-  const zdotdir = variableText(at, 'ZDOTDIR');
-  const folder = zdotdir === undefined ? variableText(at, 'HOME') : zdotdir;
-  return first(
-    rcs === null || typeof folder !== 'string'
-      ? null
-      : fromFolder(at.cwd, `${folder}/.zshenv`),
-  );
-};
+// passwd entry's folder (see PASSWD_HOME; probed: `env -i zsh -c 'echo $HOME'` printed
+// the user's home, zsh 5.9.1), and sets HOME to it, so a HOME the walk does not know where
+// the start gave none (`passwd`) is that folder, or one the build's zshenv set.
+const zdotFile =
+  (passwd: boolean): StartupFile =>
+  (at) => {
+    const rcs = at.options.variant === 'zsh' ? at.options.rcs : null;
+    if (rcs === false) return first();
+    const zdotdir = variableText(at, 'ZDOTDIR');
+    const folder = zdotdir === undefined ? variableText(at, 'HOME') : zdotdir;
+    if (zdotdir === undefined && passwd && rcs !== null && folder === null)
+      return PASSWD_HOME;
+    return first(
+      rcs === null || typeof folder !== 'string'
+        ? null
+        : fromFolder(at.cwd, `${folder}/.zshenv`),
+    );
+  };
+
+// A file in the passwd entry's folder, where HOME is unset (`env -i bash -i`): the user's
+// own file of this machine, which no word of the line names, so it is a file the walk
+// does not follow, as zsh's login files are (#9051, ADR 0014), not the line's own text.
+const PASSWD_HOME: StartupTries = { kind: 'not-followed' };
+
+// Whether a shell's start surely has no HOME, so that the shell takes the passwd entry's.
+function givesNoHome({ variables, rest }: Environment): boolean {
+  const home = variables.get('HOME');
+  return home === undefined ? rest === 'unset' : home.kind === 'unset';
+}
 
 // `file` where it names none, else a file the walk does not know.
 const namedUnknown =
@@ -4207,8 +4279,9 @@ function* startupTries(
   start: NestedStart,
   filtered: boolean,
 ): Steps<StartupRan | null> {
-  if (tries.kind === 'not-followed')
-    return { scope: unreadFrom(new Map(), at), hidden: true };
+  // A file the walk does not follow: the layer (see startupFiles).
+  const layer = () => ({ scope: unreadFrom(new Map(), at), hidden: true });
+  if (tries.kind === 'not-followed') return layer();
   const none = { scope: at, hidden: false };
   if (tries.paths.length === 0) return none;
   const { files } = walker;
@@ -4236,7 +4309,9 @@ function* startupTries(
   if (file === undefined) return none;
   if (tries.kind === 'build' && there.length === 1)
     return yield* walked(file.path, file.text);
-  return null;
+  // The build reads one of them, or none, which the walk cannot tell: a file of this
+  // machine's build that no word of the line names, so one it does not follow (#9051).
+  return layer();
 }
 
 // The steps of a startup file's walk without the scripts it does not read, which are the
@@ -4506,13 +4581,9 @@ function* runs(
       yield { kind: 'unwalked', reason: 'unknown-text', by };
       return;
     }
-    // With no words, the image's CMD runs: a command the walk cannot read, and no word
-    // names it.
-    if (inside.length === 0) {
-      if (start.kind === 'image')
-        yield { kind: 'unwalked', reason: 'unknown-text', by };
-      return;
-    }
+    // With no words, the image's CMD runs in the container: part of the image, as its
+    // ENTRYPOINT is, not a text of the line, so docker is the command (ADR 0014).
+    if (inside.length === 0) return;
     // Otherwise the words go to the image's ENTRYPOINT, which the walk cannot read: they
     // are the program they name as an image with no ENTRYPOINT runs them, flagged (see
     // mayBeShadowed), with every command of a shell there.
@@ -4642,10 +4713,18 @@ function* startedFrom(
   );
   yield command;
   if (command.kind === 'unknown-program') return;
-  const configured = configuredRuns(found, command);
+  const environment = configEnvironment(
+    walker,
+    command,
+    words,
+    found,
+    [],
+    child,
+  );
+  const configured = configuredRuns(found, command, environment);
   yield* npmShimmed(
     found,
-    command,
+    environment,
     configured === null
       ? runs(walker, stmt, words.slice(found.at), command, child, filtered)
       : runner(walker, stmt, configured, command, child, filtered),
@@ -4761,7 +4840,7 @@ function* nestedShell(
   by: ProgramCommand,
   shell: 'named' | 'login' = 'named',
 ): Steps<void> {
-  const flags = argv0(shellFlags(variant, values(words)), by);
+  const flags = argv0(shellFlags(variant, words), by);
   const { runsString, readsStdin } = flags;
   if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };
   const at = flags.operand ?? words.length;
@@ -4906,7 +4985,7 @@ function readsAtStart(
       const zshenv = fixedFile({ kind: 'build', paths: ZSHENV_PATHS });
       return files(
         zshenv,
-        ...unprivileged(zdotFile),
+        ...unprivileged(zdotFile(givesNoHome(start.environment))),
         ...(login || interactive ? [notFollowed] : []),
       );
     }
