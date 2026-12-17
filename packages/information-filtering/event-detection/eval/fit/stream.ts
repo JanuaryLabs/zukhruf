@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import { wrapEmbeddingModel } from 'ai';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import {
@@ -6,6 +6,10 @@ import {
   type CollectionOptions,
   UnknownDocumentError,
 } from '@zukhruf/embeddings';
+import {
+  ModelCacheStore,
+  embeddingCacheMiddleware,
+} from '@zukhruf/model-middleware';
 import { open } from '@zukhruf/sqlite-open';
 
 import { DAY_MS } from '../../src/day.ts';
@@ -46,18 +50,31 @@ export class Stream {
 
   // Copies the vector of each report of the fold that a vector cache holds,
   // with its publish day, into a database of the fold. A cache holds no
-  // vector of a report of another set, or of a report with no lead.
+  // vector of a report of another set, or of a report with no lead. The
+  // collection of the fold embeds a text through the embedding cache of each
+  // vector cache (the table model_cache of @zukhruf/embeddings), so a run of
+  // the detector calls the model only for a lead text that no vector cache
+  // holds. The vector caches stay open until the filled stream is disposed.
   async fill(): Promise<FilledStream> {
     using stack = new DisposableStack();
-    const database = stack.use(open(':memory:'));
-    const vectors = new Collection(new SqliteDatabase(database), {
-      model: this.#model,
-    });
-    for (const path of this.#caches) {
-      using cacheDatabase = open(path);
-      const cache = new Collection(new SqliteDatabase(cacheDatabase), {
-        model: this.#model,
-      });
+    const caches = this.#caches.map(
+      (path) => new SqliteDatabase(stack.use(open(path))),
+    );
+    const vectors = new Collection(
+      new SqliteDatabase(stack.use(open(':memory:'))),
+      {
+        model: wrapEmbeddingModel({
+          model: this.#model,
+          middleware: caches.map((cache) =>
+            embeddingCacheMiddleware({
+              store: new ModelCacheStore(cache, { table: 'model_cache' }),
+            }),
+          ),
+        }),
+      },
+    );
+    for (const cacheDatabase of caches) {
+      const cache = new Collection(cacheDatabase, { model: this.#model });
       await vectors.upsert(
         this.#corpus.reports.flatMap(({ id, publishedAt }) => {
           try {
@@ -77,14 +94,7 @@ export class Stream {
         }),
       );
     }
-    const filled = new FilledStream(
-      this.#fold,
-      this.#corpus,
-      database,
-      vectors,
-    );
-    stack.move();
-    return filled;
+    return new FilledStream(this.#fold, this.#corpus, stack.move(), vectors);
   }
 }
 
@@ -93,18 +103,19 @@ export class Stream {
 export class FilledStream {
   readonly fold: Fold;
   readonly #corpus: Corpus;
-  readonly #database: DatabaseSync;
+  // The database of the fold and the vector caches.
+  readonly #databases: DisposableStack;
   readonly #vectors: Collection;
 
   constructor(
     fold: Fold,
     corpus: Corpus,
-    database: DatabaseSync,
+    databases: DisposableStack,
     vectors: Collection,
   ) {
     this.fold = fold;
     this.#corpus = corpus;
-    this.#database = database;
+    this.#databases = databases;
     this.#vectors = vectors;
   }
 
@@ -148,12 +159,13 @@ export class FilledStream {
   }
 
   // The events that the detector gives the reports of the fold with the
-  // design, fed as a host feeds it.
+  // design, fed as a host feeds it. The detector upserts each lead text into
+  // the collection of the fold, whose model reads the vector caches first.
   async run(design: Design): Promise<Partition> {
     return (await this.#corpus.feed(this.#vectors, design)).eventOf;
   }
 
   [Symbol.dispose](): void {
-    this.#database.close();
+    this.#databases.dispose();
   }
 }
