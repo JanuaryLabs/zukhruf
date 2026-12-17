@@ -1038,7 +1038,7 @@ The project roots are the same as for the other areas, so a mod with no `project
 | Consumer      | How                                                                   | Record |
 | ------------- | --------------------------------------------------------------------- | ------ |
 | agent-plugin  | `coding-mods` and `personal-mods` (agent-plugin 7a58e71; C18 deleted) | #8959  |
-| agent-backlog | not yet: `backlog-tickets` is no project                              | #8921  |
+| agent-backlog | `backlog-tickets` (agent-backlog 422941f)                             | #8889  |
 
 The backlog item of the area is #8921.
 
