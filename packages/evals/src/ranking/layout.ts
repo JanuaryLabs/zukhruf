@@ -101,7 +101,7 @@ export class CollectionFiles<Q> {
 }
 
 /** The line of JSON Lines of a document. */
-export function corpusLine(_id: string, { title, text }: Document): string {
+function corpusLine(_id: string, { title, text }: Document): string {
   // JSON.stringify leaves out a title that is undefined.
   return `${JSON.stringify({ _id, title, text })}\n`;
 }

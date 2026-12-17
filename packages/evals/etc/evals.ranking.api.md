@@ -8,6 +8,7 @@ import { ConfidenceInterval } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
 import { FileSystem } from '@zukhruf/fs';
 import { PercentileInterval } from '@zukhruf/statistics';
+import type { SchemaElement } from 'hyparquet';
 
 // @public
 export type AllPairsDesign<System = string, Measure extends string = string> = {
@@ -252,6 +253,37 @@ export class JsonDecision {
 }
 
 // @public
+export class JsonLinesQrels implements QrelsFormat {
+    constructor(keys?: Partial<JsonLinesQrelsKeys>);
+    parse(text: string): Qrels;
+    stringify(qrels: Qrels): string;
+}
+
+// @public
+export type JsonLinesQrelsKeys = {
+    readonly query: string;
+    readonly document: string;
+    readonly grade: string;
+};
+
+// @public
+export class JsonLinesRun implements RunFormat {
+    constructor(keys: JsonLinesRunKeys);
+    parse(text: string, input: {
+        readonly name: string;
+    }): Run;
+    stringify(run: Run): string;
+}
+
+// @public
+export type JsonLinesRunKeys = {
+    readonly query: string;
+    readonly documents: string;
+    readonly document: string;
+    readonly score: string;
+};
+
+// @public
 export class JsonQrels implements QrelsFormat {
     // (undocumented)
     parse(text: string): Qrels;
@@ -372,6 +404,9 @@ export type Pair = {
 };
 
 // @public
+export function parseMeasure(name: string): Measure;
+
+// @public
 export class Pool {
     constructor(qrels: ReadonlyMap<string, ReadonlyMap<string, number>>);
     // (undocumented)
@@ -425,8 +460,7 @@ export class QrelsVarsCase implements CaseReader<QrelsCase> {
 
 // @public
 export interface QueryFormat<Q> {
-    // Warning: (ae-forgotten-export) The symbol "Features" needs to be exported by the entry point index.d.ts
-    readonly features: Features;
+    readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
     parse(fields: Readonly<Record<string, unknown>>): Q;
     stringify(query: Q): Readonly<Record<string, unknown>>;
 }
@@ -529,7 +563,7 @@ export type ReciprocalRankOptions = {
 
 // @public
 export class RelevanceEvaluator {
-    constructor(collection: TestCollection<unknown>, measures: readonly Measure[]);
+    constructor(judged: Qrels | TestCollection<unknown>, measures: readonly Measure[]);
     evaluate(run: Run): RunEvaluation;
 }
 
@@ -608,7 +642,7 @@ export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
 // @public
 export class TextQuery implements QueryFormat<string> {
     // (undocumented)
-    readonly features: Features;
+    readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
     // (undocumented)
     parse(fields: Readonly<Record<string, unknown>>): string;
     // (undocumented)

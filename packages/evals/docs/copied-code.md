@@ -26,7 +26,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 **The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
 
-- Home: the card is `DatasetCard` of `./hugging-face`, `src/hugging-face/dataset-card.ts` (#8779, [ADR 0021](adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)), public and designed from datasets' `MetadataConfigs` and `DatasetInfosDict`: `configs`, and the `dataset_info` features of each config. MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
+- Home: the card is `DatasetCard` of `./hugging-face`, `src/hugging-face/dataset-card.ts` (#8779, [ADR 0021](adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)), public and designed from datasets' `MetadataConfigs`: `configs` and the `data_files` of each split; the column types are the parquet schema of each file ([ranking ADR 0023](adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
 - Copy: Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 142-205), MTEB's config names only (#8021). The card itself has one home since mteb 75a6ea8 (#8784): the loader reads it through `DatasetCard`, and mteb's own card parser is deleted with `loadDataset`.
 - Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split.
 - Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs; mteb reads one JSON Lines file for each split, where evals reads the list of a split's files, globs resolved, as JSON Lines or parquet ([ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
@@ -66,6 +66,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Same: `confusion_matrix(y_true, y_pred, labels=labels)` of scikit-learn: a row for each label of the first list and a column for each label of the second, in the order of the labels, and the count of each pair of labels.
 - Changed: this package adds the weight of each answer into a map of maps, row by row, has no matrix for answers with a set of classes (multilabel), and leaves out a pair with a label outside its class set, as scikit-learn does. The copy keeps a flat array of whole counts and throws a `RangeError` for a label outside `labels` (statistics ADR 0008). This package depends on `@zukhruf/statistics`, so the copy cannot import this matrix.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the confusion matrix into `@zukhruf/statistics`, designed from scikit-learn's `confusion_matrix`, and this package and `CohenKappa` import it.
+
+**The reading of one row of MTEB's qrels (source code).**
+
+- Places: `readQrels` of `src/ranking/hf-qrels.ts` (source) and `JsonLinesQrels.parse` of `src/ranking/json-lines-qrels.ts` (copy, #8963, [ranking ADR 0024](adr/ranking/0024-qrels-and-a-run-are-also-json-lines-under-the-keys-a-host-names.md)).
+- Same: the grade of a row is a whole number or its string, refused with `row.typeError` otherwise, and `Judgments.add` takes the row's place, its query id and its document id through `row.id`, and the grade as a string, as MTEB's RetrievalDatasetLoader casts a row.
+- Changed: `readQrels` reads the keys `query-id`, `corpus-id` and `score` from the rows of `RowFile`s, JSON Lines or parquet, and takes a `bigint` grade of parquet's INT64; `JsonLinesQrels.parse` reads the keys that the host names from the lines of a text, where JSON holds no `bigint`.
+- A fix to one copy is made in both, and the commit names both files. A third place moves the reading of a grade row into one function of `src/ranking/qrels-format.ts`, beside `Judgments`, that each reader calls.
 
 ## Copies in test files
 

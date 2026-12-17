@@ -1,6 +1,6 @@
 import type { FileSystem } from '@zukhruf/fs';
 
-import { Judgments, gradeLines } from './qrels-format.ts';
+import { Judgments } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 import type { RowFile } from './row.ts';
 
@@ -33,13 +33,4 @@ export async function readQrels(
       );
     }
   return grades.qrels();
-}
-
-/** A line `{"query-id":…,"corpus-id":…,"score":…}` for each grade, the score a number. */
-export function qrelsLines(qrels: Qrels): string {
-  return gradeLines(
-    qrels,
-    (query, document, score) =>
-      `${JSON.stringify({ 'query-id': query, 'corpus-id': document, score })}\n`,
-  );
 }

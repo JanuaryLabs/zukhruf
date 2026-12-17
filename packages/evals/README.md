@@ -13,7 +13,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                                                                                                                 |
 | `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON and BEIR folders and the texts of their parts (ranking ADRs 0006 to 0012), reads Hugging Face retrieval datasets in JSON Lines or parquet with a corpus that stays on disk (ranking ADR 0022), and compares runs from their per-query scores (ranking ADR 0017). |
-| `@zukhruf/evals/hugging-face`       | The `README.md` card of a Hugging Face dataset repository: the files of each config (`configs`) and the features of each config (`dataset_info`), read and written as datasets' `MetadataConfigs` and `DatasetInfosDict` do (ADR 0021).                                                                                                                                                                                                                                |
+| `@zukhruf/evals/hugging-face`       | The `README.md` card of a Hugging Face dataset repository: the files of each config (`configs`), read and written as datasets' `MetadataConfigs` does (ADR 0021, ranking ADR 0023).                                                                                                                                                                                                                                                                                    |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Build`, `Throughput`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108).                                                                      |
 
@@ -873,10 +873,31 @@ const topic: QueryFormat<Topic> = {
     return { query: text, keywords };
   },
   stringify: ({ query, keywords }) => ({ text: query, keywords }),
-  features: new Map([
-    ['text', { dtype: 'string' }],
-    ['keywords', { list: { dtype: 'string' } }],
-  ]),
+  fields: [
+    [
+      {
+        name: 'text',
+        type: 'BYTE_ARRAY',
+        converted_type: 'UTF8',
+        repetition_type: 'REQUIRED',
+      },
+    ],
+    [
+      {
+        name: 'keywords',
+        repetition_type: 'REQUIRED',
+        converted_type: 'LIST',
+        num_children: 1,
+      },
+      { name: 'list', repetition_type: 'REPEATED', num_children: 1 },
+      {
+        name: 'element',
+        type: 'BYTE_ARRAY',
+        converted_type: 'UTF8',
+        repetition_type: 'REQUIRED',
+      },
+    ],
+  ],
 };
 const evidence = new TestCollection({
   ...(await new BeirLayout({ split: 'test', queries: topic }).read(
@@ -902,7 +923,7 @@ const evidence = new TestCollection({
 | `layout.read(fileSystem)`                                                          | opens `corpus.jsonl` (`_id`, `title` optional, `text`), `queries.jsonl` (`_id`, and `text` or the fields that the layout's `QueryFormat` parses), and `qrels/<split>.tsv` (`BeirLayout`) or `qrels.json` (`JsonQrelsLayout`) together, then reads each in one pass as a stream and closes it, so no file of the corpus or the queries is read whole into one string (the qrels file is small, and its `QrelsFormat` parses its text); the corpus keeps the byte offset of each line by its id; ignores the fields that no reader reads, such as `metadata`; a row of queries that the `QueryFormat` refuses is a `TypeError` that names its line, with the format's error as its `cause`; keeps only the queries that the qrels hold, as BEIR does, and a judged query that `queries.jsonl` lacks is a `RangeError`; a number `_id` is read as its string; an `_id` of another JSON type is a `TypeError`; an `_id` listed twice is a `RangeError`; an error names the file by its name in the file system; gives a `SplitData`, `{ corpus, queries, qrels }`                                                                                                                                                                                        |
 | `hfDatasetLayout.read(fileSystem)`                                                 | opens `README.md` and parses the YAML between its first two `---` lines; picks the configs `<subset>-corpus`, `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`, `query` or `queries`, and `default` or `qrels`; for each, the split of the layout or the config's only split, so one corpus serves every split (MTEB's `_get_split`); each split is the list of its paths in the order of the card, and a path with `*`, `?` or `[` is a glob that `glob` of `@zukhruf/fs` resolves, in the syntax and the order of fs ADR 0017, `**` included; a `.jsonl` file is read as JSON Lines and a `.parquet` file with hyparquet, one row group at a time, and the corpus keeps the file and the row of each id; then reads the files as `layout.read` does, with an id in `_id` or `id`, and qrels rows `{ "query-id", "corpus-id", "score" }` whose score is a whole number, its string, or a whole `DOUBLE` of parquet; the row checks run across all files of a split, and an error names the file and its line or row; a missing config, a missing split of a config with several, a glob that matches no file, a file that is neither `.jsonl` nor `.parquet` and a split whose files have two extensions are each a `RangeError` |
 | `layout.readTopics(fileSystem)`                                                    | opens the corpus and the queries only, as `layout.read` does, and no qrels file, so it reads a folder that has none yet; keeps every query, in the order of its file; `HfDatasetLayout` needs no `default` or `qrels` config; gives a `TopicsData`, `{ corpus, queries }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `hfDatasetLayout.write(topics, directory)`                                         | as `push_to_hub(repo, config_name, split)`: writes the qrels of a `TopicsWithQrels` (a `TestCollection` is one) to `qrels/<subset>/<split>.jsonl` (`qrels/<split>.jsonl` with no subset), and for `Topics` with no grades yet writes no qrels and keeps a qrels config the card has, so a later write of the collection adds them; adds the rows that the corpus and queries files lack, at the paths that their configs name or at the shared `corpus.jsonl` and `queries.jsonl`, with `_id`, and reads the shared file in one pass as a stream; merges the configs of the split into `README.md` and keeps the other configs, the other keys and the text; a row that a shared file holds with other fields is a `RangeError`; `write` adds rows to one JSON Lines file, so a split of the card that names a glob, several files or a parquet file is a `RangeError`; run the writes into one folder one after another                                                                                                                                                                                                                                                                                                                             |
+| `hfDatasetLayout.write(topics, directory)`                                         | as `push_to_hub(repo, config_name, split)`, in parquet whose schema types each column (ranking ADR 0023): writes the qrels of a `TopicsWithQrels` (a `TestCollection` is one) to `qrels/<subset>/<split>.parquet` (`qrels/<split>.parquet` with no subset), `score` an `INT64`, and for `Topics` with no grades yet writes no qrels and keeps a qrels config the card has, so a later write of the collection adds them; adds the rows that the corpus and queries files lack, at the paths that their configs name or at the shared `corpus.parquet` and `queries.parquet`, with `_id`, a `title` that a row may lack, and the query format's `fields`, and reads the old file one row group at a time; merges the configs of the split into `README.md` and keeps the other configs, the other keys and the text; a row that a shared file holds with other fields is a `RangeError`; `write` adds rows to one parquet file, so a split of the card that names a glob, several files or a JSON Lines file is a `RangeError`; run the writes into one folder one after another                                                                                                                                                                      |
 | `layout.read` of a missing file                                                    | the `FileNotFoundError` of the file system, unchanged; the handles that the other opens gave are closed first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `layout.write(topics, directory)`                                                  | writes the same files, and the qrels file only for a `TopicsWithQrels`, so `readTopics` reads back `Topics` with no grades yet; streams the corpus out with `for await`, so it never holds the text of the whole corpus; a document without a title is written without `title`; each query as `_id` and the fields of `stringify`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `new Topics({ ...parts, ignoreIdenticalIds })`                                     | the corpus and every query of a collection with no grades yet (TREC's topics; ir_datasets' `msmarco-passage/eval`); holds the `Corpus` that it gets, with no copy; refuses an empty corpus (`size` 0) with a `RangeError`, and no query; holds `ignoreIdenticalIds` as given; a `TestCollection` is `Topics` too                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -993,7 +1014,7 @@ The parts keep `q1` only: the qrels judge no other query. An error of a file nam
 
 #### Build a Hugging Face dataset one split at a time
 
-`HfDatasetLayout` reads the same through `DirFileSystem` and through `HfFileSystem`, so a dataset that a host builds in a folder reads the same after its upload to the Hub. Each `write` writes one split and merges its configs into `README.md`, as `push_to_hub` does; the splits share one `corpus.jsonl` and one `queries.jsonl`. The card declares the features of each config it writes in `dataset_info`, so `load_dataset` casts each row to them: the corpus's `_id`, `title` and `text`, the queries' `_id` and the `features` of the `QueryFormat`, and, when the written value holds qrels, the qrels' `query-id`, `corpus-id` and `score` (an `int64`).
+`HfDatasetLayout` reads the same through `DirFileSystem` and through `HfFileSystem`, so a dataset that a host builds in a folder reads the same after its upload to the Hub. Each `write` writes one split as parquet and merges its configs into `README.md`, as `push_to_hub` does; the splits and the subsets share one `corpus.parquet` and one `queries.parquet`, and the qrels of each split go to `qrels/<subset>/<split>.parquet`. Each file's parquet schema types its columns, which `load_dataset` and the Hub's viewer read when the card declares no `dataset_info` (ranking ADR 0023): the corpus's `_id`, `title` and `text` and the queries' `_id` are strings, then the `fields` of the `QueryFormat`, and, when the written value holds qrels, the qrels' `query-id` and `corpus-id` are strings and `score` an `INT64`. A title that every row lacks still loads as a string.
 
 ```ts title="hf.ts"
 import { readFile } from 'node:fs/promises';
@@ -1048,44 +1069,21 @@ Output (`node --conditions=@zukhruf/source hf.ts`, Node 26.14.0):
 
 ```
 ---
-dataset_info:
-- config_name: search-corpus
-  features:
-  - name: _id
-    dtype: string
-  - name: title
-    dtype: string
-  - name: text
-    dtype: string
-- config_name: search-qrels
-  features:
-  - name: query-id
-    dtype: string
-  - name: corpus-id
-    dtype: string
-  - name: score
-    dtype: int64
-- config_name: search-queries
-  features:
-  - name: _id
-    dtype: string
-  - name: text
-    dtype: string
 configs:
 - config_name: search-corpus
   data_files:
   - split: corpus
-    path: corpus.jsonl
+    path: corpus.parquet
 - config_name: search-queries
   data_files:
   - split: queries
-    path: queries.jsonl
+    path: queries.parquet
 - config_name: search-qrels
   data_files:
   - split: dev
-    path: qrels/search/dev.jsonl
+    path: qrels/search/dev.parquet
   - split: test
-    path: qrels/search/test.jsonl
+    path: qrels/search/test.parquet
 ---
 
 {"format":"hf","subset":"search","split":"test"}
@@ -1174,44 +1172,32 @@ The known hosts each get a backlog item in their own repository: capricious (`ge
 
 ## Read and write a Hugging Face dataset card
 
-`DatasetCard` of `./hugging-face` is the `README.md` of a Hugging Face dataset repository: the YAML front matter and the text after it. `configs` names the files of each split of each config, and `dataset_info` declares the features of each config, the columns that `load_dataset` casts each row to ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)). A card is immutable: `withSplit` and `withFeatures` give a new card, and `toString` writes it, with no `configs` when the card has no config and no `dataset_info` when it has no entry, as datasets writes them. The card of a repository with no `README.md` yet is `DatasetCard.parse(name, '---\n---\n')`.
-
-- `features(config)` reads `dataset_info` written as one mapping (one config; no `config_name` is the config `default`) or as a list of configs, as datasets' `DatasetInfosDict.from_dataset_card_data` does.
-- `withFeatures(config, features)` replaces the features of that config and keeps its other keys, every other config's entry and every other key of the card. It writes `dataset_info` as a list of configs sorted by name, and each column as `Features._to_yaml_list` does: `{ name, dtype }`, `{ name, list: <dtype> }`, `{ name, list: [ … ] }` for a list of structs, and `{ name, struct: [ … ] }`.
-- A `Feature` is `{ dtype }`, `{ list }` or `{ struct }`, and a `Dtype` is a dtype of datasets' `Value`. A read takes the older `sequence` key as datasets does: a `sequence` of a feature is a list of it, and a `sequence` of named columns is a struct of a list of each column. A read refuses another dtype, such as a `class_label` or a timestamp with a time zone, and a `large_list`, with an error that names the card, the config and the column.
+`DatasetCard` of `./hugging-face` is the `README.md` of a Hugging Face dataset repository: the YAML front matter and the text after it. `configs` names the files of each split of each config ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)). The card declares no column types: each parquet file carries them in its schema, and datasets reads them from the first file of a config when the card has no `dataset_info` ([ranking ADR 0023](docs/adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). A card is immutable: `withSplit` gives a new card, and `toString` writes it, with no `configs` when the card has no config, as datasets writes it; every key the card does not own, such as `license`, stays. The card of a repository with no `README.md` yet is `DatasetCard.parse(name, '---\n---\n')`.
 
 ```ts title="card.ts"
-import { DatasetCard, type Features } from '@zukhruf/evals/hugging-face';
+import { DatasetCard } from '@zukhruf/evals/hugging-face';
 
-const history: Features = new Map([
-  ['_id', { dtype: 'string' }],
-  ['created_at_ms', { dtype: 'int64' }],
-  [
-    'events',
-    {
-      list: {
-        struct: new Map([
-          ['session', { dtype: 'string' }],
-          ['at_ms', { dtype: 'int64' }],
-        ]),
-      },
-    },
-  ],
-]);
-
-const card = DatasetCard.parse('README.md', '---\n---\n')
-  .withSplit('item-history', 'train', 'item-history.jsonl')
-  .withFeatures('item-history', history);
+const card = DatasetCard.parse('README.md', '---\nlicense: mit\n---\n# Items\n')
+  .withSplit(
+    'item-history',
+    'train',
+    'item-history/train-00000-of-00001.parquet',
+  )
+  .withSplit(
+    'item-history',
+    'test',
+    'item-history/test-00000-of-00001.parquet',
+  );
 console.log(card.toString());
 
 const read = DatasetCard.parse('README.md', card.toString());
-console.log([...(read.features('item-history')?.keys() ?? [])]);
+console.log(read.names(), read.dataFiles('item-history'));
 
 try {
   DatasetCard.parse(
     'README.md',
-    '---\ndataset_info:\n  features:\n  - name: at\n    dtype: datetime\n---\n',
-  ).features('default');
+    '---\nconfigs:\n- data_files: x.parquet\n---\n',
+  ).names();
 } catch (error) {
   console.log(String(error));
 }
@@ -1221,28 +1207,22 @@ Output (`node --conditions=@zukhruf/source card.ts`, Node 26.14.0):
 
 ```
 ---
-dataset_info:
-- config_name: item-history
-  features:
-  - name: _id
-    dtype: string
-  - name: created_at_ms
-    dtype: int64
-  - name: events
-    list:
-    - name: session
-      dtype: string
-    - name: at_ms
-      dtype: int64
+license: mit
 configs:
 - config_name: item-history
   data_files:
   - split: train
-    path: item-history.jsonl
+    path: item-history/train-00000-of-00001.parquet
+  - split: test
+    path: item-history/test-00000-of-00001.parquet
 ---
+# Items
 
-[ '_id', 'created_at_ms', 'events' ]
-TypeError: The column "at" of the config "default" of README.md has the dtype "datetime", which is none of the dtypes of a Value of Hugging Face datasets: null, bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64, string, large_string, binary, large_binary, date32, date64, timestamp[s], timestamp[ms], timestamp[us], timestamp[ns]
+[ 'item-history' ] Map(2) {
+  'train' => [ 'item-history/train-00000-of-00001.parquet' ],
+  'test' => [ 'item-history/test-00000-of-00001.parquet' ]
+}
+TypeError: Each config of README.md has a config_name, not {"data_files":"x.parquet"}
 ```
 
 ## Use it with promptfoo
@@ -2250,8 +2230,8 @@ export interface Layout<Q = string> {
 }
 /** Reads a query from the fields of its row and writes it back (ir_datasets queries_cls()); a layout reads each query with it (ranking ADR 0019). */
 export interface QueryFormat<Q> {
-  /** The type of each field that stringify writes beside _id; HfDatasetLayout declares them in the card (ADR 0021). */
-  readonly features: Features;
+  /** The parquet schema of each field that stringify writes beside _id, one list per field; HfDatasetLayout writes it (ranking ADR 0023). */
+  readonly fields: ReadonlyArray<readonly SchemaElement[]>;
   parse(fields: Readonly<Record<string, unknown>>): Q;
   stringify(query: Q): Readonly<Record<string, unknown>>;
 }
@@ -2274,7 +2254,7 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
   constructor();
   toJSON(): { readonly format: 'json' };
 }
-/** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names; a split is its files in order, JSON Lines or parquet, named or by a glob; write declares the features of each config it writes. */
+/** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names; a split is its files in order, JSON Lines or parquet, named or by a glob; write writes each config's split as parquet whose schema types its columns. */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
   constructor(options: {
     readonly subset?: string;
@@ -2458,48 +2438,15 @@ export function confidenceScores(scores: readonly number[]): {
 };
 // @zukhruf/evals/hugging-face
 
-/** A dtype of datasets' Value (features.py:511-543). */
-export type Dtype =
-  | 'null'
-  | 'bool'
-  | 'int8'
-  | 'int16'
-  | 'int32'
-  | 'int64'
-  | 'uint8'
-  | 'uint16'
-  | 'uint32'
-  | 'uint64'
-  | 'float16'
-  | 'float32'
-  | 'float64'
-  | 'string'
-  | 'large_string'
-  | 'binary'
-  | 'large_binary'
-  | 'date32'
-  | 'date64'
-  | `timestamp[${'s' | 'ms' | 'us' | 'ns'}]`;
-/** The type of one column: a Value, a List of a feature, or a struct of named features. */
-export type Feature =
-  | { readonly dtype: Dtype }
-  | { readonly list: Feature }
-  | { readonly struct: Features };
-/** The columns of a config, or of a struct, in the card's order. */
-export type Features = ReadonlyMap<string, Feature>;
 /** The paths of each split of one config. */
 export type DataFiles = ReadonlyMap<string, readonly string[]>;
-/** README.md of a Hugging Face dataset repository: its configs and the dataset_info features of each config. */
+/** README.md of a Hugging Face dataset repository: its configs and the data files of each split. */
 export class DatasetCard {
   /** parse(name, '---\n---\n') is the card of a repository with no README.md yet. */
   static parse(name: string, text: string): DatasetCard;
   names(): string[];
   dataFiles(config: string): DataFiles | undefined;
-  /** dataset_info as one mapping or a list of configs (DatasetInfosDict.from_dataset_card_data). */
-  features(config: string): Features | undefined;
   withSplit(config: string, split: string, path: string): DatasetCard;
-  /** Replaces that config's features and keeps every other entry and key (info.py:421-459). */
-  withFeatures(config: string, features: Features): DatasetCard;
   toString(): string;
 }
 ```
@@ -2575,7 +2522,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0018: the cost of runs is one row per run, and a sample lists its paid model calls beside its own call](docs/adr/0018-the-cost-of-runs-is-one-row-per-run-and-a-sample-lists-its-paid-model-calls-beside-its-own-call.md)
 - [ADR 0019: a verdict carries a simultaneous interval compatible with its graph](docs/adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)
 - [ADR 0020: a decision ships a change only when its success measures win and its guardrails hold](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)
-- [ADR 0021: a Hugging Face dataset card is a subpath that ranking imports](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)
+- [ADR 0021: a Hugging Face dataset card is a subpath that ranking imports](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) (superseded in part by ranking ADR 0023)
 
 **Decisions of `./ranking`**
 
@@ -2594,10 +2541,11 @@ The test-collection files replace these copies, each in its own repo after the r
 - [Ranking ADR 0013: a layout reads and writes a test collection, and a format parses and stringifies one file](docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md) (superseded in part by ranking ADR 0014 and ranking ADR 0021)
 - [Ranking ADR 0014: a test collection holds ignoreIdenticalIds and refuses a judged document its corpus lacks, and a layout reads its parts](docs/adr/ranking/0014-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md) (superseded in part by ranking ADR 0016)
 - [Ranking ADR 0016: a relevance evaluator scores runs on a test collection, and a depth pool pools them, as the leaders of ranked lists do](docs/adr/ranking/0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md) (superseded in part by ranking ADR 0018)
-- [Ranking ADR 0015: a Hugging Face dataset layout reads a subset and split by MTEB's config names, and writes as push_to_hub does](docs/adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md) (superseded in part by ranking ADR 0022)
+- [Ranking ADR 0015: a Hugging Face dataset layout reads a subset and split by MTEB's config names, and writes as push_to_hub does](docs/adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md) (superseded in part by ranking ADR 0022, amended by ranking ADR 0023)
 - [Ranking ADR 0017: runs compare from their per-query scores, and the verdicts are a JSON format, as ranx's compare and Report.save do](docs/adr/ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md)
 - [Ranking ADR 0018: topics are the corpus and the queries with no grades yet, and a depth pool pools from them, as trectools does](docs/adr/ranking/0018-topics-are-the-corpus-and-the-queries-with-no-grades-yet-and-a-depth-pool-pools-from-them-as-trectools-does.md) (superseded in part by ranking ADR 0022)
 - [Ranking ADR 0019: a query is a string or a host's record, and a query format reads and writes its row](docs/adr/ranking/0019-a-query-is-a-string-or-a-hosts-record-and-a-query-format-reads-and-writes-its-row.md)
 - [Ranking ADR 0020: a ranking measure owns its ir_measures name](docs/adr/ranking/0020-a-ranking-measure-owns-its-ir-measures-name.md)
+- [Ranking ADR 0023: a Hugging Face dataset layout writes parquet whose schema types each column](docs/adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)
 - [Ranking ADR 0021: a layout writes topics, and the qrels only of topics that hold qrels](docs/adr/ranking/0021-a-layout-writes-topics-and-the-qrels-only-of-topics-that-hold-qrels.md)
 - [Ranking ADR 0022: a corpus stays on disk and is read by id or in order](docs/adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)

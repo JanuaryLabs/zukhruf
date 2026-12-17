@@ -17,10 +17,15 @@ export class Drafts implements AsyncDisposable {
     path: string,
     text: AsyncIterable<string> | Iterable<string>,
   ): Promise<void> {
+    await pipeline(text, createWriteStream(await this.draft(path)));
+  }
+
+  /** The draft of the path, which a writer that takes a file name writes and `commit` moves onto the path. */
+  async draft(path: string): Promise<string> {
     const draft = `${path}.${randomUUID()}.tmp`;
     await mkdir(dirname(path), { recursive: true });
     this.#paths.set(draft, path);
-    await pipeline(text, createWriteStream(draft));
+    return draft;
   }
 
   async commit(): Promise<void> {

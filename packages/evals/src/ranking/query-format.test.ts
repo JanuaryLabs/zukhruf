@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { parquetMetadata, parquetReadObjects } from 'hyparquet';
+import { parquetWriteBuffer } from 'hyparquet-writer';
+
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { DatasetCard } from '../hugging-face/index.ts';
 import {
   BeirLayout,
   HfDatasetLayout,
@@ -23,10 +25,31 @@ import {
 type Topic = { readonly query: string; readonly keywords: readonly string[] };
 
 const topicFormat: QueryFormat<Topic> = {
-  features: new Map([
-    ['text', { dtype: 'string' }],
-    ['keywords', { list: { dtype: 'string' } }],
-  ]),
+  fields: [
+    [
+      {
+        name: 'text',
+        type: 'BYTE_ARRAY',
+        converted_type: 'UTF8',
+        repetition_type: 'REQUIRED',
+      },
+    ],
+    [
+      {
+        name: 'keywords',
+        repetition_type: 'REQUIRED',
+        converted_type: 'LIST',
+        num_children: 1,
+      },
+      { name: 'list', repetition_type: 'REPEATED', num_children: 1 },
+      {
+        name: 'element',
+        type: 'BYTE_ARRAY',
+        converted_type: 'UTF8',
+        repetition_type: 'REQUIRED',
+      },
+    ],
+  ],
   parse({ text, keywords }) {
     if (typeof text !== 'string')
       throw new TypeError(`text is a string, not ${JSON.stringify(text)}`);
@@ -68,9 +91,58 @@ const topics = () =>
     ignoreIdenticalIds: false,
   });
 
-const QUERIES =
-  '{"_id":"q1","text":"What dose of apixaban?","keywords":["apixaban"]}\n' +
-  '{"_id":"q2","text":"Warfarin and aspirin","keywords":["warfarin","aspirin"]}\n';
+const QUERIES = [
+  { _id: 'q1', text: 'What dose of apixaban?', keywords: ['apixaban'] },
+  {
+    _id: 'q2',
+    text: 'Warfarin and aspirin',
+    keywords: ['warfarin', 'aspirin'],
+  },
+];
+
+// The queries file of a JSON Lines layout: its rows, and the file of rows.
+const jsonLinesQueries = {
+  file: 'queries.jsonl',
+  place: 'Line 2 of queries.jsonl',
+  rows: async (path: string): Promise<unknown> =>
+    (await readFile(path, 'utf8'))
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line): unknown => JSON.parse(line)),
+  write: (path: string, rows: readonly Record<string, unknown>[]) =>
+    writeFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join('')),
+};
+
+// The queries file of a Hugging Face layout, which hyparquet reads; a file
+// of rows writes keywords as JSON, so a row may hold a string there.
+const QUERIES_FILE = 'queries.parquet';
+const parquetQueries = {
+  file: QUERIES_FILE,
+  place: `Row 2 of ${QUERIES_FILE}`,
+  rows: async (path: string): Promise<unknown> =>
+    parquetReadObjects({ file: (await readFile(path)).buffer }),
+  write: (path: string, rows: readonly Record<string, unknown>[]) =>
+    writeFile(
+      path,
+      new Uint8Array(
+        parquetWriteBuffer({
+          columnData: [
+            { name: '_id', data: rows.map(({ _id }) => _id), type: 'STRING' },
+            {
+              name: 'text',
+              data: rows.map(({ text }) => text),
+              type: 'STRING',
+            },
+            {
+              name: 'keywords',
+              data: rows.map(({ keywords }) => keywords),
+              type: 'JSON',
+            },
+          ],
+        }),
+      ),
+    ),
+};
 
 const layouts = [
   {
@@ -78,21 +150,24 @@ const layouts = [
     topic: (): Layout<Topic> =>
       new BeirLayout({ split: 'test', queries: topicFormat }),
     text: (): Layout => new BeirLayout({ split: 'test' }),
+    queries: jsonLinesQueries,
   },
   {
     name: 'jsonQrelsLayout',
     topic: (): Layout<Topic> => new JsonQrelsLayout({ queries: topicFormat }),
     text: (): Layout => new JsonQrelsLayout(),
+    queries: jsonLinesQueries,
   },
   {
     name: 'hfDatasetLayout',
     topic: (): Layout<Topic> =>
       new HfDatasetLayout({ split: 'test', queries: topicFormat }),
     text: (): Layout => new HfDatasetLayout({ split: 'test' }),
+    queries: parquetQueries,
   },
 ];
 
-void test.each(layouts, ({ name, topic }) =>
+void test.each(layouts, ({ name, topic, queries }) =>
   test(`${name} with a QueryFormat writes each query's fields beside its _id, and read and readTopics give the same records back`, async () => {
     // Arrange
     await using folder = await new TemporaryFiles().directory('records-');
@@ -105,8 +180,8 @@ void test.each(layouts, ({ name, topic }) =>
     const all = await layout.readTopics(new DirFileSystem(folder.path));
 
     // Assert
-    assert.equal(
-      await readFile(join(folder.path, 'queries.jsonl'), 'utf8'),
+    assert.deepEqual(
+      await queries.rows(join(folder.path, queries.file)),
       QUERIES,
     );
     assert.deepEqual(read.queries, collection.queries);
@@ -115,17 +190,16 @@ void test.each(layouts, ({ name, topic }) =>
   }),
 );
 
-void test.each(layouts, ({ name, topic }) =>
+void test.each(layouts, ({ name, topic, queries }) =>
   test(`${name}.read refuses a row that its QueryFormat does not parse with a TypeError that names the line and keeps the format's error as its cause`, async () => {
     // Arrange
     await using folder = await new TemporaryFiles().directory('unparsed-');
     const layout = topic();
     await layout.write(topics(), folder.path);
-    await writeFile(
-      join(folder.path, 'queries.jsonl'),
-      '{"_id":"q1","text":"What dose of apixaban?","keywords":["apixaban"]}\n' +
-        '{"_id":"q2","text":"Warfarin and aspirin","keywords":"warfarin"}\n',
-    );
+    await queries.write(join(folder.path, queries.file), [
+      { _id: 'q1', text: 'What dose of apixaban?', keywords: ['apixaban'] },
+      { _id: 'q2', text: 'Warfarin and aspirin', keywords: 'warfarin' },
+    ]);
 
     // Act
     const read = layout.read(new DirFileSystem(folder.path));
@@ -135,7 +209,7 @@ void test.each(layouts, ({ name, topic }) =>
       assert.ok(error instanceof TypeError);
       assert.equal(
         error.message,
-        'Line 2 of queries.jsonl: keywords is a list of strings, not "warfarin"',
+        `${queries.place}: keywords is a list of strings, not "warfarin"`,
       );
       assert.ok(error.cause instanceof TypeError);
       return true;
@@ -176,7 +250,7 @@ void test('textQuery.parse reads text and ignores the other fields, and stringif
   assert.deepEqual(fields, { text: 'one' });
 });
 
-void test('hfDatasetLayout.write of a second split adds nothing for a record query the shared queries.jsonl holds with the same fields, and refuses one it holds with other fields', async () => {
+void test('hfDatasetLayout.write of a second split adds nothing for a record query the shared queries file holds with the same fields, and refuses one it holds with other fields', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('merge-');
   await new HfDatasetLayout({ split: 'dev', queries: topicFormat }).write(
@@ -198,35 +272,43 @@ void test('hfDatasetLayout.write of a second split adds nothing for a record que
   const refused = test.write(changed, folder.path);
 
   // Assert
-  assert.equal(
-    await readFile(join(folder.path, 'queries.jsonl'), 'utf8'),
+  assert.deepEqual(
+    await parquetQueries.rows(join(folder.path, QUERIES_FILE)),
     QUERIES,
   );
   await assert.rejects(
     refused,
-    /queries\.jsonl holds the row "q1" with other fields/,
+    /queries\.parquet holds the row "q1" with other fields/,
   );
 });
 
-void test('hfDatasetLayout.write declares the features of a QueryFormat, after _id, in the queries config of the card', async () => {
+void test('hfDatasetLayout.write writes the parquet schema of a QueryFormat, after _id, in the queries file', async () => {
   // Arrange
-  await using folder = await new TemporaryFiles().directory('features-');
+  await using folder = await new TemporaryFiles().directory('schema-');
   const layout = new HfDatasetLayout({ split: 'test', queries: topicFormat });
 
   // Act
   await layout.write(topics(), folder.path);
 
   // Assert
-  const card = DatasetCard.parse(
-    'README.md',
-    await readFile(join(folder.path, 'README.md'), 'utf8'),
+  const { schema } = parquetMetadata(
+    (await readFile(join(folder.path, QUERIES_FILE))).buffer,
   );
   assert.deepEqual(
-    card.features('queries'),
-    new Map([
-      ['_id', { dtype: 'string' }],
-      ['text', { dtype: 'string' }],
-      ['keywords', { list: { dtype: 'string' } }],
-    ]),
+    schema.map((element) =>
+      Object.fromEntries(
+        Object.entries(element).filter(([, value]) => value !== undefined),
+      ),
+    ),
+    [
+      { name: 'root', num_children: 3 },
+      {
+        name: '_id',
+        type: 'BYTE_ARRAY',
+        converted_type: 'UTF8',
+        repetition_type: 'REQUIRED',
+      },
+      ...topicFormat.fields.flat(),
+    ],
   );
 });

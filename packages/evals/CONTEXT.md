@@ -332,7 +332,7 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat`, whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of `queries.jsonl`: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, its `features` declare the type of each field (ADR 0021), and `TextQuery` implements it for a string, `text` a `string` (ranking ADR 0019).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels` and `JsonQrels` implement `QrelsFormat`; `TrecRun` implements `RunFormat`, whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of a queries file: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, its `fields` give the parquet schema of each field (ranking ADR 0023), and `TextQuery` implements it for a string, `text` a UTF8 string (ranking ADR 0019).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:
@@ -514,24 +514,12 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 The words of `./hugging-face` (ADR 0021), which `HfDatasetLayout` of `./ranking` reads and writes.
 
 **Dataset card**:
-The `README.md` of a Hugging Face dataset repository: YAML front matter between its first two `---` lines, then text. Its `configs` name the files of each config and its `dataset_info` declares the features of each config. `DatasetCard` holds one, and its `withSplit` and `withFeatures` give a new card.
+The `README.md` of a Hugging Face dataset repository: YAML front matter between its first two `---` lines, then text. Its `configs` name the files of each config. `DatasetCard` holds one, and its `withSplit` gives a new card. It declares no column types: each parquet file carries them in its schema (ranking ADR 0023).
 _Avoid_: README (any repository has one), metadata (the Hub's word for the front matter alone)
 
 **Config**:
-One named table of a dataset repository, the Hub's "subset": an entry of the card's `configs` with its `config_name` and the `data_files` of each split, datasets' `MetadataConfigs`. All splits of a config share its features.
+One named table of a dataset repository, the Hub's "subset": an entry of the card's `configs` with its `config_name` and the `data_files` of each split, datasets' `MetadataConfigs`. All splits of a config share its column types, which datasets takes from the parquet schema of the config's first file. A `QueryFormat` gives the parquet schema of the fields it writes as its `fields`.
 _Avoid_: subset (a Hugging Face subset of `./ranking` is three configs), table
-
-**Feature**:
-The type of one column of a config, datasets' `Value`, `List` or a struct of named features: `{ dtype }`, `{ list }` or `{ struct }`. A `Dtype` is a dtype of `Value`, such as `string`, `int64` or `timestamp[ms]`.
-_Avoid_: column type, schema (a schema is all the features)
-
-**Features**:
-The features of a config, or of a struct, by column name in the card's order, datasets' `Features`: the schema that `load_dataset` casts each row of the config to. A `QueryFormat` declares the features of the fields it writes.
-_Avoid_: columns, schema
-
-**dataset_info**:
-The key of the card's front matter that declares the features of each config, datasets' `DatasetInfosDict`: one mapping for one config, or a list of `{ config_name, features, … }`. With no `config_name`, an entry is of the config `default`. `DatasetCard` writes it as a list sorted by config name, as datasets writes several configs.
-_Avoid_: dataset infos (datasets' older `dataset_infos.json` file)
 
 ### Reports
 

@@ -1,18 +1,18 @@
-import type { Features } from '../hugging-face/dataset-card.ts';
+import type { SchemaElement } from 'hyparquet';
 
 /**
- * One row of `queries.jsonl` and a query, as a `QrelsFormat` is one qrels
- * file and its `Qrels` (ranking ADR 0019): ir_datasets' `queries_cls()` with
- * `JsonlQueries(mapping)`. A query is plain data, so it survives
- * `structuredClone` and `postMessage`.
+ * One row of a queries file, JSON Lines or parquet, and a query, as a
+ * `QrelsFormat` is one qrels file and its `Qrels` (ranking ADR 0019):
+ * ir_datasets' `queries_cls()` with `JsonlQueries(mapping)`. A query is plain
+ * data, so it survives `structuredClone` and `postMessage`.
  */
 export interface QueryFormat<Q> {
   /**
-   * The type of each field that `stringify` writes beside the row's `_id`,
-   * which a Hugging Face layout declares in the queries config's
-   * `dataset_info`, as `load_dataset` casts each row to it.
+   * The parquet schema of each field that `stringify` writes beside `_id`:
+   * one list per field, the field's element first, then its children in
+   * order, as hyparquet-writer's `schema` reads them.
    */
-  readonly features: Features;
+  readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
   /**
    * The query of one row, from its fields with its id field left out. A
    * throw refuses the row, and the layout names the row's line in its error.
@@ -30,7 +30,17 @@ export interface QueryFormat<Q> {
  * field is ignored (ranking ADR 0008, rule 2).
  */
 export class TextQuery implements QueryFormat<string> {
-  readonly features: Features = new Map([['text', { dtype: 'string' }]]);
+  readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]> =
+    [
+      [
+        {
+          name: 'text',
+          type: 'BYTE_ARRAY',
+          converted_type: 'UTF8',
+          repetition_type: 'REQUIRED',
+        },
+      ],
+    ];
 
   parse(fields: Readonly<Record<string, unknown>>): string {
     const { text } = fields;

@@ -226,7 +226,7 @@ void test.each(
     }),
 );
 
-void test('write to a repository whose corpus split is a glob of parquet shards refuses with a RangeError, since write adds rows to one JSON Lines file', async () => {
+void test('write to a repository whose corpus split is a glob of parquet shards refuses with a RangeError, since write adds rows to one parquet file', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('write-', {
     files: SHARDS,
@@ -243,7 +243,7 @@ void test('write to a repository whose corpus split is a glob of parquet shards 
   // Assert
   await assert.rejects(
     write,
-    /^RangeError: The split "test" of the config "corpus" names the paths \["corpus\/test-\*"\], and write adds rows to one JSON Lines file \(\.jsonl\)$/,
+    /^RangeError: The split "test" of the config "corpus" names the paths \["corpus\/test-\*"\], and write adds rows to one parquet file \(\.parquet\)$/,
   );
 });
 

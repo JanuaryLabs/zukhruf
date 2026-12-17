@@ -1,7 +1,1 @@
-export {
-  type DataFiles,
-  DatasetCard,
-  type Dtype,
-  type Feature,
-  type Features,
-} from './dataset-card.ts';
+export { type DataFiles, DatasetCard } from './dataset-card.ts';
