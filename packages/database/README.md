@@ -1,7 +1,5 @@
 # @zukhruf/database
 
-> **Design for review.** This is the API on paper of zukhruf #9063 ([root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md)). No code exists yet.
-
 A store keeps the rows of one concept in a database: a model cache, a checkpoint, a lock lease. The host builds one `Database` for each database, and gives it to each store. The database owns the tables of every store in it: it applies them (or only checks them) once, under one lock, with one policy for the whole database. A store is one class for each concept, and it never names an engine.
 
 ```ts
@@ -70,8 +68,11 @@ class SqliteDatabase {
     work: (transaction: SqliteDatabase) => Promise<void>,
   ): Promise<void>;
   provision(
-    declaration: SqliteDeclaration,
-    options: { readonly rows: Rows },
+    declaration: {
+      readonly name: string;
+      readonly statements: readonly string[];
+    },
+    options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void>;
 }
 
@@ -92,12 +93,15 @@ class PostgresDatabase {
     },
   ): Promise<void>;
   provision(
-    declaration: PostgresDeclaration,
+    declaration: {
+      readonly name: string;
+      readonly statements: readonly string[];
+    },
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void>;
 }
 
-// @zukhruf/database/sqlserver: SqlServerDatabase, the same shape over SqlServerQueryable and SqlServerDeclaration.
+// @zukhruf/database/sqlserver: SqlServerDatabase, the same shape over SqlServerQueryable and SqlServerIsolationLevel.
 
 // @zukhruf/database
 type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a store narrows by `engine`
@@ -107,14 +111,14 @@ type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a stor
 
 ## What each call does
 
-| Call                                                          | What happens underneath                                                                                                                                                                            |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new SqliteDatabase(connection)`                              | Nothing runs. The database keeps the connection and an empty map of provisions.                                                                                                                    |
-| `new ModelCacheStore(database, { table })`                    | Nothing runs. The store builds its declaration for the engine of `database`.                                                                                                                       |
-| first `store.get(keys)`                                       | `database.provision(declaration, { rows: 'keep' })`: with `migrate`, schema-drift's `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. Then the read.                  |
-| a later operation of any store with the same declaration name | The provision is already settled: no query. A failed provision is not kept, so the next operation tries again.                                                                                     |
-| `database.transaction(work)`                                  | The transaction of `@zukhruf/sql` (a nested one is a savepoint, sql ADR 0006). `work` gets a database that shares the provisions of its root.                                                      |
-| `store.in(transaction)`                                       | A view of the store whose statements run in the transaction. Its provision runs on the root database, outside the transaction: SQL Server full-text DDL cannot run in one (schema-drift ADR 0019). |
+| Call                                                          | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new SqliteDatabase(connection)`                              | Nothing runs. The database keeps the connection and an empty map of provisions.                                                                                                                                                                                                                                                                                                                                                 |
+| `new ModelCacheStore(database, { table })`                    | Nothing runs. The store writes the statements of its tables for the engine of `database`.                                                                                                                                                                                                                                                                                                                                       |
+| first `store.get(keys)`                                       | `database.provision(declaration, { rows: 'keep' })`: the database builds the declaration of schema-drift, with its ledger in the database's `schema`; with `migrate`, its `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. Then the read.                                                                                                                                                         |
+| a later operation of any store with the same declaration name | The provision is already settled: no query. A failed provision is not kept, so the next operation tries again.                                                                                                                                                                                                                                                                                                                  |
+| `database.transaction(work)`                                  | The transaction of the queryable of `@zukhruf/sql` (sql ADR 0006); on SQLite, `BEGIN IMMEDIATE` on the connection, one transaction at a time. A transaction of a bound database joins it, as in sql ADR 0013. `work` gets a database that shares the provisions of its root.                                                                                                                                                    |
+| `store.in(transaction)`                                       | A view of the store whose statements run in the transaction. On Postgres and SQL Server its provision runs on the root queryable, outside the transaction: SQL Server full-text DDL cannot run in one (schema-drift ADR 0019). On SQLite it runs inside the open transaction, and a rollback drops it (ADR 0003). On SQLite the connection is one session, so the provision runs in the transaction, and a rollback forgets it. |
 
 ## Errors
 

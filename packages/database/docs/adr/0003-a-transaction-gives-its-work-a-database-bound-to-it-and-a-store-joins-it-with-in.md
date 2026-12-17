@@ -1,8 +1,6 @@
 # A transaction gives its work a database bound to it, and a store joins it with `in`
 
-> **Design for review.**
-
-Status: Proposed 2026-12-17 (#9063).
+Status: Accepted 2026-12-17 (#9063).
 
 Decision-makers: the session a9043e99, for Ezz's review.
 
@@ -10,9 +8,9 @@ Two stores of one database must sometimes write in one transaction: deepagents a
 
 ## Decision
 
-1. `database.transaction(work)` runs `work` in a transaction of `@zukhruf/sql` (sql ADR 0006: a callback that gives `Promise<void>`; a nested transaction is a savepoint). `work` gets a database of the same class, bound to the transaction, which shares the provisions of its root.
+1. `database.transaction(work)` runs `work` in a transaction: a callback that gives `Promise<void>` (sql ADR 0006). A transaction of a bound database joins the one that is open, on every engine, as sql ADR 0013 rules for Postgres and SQL Server (it rejected savepoints); a SQLite database does the same over its one connection. `work` gets a database of the same class, bound to the transaction, which shares the provisions of its root.
 2. A store has `in(transaction)`, which gives a view of the same store whose statements run on that database.
-3. The view provisions on the root database, outside the transaction.
+3. On Postgres and SQL Server the view provisions on the root queryable, outside the transaction: SQL Server full-text DDL cannot run inside one (schema-drift ADR 0019). On SQLite one connection is one session, so a provision from a bound database runs inside the open transaction, and a rollback of that transaction drops the provision, so the next operation runs it again. A statement that a store runs on the root `SqliteDatabase` while a transaction of the same connection is open runs inside that transaction too; one connection cannot keep them apart.
 
 ## Considered Options
 

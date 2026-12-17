@@ -91,6 +91,7 @@
       "@zukhruf/batch",
       "@zukhruf/chaos",
       "@zukhruf/checkpoint",
+      "@zukhruf/database",
       "@zukhruf/diagram",
       "@zukhruf/docker",
       "@zukhruf/election",

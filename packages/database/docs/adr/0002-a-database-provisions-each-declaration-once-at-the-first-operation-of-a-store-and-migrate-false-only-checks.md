@@ -1,8 +1,6 @@
 # A database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks
 
-> **Design for review.**
-
-Status: Proposed 2026-12-17 (#9063).
+Status: Accepted 2026-12-17 (#9063).
 
 Decision-makers: Ezz ruled on 2026-12-17 that the stores own their tables and the host gives one policy for each database (root ADR 0016). This record is the design of the session a9043e99, for his review.
 
@@ -13,7 +11,7 @@ A store has a declaration of its tables (schema-drift) and a `rows` value that o
 1. `database.provision(declaration, { rows })` gives a promise that settles when the declaration fits. With `migrate` (the default) it runs schema-drift's `apply`, which takes its own lock and reads the ledger again inside its transaction (schema-drift ADR 0014). With `migrate: false` it runs `check`.
 2. The database keeps one promise for each declaration name. Every store with that declaration awaits the same promise, so two stores on one table provision once. A rejected promise is removed, so the next operation tries again (a database that was not reachable at start).
 3. A store calls `provision` at the start of its first operation, not in its constructor. A constructor runs no query, so building stores has no order, and a provision that fails rejects an operation that the host awaits, not a promise that nobody awaits.
-4. The provision of a store bound to a transaction runs on the root database, outside the transaction (ADR 0003).
+4. The provision of a store bound to a transaction runs on the root queryable, outside the transaction, on Postgres and SQL Server; on SQLite it runs inside the open transaction of the one connection, and a rollback drops it (ADR 0003).
 
 ## Considered Options
 

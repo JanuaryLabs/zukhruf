@@ -48,6 +48,9 @@
       "path": "./packages/schema-drift"
     },
     {
+      "path": "./packages/database"
+    },
+    {
       "path": "./packages/sqlite/federation"
     },
     {

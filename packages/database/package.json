@@ -1,0 +1,91 @@
+{
+  "name": "@zukhruf/database",
+  "version": "0.8.70",
+  "description": "The database a host builds once over its connection to SQLite, Postgres or SQL Server: it applies (or only checks) each store's tables once, at the store's first operation, and gives a transaction's work a database bound to it.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/database"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/database#readme",
+  "keywords": [
+    "database",
+    "store",
+    "schema",
+    "migration",
+    "schema-drift",
+    "transaction",
+    "sqlite",
+    "node-sqlite",
+    "postgres",
+    "sql-server"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./postgres": {
+      "@zukhruf/source": "./src/postgres.ts",
+      "types": "./dist/postgres.d.ts",
+      "import": "./dist/postgres.js",
+      "default": "./dist/postgres.js"
+    },
+    "./sqlite": {
+      "@zukhruf/source": "./src/sqlite.ts",
+      "types": "./dist/sqlite.d.ts",
+      "import": "./dist/sqlite.js",
+      "default": "./dist/sqlite.js"
+    },
+    "./sqlserver": {
+      "@zukhruf/source": "./src/sqlserver.ts",
+      "types": "./dist/sqlserver.d.ts",
+      "import": "./dist/sqlserver.js",
+      "default": "./dist/sqlserver.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
+    "@zukhruf/sql": "^0.8.70",
+    "p-memoize": "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/mssql": "^12.3.2",
+    "@types/pg": "^8.23.1",
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/sqlite-open": "^0.8.70",
+    "@zukhruf/testing": "^0.8.70",
+    "mssql": "^12.8.5",
+    "pg": "^8.23.1"
+  },
+  "peerDependencies": {
+    "@types/mssql": "^12.3.2",
+    "mssql": "^12.8.5"
+  },
+  "peerDependenciesMeta": {
+    "@types/mssql": {
+      "optional": true
+    },
+    "mssql": {
+      "optional": true
+    }
+  }
+}
