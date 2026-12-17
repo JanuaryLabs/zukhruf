@@ -18,6 +18,11 @@ A node-app and a db package each type-check a config file outside `src` with a `
 Both run only where init ran and the file exists, log and leave a `tsconfig.base.json` that Nx cannot parse, keep and log a `false` value, and write a missing flag into the text with jsonc-parser's `modify` and `applyEdits`, before the keys that are there, so the file keeps its comments and formatting. The second sets two flags and still adds a missing one when the other is `false`. A third migration that sets a `tsconfig.base.json` compiler option extracts them into one module of `src/migrations` (backlog #8460).
 The unparsable-file test and the comment test are copied too: `src/migrations/update-0-8-382/use-erasable-syntax-only.test.ts` → `src/migrations/update-0-8-544/use-no-unused-flags.test.ts`.
 
+## The move of a backend's own pin up to node-app's (migration)
+
+**`src/migrations/update-0-8-639/move-backends-to-hono-5.ts` (`movePins`) → `src/migrations/update-0-8-645/move-backends-to-sdk-it-field-builder.ts` (its pin loop, for `@sdk-it/hono` alone).**
+Both move a dependency that a backend's own `package.json` declares up to the version node-app pins, in the section where the backend declares it, and never down, because `move-peers-in-project-manifests` moves a project's pin only when the root declares the package (#9136). The second copy keeps one package of the first's list. Backlog #9151 extracts them at a third migration of the same kind.
+
 ## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`pinsOf`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
