@@ -1,5 +1,9 @@
 import { setMaxListeners } from 'node:events';
-import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
+import type {
+  ClientRequest,
+  IncomingHttpHeaders,
+  IncomingMessage,
+} from 'node:http';
 import { type Duplex, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -52,6 +56,9 @@ export interface HijackedConnection {
 type Opened =
   | { response: IncomingMessage; upgrade?: never }
   | { response: IncomingMessage; upgrade: { socket: Duplex; head: Buffer } };
+
+/** The methods of the Engine API that Go's net/http, the transport of the Docker CLI, sends again on a new connection when a kept one closed before the answer (`isReplayable` of Go's net/http). */
+const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
 function search(query: Query | undefined): string {
   const parameters = new URLSearchParams();
@@ -300,7 +307,7 @@ export class EngineClient {
         : new TextEncoder().encode(JSON.stringify(body));
     const contentType = body === undefined ? content?.type : 'application/json';
     const { promise, resolve, reject } = Promise.withResolvers<Opened>();
-    const request = this.#transport.request({
+    const requestOptions = {
       method,
       path: `${prefix}${path}${search(query)}`,
       headers: {
@@ -310,7 +317,12 @@ export class EngineClient {
           ? { 'Content-Length': payload.byteLength }
           : {}),
       },
-    });
+    };
+    // A request that the engine may get twice without a change: GET and HEAD, as Go's net/http replays them (ADR 0020), with no body that streams.
+    const replayable =
+      SAFE_METHODS.has(method) &&
+      (payload === undefined || payload instanceof Uint8Array);
+    let request = this.#transport.request(requestOptions);
     const responses: IncomingMessage[] = [];
     const abort = () => {
       reject(signal?.reason);
@@ -329,36 +341,52 @@ export class EngineClient {
       signal?.removeEventListener('abort', abort);
       disposal.removeEventListener('abort', dispose);
     };
-    request.on('error', (error) => {
-      // An error after the answer started is not a connection failure.
-      reject(
-        responses.length === 0 && this.#transport.isConnectionFailure(error)
-          ? new ConnectionFailedError(this.#host, { cause: error })
-          : error,
-      );
-    });
-    request.on('response', (response) => {
-      if (ref === false) this.#transport.unref(response.socket);
-      responses.push(response);
-      response.once('close', release);
-      resolve({ response });
-    });
-    if (upgrades) {
-      // The caller owns the socket after the upgrade, and its signal too.
-      request.on('upgrade', (response, socket, head) => {
-        if (ref === false) this.#transport.unref(socket);
-        release();
-        resolve({ response, upgrade: { socket, head } });
+    const send = (sent: ClientRequest) => {
+      request = sent;
+      sent.on('error', (error) => {
+        // Node's keep-alive race: the engine closed an idle connection as the agent gave it to this request. The request goes once more, on a new connection, which is never a kept one (ADR 0020).
+        if (
+          replayable &&
+          sent.reusedSocket &&
+          responses.length === 0 &&
+          Reflect.get(Object(error), 'code') === 'ECONNRESET' &&
+          !signal?.aborted &&
+          !disposal.aborted
+        ) {
+          send(this.#transport.requestOnNewConnection(requestOptions));
+          return;
+        }
+        // An error after the answer started is not a connection failure.
+        reject(
+          responses.length === 0 && this.#transport.isConnectionFailure(error)
+            ? new ConnectionFailedError(this.#host, { cause: error })
+            : error,
+        );
       });
-    }
-    if (payload === undefined || payload instanceof Uint8Array) {
-      request.end(payload);
-    } else {
-      // A body that comes as a stream goes with chunked encoding, at the pace of the connection.
-      pipeline(Readable.from(payload), request).catch((error: unknown) => {
-        request.destroy(Error.isError(error) ? error : undefined);
+      sent.on('response', (response) => {
+        if (ref === false) this.#transport.unref(response.socket);
+        responses.push(response);
+        response.once('close', release);
+        resolve({ response });
       });
-    }
+      if (upgrades) {
+        // The caller owns the socket after the upgrade, and its signal too.
+        sent.on('upgrade', (response, socket, head) => {
+          if (ref === false) this.#transport.unref(socket);
+          release();
+          resolve({ response, upgrade: { socket, head } });
+        });
+      }
+      if (payload === undefined || payload instanceof Uint8Array) {
+        sent.end(payload);
+      } else {
+        // A body that comes as a stream goes with chunked encoding, at the pace of the connection.
+        pipeline(Readable.from(payload), sent).catch((error: unknown) => {
+          sent.destroy(Error.isError(error) ? error : undefined);
+        });
+      }
+    };
+    send(request);
     try {
       return await promise;
     } catch (error) {

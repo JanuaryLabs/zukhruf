@@ -1,5 +1,7 @@
 # A connect to a Unix socket whose queue is full connects again for at most a quarter second
 
+Superseded in part on 2026-12-17 (#9127) for "a request must never go twice". A `GET` or `HEAD` whose kept connection closes before the answer goes once more on a new connection ([ADR 0020](./0020-a-get-or-head-whose-kept-connection-closes-before-the-answer-goes-once-more-on-a-new-connection.md)).
+
 Status: Accepted 2026-12-02 (backlog #6920).
 
 Decision-makers: the zukhruf session of #6920 (2026-12-02), from the kernel sources, the probes and the clients in Confirmation. Ezz decided the split that the evidence did not decide, on 2026-12-02: the client waits for a full queue, and a socket with no listener then fails about 0.25 s later.

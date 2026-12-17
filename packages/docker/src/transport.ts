@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import {
   Agent,
+  type AgentOptions,
   type ClientRequest,
   type ClientRequestArgs,
   type RequestOptions,
@@ -171,12 +172,15 @@ export class NamedPipeDialer implements Dialer {
   }
 }
 
-/** The keep-alive agent of a transport: each new connection comes from the dialer. */
+/** An agent of a transport: each new connection comes from the dialer. */
 class DialerAgent extends Agent {
   readonly #dial: () => Connection | Promise<Connection>;
 
-  constructor(dial: () => Connection | Promise<Connection>) {
-    super({ keepAlive: true });
+  constructor(
+    dial: () => Connection | Promise<Connection>,
+    options: AgentOptions,
+  ) {
+    super(options);
     this.#dial = dial;
   }
 
@@ -205,6 +209,8 @@ class DialerAgent extends Agent {
 export class Transport {
   readonly #dialer: Dialer;
   readonly #agent: DialerAgent;
+  /** Keeps no connection: each request of it opens a new one, which closes after the answer. */
+  readonly #newConnections: DialerAgent;
   /** Each connection until it closes, also after an upgrade takes it from the agent. */
   readonly #connections = new Map<Duplex, Connection>();
 
@@ -215,14 +221,25 @@ export class Transport {
       connection.once('close', () => this.#connections.delete(connection));
       return connection;
     };
-    this.#agent = new DialerAgent(() => {
+    const dial = () => {
       const dialed = dialer.dial();
       return dialed instanceof Promise ? dialed.then(hold) : hold(dialed);
-    });
+    };
+    this.#agent = new DialerAgent(dial, { keepAlive: true });
+    this.#newConnections = new DialerAgent(dial, { keepAlive: false });
   }
 
+  /** A request on an idle connection that the agent kept, or on a new one when none is idle. */
   request(options: RequestOptions): ClientRequest {
     return request({ ...options, agent: this.#agent });
+  }
+
+  /**
+   * A request on a new connection of the dialer, outside the agent: it takes
+   * no kept connection, and its connection closes after the answer.
+   */
+  requestOnNewConnection(options: RequestOptions): ClientRequest {
+    return request({ ...options, agent: this.#newConnections });
   }
 
   /** Ends the input of a hijacked connection, and keeps its output open. */
@@ -249,6 +266,7 @@ export class Transport {
    */
   async close(): Promise<void> {
     this.#agent.destroy();
+    this.#newConnections.destroy();
     await this.#closeConnections();
     await this.#dialer.close();
     await this.#closeConnections();

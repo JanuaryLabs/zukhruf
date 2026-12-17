@@ -3,8 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { chmod, mkdir } from 'node:fs/promises';
-import { IncomingMessage, Server } from 'node:http';
-import { Socket, connect } from 'node:net';
+import { ClientRequest, IncomingMessage, Server } from 'node:http';
+import { Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -678,7 +678,157 @@ describe('a connection that the engine closes before its answer', () => {
       assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNRESET');
       return true;
     });
-    assert.deepEqual(engine.paths, ['/_ping', '/v1.51/info']);
+    // The GET came on the connection that the ping left, so it went once more on a new connection, which the engine closed too.
+    assert.deepEqual(engine.paths, ['/_ping', '/v1.51/info', '/v1.51/info']);
+  });
+});
+
+describe('a kept connection that the engine closes before its answer (the keep-alive race of Node)', () => {
+  test('a GET goes again once, on a new connection, and resolves with the answer of that connection', async () => {
+    // Arrange: the engine closes the connection that the ping left idle when the first /info comes on it, and answers each later one.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const connections: Socket[] = [];
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        connections.push(request.socket);
+        if (connections.length === 1) {
+          request.socket.destroy();
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ ServerVersion: '28.3.0' }));
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    assert.equal(engine.openConnections, 1, 'the ping left one connection');
+
+    // Act
+    const info = await docker.info();
+
+    // Assert
+    assert.equal(info.ServerVersion, '28.3.0');
+    assert.deepEqual(engine.paths, ['/_ping', '/v1.51/info', '/v1.51/info']);
+    assert.notEqual(connections[0], connections[1]);
+  });
+
+  test('a POST does not go again: it is a ConnectionFailedError, as the engine may have acted on it', async () => {
+    // Arrange: the engine closes the kept connection at the first create, and answers a second one with a volume.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    let creates = 0;
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        creates++;
+        if (creates === 1) {
+          request.socket.destroy();
+          return;
+        }
+        response.writeHead(201, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ Name: 'data', Labels: {} }));
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+
+    // Act
+    const created = docker.volumes.create({ Name: 'data' });
+
+    // Assert
+    await assert.rejects(created, (error: unknown) => {
+      assert.ok(error instanceof ConnectionFailedError);
+      assert.equal(error.host, engine.host);
+      assert.equal(
+        error.message,
+        `Error during the connection to the engine at ${engine.host}.`,
+      );
+      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNRESET');
+      return true;
+    });
+    assert.deepEqual(engine.paths, ['/_ping', '/v1.51/volumes/create']);
+  });
+
+  test('a GET that the signal aborts on a kept connection does not go again: Node fails the destroyed request with ECONNRESET too', async () => {
+    // Arrange: the engine never answers /info. Node publishes each request that it creates and each error of a request; API 1.45 is this test's own path.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const asked = Promise.withResolvers<void>();
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.45',
+      answer: () => asked.resolve(),
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const isInfo = (message: unknown) =>
+      typeof message === 'object' &&
+      message !== null &&
+      'request' in message &&
+      message.request instanceof ClientRequest &&
+      message.request.path === '/v1.45/info';
+    let created = 0;
+    const failed = Promise.withResolvers<void>();
+    const onCreated = (message: unknown) => {
+      if (isInfo(message)) created++;
+    };
+    const onError = (message: unknown) => {
+      if (isInfo(message)) failed.resolve();
+    };
+    subscribe('http.client.request.created', onCreated);
+    subscribe('http.client.request.error', onError);
+    try {
+      const controller = new AbortController();
+      const reason = new Error('the caller gave up');
+
+      // Act
+      const info = docker.info({ signal: controller.signal });
+      await asked.promise;
+      controller.abort(reason);
+
+      // Assert: a request that goes again is created in the listener of the error, at once.
+      await assert.rejects(info, (error: unknown) => error === reason);
+      await failed.promise;
+      await setImmediate();
+      assert.equal(created, 1);
+    } finally {
+      unsubscribe('http.client.request.created', onCreated);
+      unsubscribe('http.client.request.error', onError);
+    }
+  });
+
+  test('a GET on a new connection does not go again: a ping that the engine closes is a ConnectionFailedError after one connection', async () => {
+    // Arrange: the ping is the first request of the client, so its connection is new.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const socketPath = join(scratch.path, 'engine.sock');
+    let accepted = 0;
+    await using engine = createServer((socket) => {
+      accepted++;
+      socket.once('data', () => socket.destroy());
+    });
+    engine.listen(socketPath);
+    await once(engine, 'listening');
+
+    // Act
+    const connecting = Docker.connect({
+      clock: globalThis,
+      host: `unix://${socketPath}`,
+    });
+
+    // Assert
+    await assert.rejects(connecting, (error: unknown) => {
+      assert.ok(error instanceof ConnectionFailedError);
+      assert.equal(Reflect.get(Object(error.cause), 'code'), 'ECONNRESET');
+      return true;
+    });
+    assert.equal(accepted, 1);
   });
 });
 
