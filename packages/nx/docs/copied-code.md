@@ -23,6 +23,11 @@ The unparsable-file test and the comment test are copied too: `src/migrations/up
 **`src/migrations/update-0-8-639/move-backends-to-hono-5.ts` (`movePins`) → `src/migrations/update-0-8-645/move-backends-to-sdk-it-field-builder.ts` (its pin loop, for `@sdk-it/hono` alone).**
 Both move a dependency that a backend's own `package.json` declares up to the version node-app pins, in the section where the backend declares it, and never down, because `move-peers-in-project-manifests` moves a project's pin only when the root declares the package (#9136). The second copy keeps one package of the first's list. Backlog #9151 extracts them at a third migration of the same kind.
 
+## The move of a package's stores onto @zukhruf/database (migration)
+
+**`src/migrations/update-0-8-642/move-model-cache-to-database.ts` → `src/migrations/update-0-8-648/move-checkpoint-stores-to-database.ts`: `importChanges`, `addDatabaseDependency`, `declaringManifest`, `bindings`, `moveFile`, `replaceNode`, `deleteLines`, `members`, `initializer`, `goneModule`, `moduleName`, `isGoneModule`, `sortedKeys`, the `Rewrite` class (`#replace`, `#where`, `#info`, `#warn`, `#byHand`) and `#dropApply`.**
+Both rewrite a host's TypeScript with the compiler API and `applyChangesToString`: they replace a package's gone store classes and subpaths with one store over a database of `@zukhruf/database`, delete the statements that applied its declaration, and add `@zukhruf/database` to the manifest that declares the package. The second copy's `importChanges` also takes type imports and groups the added names by module, and its `addDatabaseDependency` reads the range from `@zukhruf/checkpoint`. Backlog #9154 extracts them at a third migration of the same kind.
+
 ## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`pinsOf`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.
