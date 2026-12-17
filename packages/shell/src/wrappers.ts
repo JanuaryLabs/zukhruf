@@ -28,7 +28,7 @@ import {
   WATCH as WATCH_GRAMMAR,
   XARGS as XARGS_GRAMMAR,
 } from './grammars.generated.ts';
-import { UNKNOWN, npmExec } from './npm-exec.ts';
+import { type NpmParser, UNKNOWN, npmExec } from './npm-exec.ts';
 
 // A word of a simple command as the wrapper table reads it: its value (null when the walk
 // does not know it), and `written`, the value when known, else the word as written.
@@ -119,7 +119,7 @@ interface SubcommandWrapper {
 // option anywhere before a `--`, so the words it passes the command can be fewer than the
 // words after it, and it runs nothing for an option it does not know or for --call with a
 // command (`npm exec tsc -c 'git push'` is a usage error).
-interface NpmRunner {
+export interface NpmRunner {
   readonly kind: 'npm';
   readonly runs: 'npx' | 'npm';
 }
@@ -620,25 +620,24 @@ export type Unwrapped =
 
 // The words after a wrapper's options from `from` on, or null when they do not fit its
 // synopsis (no command follows, or an option says none does). `source` gives a word as
-// written.
+// written. npm's runners are read with npm's parser, which the walk loads first
+// (`npmRunner`).
 export function unwrap(
-  wrapper: Wrapper,
+  wrapper: Exclude<Wrapper, NpmRunner>,
   words: readonly Lexeme[],
   from: number,
   source: (i: number) => string,
 ): Unwrapped | null {
-  switch (wrapper.kind) {
-    case 'npm':
-      return npmRunner(wrapper.runs, words, from);
-    case 'subcommands':
-      return subcommand(wrapper, words, from, source);
-    case 'command':
-      return commandOptions(wrapper, words, from, source);
-  }
+  return wrapper.kind === 'subcommands'
+    ? subcommand(wrapper, words, from, source)
+    : commandOptions(wrapper, words, from, source);
 }
 
-function npmRunner(
-  runs: NpmRunner['runs'],
+// The words after npx's or `npm exec`'s options from `from` on, read with npm's parser, as
+// `unwrap` reads them for any other wrapper.
+export function npmRunner(
+  npm: NpmParser,
+  { runs }: NpmRunner,
   words: readonly Lexeme[],
   from: number,
 ): Unwrapped | null {
@@ -654,7 +653,7 @@ function npmRunner(
       texts.push(`${text.slice(0, at)}${UNKNOWN}${text.slice(at)}`);
     } else return { kind: 'unknown-option', option: text };
   }
-  const exec = npmExec(runs, texts);
+  const exec = npmExec(npm, runs, texts);
   if (exec === null) return null;
   if (exec.kind === 'unknown-option') return exec;
   // npm runs in the workspace that holds the folder it starts in, or in one that an

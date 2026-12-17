@@ -1,5 +1,6 @@
 import type { File } from 'sh-syntax';
 
+import { loadNpm } from './npm-exec.ts';
 import type { Reached, Start } from './reached.ts';
 import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
@@ -67,9 +68,23 @@ export class ShellLine {
    * them, and each script it runs that the walk does not read. A nested script
    * is parsed by the parser of the line; one not in its variant throws
    * `ShellSyntaxError` at the item where the walk meets it. `break` stops the
-   * walk: no later script is parsed.
+   * walk: no later script is parsed. The walk is asynchronous only to load npm's
+   * option parser on the first npm or npx it reads (ADR 0013).
    */
-  walk(start: Start): Generator<Reached, void, undefined> {
-    return walkLine(this.#parser, this.file, this.text, this.variant, start);
+  async *walk(start: Start): AsyncGenerator<Reached, void, undefined> {
+    using steps = walkLine(
+      this.#parser,
+      this.file,
+      this.text,
+      this.variant,
+      start,
+    );
+    for (let step = steps.next(); !step.done;) {
+      if (step.value.kind === 'npm-load') step = steps.next(await loadNpm());
+      else {
+        yield step.value;
+        step = steps.next();
+      }
+    }
   }
 }

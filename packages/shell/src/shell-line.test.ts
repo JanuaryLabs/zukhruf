@@ -82,13 +82,13 @@ const wordText = (word: Word) =>
 
 // One line per simple command, in order: depth and variant, folder (or the remote
 // machine), stdout, and the program word with its arguments.
-function commands(
+async function commands(
   text: string,
   start: Start = START,
   variant: ShellVariant = 'bash',
-): string[] {
+): Promise<string[]> {
   const seen: string[] = [];
-  for (const item of new ShellParser(SH_SYNTAX)
+  for await (const item of new ShellParser(SH_SYNTAX)
     .parse(text, variant)
     .walk(start)) {
     if (item.kind !== 'program' && item.kind !== 'unknown-program') continue;
@@ -101,12 +101,15 @@ function commands(
   return seen;
 }
 
-function programs(text: string, start: Start = START): ProgramCommand[] {
-  return new ShellParser(SH_SYNTAX)
-    .parse(text, 'bash')
-    .walk(start)
-    .filter((item) => item.kind === 'program')
-    .toArray();
+async function programs(
+  text: string,
+  start: Start = START,
+): Promise<ProgramCommand[]> {
+  return (
+    await Array.fromAsync(
+      new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(start),
+    )
+  ).filter((item) => item.kind === 'program');
 }
 
 suite('ShellParser.parse', () => {
@@ -300,6 +303,80 @@ console.log(JSON.stringify(later));
     );
   });
 
+  // The walk loads npm's option parser (nopt and @npmcli/config) on the first npm or npx
+  // it reads (ADR 0013). A host process that walks the built package records each module
+  // it resolves.
+  void test.each(
+    [
+      ['a line with no npm runner', 'cd /tmp && git status | tail -3', []],
+      ['a line with npx', 'npx tsc --noEmit', ['@npmcli/config', 'nopt']],
+      ['a line with npm exec', 'npm exec -- tsc', ['@npmcli/config', 'nopt']],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`walking ${shape} loads ${expected.length === 0 ? 'none' : 'each'} of npm's parser modules`, async (t) => {
+        // Arrange
+        await using host = await new TemporaryFiles().directory('shell-lazy-', {
+          files: {
+            'host.js': `import { registerHooks } from 'node:module';
+const resolved = new Set();
+registerHooks({
+  resolve: (specifier, context, next) => {
+    const result = next(specifier, context);
+    const name = /\\/node_modules\\/(nopt|@npmcli\\/config)\\//.exec(result.url)?.[1];
+    if (name !== undefined) resolved.add(name);
+    return result;
+  },
+});
+const { ShellParser } = await import(${JSON.stringify(import.meta.resolve('../dist/index.js'))});
+const shell = await ShellParser.load();
+const items = await Array.fromAsync(
+  shell
+    .parse(process.argv[2], 'bash')
+    .walk({ cwd: '/work', environment: { variables: new Map(), rest: 'unset' } }),
+);
+if (!items.some((item) => item.kind === 'program')) throw new Error('no program');
+console.log(JSON.stringify([...resolved].sort()));
+`,
+          },
+        });
+
+        // Act
+        const run = await new Command(
+          process.execPath,
+          [join(host.path, 'host.js'), text],
+          { env: process.env, clock: globalThis, cwd: host.path },
+        ).run({ signal: t.signal });
+
+        // Assert
+        assert.equal(run.exitCode, 0, run.output);
+        const resolved: unknown = JSON.parse(
+          run.stdout.trim().split('\n').at(-1)!,
+        );
+        assert.deepEqual(resolved, expected);
+      }),
+  );
+
+  // The walk asks for npm's parser where it first meets npm: a loop's silent passes, the
+  // left side of a pipe whose output the walk reads, a wrapper's command, or a nested
+  // shell; it reads each npm runner after that with the same parser.
+  void test.each(
+    [
+      ['a loop body', 'while read f; do npx tsc "$f"; done', ['read', 'tsc']],
+      ['the left side of a pipe', 'npx echo git | sh', ['echo', 'sh', 'git']],
+      ['a wrapper', 'sudo npx tsc', ['tsc']],
+      ['a nested shell', `bash -c 'npx tsc'`, ['bash', 'tsc']],
+      ['two runners', 'npx tsc; npm exec -- eslint', ['tsc', 'eslint']],
+    ] as const,
+    ([place, text, expected]) =>
+      test(`walks npx first met in ${place}`, async () => {
+        // Act
+        const names = (await programs(text)).map(({ name }) => name);
+
+        // Assert
+        assert.deepEqual(names, expected);
+      }),
+  );
+
   test('a module that is not the parser of sh-syntax throws when the parser is made', async () => {
     // Arrange
     const empty = await WebAssembly.compile(
@@ -319,12 +396,9 @@ console.log(JSON.stringify(later));
 
     // Assert
     assert.deepEqual(
-      shell
-        .parse('git push', 'bash')
-        .walk(START)
+      (await Array.fromAsync(shell.parse('git push', 'bash').walk(START)))
         .filter((item) => item.kind === 'program')
-        .map((item) => item.name)
-        .toArray(),
+        .map((item) => item.name),
       ['git'],
     );
   });
@@ -342,7 +416,7 @@ console.log(JSON.stringify(later));
 });
 
 suite('walk', () => {
-  test('gives the commands of the README example, in run order', () => {
+  test('gives the commands of the README example, in run order', async () => {
     // Arrange
     const line = new ShellParser(SH_SYNTAX).parse(
       `env FOO=1 timeout 5 git -C x commit -m "a b" && bash -c 'rm -rf y' | tee z; eval "git push"`,
@@ -351,7 +425,7 @@ suite('walk', () => {
     const seen: unknown[] = [];
 
     // Act
-    for (const reached of line.walk({
+    for await (const reached of line.walk({
       cwd: '/work',
       environment: CLEAN,
     }))
@@ -385,12 +459,11 @@ suite('walk', () => {
       ],
     ] as const,
     ([shape, text, by]) =>
-      test(`yields an unwalked script for ${shape}`, () => {
+      test(`yields an unwalked script for ${shape}`, async () => {
         // Act
-        const items = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .toArray();
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
 
         // Assert
         const last = items.at(-1);
@@ -684,12 +757,11 @@ suite('walk', () => {
       ],
     ] as const,
     ([shape, text, reason, by]) =>
-      test(`yields an unwalked script for ${shape}`, () => {
+      test(`yields an unwalked script for ${shape}`, async () => {
         // Act
-        const items = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .toArray();
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
 
         // Assert
         const unwalked = items.filter((item) => item.kind === 'unwalked');
@@ -892,11 +964,13 @@ suite('walk', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`the program word of ${shape} is the one bash runs`, () => {
+      test(`the program word of ${shape} is the one bash runs`, async () => {
         // Act
-        const seen = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          )
+        )
           .filter(
             (item) =>
               item.kind === 'program' || item.kind === 'unknown-program',
@@ -905,8 +979,7 @@ suite('walk', () => {
             item.kind === 'unknown-program'
               ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
               : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
-          )
-          .toArray();
+          );
 
         // Assert
         assert.deepEqual(seen, expected);
@@ -919,19 +992,19 @@ suite('walk', () => {
       ['sh -s < /dev/null', 'sh -s'],
     ] as const,
     ([text, shell]) =>
-      test(`${text} runs an empty script, one shell deeper`, () => {
+      test(`${text} runs an empty script, one shell deeper`, async () => {
         // Act
-        const seen = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .map((item) =>
-            item.kind === 'script'
-              ? `${item.depth}:script ${JSON.stringify(item.text)}`
-              : item.kind === 'program'
-                ? `${item.depth}:program ${[item.program, ...item.args].map(wordText).join(' ')}`
-                : item.kind,
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
           )
-          .toArray();
+        ).map((item) =>
+          item.kind === 'script'
+            ? `${item.depth}:script ${JSON.stringify(item.text)}`
+            : item.kind === 'program'
+              ? `${item.depth}:program ${[item.program, ...item.args].map(wordText).join(' ')}`
+              : item.kind,
+        );
 
         // Assert
         assert.deepEqual(seen, [
@@ -1277,11 +1350,13 @@ suite('walk', () => {
       ],
     ] as const,
     ([shape, text, variant, expected]) =>
-      test(`the program word of a variable after ${shape} is the one the shell runs`, () => {
+      test(`the program word of a variable after ${shape} is the one the shell runs`, async () => {
         // Act
-        const seen = new ShellParser(SH_SYNTAX)
-          .parse(text, variant)
-          .walk(START)
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, variant).walk(START),
+          )
+        )
           .filter(
             (item) =>
               item.kind === 'program' || item.kind === 'unknown-program',
@@ -1290,24 +1365,22 @@ suite('walk', () => {
             item.kind === 'unknown-program'
               ? ['unknown', item.program.text]
               : [item.program, ...item.args].map(wordText),
-          )
-          .toArray();
+          );
 
         // Assert
         assert.deepEqual(seen, expected);
       }),
   );
 
-  test('yields an unwalked script for a shell nested past depth 4, and not its command', () => {
+  test('yields an unwalked script for a shell nested past depth 4, and not its command', async () => {
     // Arrange
     const nest = (script: string) => `bash -c ${JSON.stringify(script)}`;
     const text = nest(nest(nest(nest(nest('git push')))));
 
     // Act
-    const items = new ShellParser(SH_SYNTAX)
-      .parse(text, 'bash')
-      .walk(START)
-      .toArray();
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+    );
 
     // Assert
     assert.deepEqual(
@@ -1332,15 +1405,14 @@ suite('walk', () => {
     );
   });
 
-  test('yields an unwalked script for an eval nested past 4 evals', () => {
+  test('yields an unwalked script for an eval nested past 4 evals', async () => {
     // Arrange
     const text = `eval "eval \\"eval \\\\\\"eval \\\\\\\\\\\\\\"eval git\\\\\\\\\\\\\\"\\\\\\"\\""`;
 
     // Act
-    const items = new ShellParser(SH_SYNTAX)
-      .parse(text, 'bash')
-      .walk(START)
-      .toArray();
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+    );
 
     // Assert
     assert.deepEqual(
@@ -1357,7 +1429,7 @@ suite('walk', () => {
     );
   });
 
-  test('throws ShellSyntaxError from the iterator at a nested script not in its variant', () => {
+  test('throws ShellSyntaxError from the iterator at a nested script not in its variant', async () => {
     // Arrange
     const iterator = new ShellParser(SH_SYNTAX)
       .parse(`ls && bash -c 'echo "x'`, 'bash')
@@ -1365,12 +1437,11 @@ suite('walk', () => {
     const before: string[] = [];
 
     // Act
-    const walking = () => {
-      for (const item of iterator) before.push(item.kind);
-    };
+    const walking = () =>
+      Array.fromAsync(iterator, ({ kind }) => before.push(kind));
 
     // Assert
-    assert.throws(walking, (error) => {
+    await assert.rejects(walking, (error) => {
       assert.ok(error instanceof ShellSyntaxError);
       assert.deepEqual(
         [error.text, error.variant, error.line, error.column],
@@ -1397,13 +1468,15 @@ suite('walk', () => {
       ],
     ] as const,
     ([shape, text, nested, variant]) =>
-      test(`throws ShellSyntaxError with the nested text and variant of ${shape}`, () => {
+      test(`throws ShellSyntaxError with the nested text and variant of ${shape}`, async () => {
         // Act
         const walking = () =>
-          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START).toArray();
+          Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          );
 
         // Assert
-        assert.throws(walking, (error) => {
+        await assert.rejects(walking, (error) => {
           assert.ok(error instanceof ShellSyntaxError);
           assert.deepEqual([error.text, error.variant], [nested, variant]);
           return true;
@@ -1411,7 +1484,7 @@ suite('walk', () => {
       }),
   );
 
-  test('break stops the walk before it parses a later nested script', () => {
+  test('break stops the walk before it parses a later nested script', async () => {
     // Arrange
     const line = new ShellParser(SH_SYNTAX).parse(
       `ls; bash -c 'echo "x'`,
@@ -1420,7 +1493,7 @@ suite('walk', () => {
     const seen: string[] = [];
 
     // Act
-    for (const item of line.walk(START)) {
+    for await (const item of line.walk(START)) {
       if (item.kind !== 'program') continue;
       seen.push(item.name);
       break;
@@ -1430,17 +1503,16 @@ suite('walk', () => {
     assert.deepEqual(seen, ['ls']);
   });
 
-  test('a stopped walk can start again from the line', () => {
+  test('a stopped walk can start again from the line', async () => {
     // Arrange
     const line = new ShellParser(SH_SYNTAX).parse('ls; pwd', 'bash');
-    for (const item of line.walk(START)) if (item.kind === 'program') break;
+    for await (const item of line.walk(START))
+      if (item.kind === 'program') break;
 
     // Act
-    const names = line
-      .walk(START)
+    const names = (await Array.fromAsync(line.walk(START)))
       .filter((item) => item.kind === 'program')
-      .map((item) => item.name)
-      .toArray();
+      .map((item) => item.name);
 
     // Assert
     assert.deepEqual(names, ['ls', 'pwd']);
@@ -1551,9 +1623,9 @@ suite('wrappers', () => {
       ['npm --prefix /p x -- tsc --noEmit', 'tsc', ['npm --prefix /p x --']],
     ] as const,
     ([text, name, wrappers]) =>
-      test(`${text} runs ${name} behind its wrappers`, () => {
+      test(`${text} runs ${name} behind its wrappers`, async () => {
         // Act
-        const [command] = programs(text);
+        const [command] = await programs(text);
 
         // Assert
         assert.deepEqual(
@@ -1611,9 +1683,9 @@ suite('wrappers', () => {
       ],
     ] as const,
     ([shape, text, name]) =>
-      test(`${shape} is the program itself`, () => {
+      test(`${shape} is the program itself`, async () => {
         // Act
-        const [command] = programs(text);
+        const [command] = await programs(text);
 
         // Assert
         assert.deepEqual([command?.name, command?.wrappers], [name, []]);
@@ -1814,12 +1886,11 @@ suite('wrappers', () => {
       ],
     ] as const,
     ([shape, text, seen]) =>
-      test(`${shape} runs what npm 12 runs`, () => {
+      test(`${shape} runs what npm 12 runs`, async () => {
         // Act
-        const items = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .toArray();
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
 
         // Assert
         assert.deepEqual(
@@ -1854,9 +1925,9 @@ suite('wrappers', () => {
       ],
     ] as const,
     ([shape, text, cwd]) =>
-      test(`${shape} runs its script in sh, one shell deeper`, () => {
+      test(`${shape} runs its script in sh, one shell deeper`, async () => {
         // Act
-        const seen = commands(text).slice(1);
+        const seen = (await commands(text)).slice(1);
 
         // Assert
         assert.deepEqual(seen, [
@@ -1878,13 +1949,13 @@ suite('nested scripts', () => {
       ['zsh -ochaselinks', `zsh --emulate sh -ochaselinks -c 'ls'`],
     ] as const,
     ([shape, text]) =>
-      test(`the script of ${shape} is its -c text`, () => {
+      test(`the script of ${shape} is its -c text`, async () => {
         // Act
-        const items = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .filter((item) => item.kind !== 'unwalked' && item.depth === 1)
-          .toArray();
+        const items = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          )
+        ).filter((item) => item.kind !== 'unwalked' && item.depth === 1);
 
         // Assert
         assert.deepEqual(
@@ -2369,18 +2440,18 @@ suite('nested scripts', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`walk reads ${shape}`, () => {
+      test(`walk reads ${shape}`, async () => {
         // Act
-        const seen = commands(text);
+        const seen = await commands(text);
 
         // Assert
         assert.deepEqual(seen, expected);
       }),
   );
 
-  test('walk reads the words of watch -x as the arguments of a command, which is repeated', () => {
+  test('walk reads the words of watch -x as the arguments of a command, which is repeated', async () => {
     // Act
-    const [, command] = programs(`watch -x git commit -m 'a b'`);
+    const [, command] = await programs(`watch -x git commit -m 'a b'`);
 
     // Assert
     assert.deepEqual(
@@ -2389,9 +2460,11 @@ suite('nested scripts', () => {
     );
   });
 
-  test('walk reads the script watch runs through sh -c, and each of its commands is repeated', () => {
+  test('walk reads the script watch runs through sh -c, and each of its commands is repeated', async () => {
     // Act
-    const seen = programs(`cd /w && watch -n 5 'npm view x | head -1'; ls`).map(
+    const seen = (
+      await programs(`cd /w && watch -n 5 'npm view x | head -1'; ls`)
+    ).map(
       (command) =>
         `${command.depth}:${command.script.variant} ${command.repeated ? 'repeated' : 'once'} ${command.name}`,
     );
@@ -2425,9 +2498,9 @@ suite('nested scripts', () => {
       ['mksh', 'mksh'],
     ] as const,
     ([shell, variant]) =>
-      test(`walk reads the -c script of ${shell} -c as ${variant}`, () => {
+      test(`walk reads the -c script of ${shell} -c as ${variant}`, async () => {
         // Act
-        const seen = commands(`${shell} -c 'cd /a && ls'`).slice(1);
+        const seen = (await commands(`${shell} -c 'cd /a && ls'`)).slice(1);
 
         // Assert
         assert.deepEqual(seen, [
@@ -2462,30 +2535,33 @@ suite('nested scripts', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`walk yields the script of ${shape} before its commands`, () => {
+      test(`walk yields the script of ${shape} before its commands`, async () => {
         // Act
-        const seen = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          )
+        )
           .filter((item) => item.kind === 'script')
           .map(
             (script) =>
               `${script.depth}:${script.variant} ${script.place.kind === 'local' ? script.place.cwd : script.place.via} ${script.text}`,
-          )
-          .toArray();
+          );
 
         // Assert
         assert.deepEqual(seen, expected);
       }),
   );
 
-  test("a script's word gives the value the walk knew at the script's start", () => {
+  test("a script's word gives the value the walk knew at the script's start", async () => {
     // Arrange
-    const [, nested] = new ShellParser(SH_SYNTAX)
-      .parse(`export D=/x; bash -c 'echo "$D" "$U" ~'`, 'bash')
-      .walk(START)
-      .filter((item) => item.kind === 'script')
-      .toArray();
+    const [, nested] = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX)
+          .parse(`export D=/x; bash -c 'echo "$D" "$U" ~'`, 'bash')
+          .walk(START),
+      )
+    ).filter((item) => item.kind === 'script');
     assert.ok(nested);
     const [stmt] = nested.stmts;
     assert.ok(stmt?.cmd?.type === 'CallExpr');
@@ -2589,9 +2665,9 @@ suite('folder', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`the folder follows ${shape}`, () => {
+      test(`the folder follows ${shape}`, async () => {
         // Act
-        const seen = programs(text).map(
+        const seen = (await programs(text)).map(
           (command) =>
             `${command.place.kind === 'local' ? command.place.cwd : 'remote'} ${command.name}`,
         );
@@ -2601,12 +2677,12 @@ suite('folder', () => {
       }),
   );
 
-  test('with no home a cd with no operand fails and stays, and ~ is an unknown word', () => {
+  test('with no home a cd with no operand fails and stays, and ~ is an unknown word', async () => {
     // Arrange
     const start: Start = { cwd: '/start', environment: CLEAN };
 
     // Act
-    const [cd, ls, cat] = programs('cd; ls; cat ~/.rc', start);
+    const [cd, ls, cat] = await programs('cd; ls; cat ~/.rc', start);
 
     // Assert
     assert.deepEqual(
@@ -2654,18 +2730,18 @@ suite('folder', () => {
       ],
     ] as const,
     ([shape, text, seen]) =>
-      test(`PWD and ~ follow ${shape}`, () => {
+      test(`PWD and ~ follow ${shape}`, async () => {
         // Act
-        const got = commands(text);
+        const got = await commands(text);
 
         // Assert
         assert.deepEqual(got, seen);
       }),
   );
 
-  test('a command in a nested shell of ssh or docker has no folder or environment', () => {
+  test('a command in a nested shell of ssh or docker has no folder or environment', async () => {
     // Act
-    const places = programs(`ssh h ls; docker exec c sh -c 'pwd'`).map(
+    const places = (await programs(`ssh h ls; docker exec c sh -c 'pwd'`)).map(
       (command) => command.place,
     );
 
@@ -3134,9 +3210,9 @@ suite('folder', () => {
       ['cd /l2/..', 'bash', 'cd /l2/.. && ls', START, '0:bash / inherited ls'],
     ] as const,
     ([shape, variant, text, start, last]) =>
-      test(`the folder in ${variant} follows ${shape}`, () => {
+      test(`the folder in ${variant} follows ${shape}`, async () => {
         // Act
-        const seen = commands(text, start, variant).at(-1);
+        const seen = (await commands(text, start, variant)).at(-1);
 
         // Assert
         assert.equal(seen, last);
@@ -3913,9 +3989,9 @@ suite('folder', () => {
       ],
     ] as const,
     ([shape, variant, text, start, last]) =>
-      test(`the last command in ${variant} after ${shape} runs where the shell runs it`, () => {
+      test(`the last command in ${variant} after ${shape} runs where the shell runs it`, async () => {
         // Act
-        const seen = commands(text, start, variant).at(-1);
+        const seen = (await commands(text, start, variant)).at(-1);
 
         // Assert
         assert.equal(seen, last);
@@ -4348,13 +4424,14 @@ suite('folder', () => {
       ],
     ] as const,
     ([shape, variant, text, start, values]) =>
-      test(`the words of the last command in ${variant} after ${shape} hold a ~ as the shell expands it`, () => {
+      test(`the words of the last command in ${variant} after ${shape} hold a ~ as the shell expands it`, async () => {
         // Act
-        const command = new ShellParser(SH_SYNTAX)
-          .parse(text, variant)
-          .walk(start)
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, variant).walk(start),
+          )
+        )
           .filter((item) => item.kind === 'program')
-          .toArray()
           .at(-1);
 
         // Assert
@@ -4444,13 +4521,14 @@ suite('environment', () => {
       ],
     ] as const,
     ([shape, variant, text, start, value]) =>
-      test(`the environment of a ${variant} command after ${shape} holds what the shell exports`, () => {
+      test(`the environment of a ${variant} command after ${shape} holds what the shell exports`, async () => {
         // Act
-        const command = new ShellParser(SH_SYNTAX)
-          .parse(text, variant)
-          .walk(start)
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, variant).walk(start),
+          )
+        )
           .filter((item) => item.kind === 'program')
-          .toArray()
           .at(-1);
 
         // Assert
@@ -4468,13 +4546,14 @@ suite('environment', () => {
       ['no option', 'G=1; git push', undefined],
     ] as const,
     ([shape, text, value]) =>
-      test(`the environment of a zsh command after ${shape} holds what zsh exports`, () => {
+      test(`the environment of a zsh command after ${shape} holds what zsh exports`, async () => {
         // Act
-        const command = new ShellParser(SH_SYNTAX)
-          .parse(text, 'zsh')
-          .walk(START)
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'zsh').walk(START),
+          )
+        )
           .filter((item) => item.kind === 'program')
-          .toArray()
           .at(-1);
 
         // Assert
@@ -5138,15 +5217,17 @@ suite('environment', () => {
       ],
     ] as const,
     ([shape, text, start, expected, rest]) =>
-      test(`the environment of a command holds ${shape}`, () => {
+      test(`the environment of a command holds ${shape}`, async () => {
         // Act
-        const command = programs(text, {
-          cwd: '/start',
-          environment: {
-            variables: new Map<string, EnvironmentValue>(start),
-            rest: 'unset',
-          },
-        }).at(-1);
+        const command = (
+          await programs(text, {
+            cwd: '/start',
+            environment: {
+              variables: new Map<string, EnvironmentValue>(start),
+              rest: 'unset',
+            },
+          })
+        ).at(-1);
 
         // Assert
         assert.ok(command?.place.kind === 'local');
@@ -5166,12 +5247,14 @@ suite('environment', () => {
       ['a command of env -i', 'env -i git push', 'unset'],
     ] as const,
     ([shape, text, rest]) =>
-      test(`a start whose rest is unknown gives ${shape} the rest ${rest}`, () => {
+      test(`a start whose rest is unknown gives ${shape} the rest ${rest}`, async () => {
         // Act
-        const command = programs(text, {
-          cwd: '/start',
-          environment: { variables: new Map(), rest: 'unknown' },
-        }).at(-1);
+        const command = (
+          await programs(text, {
+            cwd: '/start',
+            environment: { variables: new Map(), rest: 'unknown' },
+          })
+        ).at(-1);
 
         // Assert
         assert.ok(command?.place.kind === 'local');
@@ -5367,18 +5450,17 @@ suite('environment', () => {
       ],
     ] as const,
     ([shape, text, variables, rest, expected]) =>
-      test(`yields the unwalked scripts of ${shape}`, () => {
+      test(`yields the unwalked scripts of ${shape}`, async () => {
         // Act
-        const items = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk({
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk({
             cwd: '/start',
             environment: {
               variables: new Map<string, EnvironmentValue>(variables),
               rest,
             },
-          })
-          .toArray();
+          }),
+        );
 
         // Assert
         assert.deepEqual(
@@ -5390,12 +5472,17 @@ suite('environment', () => {
       }),
   );
 
-  test('read splits as the default IFS does under an IFS of the start', () => {
+  test('read splits as the default IFS does under an IFS of the start', async () => {
     // Act
-    const command = programs('read -r x <<< git; $x push', {
-      cwd: '/start',
-      environment: { variables: new Map([['IFS', setTo(':')]]), rest: 'unset' },
-    }).at(-1);
+    const command = (
+      await programs('read -r x <<< git; $x push', {
+        cwd: '/start',
+        environment: {
+          variables: new Map([['IFS', setTo(':')]]),
+          rest: 'unset',
+        },
+      })
+    ).at(-1);
 
     // Assert
     assert.deepEqual(
@@ -5404,21 +5491,25 @@ suite('environment', () => {
     );
   });
 
-  test('declare -g after a local of a name the walk does not know leaves the variable in the call unknown', () => {
+  test('declare -g after a local of a name the walk does not know leaves the variable in the call unknown', async () => {
     // Act
-    const command = new ShellParser(SH_SYNTAX)
-      .parse('f(){ local "$n"; declare -g G=git; $G push; }; f', 'bash')
-      .walk(START)
-      .toArray()
-      .at(-1);
+    const command = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX)
+          .parse('f(){ local "$n"; declare -g G=git; $G push; }; f', 'bash')
+          .walk(START),
+      )
+    ).at(-1);
 
     // Assert
     assert.equal(command?.kind, 'unknown-program');
   });
 
-  test('a nested shell starts with the environment its command starts with', () => {
+  test('a nested shell starts with the environment its command starts with', async () => {
     // Act
-    const command = programs(`export A=1; env B=2 bash -c 'git push'`).at(-1);
+    const command = (
+      await programs(`export A=1; env B=2 bash -c 'git push'`)
+    ).at(-1);
 
     // Assert
     assert.ok(command?.place.kind === 'local');
@@ -5429,9 +5520,9 @@ suite('environment', () => {
     });
   });
 
-  test('the variables of a place hold the shell variables, exported or not', () => {
+  test('the variables of a place hold the shell variables, exported or not', async () => {
     // Act
-    const command = programs('export A=1; B=2; git push').at(-1);
+    const command = (await programs('export A=1; B=2; git push')).at(-1);
 
     // Assert
     assert.ok(command?.place.kind === 'local');
@@ -5448,9 +5539,9 @@ suite('environment', () => {
     });
   });
 
-  test('the assignments of a command are its own prefix', () => {
+  test('the assignments of a command are its own prefix', async () => {
     // Act
-    const [command] = programs('A=1 B= C="$X" git push');
+    const [command] = await programs('A=1 B= C="$X" git push');
 
     // Assert
     assert.deepEqual(
@@ -5480,13 +5571,13 @@ suite('words', () => {
       ['a home of another user', '~bob/bin/git status', '~bob/bin/git'],
     ] as const,
     ([shape, text, program]) =>
-      test(`a command with ${shape} is an unknown program`, () => {
+      test(`a command with ${shape} is an unknown program`, async () => {
         // Act
-        const commands = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
-          .filter((item) => item.kind === 'unknown-program')
-          .toArray();
+        const commands = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          )
+        ).filter((item) => item.kind === 'unknown-program');
 
         // Assert
         assert.deepEqual(
@@ -5693,13 +5784,14 @@ suite('words', () => {
       ],
     ] as const,
     ([shape, variant, text, values]) =>
-      test(`the words of ${variant} after ${shape} hold a ~ expanded as the shell expands it`, () => {
+      test(`the words of ${variant} after ${shape} hold a ~ expanded as the shell expands it`, async () => {
         // Act
-        const command = new ShellParser(SH_SYNTAX)
-          .parse(text, variant)
-          .walk(START)
+        const command = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, variant).walk(START),
+          )
+        )
           .filter((item) => item.kind === 'program')
-          .toArray()
           .at(-1);
 
         // Assert
@@ -5710,7 +5802,7 @@ suite('words', () => {
       }),
   );
 
-  test('a known word gives its value and its text after quote removal', () => {
+  test('a known word gives its value and its text after quote removal', async () => {
     // Arrange
     const start: Start = {
       cwd: '/start',
@@ -5724,7 +5816,7 @@ suite('words', () => {
     };
 
     // Act
-    const [command] = programs(
+    const [command] = await programs(
       `D=x; echo ~/a "$D/b" $HOME '$T' "$T" $PWD`,
       start,
     );
@@ -5743,9 +5835,9 @@ suite('words', () => {
     );
   });
 
-  test("the ANSI-C escapes of $'…' are decoded as bash does", () => {
+  test("the ANSI-C escapes of $'…' are decoded as bash does", async () => {
     // Act
-    const [command] = programs(
+    const [command] = await programs(
       String.raw`echo $'\x41\101é\U0001F600[\e\c[\a\v\'\"\?\\\z]' $'a\0b'`,
     );
 
@@ -5756,9 +5848,9 @@ suite('words', () => {
     ]);
   });
 
-  test('a word after non-ASCII text is cut from its UTF-8 bytes', () => {
+  test('a word after non-ASCII text is cut from its UTF-8 bytes', async () => {
     // Act
-    const seen = commands('echo "é — ✓" && grep "$X" ü.txt');
+    const seen = await commands('echo "é — ✓" && grep "$X" ü.txt');
 
     // Assert
     assert.deepEqual(seen, [
@@ -5794,9 +5886,9 @@ suite('redirections and stdout', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`stdout is redirected for ${shape}`, () => {
+      test(`stdout is redirected for ${shape}`, async () => {
         // Act
-        const seen = programs(text).map(
+        const seen = (await programs(text)).map(
           (command) => `${command.stdout} ${command.name}`,
         );
 
@@ -5805,9 +5897,9 @@ suite('redirections and stdout', () => {
       }),
   );
 
-  test('the redirections of a command give their fd, operator and target', () => {
+  test('the redirections of a command give their fd, operator and target', async () => {
     // Act
-    const [command] = programs('git log 2>&1 >> out.txt < "$IN" &> all');
+    const [command] = await programs('git log 2>&1 >> out.txt < "$IN" &> all');
 
     // Assert
     assert.deepEqual(
@@ -5836,9 +5928,9 @@ suite('redirections and stdout', () => {
       ['a file after a here-string', 'cat <<< x < f', null],
     ] as const,
     ([shape, text, stdin]) =>
-      test(`stdin gives the text of ${shape}`, () => {
+      test(`stdin gives the text of ${shape}`, async () => {
         // Act
-        const [command] = programs(text);
+        const [command] = await programs(text);
 
         // Assert
         assert.equal(command?.stdin, stdin);
@@ -5900,9 +5992,9 @@ suite('path and substitution', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`the path of each command shows ${shape}`, () => {
+      test(`the path of each command shows ${shape}`, async () => {
         // Act
-        const seen = programs(text).map((command) => {
+        const seen = (await programs(text)).map((command) => {
           const last = command.path.at(-1);
           assert.equal(
             last?.kind === 'list'
@@ -5940,12 +6032,12 @@ suite('path and substitution', () => {
       ['no $( )', 'a | b', ['a', 'b']],
     ] as const,
     ([shape, text, expected]) =>
-      test(`the substitution of each command shows ${shape}`, () => {
+      test(`the substitution of each command shows ${shape}`, async () => {
         // Arrange
         const source = Buffer.from(text);
 
         // Act
-        const seen = programs(text).map((command) => {
+        const seen = (await programs(text)).map((command) => {
           const around: string[] = [];
           for (let at = command.substitution; at; at = at.outer)
             around.push(
@@ -5977,7 +6069,7 @@ suite('path and substitution', () => {
       ],
     ] as const,
     ([shape, text]) =>
-      test(`each frame of a command's path stands in the statement of the frame around it, for ${shape}`, () => {
+      test(`each frame of a command's path stands in the statement of the frame around it, for ${shape}`, async () => {
         // Arrange
         const line = new ShellParser(SH_SYNTAX).parse(text, 'bash');
         const holding = (frame: PathFrame) =>
@@ -5986,10 +6078,9 @@ suite('path and substitution', () => {
             : frame.cmd[frame.side];
 
         // Act
-        const commands = line
-          .walk(START)
-          .filter((item) => item.kind === 'program')
-          .toArray();
+        const commands = (await Array.fromAsync(line.walk(START))).filter(
+          (item) => item.kind === 'program',
+        );
 
         // Assert
         assert.ok(commands.length > 0);
@@ -6006,9 +6097,9 @@ suite('path and substitution', () => {
       }),
   );
 
-  test('a command keeps its path after the walk moves on', () => {
+  test('a command keeps its path after the walk moves on', async () => {
     // Act
-    const paths = programs('a; b && c').map((command) =>
+    const paths = (await programs('a; b && c')).map((command) =>
       command.path.map((frame) => frame.kind),
     );
 
@@ -6096,9 +6187,9 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, seen]) =>
-      test(`${shape} runs the list after the declaration`, () => {
+      test(`${shape} runs the list after the declaration`, async () => {
         // Act
-        const got = commands(text);
+        const got = await commands(text);
 
         // Assert
         assert.deepEqual(got, seen);
@@ -6986,11 +7077,13 @@ suite('control flow', () => {
       test(
         `the commands after ${shape} are the ones bash may run`,
         options,
-        () => {
+        async () => {
           // Act
-          const seen = new ShellParser(SH_SYNTAX)
-            .parse(text, 'bash')
-            .walk(START)
+          const seen = (
+            await Array.fromAsync(
+              new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+            )
+          )
             .filter(
               (item) =>
                 item.kind === 'program' || item.kind === 'unknown-program',
@@ -6999,8 +7092,7 @@ suite('control flow', () => {
               item.kind === 'unknown-program'
                 ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
                 : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
-            )
-            .toArray();
+            );
 
           // Assert
           assert.deepEqual(seen, expected);
@@ -7040,9 +7132,11 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`a function call runs its commands with ${shape}`, () => {
+      test(`a function call runs its commands with ${shape}`, async () => {
         // Act
-        const seen = commands(text).filter((line) => line.endsWith(' push'));
+        const seen = (await commands(text)).filter((line) =>
+          line.endsWith(' push'),
+        );
 
         // Assert
         assert.deepEqual(seen, expected);
@@ -7063,9 +7157,9 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, value]) =>
-      test(`the environment after ${shape} holds what bash may export`, () => {
+      test(`the environment after ${shape} holds what bash may export`, async () => {
         // Act
-        const [, command] = programs(text);
+        const [, command] = await programs(text);
 
         // Assert
         assert.ok(command?.place.kind === 'local');
@@ -7109,9 +7203,9 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, variant, expected]) =>
-      test(`the commands of ${shape} are the ones it runs`, () => {
+      test(`the commands of ${shape} are the ones it runs`, async () => {
         // Act
-        const seen = commands(text, START, variant);
+        const seen = await commands(text, START, variant);
 
         // Assert
         assert.deepEqual(seen, expected);
@@ -7190,11 +7284,13 @@ suite('control flow', () => {
       ],
     ] as const,
     ([shape, text, expected]) =>
-      test(`the items after ${shape} are the ones bash may run`, () => {
+      test(`the items after ${shape} are the ones bash may run`, async () => {
         // Act
-        const seen = new ShellParser(SH_SYNTAX)
-          .parse(text, 'bash')
-          .walk(START)
+        const seen = (
+          await Array.fromAsync(
+            new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+          )
+        )
           .filter((item) => item.kind !== 'script')
           .map((item) =>
             item.kind === 'unwalked'
@@ -7202,15 +7298,14 @@ suite('control flow', () => {
               : item.kind === 'unknown-program'
                 ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
                 : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
-          )
-          .toArray();
+          );
 
         // Assert
         assert.deepEqual(seen, expected);
       }),
   );
 
-  test('loops in loops, each of which writes a chain of values, are walked in a time that grows with their number', () => {
+  test('loops in loops, each of which writes a chain of values, are walked in a time that grows with their number', async () => {
     // Arrange
     let body = '';
     for (let level = 5; level >= 1; level -= 1) {
@@ -7225,32 +7320,36 @@ suite('control flow', () => {
     const deadline = performance.now() + 10_000;
 
     // Act
-    const seen = new ShellParser(SH_SYNTAX)
-      .parse(`${body}git push`, 'bash')
-      .walk(START)
+    const seen = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX).parse(`${body}git push`, 'bash').walk(START),
+      )
+    )
       .filter((item) => item.kind === 'program')
       .map((item) => {
         assert.ok(performance.now() < deadline, 'the walk took 10 s');
         return wordText(item.program);
-      })
-      .toArray();
+      });
 
     // Assert
     assert.deepEqual(seen, [':', ':', ':', ':', ':', 'git']);
   });
 
-  test('a function that calls itself is read to a depth of 8 calls, and past it is an unwalked script', () => {
+  test('a function that calls itself is read to a depth of 8 calls, and past it is an unwalked script', async () => {
     // Act
-    const seen = new ShellParser(SH_SYNTAX)
-      .parse('f(){ git push; f; }; f', 'bash')
-      .walk(START)
+    const seen = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX)
+          .parse('f(){ git push; f; }; f', 'bash')
+          .walk(START),
+      )
+    )
       .filter((item) => item.kind !== 'script')
       .map((item) =>
         item.kind === 'unwalked'
           ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
           : wordText(item.program),
-      )
-      .toArray();
+      );
 
     // Assert
     assert.deepEqual(seen, [
@@ -7260,31 +7359,34 @@ suite('control flow', () => {
     ]);
   });
 
-  test('a return in a function ends its body', () => {
+  test('a return in a function ends its body', async () => {
     // Act
-    const seen = commands('f(){ return; git push; }; f; ls').filter((line) =>
-      line.endsWith(' push'),
+    const seen = (await commands('f(){ return; git push; }; f; ls')).filter(
+      (line) => line.endsWith(' push'),
     );
 
     // Assert
     assert.deepEqual(seen, []);
   });
 
-  test('an alias that two branches define with two texts is read again as a text the walk does not know', () => {
+  test('an alias that two branches define with two texts is read again as a text the walk does not know', async () => {
     // Act
-    const seen = new ShellParser(SH_SYNTAX)
-      .parse(
-        'if test -n "$A"; then alias g=ls; else alias g=git; fi\ng push',
-        'bash',
+    const seen = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX)
+          .parse(
+            'if test -n "$A"; then alias g=ls; else alias g=git; fi\ng push',
+            'bash',
+          )
+          .walk(START),
       )
-      .walk(START)
+    )
       .filter((item) => item.kind !== 'script')
       .map((item) =>
         item.kind === 'unwalked'
           ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
           : `${item.kind} ${wordText(item.program)}`,
-      )
-      .toArray();
+      );
 
     // Assert
     assert.deepEqual(seen, [
@@ -7296,21 +7398,24 @@ suite('control flow', () => {
     ]);
   });
 
-  test('an alias a function defines, declared in two branches with two texts, is read again as a text the walk does not know', () => {
+  test('an alias a function defines, declared in two branches with two texts, is read again as a text the walk does not know', async () => {
     // Act
-    const seen = new ShellParser(SH_SYNTAX)
-      .parse(
-        'shopt -s expand_aliases\nif a; then f() { alias g=rm; }; else f() { alias g=git; }; fi; f\ng push',
-        'bash',
+    const seen = (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX)
+          .parse(
+            'shopt -s expand_aliases\nif a; then f() { alias g=rm; }; else f() { alias g=git; }; fi; f\ng push',
+            'bash',
+          )
+          .walk(START),
       )
-      .walk(START)
+    )
       .filter((item) => item.kind !== 'script')
       .map((item) =>
         item.kind === 'unwalked'
           ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
           : `${item.kind} ${[item.program, ...item.args].map(wordText).join(' ')}`,
-      )
-      .toArray();
+      );
 
     // Assert
     assert.deepEqual(seen, [
@@ -7323,9 +7428,9 @@ suite('control flow', () => {
     ]);
   });
 
-  test('an export in an if with no else leaves the variable maybe unset', () => {
+  test('an export in an if with no else leaves the variable maybe unset', async () => {
     // Act
-    const [, command] = programs(
+    const [, command] = await programs(
       'if test -n "$A"; then export GIT_INDEX_FILE=/tmp/b; fi; git commit',
     );
 
@@ -7376,32 +7481,32 @@ suite('files the host reads', () => {
     };
 
   // Each walked item: a command as `commands` gives it, or an unwalked script.
-  function walked(
+  async function walked(
     text: string,
     variant: ShellVariant,
     files: Readonly<Record<string, RowFile>> = {},
-  ): string[] {
-    return new ShellParser(SH_SYNTAX)
-      .parse(text, variant)
-      .walk({
-        ...START,
-        read: reader((path) =>
-          Object.hasOwn(files, path) ? files[path] : FILES.get(path),
-        ),
-      })
-      .flatMap((item) => {
-        if (item.kind === 'unwalked') return [`unwalked ${item.reason}`];
-        if (item.kind === 'script') return [];
-        const place = item.place.kind === 'local' ? `${item.place.cwd}` : '';
-        const g =
-          item.place.kind === 'local'
-            ? item.place.environment.variables.get('G')
-            : undefined;
-        return [
-          `${item.depth} ${place} ${[item.program, ...item.args].map(wordText).join(' ')}${g?.kind === 'set' ? ` G=${g.value}` : ''}`,
-        ];
-      })
-      .toArray();
+  ): Promise<string[]> {
+    return (
+      await Array.fromAsync(
+        new ShellParser(SH_SYNTAX).parse(text, variant).walk({
+          ...START,
+          read: reader((path) =>
+            Object.hasOwn(files, path) ? files[path] : FILES.get(path),
+          ),
+        }),
+      )
+    ).flatMap((item) => {
+      if (item.kind === 'unwalked') return [`unwalked ${item.reason}`];
+      if (item.kind === 'script') return [];
+      const place = item.place.kind === 'local' ? `${item.place.cwd}` : '';
+      const g =
+        item.place.kind === 'local'
+          ? item.place.environment.variables.get('G')
+          : undefined;
+      return [
+        `${item.depth} ${place} ${[item.program, ...item.args].map(wordText).join(' ')}${g?.kind === 'set' ? ` G=${g.value}` : ''}`,
+      ];
+    });
   }
 
   void test.each(
@@ -7582,9 +7687,9 @@ suite('files the host reads', () => {
       ],
     ] as const,
     ([shape, variant, text, expected]) =>
-      test(`walks ${shape}`, () => {
+      test(`walks ${shape}`, async () => {
         // Act
-        const items = walked(text, variant);
+        const items = await walked(text, variant);
 
         // Assert
         assert.deepEqual(items, expected);
@@ -8041,9 +8146,9 @@ suite('files the host reads', () => {
       ],
     ] as const,
     ([shape, variant, text, files, expected]) =>
-      test(`walks ${shape}`, () => {
+      test(`walks ${shape}`, async () => {
         // Act
-        const items = walked(text, variant, files);
+        const items = await walked(text, variant, files);
 
         // Assert
         assert.deepEqual(items, expected);
@@ -8750,16 +8855,16 @@ suite('files the host reads', () => {
       ],
     ] as const,
     ([shape, variant, text, files, expected]) =>
-      test(`walks ${shape}`, () => {
+      test(`walks ${shape}`, async () => {
         // Act
-        const items = walked(text, variant, files);
+        const items = await walked(text, variant, files);
 
         // Assert
         assert.deepEqual(items, expected);
       }),
   );
 
-  test('a reader error whose code says nothing of the file propagates from the walk', () => {
+  test('a reader error whose code says nothing of the file propagates from the walk', async () => {
     // Arrange
     const text = '. ./a.sh';
 
@@ -8768,10 +8873,10 @@ suite('files the host reads', () => {
       walked(text, 'bash', { '/start/a.sh': { code: 'EMFILE' } });
 
     // Assert
-    assert.throws(walk, { code: 'EMFILE' });
+    await assert.rejects(walk, { code: 'EMFILE' });
   });
 
-  test('a file each pass of a loop sources is parsed once in a walk', () => {
+  test('a file each pass of a loop sources is parsed once in a walk', async () => {
     // Arrange
     let parses = 0;
     class CountingParser extends ShellParser {
@@ -8786,13 +8891,15 @@ suite('files the host reads', () => {
     );
 
     // Act
-    line.walk({ ...START, read: reader((path) => FILES.get(path)) }).toArray();
+    await Array.fromAsync(
+      line.walk({ ...START, read: reader((path) => FILES.get(path)) }),
+    );
 
     // Assert
     assert.equal(parses, 2);
   });
 
-  test('a file whose text changed between two reads is walked as each read gives it', () => {
+  test('a file whose text changed between two reads is walked as each read gives it', async () => {
     // Arrange
     const texts = ['G=1\n', 'git push\n'];
     const line = new ShellParser(SH_SYNTAX).parse(
@@ -8801,33 +8908,35 @@ suite('files the host reads', () => {
     );
 
     // Act
-    const programs = line
-      .walk({ ...START, read: reader(() => texts.shift()) })
+    const programs = (
+      await Array.fromAsync(
+        line.walk({ ...START, read: reader(() => texts.shift()) }),
+      )
+    )
       .flatMap((item) => (item.kind === 'program' ? [item.program] : []))
-      .map(wordText)
-      .toArray();
+      .map(wordText);
 
     // Assert
     assert.deepEqual(programs, ['.', '.', 'git']);
   });
 
-  test('a reader that throws propagates its error from the walk', () => {
+  test('a reader that throws propagates its error from the walk', async () => {
     // Arrange
     const failure = new Error('host failure');
     const line = new ShellParser(SH_SYNTAX).parse('. ./a.sh', 'bash');
 
     // Act
     const walk = () =>
-      line
-        .walk({
+      Array.fromAsync(
+        line.walk({
           ...START,
           read: () => {
             throw failure;
           },
-        })
-        .toArray();
+        }),
+      );
 
     // Assert
-    assert.throws(walk, failure);
+    await assert.rejects(walk, failure);
   });
 });

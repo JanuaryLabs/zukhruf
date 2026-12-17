@@ -50,6 +50,10 @@ _Avoid_: Real command
 A program whose synopsis runs the command after its own options and operands, with the same words: `env`, `timeout`, `gtimeout`, `nice`, `nohup`, `sudo`, `time`, `exec`, `caffeinate`, the zsh precommand modifiers `command`, `builtin`, `noglob`, `nocorrect`, the package runners `npx`, `npm exec` (and `npm x`), `pnpx`, `pnpm exec`, `pnpm dlx`, `bunx` (D6, Ezz 2026-12-16), and `setsid`, `stdbuf`, `flock`, `ionice`, `chroot`, `doas`, `script` (ADR 0006). Its options are read by one getopt_long reader over a grammar generated from its owner's source, pinned by commit and sha256 (`scripts/grammars.ts`), and by a hand grammar for docker, pnpm, bunx and the builtins, so `sudo -u root sed` gives `sed`. `xargs`, `find -exec`, `ssh`, `docker run|exec`, `watch` and `su -c` are not wrappers: they start a command of their own, which the walk yields as another simple command.
 _Avoid_: Prefix, launcher (shell-traps' word for npx and pnpm), runner (a package runner is a wrapper)
 
+**npm's parser**:
+`nopt` over the definitions of `@npmcli/config`, with which the walk reads the options of `npx` and `npm exec` as npm does (`NpmParser`). The walk loads it on the first npm runner it reads, by an internal request to the async driver of `ShellLine.walk` (ADR 0013).
+_Avoid_: npm config (the config is npm's settings, not its reader), lazy module
+
 **Unknown program**:
 A simple command whose program word holds an expansion the walk cannot resolve: `$TOOL push`, `"$(which git)" status`, a brace expansion `{rm,-rf,x}` or a pattern `/usr/bin/gi?`. PowerShell returns null from `CommandAst.GetCommandName()` for the same case ("may not be known statically").
 _Avoid_: Dynamic command, unreadable command (that is a text that does not parse)

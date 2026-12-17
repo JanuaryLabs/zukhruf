@@ -1,17 +1,90 @@
-import Config from '@npmcli/config';
-import npmDefinitions from '@npmcli/config/lib/definitions/index.js';
-import typeDefs from '@npmcli/config/lib/type-defs.js';
-import nopt from 'nopt';
+import type Config from '@npmcli/config';
+import type npmDefinitions from '@npmcli/config/lib/definitions/index.js';
+import type typeDefs from '@npmcli/config/lib/type-defs.js';
+import type nopt from 'nopt';
 
-// npm reads its options with nopt over the types and shorthands of @npmcli/config's
-// definitions (@npmcli/config lib/index.js, loadCLI). A copy of the shorthands with no
-// prototype, so that a word such as --constructor is a key npm does not know.
-const { definitions, nerfDarts } = npmDefinitions;
-const shorthands: Readonly<Record<string, readonly string[]>> = Object.assign(
-  Object.create(null),
-  npmDefinitions.shorthands,
-);
-const { types } = Config.getTypesFromDefinitions(definitions);
+/**
+ * npm's reader of its options: nopt over the types and shorthands of @npmcli/config's
+ * definitions (@npmcli/config lib/index.js, loadCLI). The walk asks for it on the first
+ * npm or npx it reads, and `loadNpm` imports those modules then: a line with neither
+ * does not load them (ADR 0013).
+ */
+export interface NpmParser {
+  readonly nopt: typeof nopt;
+  readonly definitions: (typeof npmDefinitions)['definitions'];
+  readonly nerfDarts: readonly string[];
+  // A copy of the shorthands with no prototype, so that a word such as --constructor is
+  // a key npm does not know.
+  readonly shorthands: Readonly<Record<string, readonly string[]>>;
+  readonly types: ReturnType<
+    (typeof Config)['getTypesFromDefinitions']
+  >['types'];
+  readonly typeDefs: typeof typeDefs;
+  // The options npx reads with no value (npm's bin/npx-cli.js, see npxArgv).
+  readonly npxSwitches: ReadonlySet<string>;
+}
+
+/**
+ * What the walk yields to the driver of `ShellLine.walk` for npm's parser: the driver
+ * loads it with `loadNpm` and gives it back to the walk's `next`. It never reaches the
+ * host.
+ */
+export const NPM_LOAD = { kind: 'npm-load' } as const;
+export type NpmLoad = typeof NPM_LOAD;
+
+const loaded: { parser?: Promise<NpmParser> } = {};
+
+/**
+ * npm's parser, loaded once in a process: the next walk that asks gets the same one. A
+ * load that rejects is not kept, so a later walk tries the import again.
+ */
+export function loadNpm(): Promise<NpmParser> {
+  loaded.parser ??= load().catch((error: unknown) => {
+    delete loaded.parser;
+    throw error;
+  });
+  return loaded.parser;
+}
+
+async function load(): Promise<NpmParser> {
+  const [
+    { default: Config },
+    { default: npmDefinitions },
+    { default: typeDefs },
+    { default: nopt },
+  ] = await Promise.all([
+    import('@npmcli/config'),
+    import('@npmcli/config/lib/definitions/index.js'),
+    import('@npmcli/config/lib/type-defs.js'),
+    import('nopt'),
+  ]);
+  const { definitions, nerfDarts } = npmDefinitions;
+  return {
+    nopt,
+    definitions,
+    nerfDarts,
+    shorthands: Object.assign(Object.create(null), npmDefinitions.shorthands),
+    types: Config.getTypesFromDefinitions(definitions).types,
+    typeDefs,
+    npxSwitches: new Set([
+      ...REMOVED_SWITCHES,
+      ...Object.entries(definitions)
+        .filter(
+          ([, { type }]) =>
+            type === Boolean || (Array.isArray(type) && type.includes(Boolean)),
+        )
+        .map(([key]) => key),
+      'no-install',
+      'quiet',
+      'q',
+      'version',
+      'v',
+      'help',
+      'h',
+    ]),
+  };
+}
+
 // The keys @npmcli/config's checkUnknown takes besides its definitions (`internalEnv`).
 const INTERNAL = new Set(['npm-version', 'global-prefix', 'local-prefix']);
 // The words npm's deref (lib/utils/cmd-list.js) gives `exec`: the command, its alias and
@@ -20,11 +93,11 @@ const EXEC = new Set(['exec', 'exe', 'x']);
 
 class Abbreviation extends Error {}
 
-function parse(args: readonly string[]) {
-  return nopt.lib.nopt([...args], {
-    types,
-    shorthands,
-    typeDefs,
+function parse(npm: NpmParser, args: readonly string[]) {
+  return npm.nopt.lib.nopt([...args], {
+    types: npm.types,
+    shorthands: npm.shorthands,
+    typeDefs: npm.typeDefs,
     invalidHandler: () => {},
     unknownHandler: () => {},
     abbrevHandler: (short) => {
@@ -35,11 +108,11 @@ function parse(args: readonly string[]) {
 
 // A key that @npmcli/config's checkUnknown collects from the command line: npm 12 refuses
 // it with EUNKNOWNCONFIG, npm 11 warns and runs the command.
-function unknownKey(key: string): boolean {
-  if (Object.hasOwn(definitions, key) || INTERNAL.has(key)) return false;
+function unknownKey(npm: NpmParser, key: string): boolean {
+  if (Object.hasOwn(npm.definitions, key) || INTERNAL.has(key)) return false;
   if (!key.includes(':')) return true;
   const base = key.split(':').at(-1)!;
-  return !Object.hasOwn(definitions, base) && !nerfDarts.includes(base);
+  return !Object.hasOwn(npm.definitions, base) && !npm.nerfDarts.includes(base);
 }
 
 /**
@@ -96,31 +169,32 @@ export type NpmExec =
  * {@link UNKNOWN} has a value the walk does not know.
  */
 export function npmExec(
+  npm: NpmParser,
   runs: 'npm' | 'npx',
   words: readonly string[],
 ): NpmExec | null {
   const { args, origins } =
     runs === 'npx'
-      ? npxArgv(words)
+      ? npxArgv(npm, words)
       : { args: [...words], origins: words.map((_, i) => i) };
   const unknown = (option: string) =>
     ({ kind: 'unknown-option', option }) as const;
   // @npmcli/config's loadCLI: npm 12 refuses a shorthand of two or more letters after one
   // `-`, npm 11 warns and runs the command.
-  const short = Object.keys(shorthands).find(
+  const short = Object.keys(npm.shorthands).find(
     (key) => key.length > 1 && args.includes(`-${key}`),
   );
   if (short !== undefined) return unknown(`-${short}`);
   let parsed: ReturnType<typeof parse>;
   try {
-    parsed = parse(args);
+    parsed = parse(npm, args);
   } catch (error) {
     // npm 12 refuses an abbreviated key, npm 11 expands it and runs the command.
     if (error instanceof Abbreviation) return unknown(`--${error.message}`);
     throw error;
   }
   const key = Object.keys(parsed).find(
-    (name) => name !== 'argv' && unknownKey(name),
+    (name) => name !== 'argv' && unknownKey(npm, name),
   );
   if (key !== undefined) return unknown(`--${key}`);
   const [command, ...rest] = parsed.argv.remain;
@@ -137,8 +211,9 @@ export function npmExec(
   let left = 0;
   for (let i = 0; i < args.length; i += 1) {
     const read = args[i]!;
-    const open = parse([...args.slice(0, i), '-y']).argv.remain.length === left;
-    const remain = parse(args.slice(0, i + 1)).argv.remain;
+    const open =
+      parse(npm, [...args.slice(0, i), '-y']).argv.remain.length === left;
+    const remain = parse(npm, args.slice(0, i + 1)).argv.remain;
     if (remain.length > left) {
       // nopt split `--json=git`, or npx `-y=git`, and left `git`: a word the walk
       // does not hold.
@@ -195,22 +270,6 @@ const REMOVED_SWITCHES = new Set([
 ]);
 const REMOVED_OPTS = new Set(['npm', 'node-arg', 'n']);
 const REMOVED = REMOVED_SWITCHES.union(REMOVED_OPTS);
-const NPX_SWITCHES = new Set([
-  ...REMOVED_SWITCHES,
-  ...Object.entries(definitions)
-    .filter(
-      ([, { type }]) =>
-        type === Boolean || (Array.isArray(type) && type.includes(Boolean)),
-    )
-    .map(([key]) => key),
-  'no-install',
-  'quiet',
-  'q',
-  'version',
-  'v',
-  'help',
-  'h',
-]);
 const NPX_OPTS = new Set([
   ...REMOVED_OPTS,
   'package',
@@ -225,7 +284,10 @@ const NPX_OPTS = new Set([
   'n',
 ]);
 
-function npxArgv(words: readonly string[]): {
+function npxArgv(
+  npm: NpmParser,
+  words: readonly string[],
+): {
   readonly args: readonly string[];
   readonly origins: readonly (number | null)[];
 } {
@@ -247,11 +309,11 @@ function npxArgv(words: readonly string[]): {
     if (key === 'p') args[i] = ['--package', ...v].join('=');
     else if (key === 'shell') args[i] = ['--script-shell', ...v].join('=');
     else if (key === 'no-install') args[i] = '--yes=false';
-    else if (Object.hasOwn(shorthands, key) && !REMOVED.has(key)) {
+    else if (Object.hasOwn(npm.shorthands, key) && !REMOVED.has(key)) {
       replace(
         i,
         1,
-        ...shorthands[key]!,
+        ...npm.shorthands[key]!,
         ...(v.length > 0 ? [v.join('=')] : []),
       );
       i -= 1;
@@ -263,7 +325,7 @@ function npxArgv(words: readonly string[]): {
     }
     if (
       v.length === 0 &&
-      !NPX_SWITCHES.has(key) &&
+      !npm.npxSwitches.has(key) &&
       (NPX_OPTS.has(key) || !(args[i + 1]?.startsWith('-') ?? false))
     ) {
       if (REMOVED.has(key)) replace(i + 1, 1);

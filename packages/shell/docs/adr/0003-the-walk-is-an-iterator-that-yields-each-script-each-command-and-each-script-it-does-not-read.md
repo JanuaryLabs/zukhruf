@@ -10,9 +10,11 @@ Amended on 2026-12-16 under D5 ("Refuse them"): the walk never passes over a com
 
 Amended on 2026-12-16 under D5, by backlog #8728: a call whose program word is an alias that was read before it (defined on an earlier line, or before the text of an `eval` around it) is walked twice, as written and with the alias in its place, the rule agent-plugin #8706 gave shell-lex. Whether the shell expands aliases the walk cannot know: bash does not unless `shopt -s expand_aliases` or `set -o posix` ran, and a shell snapshot that the session sources can run it where the line does not show it. Before this, the walk tracked `shopt` and `set -o posix` and yielded only one of the two, so a guard missed `git push` after `alias g="git push"` on the line before `g` when the snapshot turned aliases on. The walk no longer tracks either setting. An alias defined on the same line still counts for nothing on that line, which bash reads in full before it runs it. bash does not expand an alias again inside its own text, and a folder the two readings leave apart is unknown after the call.
 
+Amended on 2026-12-17 by [ADR 0013](./0013-the-walk-is-async-so-npms-parser-loads-on-first-use.md) (#8849 part 5): the walk is an async iterator, read with `for await` and stopped with `break`, so that npm's option parser loads on the first `npx` or `npm exec` the walk reads.
+
 ## Decision
 
-- `ShellLine.walk(start)` returns a `Generator<Reached>`. `Reached = Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript`.
+- `ShellLine.walk(start)` returns an `AsyncGenerator<Reached>` (amended 2026-12-17 by [ADR 0013](./0013-the-walk-is-async-so-npms-parser-loads-on-first-use.md): a `Generator<Reached>` before, read with `for…of`). `Reached = Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript`.
 - A `Script` item comes before the commands of that script, also for a script with no command.
 - An `UnwalkedScript` item (`reason: 'depth' | 'unknown-text'`, `by`: the command that runs it) replaces each silence. (Amended 2026-12-16: `| 'unknown-option'`.)
 - A `break` stops the walk; no later script is parsed.

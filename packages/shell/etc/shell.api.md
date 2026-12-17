@@ -108,7 +108,7 @@ export class ShellLine {
     readonly file: File_2;
     readonly text: string;
     readonly variant: ShellVariant;
-    walk(start: Start): Generator<Reached, void, undefined>;
+    walk(start: Start): AsyncGenerator<Reached, void, undefined>;
 }
 
 // @public

@@ -36,7 +36,12 @@ import {
 import { type FolderCommand, cd, popd, pushd } from './folder.ts';
 import { returned } from './frames.ts';
 import { readOptions } from './getopt.ts';
-import { PROGRAM_KEYS } from './npm-exec.ts';
+import {
+  NPM_LOAD,
+  type NpmLoad,
+  type NpmParser,
+  PROGRAM_KEYS,
+} from './npm-exec.ts';
 import {
   type ShellFlags,
   type Starts,
@@ -60,7 +65,6 @@ import type {
   EnvironmentValue,
   PathFrame,
   ProgramCommand,
-  Reached,
   Redirection,
   RemotePlace,
   Script,
@@ -105,8 +109,10 @@ import {
   type Ends,
   type HostFiles,
   type LoopMemo,
+  type NpmSlot,
   OUTSIDE,
   type Reach,
+  type Steps,
   type Walker,
   add,
   falling,
@@ -147,15 +153,13 @@ import {
   XARGS,
   baseName,
   dockerCommand,
+  npmRunner,
   onPath,
   unwrap,
 } from './wrappers.ts';
 
 // The EXIT traps a shell may run as it exits, from the scope it may end with.
-function* atExit(
-  walker: Walker,
-  scope: Scope | undefined,
-): Generator<Reached, void, undefined> {
+function* atExit(walker: Walker, scope: Scope | undefined): Steps<void> {
   if (scope === undefined) return;
   for (const { action, by, filtered } of scope.exit)
     yield* reread(walker, action, clone(scope), filtered, by);
@@ -180,6 +184,7 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
 interface ScriptStart {
   readonly parser: ShellParser;
   readonly files: HostFiles | null;
+  readonly npm: NpmSlot;
   readonly interactive: boolean | null;
   readonly depth: number;
   readonly filtered: boolean;
@@ -199,7 +204,7 @@ export function* walkLine(
   text: string,
   variant: ShellVariant,
   start: Start,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   yield* walkScript(
     file,
     text,
@@ -210,6 +215,7 @@ export function* walkLine(
         start.read === undefined
           ? null
           : { read: start.read, trees: new Map() },
+      npm: { parser: null },
       // The host runs the line in a shell with no terminal.
       interactive: false,
       depth: 0,
@@ -233,6 +239,7 @@ function* walkScript(
   {
     parser,
     files,
+    npm,
     interactive,
     depth,
     filtered,
@@ -245,7 +252,7 @@ function* walkScript(
     silent,
     memo,
   }: ScriptStart,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const source = Buffer.from(text);
   const { variant } = scope.options;
   const known: Known = {
@@ -266,6 +273,7 @@ function* walkScript(
   const walker: Walker = {
     parser,
     files,
+    npm,
     interactive,
     source,
     depth,
@@ -299,8 +307,8 @@ function* walkScript(
 function* framed<T>(
   walker: Walker,
   frame: PathFrame,
-  steps: () => Generator<Reached, T, undefined>,
-): Generator<Reached, T, undefined> {
+  steps: () => Steps<T>,
+): Steps<T> {
   walker.path.push(frame);
   const result = yield* steps();
   walker.path.pop();
@@ -311,8 +319,8 @@ function* framed<T>(
 function* within<T>(
   walker: Walker,
   reach: Reach,
-  steps: () => Generator<Reached, T, undefined>,
-): Generator<Reached, T, undefined> {
+  steps: () => Steps<T>,
+): Steps<T> {
   const around = walker.reach;
   walker.reach = reach;
   const result = yield* steps();
@@ -328,7 +336,7 @@ function* statements(
   list: readonly Stmt[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const ends: Ends = new Map();
   let at = scope;
   for (const [index, stmt] of list.entries()) {
@@ -350,7 +358,7 @@ function* statement(
   stmt: Stmt | null,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const ends = yield* statementEnds(walker, stmt, scope, filtered);
   const failed = ends.get('failed');
   if (failed === undefined) return ends;
@@ -365,7 +373,7 @@ function* statementEnds(
   stmt: Stmt | null,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   if (stmt === null) return next(scope);
   const stdoutRedirected =
     filtered || stmt.redirs.some((r) => stdoutToFile(walker.source, r));
@@ -608,7 +616,7 @@ function* substitutions(
   stmt: Stmt,
   node: unknown,
   scope: Scope,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   const found: (CmdSubst | ProcSubst)[] = [];
   walk(node, (child: Node) => {
     if (child.type !== 'CmdSubst' && child.type !== 'ProcSubst') {
@@ -643,8 +651,8 @@ function* substitutions(
 function* subshell(
   walker: Walker,
   scope: Scope,
-  steps: (own: Scope) => Generator<Reached, Ends, undefined>,
-): Generator<Reached, void, undefined> {
+  steps: (own: Scope) => Steps<Ends>,
+): Steps<void> {
   const own = clone(scope);
   own.exit.clear();
   const ends = yield* within(walker, { ...walker.reach, loops: 0 }, () =>
@@ -658,7 +666,7 @@ function* command(
   stmt: Stmt,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const cmd = stmt.cmd;
   if (cmd === null) return next(scope);
   feedGroup(walker, stmt, compoundLists(cmd), scope);
@@ -678,7 +686,8 @@ function* command(
       passStdin(walker, stmt, pipe ? [cmd.x] : [cmd.x, cmd.y]);
       if (pipe) {
         // Each side of a pipe runs in a subshell; the left side's stdout feeds the right.
-        if (cmd.y) walker.piped.set(cmd.y, literalOutput(walker, cmd.x, scope));
+        if (cmd.y)
+          walker.piped.set(cmd.y, yield* literalOutput(walker, cmd.x, scope));
         yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
           subshell(walker, scope, (own) => statement(walker, cmd.x, own, true)),
         );
@@ -933,7 +942,7 @@ function* andOr(
   cmd: BinaryCmd,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Tested, undefined> {
+): Steps<Tested> {
   const left = yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
     tested(walker, cmd.x, scope, filtered),
   );
@@ -959,7 +968,7 @@ function* tested(
   stmt: Stmt | null,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Tested, undefined> {
+): Steps<Tested> {
   if (
     stmt?.cmd?.type === 'BinaryCmd' &&
     (stmt.cmd.op === BinCmdOperator.AndStmt ||
@@ -1005,7 +1014,7 @@ function* condition(
   list: readonly Stmt[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Tested, undefined> {
+): Steps<Tested> {
   const jumped: Ends = new Map();
   let at = scope;
   for (const [index, stmt] of list.entries()) {
@@ -1036,7 +1045,7 @@ function* ifClause(
   cmd: IfClause,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const checked = yield* condition(walker, cmd.cond, scope, filtered);
   const ends = checked.jumped;
   if (checked.passed !== undefined)
@@ -1069,7 +1078,7 @@ function* caseClause(
   cmd: CaseClause,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   yield* substitutions(walker, stmt, cmd.word, scope);
   const ends: Ends = new Map();
   let trying: Scope | undefined = scope;
@@ -1110,8 +1119,8 @@ interface Round {
 function* round(
   walker: Walker,
   scope: Scope,
-  steps: (at: Scope) => Generator<Reached, Ends, undefined>,
-): Generator<Reached, Round, undefined> {
+  steps: (at: Scope) => Steps<Ends>,
+): Steps<Round> {
   return rounded(yield* within(walker, inLoop(walker), () => steps(scope)));
 }
 
@@ -1148,8 +1157,8 @@ function outOfLoop(edge: Edge): Edge {
 function* mayRepeat(
   walker: Walker,
   scope: Scope,
-  steps: (at: Scope) => Generator<Reached, Ends, undefined>,
-): Generator<Reached, Ends, undefined> {
+  steps: (at: Scope) => Steps<Ends>,
+): Steps<Ends> {
   return yield* loop(walker, scope, function* (head) {
     const stops = clone(head);
     return { ...(yield* round(walker, head, steps)), stops };
@@ -1167,13 +1176,13 @@ interface Lap extends Round {
 function* loop(
   walker: Walker,
   scope: Scope,
-  lap: (head: Scope) => Generator<Reached, Lap, undefined>,
-): Generator<Reached, Ends, undefined> {
+  lap: (head: Scope) => Steps<Lap>,
+): Steps<Ends> {
   const around = walker.memo;
   const memo = reached(around);
   walker.memo = memo;
   try {
-    const head = fixpoint(walker, memo, scope, function* (at) {
+    const head = yield* fixpoint(walker, memo, scope, function* (at) {
       return (yield* lap(at)).again;
     });
     memo.head = clone(head);
@@ -1213,12 +1222,12 @@ const LOOP_PASSES = 16;
 // is that fixpoint already. Each loop then walks its body about once per pass of the loop
 // around it, where starting from `entry` walked it once per pass of its own fixpoint, a
 // cost that multiplied with each loop in a loop.
-function fixpoint(
+function* fixpoint(
   walker: Walker,
   memo: LoopMemo,
   entry: Scope,
-  again: (head: Scope) => Generator<Reached, Scope | undefined, undefined>,
-): Scope {
+  again: (head: Scope) => Steps<Scope | undefined>,
+): Generator<NpmLoad, Scope, NpmParser> {
   const silent = walker.silent;
   walker.silent = true;
   try {
@@ -1226,7 +1235,7 @@ function fixpoint(
     if (memo.head !== undefined && same(head, memo.head)) return head;
     for (let pass = 1; ; pass += 1) {
       memo.visits = 0;
-      const widened = join(head, drain(again(clone(head))));
+      const widened = join(head, yield* drain(again(clone(head))));
       if (same(widened, head)) return head;
       head = pass < LOOP_PASSES ? widened : unread(walker, widened);
     }
@@ -1235,11 +1244,15 @@ function fixpoint(
   }
 }
 
-// What `steps` returns once it runs to its end, with what it yields dropped.
-function drain<T>(steps: Generator<Reached, T, undefined>): T {
-  for (;;) {
-    const step = steps.next();
+// What `steps` returns once it runs to its end, with the items it yields dropped and its
+// request for npm's parser passed on.
+function* drain<T>(steps: Steps<T>): Generator<NpmLoad, T, NpmParser> {
+  for (let step = steps.next(); ;) {
     if (step.done) return step.value;
+    step =
+      step.value.kind === 'npm-load'
+        ? steps.next(yield step.value)
+        : steps.next();
   }
 }
 
@@ -1250,7 +1263,7 @@ function* arithmetic(
   stmt: Stmt,
   expr: ArithmExpr | null,
   scope: Scope,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   if (expr === null) return;
   if (hidesWrites(walker, [expr], scope)) forgetAll(scope);
   yield* substitutions(walker, stmt, expr, scope);
@@ -1474,13 +1487,20 @@ function moved(
   return at;
 }
 
-function program(
+// npm's parser for the walk of the line: on the first npm or npx it reads, the walk asks
+// its driver (ShellLine.walk) for it, and every script of the line keeps the answer.
+function* npmParser(walker: Walker): Generator<NpmLoad, NpmParser, NpmParser> {
+  walker.npm.parser ??= yield NPM_LOAD;
+  return walker.npm.parser;
+}
+
+function* program(
   walker: Walker,
   given: readonly Lexeme[],
   scope: Known,
   table: typeof WRAPPERS = WRAPPERS,
   timed = false,
-): Found {
+): Generator<NpmLoad, Found, NpmParser> {
   let words = given;
   const written = (i: number) => nodeText(walker.source, words[i]!.node);
   const wrappers: Taken[] = [];
@@ -1511,7 +1531,10 @@ function program(
     )
       break;
     if (wrapper.kind === 'npm') npm = true;
-    const next = unwrap(wrapper, words, at + 1, written);
+    const next =
+      wrapper.kind === 'npm'
+        ? npmRunner(yield* npmParser(walker), wrapper, words, at + 1)
+        : unwrap(wrapper, words, at + 1, written);
     if (next === null) break;
     if (next.kind === 'unknown-option')
       return found({ kind: 'unknown-option' });
@@ -1717,7 +1740,7 @@ function* call(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const words = lexemes(walker.source, args, scope);
   const respelled =
     arrayCommand(walker, args, scope) ?? aliasCommand(walker, args, scope);
@@ -1775,9 +1798,9 @@ function* programCall(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const timed = walker.timed.has(stmt);
-  const found = program(walker, given, scope, WRAPPERS, timed);
+  const found = yield* program(walker, given, scope, WRAPPERS, timed);
   const { words } = found;
   const split = splitCommand(walker, words, found, assigns, scope);
   if (split !== null) {
@@ -1868,7 +1891,7 @@ function* programRuns(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   if (found.runs?.kind === 'split' && found.runs.script !== null) {
     const env = simpleCommand(
       walker,
@@ -2031,7 +2054,7 @@ function* functionRuns(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   if (called.kind === 'unknown') return yield* unknownCall(walker, by, scope);
   if (called.kind === 'any') return unreadEnds(walker, scope, OUTSIDE);
   return yield* functionCall(
@@ -2058,7 +2081,7 @@ function* clauseCall(
   scope: Scope,
   filtered: boolean,
   clause: (scope: Scope) => Ends,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const other = clone(scope);
   // A function a script the walk did not read may have declared: that script was
   // reported where it ran, and the call leaves the scope as it does.
@@ -2177,7 +2200,7 @@ function* functionCall(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   if (walker.calls >= CALL_DEPTH) {
     yield { kind: 'unwalked', reason: 'depth', by };
     return unreadEnds(walker, scope, OUTSIDE);
@@ -2186,6 +2209,7 @@ function* functionCall(
   const body: Walker = {
     parser: walker.parser,
     files: walker.files,
+    npm: walker.npm,
     interactive: walker.interactive,
     source: declaration.source,
     depth: walker.depth,
@@ -2251,7 +2275,7 @@ function* unknownCall(
   walker: Walker,
   by: ProgramCommand,
   scope: Scope,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   yield { kind: 'unwalked', reason: 'unknown-text', by };
   return unreadEnds(walker, scope, OUTSIDE);
 }
@@ -2269,10 +2293,10 @@ function* builtinCall(
   assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   // A program such as nohup or timeout runs a builtin in a child process: this shell
   // stays in its folder.
-  const kept = program(
+  const kept = yield* program(
     walker,
     words,
     scope,
@@ -2322,8 +2346,8 @@ function* posixlyPrefixed(
   prefix: Word | undefined,
   special: boolean,
   scope: Scope,
-  runs: () => Generator<Reached, Ends, undefined>,
-): Generator<Reached, Ends, undefined> {
+  runs: () => Steps<Ends>,
+): Steps<Ends> {
   if (prefix === undefined || !isBashOptions(scope.options))
     return yield* runs();
   if (special) {
@@ -2356,7 +2380,7 @@ function* builtinRuns(
   scope: Scope,
   filtered: boolean,
   wrappers: WrapperNames,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const name = builtin[0]?.written ?? '';
   const edges = jumps(walker, builtin);
   if (edges !== null)
@@ -2665,7 +2689,7 @@ function* runner(
   by: ProgramCommand,
   known: Known,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   if (runs.kind === 'unknown-option' || runs.kind === 'npm-environment') {
     yield { kind: 'unwalked', reason: runs.kind, by };
     return;
@@ -2874,7 +2898,7 @@ function* trap(
   by: ProgramCommand,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   const operands = words.slice(words[1]?.written === '--' ? 2 : 1);
   const [action] = operands;
   if (action === undefined || /^-./.test(action.written)) return;
@@ -3007,7 +3031,7 @@ function* reread(
   filtered: boolean,
   by: ProgramCommand | UnknownProgramCommand,
   path: string | null = null,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   if (walker.rereads >= NESTED_DEPTH) {
     // A known program word reads the text; an array in the program's place leaves it
     // unknown, so the command is yielded as one whose program the walk cannot name.
@@ -3023,6 +3047,7 @@ function* reread(
     {
       parser: walker.parser,
       files: walker.files,
+      npm: walker.npm,
       interactive: walker.interactive,
       depth: walker.depth,
       filtered,
@@ -3235,7 +3260,7 @@ function* sourceFile(
   scope: Scope,
   filtered: boolean,
   wrappers: WrapperNames,
-): Generator<Reached, Ends, undefined> {
+): Steps<Ends> {
   const name = builtin[0]?.written ?? '';
   const after = sourcePrefix(walker, name, assigns, scope, wrappers);
   const { options } = scope;
@@ -3244,7 +3269,7 @@ function* sourceFile(
     options.variant === 'zsh'
       ? { loops: 0, function: true }
       : { ...walker.reach, function: true };
-  const unwalked = function* (): Generator<Reached, Ends, undefined> {
+  const unwalked = function* (): Steps<Ends> {
     yield { kind: 'unwalked', reason: 'unknown-text', by: command };
     return after(unreadEnds(walker, scope, { ...reach, function: false }));
   };
@@ -3500,7 +3525,7 @@ function* nested(
   filtered: boolean,
   by: ProgramCommand,
   startup: Startup = { files: NO_FILES, options: NO_FLAGS, interactive: false },
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
   if (walker.silent) return;
   if (walker.depth >= NESTED_DEPTH) {
@@ -3535,6 +3560,7 @@ function* nested(
     {
       parser: walker.parser,
       files: walker.files,
+      npm: walker.npm,
       interactive: startup.interactive,
       depth: walker.depth + 1,
       filtered,
@@ -3561,7 +3587,7 @@ function* startupFiles(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
-): Generator<Reached, Scope, undefined> {
+): Steps<Scope> {
   const { files } = startup;
   if (files.kind === 'unknown') {
     yield { kind: 'unwalked', reason: 'unknown-text', by };
@@ -3599,7 +3625,7 @@ function* startupTries(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
-): Generator<Reached, Scope | null, undefined> {
+): Steps<Scope | null> {
   if (tries.paths.length === 0) return at;
   const unwalked = { kind: 'unwalked', reason: 'unknown-text', by } as const;
   const { files } = walker;
@@ -3660,13 +3686,14 @@ function* startupFile(
   startup: Startup,
   start: NestedStart,
   filtered: boolean,
-): Generator<Reached, Scope | null, undefined> {
+): Steps<Scope | null> {
   const tree = fileTree(walker, path, text, scope.options.variant);
   if (tree === null) return null;
   const ends = yield* within(walker, { loops: 0, function: true }, () =>
     walkScript(tree, text, scope, {
       parser: walker.parser,
       files: walker.files,
+      npm: walker.npm,
       interactive: startup.interactive,
       depth: walker.depth + 1,
       filtered,
@@ -3694,7 +3721,7 @@ function* runs(
   by: ProgramCommand,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   const name = by.name;
   const cwd = by.place.kind === 'local' ? by.place.cwd : null;
   const shell = SHELL_LANGUAGES.get(name);
@@ -3877,7 +3904,7 @@ function* runs(
     }
     if (at === null) return;
     const inside = words.slice(at.at);
-    const found = program(walker, inside, scope);
+    const found = yield* program(walker, inside, scope);
     const command = found.words.slice(found.at);
     const variant = SHELL_LANGUAGES.get(baseName(command[0]?.written ?? ''));
     const container = {
@@ -3921,10 +3948,10 @@ function* started(
   cwd: string | null,
   scope: Scope,
   filtered: boolean,
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   if (given.length === 0) return;
   const child = { ...clone(scope), cwd };
-  const found = program(walker, given, child);
+  const found = yield* program(walker, given, child);
   const { words } = found;
   const split = splitCommand(walker, words, found, [], child);
   if (split !== null) {
@@ -4011,14 +4038,14 @@ function changeFolder(
 // The text a statement writes to stdout when the command says it in full: the heredoc
 // or here-string of a bare `cat`, the words of an `echo`, or a `printf` of literal text.
 // Null for anything else, which the walk does not know.
-function literalOutput(
+function* literalOutput(
   walker: Walker,
   stmt: Stmt | null,
   scope: Scope,
-): string | null {
+): Generator<NpmLoad, string | null, NpmParser> {
   if (stmt?.cmd?.type !== 'CallExpr' || stmt.cmd.args.length === 0) return null;
   const words = lexemes(walker.source, stmt.cmd.args, scope);
-  const found = program(walker, words, scope);
+  const found = yield* program(walker, words, scope);
   if (found.runs !== null) return null;
   const [name, ...operands] = found.words.slice(found.at);
   if (name?.written === 'cat') {
@@ -4061,7 +4088,7 @@ function* nestedShell(
   filtered: boolean,
   by: ProgramCommand,
   shell: 'named' | 'login' = 'named',
-): Generator<Reached, void, undefined> {
+): Steps<void> {
   const flags = argv0(shellFlags(variant, values(words)), by);
   const { runsString, readsStdin } = flags;
   if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };

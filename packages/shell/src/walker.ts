@@ -1,8 +1,10 @@
 // A walker: where the walk stands in a script, and the paths out of a statement.
 import type { File, Stmt } from 'sh-syntax/sync';
 
+import type { NpmLoad, NpmParser } from './npm-exec.ts';
 import type {
   PathFrame,
+  Reached,
   RemotePlace,
   Script,
   Substitution,
@@ -111,10 +113,21 @@ interface ParsedFile {
   readonly file: File;
 }
 
+// The steps of a walk that returns `T`: the items it reaches and its request for npm's
+// parser (NPM_LOAD), whose answer the driver gives back to `next`.
+export type Steps<T> = Generator<Reached | NpmLoad, T, NpmParser>;
+
+// npm's parser once the walk of a line has asked for it (null before), shared by every
+// script of the line.
+export interface NpmSlot {
+  parser: NpmParser | null;
+}
+
 export interface Walker {
   readonly parser: ShellParser;
   // The host's file reader (Start.read), null without one.
   readonly files: HostFiles | null;
+  readonly npm: NpmSlot;
   // Whether the shell is interactive (-i), null where the walk does not know.
   readonly interactive: boolean | null;
   readonly source: Buffer;
