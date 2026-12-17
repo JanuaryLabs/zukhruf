@@ -264,15 +264,15 @@ datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
 ## The same concepts in other systems
 
-| Concept                              | Other systems                                                                                                                                |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Level from the HTTP status           | Serilog.AspNetCore `RequestLoggingOptions.GetLevel`; the OpenTelemetry HTTP semantic conventions (a 4xx leaves a server span's status unset) |
-| One request-logging middleware       | ASP.NET Core `app.UseHttpLogging()`; Serilog `app.UseSerilogRequestLogging()`                                                                |
-| Fields on every event                | pino `base` (`pino.d.ts:635`); Go `slog.Logger.With`                                                                                         |
-| Keep every key of an error           | pino-std-serializers `err` copies each own key and the members of an `AggregateError` (`lib/err.js:24-37`)                                   |
-| Trace ids on log records             | `@opentelemetry/instrumentation-pino` reads `trace.getSpan(context.active())` (`instrumentation.mjs:80`)                                     |
-| Sinks and a report of their failures | Serilog sinks and `SelfLog`; the OpenTelemetry `BatchLogRecordProcessor`                                                                     |
-| One event for a unit of work         | evlog `withEvlog` (Workers only, `dist/workers.d.mts:107`); OpenTelemetry `tracer.startActiveSpan(name, fn)`; .NET `ILogger.BeginScope`      |
+| Concept                              | Other systems                                                                                                                                                  |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Level from the HTTP status           | Serilog.AspNetCore `RequestLoggingOptions.GetLevel`; the OpenTelemetry HTTP semantic conventions (a 4xx leaves a server span's status unset)                   |
+| One request-logging middleware       | ASP.NET Core `app.UseHttpLogging()`; Serilog `app.UseSerilogRequestLogging()`                                                                                  |
+| Event fields                         | pino `base` (`pino.d.ts:635`) puts fields on every line; Go `slog.Logger.With`. `eventFields()` reaches request and `withWideEvent()` events only, until #9041 |
+| Keep every key of an error           | pino-std-serializers `err` copies each own key and the members of an `AggregateError` (`lib/err.js:24-37`)                                                     |
+| Trace ids on log records             | `@opentelemetry/instrumentation-pino` reads `trace.getSpan(context.active())` (`instrumentation.mjs:80`)                                                       |
+| Sinks and a report of their failures | Serilog sinks and `SelfLog`; the OpenTelemetry `BatchLogRecordProcessor`                                                                                       |
+| One event for a unit of work         | evlog `withEvlog` (Workers only, `dist/workers.d.mts:107`); OpenTelemetry `tracer.startActiveSpan(name, fn)`; .NET `ILogger.BeginScope`                        |
 
 ## Why no npm package does this
 
