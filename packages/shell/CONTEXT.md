@@ -83,7 +83,7 @@ What the host knows about where the line runs: the folder, the exported environm
 _Avoid_: Context, options
 
 **Place**:
-Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, after a `cd` that no `&&`, `||` or condition tests, which may fail and stay where it was, once paths in two folders meet, after a text the walk does not read such as `eval "$x"` or `$x` as the program word, after a call of a function it cannot read, past the loop and call limits, for `sudo -i` and `-R`, `su -l`, and `pnpm -r`, `-w` and `--filter`), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
+Where a simple command runs. A **local place** has a folder (null once a `cd` goes where the text does not say, after a `cd` that no `&&`, `||` or condition tests, which may fail and stay where it was, unless errexit ends the shell there, once paths in two folders meet, after a text the walk does not read such as `eval "$x"` or `$x` as the program word, after a call of a function it cannot read, past the loop and call limits, for `sudo -i` and `-R`, `su -l`, and `pnpm -r`, `-w` and `--filter`), the environment the program starts with, and the shell variables. A **remote place** is the host of `ssh` or a container of `docker run|exec`; the line says nothing of its folder or environment.
 _Avoid_: Machine (shell-lex's word), host
 
 **Environment**:
@@ -109,7 +109,7 @@ The scope where paths meet: a fact they give one value keeps it, and one they gi
 _Avoid_: Merge, union (a union keeps both values, the join keeps neither)
 
 **Shell options** (of the scope):
-The options the walk reads, as one value whose fields are those of the shell's variant (bash and sh, zsh, mksh), each on, off or unknown: allexport, the physical path of cd (zsh's chase_links and chase_dots), cdable_vars, bash's POSIX mode, lastpipe, sourcepath and nocasematch, zsh's magic_equal_subst, equals, local_options, sh_option_letters, rcs, posix_builtins and path_dirs. The value is the one place the shell's variant lives. One reader fills it from every source, from the start environment's SHELLOPTS to a function's `local -`, and reads each command that sets options with that command's own argument grammar (ADR 0011). bash's POSIX mode follows POSIXLY_CORRECT wherever the variable changes, and SHELLOPTS and BASHOPTS are mirrors of the live options, whose text the walk does not know.
+The options the walk reads, as one value whose fields are those of the shell's variant (bash and sh, zsh, mksh), each on, off or unknown: allexport, errexit, the physical path of cd (zsh's chase_links and chase_dots), cdable_vars, bash's POSIX mode, lastpipe, sourcepath and nocasematch, zsh's magic_equal_subst, equals, local_options, sh_option_letters, rcs, posix_builtins and path_dirs. The value is the one place the shell's variant lives. One reader fills it from every source, from the start environment's SHELLOPTS to a function's `local -`, and reads each command that sets options with that command's own argument grammar (ADR 0011). bash's POSIX mode follows POSIXLY_CORRECT wherever the variable changes, and SHELLOPTS and BASHOPTS are mirrors of the live options, whose text the walk does not know.
 _Avoid_: Flags, settings
 
 **Maintained variable**:

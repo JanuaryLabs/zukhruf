@@ -67,6 +67,7 @@ import {
   isBashOptions,
   sameOptions,
   startOptions,
+  substituted,
 } from './options.ts';
 import type {
   Assignment,
@@ -318,6 +319,7 @@ function* walkScript(
     silent,
     expands: null,
     memo,
+    ignoresErrexit: outer?.ignoresErrexit ?? false,
   };
   const ends = yield* statements(walker, file.stmts, scope, filtered);
   // A shell's own script ends where it exits, on any path; eval's text, an alias or env -S
@@ -338,6 +340,21 @@ function* framed<T>(
   walker.path.pop();
   return result;
 }
+
+// Walks `steps` where errexit is ignored (see Walker.ignoresErrexit).
+function* ignoringErrexit<T>(walker: Walker, steps: () => Steps<T>): Steps<T> {
+  const around = walker.ignoresErrexit;
+  walker.ignoresErrexit = true;
+  const result = yield* steps();
+  walker.ignoresErrexit = around;
+  return result;
+}
+
+// Whether a command that failed, leaving `failed`, ends the shell: errexit holds there
+// and the walk does not stand where it is ignored. Where errexit is not known, the paths
+// run on, as they do with it off.
+const errexits = (walker: Walker, failed: Scope): boolean =>
+  !walker.ignoresErrexit && failed.options.errexit === true;
 
 // Walks `steps` with the jumps of its commands going where `reach` says.
 function* within<T>(
@@ -376,7 +393,8 @@ function* statements(
   return merge(ends, next(at));
 }
 
-// The paths out of a statement, where one known to fail goes on as any other does.
+// The paths out of a statement, where one known to fail goes on as any other does, or
+// ends the shell under errexit: after `set -e; cd X;` the next command runs only in X.
 function* statement(
   walker: Walker,
   stmt: Stmt | null,
@@ -384,10 +402,15 @@ function* statement(
   filtered: boolean,
 ): Steps<Ends> {
   const ends = yield* statementEnds(walker, stmt, scope, filtered);
-  for (const edge of ['failed', 'passed'] as const) {
-    const known = take(ends, edge);
-    if (known !== undefined) add(ends, 'next', known);
-  }
+  const passed = take(ends, 'passed');
+  if (passed !== undefined) add(ends, 'next', passed);
+  const failed = take(ends, 'failed');
+  if (failed !== undefined)
+    add(
+      ends,
+      !stmt?.negated && errexits(walker, failed) ? 'exit' : 'next',
+      failed,
+    );
   return ends;
 }
 
@@ -421,7 +444,11 @@ function* statementEnds(
   if (!stmt.cmd) return next(scope);
   if (!stmt.background) {
     const before = optionVariables(scope);
-    const ends = yield* command(walker, stmt, scope, stdoutRedirected);
+    const ends = stmt.negated
+      ? yield* ignoringErrexit(walker, () =>
+          command(walker, stmt, scope, stdoutRedirected),
+        )
+      : yield* command(walker, stmt, scope, stdoutRedirected);
     for (const at of ends.values()) optionsWritten(before, at);
     return ends;
   }
@@ -674,9 +701,10 @@ function* substitutions(
     const { path, substitution } = walker;
     walker.substitution = { stmt, path: [...path], outer: substitution };
     walker.path = [];
-    yield* subshell(walker, scope, (own) =>
-      statements(walker, child.stmts, own, true),
-    );
+    yield* subshell(walker, scope, (own) => {
+      own.options = substituted(own.options);
+      return statements(walker, child.stmts, own, true);
+    });
     walker.path = path;
     walker.substitution = substitution;
   }
@@ -753,13 +781,18 @@ function* command(
         );
         return next(scope);
       }
-      const { passed, failed, jumped } = yield* andOr(
+      const { passed, failedBefore, failedLast, jumped } = yield* andOr(
         walker,
         cmd,
         scope,
         filtered,
       );
-      return falling(jumped, join(passed, failed));
+      for (const at of [passed, failedBefore])
+        if (at !== undefined) add(jumped, 'next', at);
+      // Under errexit the shell ends where the last part ran and failed.
+      if (failedLast !== undefined)
+        add(jumped, errexits(walker, failedLast) ? 'exit' : 'next', failedLast);
+      return jumped;
     }
     case 'Subshell':
       yield* subshell(walker, scope, (own) =>
@@ -981,6 +1014,15 @@ interface Tested {
   readonly jumped: Ends;
 }
 
+// The paths out of an `&&` or `||` list by its status, with those where it fails apart by
+// the part that failed: one before the last, where errexit is ignored, or the last.
+interface AndOr {
+  readonly passed: Scope | undefined;
+  readonly failedBefore: Scope | undefined;
+  readonly failedLast: Scope | undefined;
+  readonly jumped: Ends;
+}
+
 // `a && b` and `a || b`: b runs on the paths where a passes (`&&`) or fails (`||`), and
 // the list passes or fails by the status of the part that ran last. The walk cannot tell a
 // command's status, so both come out of each command, and a list in a list (mvdan/sh
@@ -990,23 +1032,29 @@ function* andOr(
   cmd: BinaryCmd,
   scope: Scope,
   filtered: boolean,
-): Steps<Tested> {
+): Steps<AndOr> {
   const left = yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
-    tested(walker, cmd.x, scope, filtered),
+    ignoringErrexit(walker, () => tested(walker, cmd.x, scope, filtered)),
   );
   const and = cmd.op === BinCmdOperator.AndStmt;
   const through = and ? left.passed : left.failed;
+  const failedBefore = and ? left.failed : undefined;
   if (through === undefined)
-    return and
-      ? { ...left, passed: undefined }
-      : { ...left, failed: undefined };
+    return {
+      passed: and ? undefined : left.passed,
+      failedBefore,
+      failedLast: undefined,
+      jumped: left.jumped,
+    };
   const right = yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
     tested(walker, cmd.y, through, filtered),
   );
-  const jumped = merge(left.jumped, right.jumped);
-  return and
-    ? { passed: right.passed, failed: join(left.failed, right.failed), jumped }
-    : { passed: join(left.passed, right.passed), failed: right.failed, jumped };
+  return {
+    passed: and ? right.passed : join(left.passed, right.passed),
+    failedBefore,
+    failedLast: right.failed,
+    jumped: merge(left.jumped, right.jumped),
+  };
 }
 
 // A part of an `&&` or `||` list by its status: a list in it keeps them apart (swapped by
@@ -1026,9 +1074,10 @@ function* tested(
   ) {
     passStdin(walker, stmt, [stmt.cmd.x, stmt.cmd.y]);
     const list = yield* andOr(walker, stmt.cmd, scope, filtered);
+    const failed = join(list.failedBefore, list.failedLast);
     return stmt.negated
-      ? { passed: list.failed, failed: list.passed, jumped: list.jumped }
-      : list;
+      ? { passed: failed, failed: list.passed, jumped: list.jumped }
+      : { passed: list.passed, failed, jumped: list.jumped };
   }
   const cwd = scope.cwd;
   const folderVariables = ['PWD', 'OLDPWD'].map(
@@ -1069,14 +1118,15 @@ function* condition(
   let at = scope;
   for (const [index, stmt] of list.entries()) {
     const frame: PathFrame = { kind: 'list', list, index };
+    // Errexit is ignored in every command of a condition.
     if (index === list.length - 1) {
       const status = yield* framed(walker, frame, () =>
-        tested(walker, stmt, at, filtered),
+        ignoringErrexit(walker, () => tested(walker, stmt, at, filtered)),
       );
       return { ...status, jumped: merge(jumped, status.jumped) };
     }
     const out = yield* framed(walker, frame, () =>
-      statement(walker, stmt, at, filtered),
+      ignoringErrexit(walker, () => statement(walker, stmt, at, filtered)),
     );
     const fallen = take(out, 'next');
     merge(jumped, out);
@@ -2567,6 +2617,7 @@ function* functionBody(
     silent: walker.silent,
     expands: declaration.aliases,
     memo: walker.memo,
+    ignoresErrexit: walker.ignoresErrexit,
   };
   // The call's own assignments (`x=git f`) hold for the call, exported to what it runs,
   // as a `local -x` would (bash 5.3, and sh).

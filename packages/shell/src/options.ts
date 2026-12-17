@@ -10,8 +10,9 @@ export type OptionState = boolean | null;
 // each option is the join of the two shells' states, and dash, which has none of
 // physical, cdable_vars and lastpipe, and is always in POSIX mode, leaves each at its
 // default unless bash may turn it on. `allexport` (set -a) exports each variable written
-// after it; `physical` (set -P) makes cd go by the links on disk; `posix` (set -o posix)
-// is bash's POSIX mode, which POSIXLY_CORRECT also turns on and off (variables.c
+// after it; `errexit` (set -e) ends the shell where a command fails, outside the places
+// POSIX XCU 2.8.1 names (see Walker.ignoresErrexit); `physical` (set -P) makes cd go by
+// the links on disk; `posix` (set -o posix) is bash's POSIX mode, which POSIXLY_CORRECT also turns on and off (variables.c
 // sv_strict_posix); `cdableVars` (shopt cdable_vars) lets cd go where a variable says;
 // `lastpipe` (shopt lastpipe) runs the last command of a pipe in this shell;
 // `sourcepath` (shopt sourcepath, on as bash starts) makes `.` and `source` look a name
@@ -23,6 +24,7 @@ export type OptionState = boolean | null;
 export interface BashOptions {
   readonly variant: 'bash' | 'posix';
   readonly allexport: OptionState;
+  readonly errexit: OptionState;
   readonly physical: OptionState;
   readonly posix: OptionState;
   readonly cdableVars: OptionState;
@@ -31,8 +33,8 @@ export interface BashOptions {
   readonly nocasematch: OptionState;
 }
 
-// zsh 5.9.1: all_export, chase_links (cd goes by the links), chase_dots (a `..` goes by
-// the links), cdable_vars, magic_equal_subst (a `~` after the `=` of a word shaped as an
+// zsh 5.9.1: all_export, err_exit, chase_links (cd goes by the links), chase_dots (a `..`
+// goes by the links), cdable_vars, magic_equal_subst (a `~` after the `=` of a word shaped as an
 // assignment expands), local_options (a function's return gives back the options it
 // was called with, Src/exec.c doshfunc) and sh_option_letters (the letters of `set` and
 // setopt are ksh's, where -T is traps_async and -w is no option; zshoptions(1) SINGLE
@@ -52,6 +54,7 @@ export interface BashOptions {
 export interface ZshOptions {
   readonly variant: 'zsh';
   readonly allexport: OptionState;
+  readonly errexit: OptionState;
   readonly chaseLinks: OptionState;
   readonly chaseDots: OptionState;
   readonly cdableVars: OptionState;
@@ -66,14 +69,28 @@ export interface ZshOptions {
   readonly globSubst: OptionState;
 }
 
-// mksh R59c: allexport (set -a) and physical (set -o physical). Not probed.
+// mksh R59c: allexport (set -a), errexit (set -e) and physical (set -o physical). Not
+// probed.
 export interface MkshOptions {
   readonly variant: 'mksh';
   readonly allexport: OptionState;
+  readonly errexit: OptionState;
   readonly physical: OptionState;
 }
 
 export type ShellOptions = BashOptions | ZshOptions | MkshOptions;
+
+// The options of a command substitution: bash clears errexit in one outside POSIX mode
+// (bash(1) `set -e`; inherit_errexit, which the walk does not hold, keeps it), and mksh,
+// not probed, is taken to clear it, the state under which more paths run; zsh, dash and
+// bash in POSIX mode keep it (probed: `set -e; x=$(cd /nope; pwd)` sets x in bash and
+// ends zsh, dash and bash as sh).
+export function substituted(options: ShellOptions): ShellOptions {
+  if (options.variant === 'zsh' || options.errexit === false) return options;
+  if (options.variant === 'mksh') return { ...options, errexit: false };
+  if (options.posix === true) return options;
+  return { ...options, errexit: options.posix === false ? false : null };
+}
 
 // Whether `options` are bash's, which sh (the 'posix' variant) holds too.
 export const isBashOptions = (options: ShellOptions): options is BashOptions =>
@@ -86,6 +103,7 @@ type Field = BashField | ZshField | MkshField;
 
 const BASH_FIELDS: readonly BashField[] = [
   'allexport',
+  'errexit',
   'physical',
   'posix',
   'cdableVars',
@@ -95,6 +113,7 @@ const BASH_FIELDS: readonly BashField[] = [
 ];
 const ZSH_FIELDS: readonly ZshField[] = [
   'allexport',
+  'errexit',
   'chaseLinks',
   'chaseDots',
   'cdableVars',
@@ -108,7 +127,7 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'shWordSplit',
   'globSubst',
 ];
-const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'physical'];
+const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'errexit', 'physical'];
 
 const ALL_FIELDS: readonly Field[] = [
   ...BASH_FIELDS,
@@ -179,6 +198,7 @@ export const forgetOptions = (options: ShellOptions): ShellOptions =>
 export const ZSH_DEFAULTS: ZshOptions = {
   variant: 'zsh',
   allexport: false,
+  errexit: false,
   chaseLinks: false,
   chaseDots: false,
   cdableVars: false,
@@ -195,10 +215,12 @@ export const ZSH_DEFAULTS: ZshOptions = {
 
 function defaults(variant: ShellVariant): ShellOptions {
   if (variant === 'zsh') return ZSH_DEFAULTS;
-  if (variant === 'mksh') return { variant, allexport: false, physical: false };
+  if (variant === 'mksh')
+    return { variant, allexport: false, errexit: false, physical: false };
   return {
     variant,
     allexport: false,
+    errexit: false,
     physical: false,
     posix: variant === 'posix',
     cdableVars: false,
@@ -247,6 +269,7 @@ export function startOptions(
   return {
     ...options,
     allexport: turns(shellopts('allexport')),
+    errexit: turns(shellopts('errexit')),
     physical: turns(shellopts('physical')),
     posix,
     cdableVars: turns(bashopts('cdable_vars')),
@@ -276,6 +299,7 @@ export function flagged(
   return {
     ...options,
     allexport: keep(start.allexport, options.allexport),
+    errexit: keep(start.errexit, options.errexit),
     physical: keep(start.physical, options.physical),
     posix: keep(start.posix, options.posix),
     cdableVars: keep(start.cdableVars, options.cdableVars),
@@ -302,18 +326,19 @@ const given = (
 const LETTERS: Readonly<
   Record<ShellVariant | 'zsh-sh', Readonly<Record<string, Field>>>
 > = {
-  bash: { a: 'allexport', P: 'physical' },
-  posix: { a: 'allexport', P: 'physical' },
-  mksh: { a: 'allexport' },
+  bash: { a: 'allexport', e: 'errexit', P: 'physical' },
+  posix: { a: 'allexport', e: 'errexit', P: 'physical' },
+  mksh: { a: 'allexport', e: 'errexit' },
   zsh: {
     a: 'allexport',
+    e: 'errexit',
     w: 'chaseLinks',
     T: 'cdableVars',
     f: 'rcs',
     Q: 'pathDirs',
     y: 'shWordSplit',
   },
-  'zsh-sh': { a: 'allexport' },
+  'zsh-sh': { a: 'allexport', e: 'errexit' },
 };
 
 // The field a `set -o` name, a shopt name or a setopt name sets, and whether the name
@@ -344,6 +369,7 @@ function named(
 
 const BASH_SET: Readonly<Record<string, Field>> = {
   allexport: 'allexport',
+  errexit: 'errexit',
   physical: 'physical',
   posix: 'posix',
 };
@@ -358,6 +384,7 @@ const BASH_SHOPT: Readonly<Record<string, Field>> = {
 // chase_links (ksh and bash compatibility).
 const ZSH_NAMES: Readonly<Record<string, Field>> = {
   allexport: 'allexport',
+  errexit: 'errexit',
   chaselinks: 'chaseLinks',
   physical: 'chaseLinks',
   shoptionletters: 'shOptionLetters',
@@ -441,7 +468,13 @@ export function forgetNamed(
         sourcepath: null,
         nocasematch: null,
       }
-    : { ...options, allexport: null, physical: null, posix: null };
+    : {
+        ...options,
+        allexport: null,
+        errexit: null,
+        physical: null,
+        posix: null,
+      };
 }
 
 // The options a function's return gives back from `saved`: zsh's local_options gives back

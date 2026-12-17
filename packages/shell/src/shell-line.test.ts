@@ -4756,6 +4756,481 @@ suite('folder', () => {
       }),
   );
 
+  // Under errexit a cd that fails ends the shell, outside the places POSIX XCU 2.8.1 and
+  // bash(1) `set -e` ignore it. Each comment gives what bash 5.3.9, zsh 5.9.1 -f, dash
+  // 0.5.13 and bash as sh printed (box.sh of impl-8849-opts; /a is a folder, /nope none).
+  void test.each(
+    [
+      // bash: /a
+      [
+        'set -e',
+        'bash',
+        'set -e; cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // zsh: /a
+      ['set -e', 'zsh', 'set -e; cd /a; pwd', START, '0:zsh /a inherited pwd'],
+      // dash: /a; sh: /a
+      [
+        'set -e',
+        'posix',
+        'set -e; cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'set -o errexit',
+        'bash',
+        'set -o errexit; cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // zsh: /a
+      [
+        'setopt err_exit',
+        'zsh',
+        'setopt err_exit; cd /a; pwd',
+        START,
+        '0:zsh /a inherited pwd',
+      ],
+      // dash: /a; sh: /a
+      [
+        'set -o errexit',
+        'posix',
+        'set -o errexit; cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'set -eu',
+        'bash',
+        'set -eu; cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'bash -e -c',
+        'bash',
+        "bash -e -c 'cd /a; pwd'",
+        START,
+        '1:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'bash -o errexit -c',
+        'bash',
+        "bash -o errexit -c 'cd /a; pwd'",
+        START,
+        '1:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'sh -e -c',
+        'bash',
+        "sh -e -c 'cd /a; pwd'",
+        START,
+        '1:posix /a inherited pwd',
+      ],
+      // bash: /a; with /nope it prints only cd's error
+      [
+        'SHELLOPTS=errexit in the start environment',
+        'bash',
+        'cd /a; pwd',
+        startWith([['SHELLOPTS', setTo('errexit')]]),
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'a function that runs cd',
+        'bash',
+        'set -e; f() { cd /a; }; f; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'a function that runs set -e',
+        'bash',
+        'f() { set -e; }; f; cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'a function whose local - gives back set -e',
+        'bash',
+        'set -e; f() { local -; set +e; }; f; cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // dash: /a; sh: /a
+      [
+        'a function whose local - gives back set -e',
+        'posix',
+        'set -e; f() { local -; set +e; }; f; cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'eval of a cd',
+        'bash',
+        "set -e; eval 'cd /a'; pwd",
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a; zsh: /a; dash: /a; sh: /a (the walk knows the status of the test, not of `:`)
+      [
+        'the last part of &&',
+        'bash',
+        'set -e; [ a = a ] && cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      [
+        'the last part of &&',
+        'zsh',
+        'set -e; [ a = a ] && cd /a; pwd',
+        START,
+        '0:zsh /a inherited pwd',
+      ],
+      [
+        'the last part of &&',
+        'posix',
+        'set -e; [ a = a ] && cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'a block as the last part of &&',
+        'bash',
+        'set -e; : && { cd /a; pwd; }',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'a then body',
+        'bash',
+        'set -e; if [ a = a ]; then cd /a; fi; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: /a
+      [
+        'time',
+        'bash',
+        'set -e; time cd /a; pwd',
+        START,
+        '0:bash /a inherited pwd',
+      ],
+      // bash: nothing (the test fails and the shell ends)
+      [
+        'a test known to fail',
+        'bash',
+        'set -e; [ a = b ]; pwd',
+        START,
+        '0:bash /start inherited [ a = b ]',
+      ],
+      // zsh, dash and bash as sh keep errexit in a substitution: with /nope each ends there
+      [
+        'a substitution',
+        'zsh',
+        'set -e; x=$(cd /a; pwd)',
+        START,
+        '0:zsh /a redirected pwd',
+      ],
+      [
+        'a substitution',
+        'posix',
+        'set -e; x=$(cd /a; pwd)',
+        START,
+        '0:posix /a redirected pwd',
+      ],
+      [
+        'a substitution in POSIX mode',
+        'bash',
+        'set -o posix; set -e; x=$(cd /a; pwd)',
+        START,
+        '0:bash /a redirected pwd',
+      ],
+      // bash clears errexit in a substitution: x=/start
+      [
+        'a substitution',
+        'bash',
+        'set -e; x=$(cd /nope; pwd)',
+        START,
+        '0:bash null redirected pwd',
+      ],
+      // bash: nothing (inherit_errexit keeps it); the walk does not hold inherit_errexit
+      [
+        'inherit_errexit and a substitution',
+        'bash',
+        'shopt -s inherit_errexit; set -e; x=$(cd /nope; pwd)',
+        START,
+        '0:bash null redirected pwd',
+      ],
+      // bash: /start; zsh: /start; dash: /start; sh: /start
+      [
+        'set +e',
+        'bash',
+        'set -e; set +e; cd /nope; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        'set +e',
+        'zsh',
+        'set -e; set +e; cd /nope; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      [
+        'set +o errexit',
+        'posix',
+        'set -e; set +o errexit; cd /nope; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // zsh: /start
+      [
+        'unsetopt ERR_EXIT',
+        'zsh',
+        'setopt errexit; unsetopt ERR_EXIT; cd /nope; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      // zsh: /start
+      [
+        'emulate zsh',
+        'zsh',
+        'set -e; emulate zsh; cd /nope; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      // bash: /start
+      [
+        'a function that runs set +e',
+        'bash',
+        'set -e; f() { set +e; }; f; cd /nope; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /a; the walk does not know the word, which may be +e
+      [
+        'set with a word the walk does not know',
+        'bash',
+        'set -e; set "$x"; cd /a; pwd',
+        startWith([['x', UNKNOWN]]),
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start (a nested bash does not inherit set -e)
+      [
+        'a nested bash',
+        'bash',
+        "set -e; bash -c 'cd /nope; pwd'",
+        START,
+        '1:bash null inherited pwd',
+      ],
+      // bash: /start; zsh: /start; dash: /start; sh: /start
+      [
+        'the test of an if',
+        'bash',
+        'set -e; if cd /nope; then :; fi; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        'the test of an if',
+        'zsh',
+        'set -e; if cd /nope; then :; fi; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      [
+        'the test of an if',
+        'posix',
+        'set -e; if cd /nope; then :; fi; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // bash: /start
+      [
+        'the test of an elif',
+        'bash',
+        'set -e; if false; then :; elif cd /nope; then :; fi; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start
+      [
+        'set -e in the test of an if',
+        'bash',
+        'if set -e; cd /nope; then :; fi; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start
+      [
+        'the test of a while',
+        'bash',
+        'set -e; while cd /nope; do break; done; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // dash: /start; sh: /start
+      [
+        'the test of an until',
+        'posix',
+        'set -e; until cd /nope; do break; done; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // bash: /start; zsh: /start; dash: /start; sh: /start
+      [
+        'a part of && but the last',
+        'bash',
+        'set -e; cd /nope && :; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        'a part of && but the last',
+        'zsh',
+        'set -e; cd /nope && :; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      [
+        'a part of && but the last',
+        'posix',
+        'set -e; cd /nope && :; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // bash: /start
+      [
+        'a part of || but the last',
+        'bash',
+        'set -e; cd /nope || :; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start; zsh: /start; dash: /start; sh: /start
+      [
+        '!',
+        'bash',
+        'set -e; ! cd /nope; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        '!',
+        'zsh',
+        'set -e; ! cd /nope; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      [
+        '!',
+        'posix',
+        'set -e; ! cd /nope; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // bash: /start /start; zsh, dash and sh the same
+      [
+        'a block before ||',
+        'bash',
+        'set -e; { cd /nope; pwd; } || :; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        'a block before ||',
+        'posix',
+        'set -e; { cd /nope; pwd; } || :; pwd',
+        START,
+        '0:posix null inherited pwd',
+      ],
+      // bash: /start /start; zsh, dash and sh the same
+      [
+        'a function before ||',
+        'bash',
+        'set -e; f() { cd /nope; pwd; }; f || :; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      [
+        'a function before ||',
+        'zsh',
+        'set -e; f() { cd /nope; pwd; }; f || :; pwd',
+        START,
+        '0:zsh null inherited pwd',
+      ],
+      // bash: /start /start; zsh, dash and sh the same
+      [
+        'a block after !',
+        'bash',
+        'set -e; ! { cd /nope; pwd; }; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start; dash: /start; sh: /start
+      [
+        'a command of the test of an if but the last',
+        'bash',
+        'set -e; if cd /nope; :; then :; fi; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // bash: /start /start
+      [
+        'eval before ||',
+        'bash',
+        "set -e; eval 'cd /nope; pwd' || :; pwd",
+        START,
+        '0:bash null inherited pwd',
+      ],
+      // dash: /a; sh: "-I: invalid option", which ends bash in POSIX mode
+      [
+        'a set -e that only dash takes',
+        'posix',
+        'set -eI; cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      [
+        'a set -o errexit that only dash takes',
+        'posix',
+        'set -I -o errexit; cd /a; pwd',
+        START,
+        '0:posix /a inherited pwd',
+      ],
+      // bash: /start /start
+      [
+        'a function as the test of an if',
+        'bash',
+        'set -e; f() { cd /nope; pwd; }; if f; then :; fi; pwd',
+        START,
+        '0:bash null inherited pwd',
+      ],
+    ] as const,
+    ([shape, variant, text, start, last]) =>
+      test(`the last command in ${variant} under errexit after ${shape} runs where the shell runs it`, async () => {
+        // Act
+        const seen = (await commands(text, start, variant)).at(-1);
+
+        // Assert
+        assert.equal(seen, last);
+      }),
+  );
+
   // The words of the last command, null where the walk does not know one; each comment
   // gives what the shell printed (HOME=/home/me).
   void test.each(
@@ -8852,6 +9327,54 @@ suite('control flow', () => {
           '0:bash /start inherited cd nowhere',
           '0:bash /start inherited git push',
           '0:bash /start inherited break',
+        ],
+        {},
+      ],
+      // Errexit is ignored in each command of these, so the pwd after a cd that fails runs
+      // where the cd started: bash 5.3.9 prints /start for it (/nope is no folder).
+      [
+        'set -e and a block before || that runs cd',
+        'set -e; { cd /nope; pwd; } || :',
+        [
+          '0:bash /start inherited set -e',
+          '0:bash /start inherited cd /nope',
+          '0:bash null inherited pwd',
+          '0:bash null inherited :',
+        ],
+        {},
+      ],
+      [
+        'set -e and a block as the test of an if that runs cd',
+        'set -e; if { cd /nope; pwd; }; then :; fi',
+        [
+          '0:bash /start inherited set -e',
+          '0:bash /start inherited cd /nope',
+          '0:bash null inherited pwd',
+          '0:bash null inherited :',
+        ],
+        {},
+      ],
+      [
+        'set -e and a function before || that runs cd',
+        'set -e; f() { cd /nope; pwd; }; f || :',
+        [
+          '0:bash /start inherited set -e',
+          '0:bash /start inherited f',
+          '0:bash /start inherited cd /nope',
+          '0:bash null inherited pwd',
+          '0:bash null inherited :',
+        ],
+        {},
+      ],
+      [
+        'set -e and an eval before || that runs cd',
+        "set -e; eval 'cd /nope; pwd' || :",
+        [
+          '0:bash /start inherited set -e',
+          '0:bash /start inherited eval cd /nope; pwd',
+          '0:bash /start inherited cd /nope',
+          '0:bash null inherited pwd',
+          '0:bash null inherited :',
         ],
         {},
       ],

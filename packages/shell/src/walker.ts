@@ -159,6 +159,11 @@ export interface Walker {
   path: PathFrame[];
   substitution: Substitution | null;
   reach: Reach;
+  // Whether errexit is ignored where the walk stands: in the condition of an if, a while
+  // or an until, in a part of an `&&` or `||` list but the last, after a `!`, and in
+  // every command that a compound command or a function runs from there (bash(1) `set`
+  // -e; POSIX XCU 2.8.1). A `set -e` there takes effect once the walk leaves it.
+  ignoresErrexit: boolean;
   // How many function calls stand around the commands (see CALL_DEPTH).
   readonly calls: number;
   // A pass of a loop that only finds the scope at its head (see `fixpoint`).

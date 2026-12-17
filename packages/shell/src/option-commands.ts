@@ -145,7 +145,7 @@ const DASH_SET_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 // The options after dash's `set`, or 'refused' where dash ends. Of the options held here
-// dash has only allexport.
+// dash has only allexport and errexit.
 function dashSet(
   options: ShellOptions,
   words: Words,
@@ -157,7 +157,8 @@ function dashSet(
   for (const option of checked.options) {
     const on = option.sign === '-';
     if (option.name !== '-o') {
-      if (option.name === '-a') changed = setLetter(changed, 'a', on);
+      if (option.name === '-a' || option.name === '-e')
+        changed = setLetter(changed, option.name.slice(1), on);
       continue;
     }
     if (option.value === null) {
@@ -165,7 +166,8 @@ function dashSet(
       return forgetNamed(changed, 'set');
     }
     if (!DASH_SET_NAMES.has(option.value)) return 'refused';
-    if (option.value === 'allexport') changed = setLetter(changed, 'a', on);
+    if (option.value === 'allexport' || option.value === 'errexit')
+      changed = setNamed(changed, option.value, on);
   }
   return changed;
 }
