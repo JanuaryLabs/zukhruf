@@ -1,5 +1,5 @@
 // A walker: where the walk stands in a script, and the paths out of a statement.
-import type { Stmt } from 'sh-syntax/sync';
+import type { File, Stmt } from 'sh-syntax/sync';
 
 import type {
   PathFrame,
@@ -9,11 +9,20 @@ import type {
 } from './reached.ts';
 import { type Alias, type Ready, type Scope, join } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
+import type { ShellVariant } from './shell-variant.ts';
 
 // Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
-// function (`return`), or out of the loop that many loops up (`break N`, `continue N`).
+// function (`return`), or out of the loop that many loops up (`break N`, `continue N`);
+// or to the next one where the command is known to have failed (`failed`), which a
+// command gives and `statement` folds into `next` for each caller but an `&&` or `||`
+// list, which runs the part after it by that status.
 export type Edge =
-  'next' | 'exit' | 'return' | `break ${number}` | `continue ${number}`;
+  | 'next'
+  | 'failed'
+  | 'exit'
+  | 'return'
+  | `break ${number}`
+  | `continue ${number}`;
 
 // The paths out of a statement, by the edge each leaves on, with the join of their scopes.
 // An edge no path takes is absent: its paths are unreachable (bottom, which joins to the
@@ -88,8 +97,26 @@ export function isReady(walker: Walker, ready: Ready): boolean {
   );
 }
 
+// The host's file reader (Start.read), and the tree of each file one walk parsed, by its
+// path, with the text and variant it parsed: a file that each pass of a loop sources is
+// parsed once.
+export interface HostFiles {
+  readonly read: (path: string) => string;
+  readonly trees: Map<string, ParsedFile>;
+}
+
+interface ParsedFile {
+  readonly text: string;
+  readonly variant: ShellVariant;
+  readonly file: File;
+}
+
 export interface Walker {
   readonly parser: ShellParser;
+  // The host's file reader (Start.read), null without one.
+  readonly files: HostFiles | null;
+  // Whether the shell is interactive (-i), null where the walk does not know.
+  readonly interactive: boolean | null;
   readonly source: Buffer;
   readonly depth: number;
   // How many scripts that eval, an alias or env -S make stand around this one, and the

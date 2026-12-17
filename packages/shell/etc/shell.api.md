@@ -144,6 +144,7 @@ export type ShellVariant = 'bash' | 'posix' | 'mksh' | 'zsh';
 export interface Start {
     readonly cwd: string | null;
     readonly environment: Environment;
+    readonly read?: (path: string) => string;
 }
 
 // @public

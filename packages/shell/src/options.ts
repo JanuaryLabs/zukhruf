@@ -13,7 +13,11 @@ export type OptionState = boolean | null;
 // after it; `physical` (set -P) makes cd go by the links on disk; `posix` (set -o posix)
 // is bash's POSIX mode, which POSIXLY_CORRECT also turns on and off (variables.c
 // sv_strict_posix); `cdableVars` (shopt cdable_vars) lets cd go where a variable says;
-// `lastpipe` (shopt lastpipe) runs the last command of a pipe in this shell.
+// `lastpipe` (shopt lastpipe) runs the last command of a pipe in this shell;
+// `sourcepath` (shopt sourcepath, on as bash starts) makes `.` and `source` look a name
+// without a `/` up in PATH, where off they read it from the folder; dash and bash in POSIX
+// mode always look it up in PATH (probed: `shopt -u sourcepath; set -o posix; . x.sh`
+// finds no x.sh of the folder).
 export interface BashOptions {
   readonly variant: 'bash' | 'posix';
   readonly allexport: OptionState;
@@ -21,6 +25,7 @@ export interface BashOptions {
   readonly posix: OptionState;
   readonly cdableVars: OptionState;
   readonly lastpipe: OptionState;
+  readonly sourcepath: OptionState;
 }
 
 // zsh 5.9.1: all_export, chase_links (cd goes by the links), chase_dots (a `..` goes by
@@ -28,7 +33,12 @@ export interface BashOptions {
 // assignment expands), local_options (a function's return gives back the options it
 // was called with, Src/exec.c doshfunc) and sh_option_letters (the letters of `set` and
 // setopt are ksh's, where -T is traps_async and -w is no option; zshoptions(1) SINGLE
-// LETTER OPTIONS).
+// LETTER OPTIONS), rcs, which a zsh starting up reads after /etc/zshenv: unset, it runs no
+// other startup file (zsh(1) STARTUP/SHUTDOWN FILES; -f and --no-rcs unset it),
+// posix_builtins, which sh and ksh emulation set, under which a `.` that reads no file ends
+// the shell and keeps its own assignments, and path_dirs (-Q), under which `.` searches
+// PATH for a name with a `/` too (probed: `emulate sh; . ./missing`, `setopt pathdirs`;
+// no emulation sets path_dirs).
 export interface ZshOptions {
   readonly variant: 'zsh';
   readonly allexport: OptionState;
@@ -38,6 +48,9 @@ export interface ZshOptions {
   readonly magicEqualSubst: OptionState;
   readonly localOptions: OptionState;
   readonly shOptionLetters: OptionState;
+  readonly rcs: OptionState;
+  readonly posixBuiltins: OptionState;
+  readonly pathDirs: OptionState;
 }
 
 // mksh R59c: allexport (set -a) and physical (set -o physical). Not probed.
@@ -64,6 +77,7 @@ const BASH_FIELDS: readonly BashField[] = [
   'posix',
   'cdableVars',
   'lastpipe',
+  'sourcepath',
 ];
 const ZSH_FIELDS: readonly ZshField[] = [
   'allexport',
@@ -73,6 +87,9 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'magicEqualSubst',
   'localOptions',
   'shOptionLetters',
+  'rcs',
+  'posixBuiltins',
+  'pathDirs',
 ];
 const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'physical'];
 
@@ -140,8 +157,8 @@ export const joinOptions = (a: ShellOptions, b: ShellOptions): ShellOptions =>
 export const forgetOptions = (options: ShellOptions): ShellOptions =>
   zip(options, options, () => null);
 
-// Each option off, as a shell starts with no option given (every variant's default for
-// the options held here).
+// Each option as a shell starts with no option given: off, but zsh's rcs and bash's
+// sourcepath, which are on.
 export const ZSH_DEFAULTS: ZshOptions = {
   variant: 'zsh',
   allexport: false,
@@ -151,6 +168,9 @@ export const ZSH_DEFAULTS: ZshOptions = {
   magicEqualSubst: false,
   localOptions: false,
   shOptionLetters: false,
+  rcs: true,
+  posixBuiltins: false,
+  pathDirs: false,
 };
 
 function defaults(variant: ShellVariant): ShellOptions {
@@ -163,6 +183,7 @@ function defaults(variant: ShellVariant): ShellOptions {
     posix: variant === 'posix',
     cdableVars: false,
     lastpipe: false,
+    sourcepath: true,
   };
 }
 
@@ -212,7 +233,9 @@ export function startOptions(
 // from the options its environment gives. bash reads SHELLOPTS, BASHOPTS and
 // POSIXLY_CORRECT after its flags, so an option they turn on stays on whatever a flag
 // says (probed: `env SHELLOPTS=physical bash +P`, `env BASHOPTS=cdable_vars bash +O
-// cdable_vars` and `env POSIXLY_CORRECT=1 bash +o posix` keep each on).
+// cdable_vars` and `env POSIXLY_CORRECT=1 bash +o posix` keep each on). sourcepath is on
+// as bash starts, and BASHOPTS, which an exported mirror names it in, may turn it back on
+// after a flag turned it off, so a flag that changes it leaves it unknown.
 export function flagged(
   start: ShellOptions,
   flags: (options: ShellOptions) => ShellOptions,
@@ -231,6 +254,8 @@ export function flagged(
     posix: keep(start.posix, options.posix),
     cdableVars: keep(start.cdableVars, options.cdableVars),
     lastpipe: keep(start.lastpipe, options.lastpipe),
+    sourcepath:
+      options.sourcepath === start.sourcepath ? start.sourcepath : null,
   };
 }
 
@@ -241,8 +266,8 @@ const given = (
 ): boolean => (value === undefined ? rest === 'unknown' : value.kind !== 'set');
 
 // The option a `set` letter names in each variant: bash's -a and -P, zsh's -a, -w
-// (chase_links) and -T (cdable_vars), mksh's -a (bash 5.3 set.def, zsh 5.9.1 Src/options.c
-// optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
+// (chase_links), -T (cdable_vars), -f (no_rcs, so -f turns rcs off) and -Q (path_dirs),
+// mksh's -a (bash 5.3 set.def, zsh 5.9.1 Src/options.c optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
 // option held here (zshoptions(1) SINGLE LETTER OPTIONS, sh/ksh emulation set).
 const LETTERS: Readonly<
   Record<ShellVariant | 'zsh-sh', Readonly<Record<string, Field>>>
@@ -250,7 +275,13 @@ const LETTERS: Readonly<
   bash: { a: 'allexport', P: 'physical' },
   posix: { a: 'allexport', P: 'physical' },
   mksh: { a: 'allexport' },
-  zsh: { a: 'allexport', w: 'chaseLinks', T: 'cdableVars' },
+  zsh: {
+    a: 'allexport',
+    w: 'chaseLinks',
+    T: 'cdableVars',
+    f: 'rcs',
+    Q: 'pathDirs',
+  },
   'zsh-sh': { a: 'allexport' },
 };
 
@@ -288,6 +319,7 @@ const BASH_SET: Readonly<Record<string, Field>> = {
 const BASH_SHOPT: Readonly<Record<string, Field>> = {
   cdable_vars: 'cdableVars',
   lastpipe: 'lastpipe',
+  sourcepath: 'sourcepath',
 };
 // zsh's names of the options held here, each folded as optlookup folds it, with the one
 // alias of OPTION ALIASES in zshoptions(1) that names one of them: physical is
@@ -301,6 +333,9 @@ const ZSH_NAMES: Readonly<Record<string, Field>> = {
   cdablevars: 'cdableVars',
   magicequalsubst: 'magicEqualSubst',
   localoptions: 'localOptions',
+  rcs: 'rcs',
+  posixbuiltins: 'posixBuiltins',
+  pathdirs: 'pathDirs',
 };
 
 // The options after a `set -LETTER` (on) or `set +LETTER` (off).
@@ -318,7 +353,10 @@ export const setLetter = (
   const { shOptionLetters } = options;
   if (zsh === ksh || shOptionLetters !== null) {
     const field = shOptionLetters === true ? ksh : zsh;
-    return field === undefined ? options : write(options, field, on);
+    // zsh's -f names no_rcs: it turns rcs the other way.
+    return field === undefined
+      ? options
+      : write(options, field, field === 'rcs' ? !on : on);
   }
   // The letter table is not known: the option either table names may change.
   let changed: ShellOptions = options;
@@ -361,7 +399,7 @@ export function forgetNamed(
 ): ShellOptions {
   if (!isBashOptions(options)) return forgetOptions(options);
   return kind === 'shopt'
-    ? { ...options, cdableVars: null, lastpipe: null }
+    ? { ...options, cdableVars: null, lastpipe: null, sourcepath: null }
     : { ...options, allexport: null, physical: null, posix: null };
 }
 
@@ -371,7 +409,12 @@ export function forgetNamed(
 // cdable_vars; }; f` keeps cdable_vars on).
 export function restored(saved: ShellOptions, now: ShellOptions): ShellOptions {
   if (isBashOptions(saved) && isBashOptions(now))
-    return { ...saved, cdableVars: now.cdableVars, lastpipe: now.lastpipe };
+    return {
+      ...saved,
+      cdableVars: now.cdableVars,
+      lastpipe: now.lastpipe,
+      sourcepath: now.sourcepath,
+    };
   return saved;
 }
 

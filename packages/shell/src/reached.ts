@@ -23,6 +23,17 @@ export interface Start {
    * does not know.
    */
   readonly environment: Environment;
+  /**
+   * The host's file reader: the text of the file at an absolute path, read as the line's
+   * user, as `(path) => readFileSync(path, 'utf8')` reads it. It throws Node's error where
+   * it cannot read the file: `ENOENT` is no such file, and `EACCES`, `EISDIR`, `ELOOP` and
+   * `ENOTDIR` a file there that cannot be read, after which the walk follows each shell's
+   * rule (a `.` that fails, a search that goes on or stops). Any other error propagates
+   * (ADR 0005, ADR 0012). The walk reads and walks the file of `source` and `.` and the
+   * startup files of a nested shell with it; without a reader each file is unknown, an
+   * `UnwalkedScript`.
+   */
+  readonly read?: (path: string) => string;
 }
 
 /** An item of the walk, in the order the shell meets it. `kind` tells which. */

@@ -35,8 +35,11 @@ import {
 } from './environment.ts';
 import { type FolderCommand, cd, popd, pushd } from './folder.ts';
 import { returned } from './frames.ts';
+import { readOptions } from './getopt.ts';
 import { PROGRAM_KEYS } from './npm-exec.ts';
 import {
+  type ShellFlags,
+  type Starts,
   emulateCommand,
   setCommand,
   setoptCommand,
@@ -49,6 +52,7 @@ import {
   forgetOptions,
   isBashOptions,
   sameOptions,
+  startOptions,
 } from './options.ts';
 import type {
   Assignment,
@@ -77,6 +81,7 @@ import {
   startScope,
 } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
+import { ShellSyntaxError } from './shell-syntax-error.ts';
 import type { ShellVariant } from './shell-variant.ts';
 import { unread, unreadEnds, unreadFrom } from './unread.ts';
 import {
@@ -98,6 +103,7 @@ import { type Variable, joinVariable, sameVariable } from './variables.ts';
 import {
   type Edge,
   type Ends,
+  type HostFiles,
   type LoopMemo,
   OUTSIDE,
   type Reach,
@@ -173,6 +179,8 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
 
 interface ScriptStart {
   readonly parser: ShellParser;
+  readonly files: HostFiles | null;
+  readonly interactive: boolean | null;
   readonly depth: number;
   readonly filtered: boolean;
   readonly remote: RemotePlace | null;
@@ -198,6 +206,12 @@ export function* walkLine(
     startScope(start.cwd, start.environment, variant),
     {
       parser,
+      files:
+        start.read === undefined
+          ? null
+          : { read: start.read, trees: new Map() },
+      // The host runs the line in a shell with no terminal.
+      interactive: false,
       depth: 0,
       filtered: false,
       remote: null,
@@ -218,6 +232,8 @@ function* walkScript(
   scope: Scope,
   {
     parser,
+    files,
+    interactive,
     depth,
     filtered,
     remote,
@@ -249,6 +265,8 @@ function* walkScript(
   yield script;
   const walker: Walker = {
     parser,
+    files,
+    interactive,
     source,
     depth,
     rereads,
@@ -326,7 +344,23 @@ function* statements(
   return merge(ends, next(at));
 }
 
+// The paths out of a statement, where one known to fail goes on as any other does.
 function* statement(
+  walker: Walker,
+  stmt: Stmt | null,
+  scope: Scope,
+  filtered: boolean,
+): Generator<Reached, Ends, undefined> {
+  const ends = yield* statementEnds(walker, stmt, scope, filtered);
+  const failed = ends.get('failed');
+  if (failed === undefined) return ends;
+  ends.delete('failed');
+  return add(ends, 'next', failed);
+}
+
+// The paths out of a statement, with those where its command is known to fail on
+// `failed` (see Edge).
+function* statementEnds(
   walker: Walker,
   stmt: Stmt | null,
   scope: Scope,
@@ -357,12 +391,14 @@ interface OptionVariables {
   readonly options: ShellOptions;
   readonly posixly: Variable;
   readonly zsh: Variable;
+  readonly path: Variable;
 }
 
 const optionVariables = (scope: Scope): OptionVariables => ({
   options: scope.options,
   posixly: scope.variables.get('POSIXLY_CORRECT'),
   zsh: scope.variables.get('options'),
+  path: scope.variables.get('path'),
 });
 
 // Whether the last command of a pipe runs in this shell: always in zsh, never in mksh,
@@ -380,6 +416,9 @@ function lastpipeState(options: ShellOptions): boolean | null {
 function optionsWritten(before: OptionVariables, scope: Scope): void {
   const { options } = scope;
   if (options.variant === 'zsh') {
+    // zsh ties the array `path` to PATH (zshparam(1)), which the walk does not hold: after
+    // a write to it PATH is not known.
+    if (scope.variables.get('path') !== before.path) forget(scope, 'PATH');
     if (
       sameOptions(before.options, options) &&
       scope.variables.get('options') !== before.zsh
@@ -939,24 +978,25 @@ function* tested(
     (name) => [name, scope.variables.get(name)] as const,
   );
   if (stmt !== null) walker.tested.add(stmt);
-  const jumped = yield* statement(walker, stmt, scope, filtered);
+  const jumped = yield* statementEnds(walker, stmt, scope, filtered);
+  // The paths where the command is known to fail leave on its failed side alone.
+  const known = jumped.get('failed');
+  jumped.delete('failed');
   const fallen = takeNext(jumped);
-  if (fallen === undefined)
-    return { passed: undefined, failed: undefined, jumped };
+  const status = (passed: Scope | undefined, failed: Scope | undefined) =>
+    stmt?.negated
+      ? { passed: failed, failed: passed, jumped }
+      : { passed, failed, jumped };
+  if (fallen === undefined) return status(undefined, known);
   // A declaration of a function passes.
-  if (stmt?.cmd?.type === 'FuncDecl')
-    return stmt.negated
-      ? { passed: undefined, failed: fallen, jumped }
-      : { passed: fallen, failed: undefined, jumped };
+  if (stmt?.cmd?.type === 'FuncDecl') return status(fallen, known);
   // A command that fails may have failed before it changed the folder: a `cd` that
   // fails stays where it was, and PWD and OLDPWD hold what they held, or what it wrote.
   const failed = clone(fallen);
   if (failed.cwd !== cwd) failed.cwd = null;
   for (const [name, was] of folderVariables)
     failed.variables.update(name, (now) => joinVariable(was, now));
-  return stmt?.negated
-    ? { passed: failed, failed: fallen, jumped }
-    : { passed: fallen, failed, jumped };
+  return status(fallen, join(failed, known));
 }
 
 // A list whose status is the one of its last statement, as an if or a loop tests it.
@@ -1797,7 +1837,16 @@ function* programCall(
   return merge(
     ran,
     lookup.found.at === found.at && found.runs === null
-      ? yield* builtinCall(walker, stmt, words, found, command, other, filtered)
+      ? yield* builtinCall(
+          walker,
+          stmt,
+          words,
+          found,
+          command,
+          assigns,
+          other,
+          filtered,
+        )
       : yield* programRuns(
           walker,
           stmt,
@@ -1860,6 +1909,7 @@ function* programRuns(
     words,
     found,
     command,
+    assigns,
     scope,
     filtered,
   );
@@ -2135,6 +2185,8 @@ function* functionCall(
   const stdin = stdinScript(walker, stmt, scope);
   const body: Walker = {
     parser: walker.parser,
+    files: walker.files,
+    interactive: walker.interactive,
     source: declaration.source,
     depth: walker.depth,
     rereads: walker.rereads,
@@ -2214,6 +2266,7 @@ function* builtinCall(
   words: readonly Lexeme[],
   found: Found,
   command: ProgramCommand,
+  assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
 ): Generator<Reached, Ends, undefined> {
@@ -2235,9 +2288,7 @@ function* builtinCall(
   // `POSIXLY_CORRECT=1 command eval :; echo of=~/x` expands the ~).
   const special =
     POSIX_SPECIAL.includes(name) &&
-    kept.wrappers.every(
-      (wrapper) => wrapper.name !== 'command' && wrapper.name !== 'builtin',
-    );
+    !wrappedBy(kept.wrappers, 'command', 'builtin');
   return merge(
     yield* posixlyPrefixed(
       posixlyPrefix(command.assignments),
@@ -2251,8 +2302,10 @@ function* builtinCall(
           found,
           builtin,
           command,
+          assigns,
           scope,
           filtered,
+          kept.wrappers,
         ),
     ),
     skipped,
@@ -2299,8 +2352,10 @@ function* builtinRuns(
   found: Found,
   builtin: readonly Lexeme[],
   command: ProgramCommand,
+  assigns: readonly Assign[],
   scope: Scope,
   filtered: boolean,
+  wrappers: WrapperNames,
 ): Generator<Reached, Ends, undefined> {
   const name = builtin[0]?.written ?? '';
   const edges = jumps(walker, builtin);
@@ -2359,9 +2414,16 @@ function* builtinRuns(
       return ends;
     }
   } else if (name === 'enable') enable(walker, builtin, scope);
-  // A script the walk does not read runs in this shell; its `return` ends it.
   else if (name === 'source' || name === '.')
-    return unreadEnds(walker, scope, { ...walker.reach, function: false });
+    return yield* sourceFile(
+      walker,
+      builtin,
+      command,
+      assigns,
+      scope,
+      filtered,
+      wrappers,
+    );
   else if (name === 'trap') {
     yield* trap(walker, builtin, command, scope, filtered);
     return next(scope);
@@ -2944,6 +3006,7 @@ function* reread(
   scope: Scope,
   filtered: boolean,
   by: ProgramCommand | UnknownProgramCommand,
+  path: string | null = null,
 ): Generator<Reached, Ends, undefined> {
   if (walker.rereads >= NESTED_DEPTH) {
     // A known program word reads the text; an array in the program's place leaves it
@@ -2954,11 +3017,13 @@ function* reread(
     return unreadEnds(walker, scope, walker.reach);
   }
   return yield* walkScript(
-    walker.parser.parse(script, scope.options.variant).file,
+    parsedFile(walker, path, script, scope.options.variant),
     script,
     scope,
     {
       parser: walker.parser,
+      files: walker.files,
+      interactive: walker.interactive,
       depth: walker.depth,
       filtered,
       remote: walker.remote,
@@ -2971,6 +3036,332 @@ function* reread(
       memo: walker.memo,
     },
   );
+}
+
+// The wrappers in front of a builtin, by name.
+type WrapperNames = readonly { readonly name: string }[];
+
+const wrappedBy = (wrappers: WrapperNames, ...names: string[]): boolean =>
+  wrappers.some((wrapper) => names.includes(wrapper.name));
+
+// The tree of `text` in `variant`: for the file at `path` the one this walk parsed before
+// where its text and variant are the same, so a file each pass of a loop sources is
+// parsed once; for a text of no file (eval's, an alias's) a new one.
+function parsedFile(
+  walker: Walker,
+  path: string | null,
+  text: string,
+  variant: ShellVariant,
+): File {
+  const trees = walker.files?.trees;
+  const kept = path === null ? undefined : trees?.get(path);
+  if (kept?.text === text && kept.variant === variant) return kept.file;
+  const { file } = walker.parser.parse(text, variant);
+  if (path !== null) trees?.set(path, { text, variant, file });
+  return file;
+}
+
+// The path of `name` from the folder `cwd`, as the kernel opens it: each `.` and empty part
+// names the folder it is in, while a `..` stays, as the text cannot take it off where a
+// link stands before it. Null where `cwd` is not known.
+function fromFolder(cwd: string | null, name: string): string | null {
+  let full = name;
+  if (!name.startsWith('/')) {
+    if (cwd === null) return null;
+    full = `${cwd}/${name}`;
+  }
+  const parts = full.split('/').filter((part) => part !== '' && part !== '.');
+  return `/${parts.join('/')}`;
+}
+
+// The text of `name` set on every path, undefined where it is unset on every path, null
+// where the walk does not know.
+function variableText(scope: Scope, name: string): string | null | undefined {
+  const { set } = scope.variables.get(name);
+  if (set === undefined && scope.variables.unlisted === 'unset')
+    return undefined;
+  return set?.paths === 'all' ? set.text : null;
+}
+
+// A file a shell tries for `. NAME` or `source NAME`: its path, null where the walk cannot
+// name it, and whether the shell searches for it there (a folder of PATH, of bash's -p
+// LIST, or zsh's folder before them) or reads it as named.
+interface SourceTry {
+  readonly path: string | null;
+  readonly searched: boolean;
+}
+
+// The files a shell tries for `. NAME` or `source NAME`, in order. A name with a `/` is a
+// path from the folder in each shell, but zsh with path_dirs searches PATH for one that
+// does not start with `/`, `./` or `../` too (zshoptions(1) PATH_DIRS). Else zsh's source
+// tries the folder, then each entry of PATH, and zsh's `.` each entry of PATH
+// (zshbuiltins(1)); bash's -p LIST each entry of LIST, and no folder after it; bash in
+// POSIX mode, and so sh, whether bash or dash, each entry of PATH, whatever sourcepath
+// says; bash with sourcepath on each entry of PATH, then reads NAME from the folder, and
+// with it off reads NAME from the folder (bash 5.3 source.def; each probed). An empty entry
+// is the folder; bash out of POSIX mode reads an entry that starts with `~` as HOME's
+// (probed: `PATH='~/bin'; . bare.sh`), and dash and zsh as written.
+function sourceTries(
+  builtin: readonly Lexeme[],
+  scope: Scope,
+): readonly SourceTry[] {
+  const { options } = scope;
+  const words = builtin.map(({ value }) => value);
+  const unknown = [{ path: null, searched: false }];
+  let at = 1;
+  let list: string | null | undefined;
+  if (options.variant === 'bash' && words[at] === '-p') {
+    list = words[at + 1] ?? null;
+    at += 2;
+  }
+  if (words[at] === '--') at += 1;
+  const name = words[at];
+  if (
+    name === undefined ||
+    name === null ||
+    name === '' ||
+    name.startsWith('-') ||
+    options.variant === 'mksh'
+  )
+    return unknown;
+  const here = fromFolder(scope.cwd, name);
+  if (name.includes('/')) {
+    const plain = /^\.{0,2}\//.test(name);
+    if (options.variant === 'zsh' && options.pathDirs !== false && !plain)
+      return unknown;
+    return [{ path: here, searched: false }];
+  }
+  // An entry's folder as the shell reads it, null where the walk does not know it.
+  const tilde = (entry: string): string | null => {
+    if (!entry.startsWith('~') || !isBashOptions(options)) return entry;
+    if (options.variant === 'posix' || options.posix === true) return entry;
+    return options.posix === false ? tildeHome(scope, entry) : null;
+  };
+  const searched = (entries: string | null | undefined): SourceTry[] =>
+    typeof entries === 'string' && entries !== ''
+      ? entries.split(':').map((entry) => {
+          const folder = entry === '' ? '.' : tilde(entry);
+          return {
+            path:
+              folder === null
+                ? null
+                : fromFolder(scope.cwd, `${folder}/${name}`),
+            searched: true,
+          };
+        })
+      : [{ path: null, searched: true }];
+  const path = searched(variableText(scope, 'PATH'));
+  if (options.variant === 'zsh')
+    return builtin[0]?.written === 'source'
+      ? [{ path: here, searched: true }, ...path]
+      : path;
+  if (list !== undefined) return searched(list);
+  if (options.posix === true) return path;
+  if (options.posix === null) return unknown;
+  if (options.sourcepath === true)
+    return [...path, { path: here, searched: false }];
+  return options.sourcepath === false
+    ? [{ path: here, searched: false }]
+    : unknown;
+}
+
+// The codes of Node's errors for a file that is there but that no shell can read: no
+// permission (EACCES), a folder (EISDIR), a loop of links (ELOOP), and a path through a
+// file (ENOTDIR).
+const UNREADABLE = ['EACCES', 'EISDIR', 'ELOOP', 'ENOTDIR'] as const;
+
+// What the host's reader gives for a path: the file's text, no such file (ENOENT), or a
+// file that cannot be read (see UNREADABLE). Any other error is the host's failure and
+// propagates (ADR 0005).
+type FileRead =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'missing' }
+  | {
+      readonly kind: 'unreadable';
+      readonly code: (typeof UNREADABLE)[number];
+    };
+
+function readFile(files: HostFiles, path: string): FileRead {
+  try {
+    return { kind: 'text', text: files.read(path) };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? error.code
+        : undefined;
+    if (code === 'ENOENT') return { kind: 'missing' };
+    const unreadable = UNREADABLE.find((each) => each === code);
+    if (unreadable === undefined) throw error;
+    return { kind: 'unreadable', code: unreadable };
+  }
+}
+
+// The tree of a file the host's reader gave, or null where mvdan/sh cannot parse it: the
+// shell may still run it (mvdan/sh's zsh grammar is not complete) or run the part before
+// the error, so the walk does not know what it does. Only the line itself and the texts it
+// holds throw ShellSyntaxError (ADR 0005).
+function fileTree(
+  walker: Walker,
+  path: string,
+  text: string,
+  variant: ShellVariant,
+): File | null {
+  try {
+    return parsedFile(walker, path, text, variant);
+  } catch (error) {
+    if (error instanceof ShellSyntaxError) return null;
+    throw error;
+  }
+}
+
+// `. FILE` and `source FILE` read FILE and run it in this shell, at this depth, with its
+// arguments as the positional parameters, which the walk does not know in any script. A
+// `return` in it ends the file, and the shell runs on after the command; in zsh a `break`
+// or `continue` in it does not reach a loop around the command (probed). The shell reads
+// the first file it tries that the host's reader gives (see sourceTries): a search skips a
+// file that is not there, and bash's any it cannot read, while zsh and dash stop at one
+// that is there and that they cannot read, which EACCES cannot tell from a folder they
+// cannot search, so the walk does not know what it reads after one. A file the walk cannot
+// name before it, no reader, or a file mvdan/sh cannot parse is an unwalked script. A file
+// that sources itself stops at the depth limit, as eval's text does. Where the shell reads
+// none, the command fails (see sourceFailed); a folder named as it is fails in bash, and
+// zsh and dash read it as an empty file (probed). The command's own assignments
+// (`NAME=v . FILE`) hold for the search and in the file (see sourcePrefix).
+function* sourceFile(
+  walker: Walker,
+  builtin: readonly Lexeme[],
+  command: ProgramCommand,
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+  wrappers: WrapperNames,
+): Generator<Reached, Ends, undefined> {
+  const name = builtin[0]?.written ?? '';
+  const after = sourcePrefix(walker, name, assigns, scope, wrappers);
+  const { options } = scope;
+  // zsh walks the file in no loop: a `break` in it goes on to the next command.
+  const reach =
+    options.variant === 'zsh'
+      ? { loops: 0, function: true }
+      : { ...walker.reach, function: true };
+  const unwalked = function* (): Generator<Reached, Ends, undefined> {
+    yield { kind: 'unwalked', reason: 'unknown-text', by: command };
+    return after(unreadEnds(walker, scope, { ...reach, function: false }));
+  };
+  let folder = false;
+  for (const { path, searched } of sourceTries(builtin, scope)) {
+    if (path === null || walker.files === null) return yield* unwalked();
+    const read = readFile(walker.files, path);
+    if (read.kind === 'missing') continue;
+    if (read.kind === 'unreadable') {
+      if (!searched) {
+        folder = read.code === 'EISDIR';
+        break;
+      }
+      if (options.variant === 'bash' || read.code !== 'EACCES') continue;
+      return yield* unwalked();
+    }
+    if (fileTree(walker, path, read.text, options.variant) === null)
+      return yield* unwalked();
+    const ends = yield* within(walker, reach, () =>
+      reread(walker, read.text, scope, filtered, command, path),
+    );
+    const out: Ends = new Map();
+    for (const [edge, at] of ends)
+      add(out, edge === 'return' ? 'next' : edge, at);
+    return after(out);
+  }
+  if (folder)
+    return after(
+      options.variant === 'bash' ? new Map([['failed', scope]]) : next(scope),
+    );
+  return after(sourceFailed(walker, name, scope, wrappers));
+}
+
+// The paths out of a `.` or `source` that reads no file. bash's and zsh's go on where it
+// failed. bash in POSIX mode, so sh, whether bash or dash, and zsh with posix_builtins
+// (sh and ksh emulation) end the shell, unless `command` runs it (bash's `builtin` does
+// not stop it), or, in bash, the shell is interactive; interactive dash ends it too. dash
+// has no `source`: a command it does not find fails and the shell goes on (bash 5.3
+// source.def; probed: bash --posix -i, `builtin .`, `emulate sh`, dash).
+function sourceFailed(
+  walker: Walker,
+  name: string,
+  scope: Scope,
+  wrappers: WrapperNames,
+): Ends {
+  const { options } = scope;
+  const byCommand = wrappedBy(wrappers, 'command');
+  const { interactive } = walker;
+  let ends: 'next' | 'exit' | 'both' = 'next';
+  if (options.variant === 'bash') {
+    if (options.posix === null) ends = byCommand ? 'next' : 'both';
+    else if (options.posix && !byCommand && interactive !== true)
+      ends = interactive === false ? 'exit' : 'both';
+  } else if (options.variant === 'posix') {
+    if (byCommand) ends = 'next';
+    else if (name === 'source' || interactive !== false) ends = 'both';
+    else ends = 'exit';
+  } else if (options.variant === 'zsh') {
+    if (options.posixBuiltins === null) ends = 'both';
+    else if (options.posixBuiltins) ends = byCommand ? 'both' : 'exit';
+  }
+  if (ends === 'next') return new Map([['failed', scope]]);
+  const out: Ends = new Map([['exit', scope]]);
+  if (ends === 'both') out.set('failed', clone(scope));
+  return out;
+}
+
+// What a `.` or `source` does with its own assignments (`NAME=v . FILE`): it sets each,
+// exported, for the search and the file, and after it bash and zsh give back what each
+// held, while a POSIX special builtin, `.` that neither `command` nor `builtin` runs in bash's
+// POSIX mode, in sh and in zsh with posix_builtins, keeps them (probed: `X=1; X=2 . ./x.sh`
+// in bash, bash --posix, zsh and `emulate sh`; a file that sets X does not change what
+// bash and zsh give back). Where the walk does not know which, each is the join of the two.
+// POSIXLY_CORRECT is left to posixlyPrefixed. Gives the function that sets the paths out
+// of the command as the assignments leave them.
+function sourcePrefix(
+  walker: Walker,
+  name: string,
+  assigns: readonly Assign[],
+  scope: Scope,
+  wrappers: WrapperNames,
+): (ends: Ends) => Ends {
+  const held = new Map<string, Variable>();
+  for (const assign of assigns) {
+    if (assign.name?.value === 'POSIXLY_CORRECT') continue;
+    const written =
+      assign.name === null ? null : target(scope, assign.name.value);
+    if (written === null) {
+      forgetAll(scope);
+      continue;
+    }
+    if (!held.has(written)) held.set(written, scope.variables.get(written));
+    assignVariable(walker, assign, scope);
+    exportVariable(scope, written);
+  }
+  if (held.size === 0) return (ends) => ends;
+  const { options } = scope;
+  // Whether the shell runs a POSIX special builtin as one.
+  let posix: boolean | null = true;
+  if (options.variant === 'bash') posix = options.posix;
+  else if (options.variant === 'zsh') posix = options.posixBuiltins;
+  // A `.` that `command` or `builtin` runs is no special builtin: it gives them back
+  // (probed: bash --posix `X=1; X=2 command . ./x.sh` gives after=1).
+  let keeps: boolean | null = null;
+  if (posix === false) keeps = false;
+  else if (posix === true && name === '.')
+    keeps = !wrappedBy(wrappers, 'command', 'builtin');
+  return (ends) => {
+    if (keeps === true) return ends;
+    for (const at of ends.values())
+      for (const [written, was] of held)
+        at.variables.put(
+          written,
+          keeps === false ? was : joinVariable(was, at.variables.get(written)),
+        );
+    return ends;
+  };
 }
 
 interface NestedStart {
@@ -2993,12 +3384,109 @@ const ELSEWHERE = {
   oneRead: false,
 } as const;
 
-// What a shell does as it starts, before its script: run a startup file the walk does not
-// read (`sourced`), and take the options its flags give (see shellFlags) over the ones
-// its environment gives.
+// The startup files a shell runs before its script: files the walk cannot name (the
+// user's $SHELL, su's login shell), or each file in turn, named from the scope the files
+// before it left.
+type StartupFiles =
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'files'; readonly files: readonly StartupFile[] };
+
+const NO_FILES: StartupFiles = { kind: 'files', files: [] };
+const UNKNOWN_FILES: StartupFiles = { kind: 'unknown' };
+
+// One startup file, from the scope the files before it left: the shell reads the first of
+// `paths` the host's reader gives, and none where the reader gives none of them, as no
+// shell can read them (`first`; a null path is one the walk cannot name); or its build
+// reads one of `paths`, which the walk cannot tell, so where more than one is there the
+// file is not known (`build`); or its build may read one of `paths` or none, so where any
+// is there the file is not known (`maybe-build`).
+type StartupFile = (at: Scope) => StartupTries;
+type StartupTries =
+  | { readonly kind: 'first'; readonly paths: readonly (string | null)[] }
+  | {
+      readonly kind: 'build' | 'maybe-build';
+      readonly paths: readonly string[];
+    };
+
+const first = (...paths: (string | null)[]): StartupTries => ({
+  kind: 'first',
+  paths,
+});
+
+// The first of `names` in the folder HOME names: bash and dash read `~/NAME`, which with
+// HOME unset is the passwd entry's folder, which the walk does not know.
+const homeFile =
+  (...names: string[]): StartupFile =>
+  (at) => {
+    const home = variableText(at, 'HOME');
+    return first(
+      ...names.map((name) =>
+        typeof home === 'string' ? fromFolder(at.cwd, `${home}/${name}`) : null,
+      ),
+    );
+  };
+
+// The path `~` or `~/REST` names in bash: HOME's folder, or null where HOME is not known
+// or unset (bash then reads the passwd entry, which the walk does not know); `~NAME` is
+// null too. Any other text is itself.
+function tildeHome(scope: Scope, text: string): string | null {
+  if (!text.startsWith('~')) return text;
+  if (text !== '~' && !text.startsWith('~/')) return null;
+  const home = variableText(scope, 'HOME');
+  return typeof home === 'string' ? `${home}${text.slice(1)}` : null;
+}
+
+// The file a variable names (bash's BASH_ENV, ENV), from the folder, as the shell expands
+// it as in double quotes (`$(…)` runs too), so a value with `$`, a backquote or a
+// backslash is a file the walk does not name; an empty or unset one names none (bash 5.3).
+// bash expands a leading `~` too, and dash does not, so in sh, which may be either, a
+// value that starts with `~` is not known (probed: `BASH_ENV='~/env.sh' bash -c`).
+const variableFile =
+  (name: string, tilde: 'home' | 'unknown'): StartupFile =>
+  (at) => {
+    const value = variableText(at, name);
+    if (value === undefined || value === '') return first();
+    if (value === null || /[$`\\]/.test(value)) return first(null);
+    let expanded: string | null = value;
+    if (tilde === 'home') expanded = tildeHome(at, value);
+    else if (value.startsWith('~')) expanded = null;
+    return first(expanded === null ? null : fromFolder(at.cwd, expanded));
+  };
+
+// zsh's $ZDOTDIR/.zshenv, or $HOME/.zshenv with ZDOTDIR unset, or none with `rcs` off
+// (zsh(1) STARTUP/SHUTDOWN FILES; Src/init.c sourcehome). With both unset zsh takes the
+// passwd entry's folder, which the walk does not know (probed: `env -u HOME zsh -c`).
+const zdotFile: StartupFile = (at) => {
+  const rcs = at.options.variant === 'zsh' ? at.options.rcs : null;
+  if (rcs === false) return first();
+  const zdotdir = variableText(at, 'ZDOTDIR');
+  const folder = zdotdir === undefined ? variableText(at, 'HOME') : zdotdir;
+  return first(
+    rcs === null || typeof folder !== 'string'
+      ? null
+      : fromFolder(at.cwd, `${folder}/.zshenv`),
+  );
+};
+
+// `file` where it names none, else a file the walk does not know.
+const namedUnknown =
+  (file: StartupFile): StartupFile =>
+  (at) => {
+    const tries = file(at);
+    return tries.paths.length === 0 ? tries : first(null);
+  };
+
+const fixedFile =
+  (tries: StartupTries): StartupFile =>
+  () =>
+    tries;
+
+// What a shell does as it starts, before its script: run its startup files, and take the
+// options its flags give (see shellFlags) over the ones its environment gives.
 interface Startup {
-  readonly sourced: boolean;
+  readonly files: StartupFiles;
   readonly options: (start: ShellOptions) => ShellOptions;
+  readonly interactive: boolean | null;
 }
 
 const NO_FLAGS = (start: ShellOptions): ShellOptions => start;
@@ -3011,7 +3499,7 @@ function* nested(
   start: NestedStart,
   filtered: boolean,
   by: ProgramCommand,
-  startup: Startup = { sourced: false, options: NO_FLAGS },
+  startup: Startup = { files: NO_FILES, options: NO_FLAGS, interactive: false },
 ): Generator<Reached, void, undefined> {
   // A nested shell changes nothing of this one: a pass that only finds a scope skips it.
   if (walker.silent) return;
@@ -3026,17 +3514,28 @@ function* nested(
   if (start.environment.variables.get('PWD') === undefined)
     setVariable(scope, 'PWD', null);
   setShellOptions(scope, flagged(scope.options, startup.options));
+  const started = yield* startupFiles(
+    walker,
+    startup,
+    scope,
+    start,
+    filtered,
+    by,
+  );
   // A shell that starts with allexport on exports each variable it sets as it starts,
   // which the walk does not list (bash 5.3 exports BASH, IFS, UID and more), so every
-  // name may be exported.
-  if (scope.options.allexport !== false) scope.variables.unlisted = 'exported';
+  // name may be exported. The walk widens the scope after the startup files, whose paths
+  // it reads from variables the environment gives, as none of those it sets names one.
+  if (scope.options.allexport !== false)
+    started.variables.unlisted = 'exported';
   yield* walkScript(
     walker.parser.parse(script, variant).file,
     script,
-    // The file ran before the script was read: what it defines counts from its first line.
-    startup.sourced ? unreadFrom(new Map(), scope) : scope,
+    started,
     {
       parser: walker.parser,
+      files: walker.files,
+      interactive: startup.interactive,
       depth: walker.depth + 1,
       filtered,
       remote: start.remote,
@@ -3049,6 +3548,139 @@ function* nested(
       memo: null,
     },
   );
+}
+
+// The scope a shell's script starts from after its startup files ran from `scope`, each
+// in turn. A file the walk does not read is an unwalked script, after which the script
+// starts from what the walk does not know; a file it reads ran before the script was read,
+// so what it defines counts from the script's first line (see startupFile).
+function* startupFiles(
+  walker: Walker,
+  startup: Startup,
+  scope: Scope,
+  start: NestedStart,
+  filtered: boolean,
+  by: ProgramCommand,
+): Generator<Reached, Scope, undefined> {
+  const { files } = startup;
+  if (files.kind === 'unknown') {
+    yield { kind: 'unwalked', reason: 'unknown-text', by };
+    return unreadFrom(new Map(), scope);
+  }
+  let at = scope;
+  for (const file of files.files) {
+    const ran = yield* startupTries(
+      walker,
+      file(at),
+      at,
+      startup,
+      start,
+      filtered,
+      by,
+    );
+    if (ran === null) return unreadFrom(new Map(), at);
+    at = ran;
+  }
+  return at;
+}
+
+// The scope after the shell ran the startup file `tries` names, from `at`, or null where
+// the walk does not know the file, which is an unwalked script by `by`: a path the walk
+// cannot name before the one the shell reads, no reader, more than one file of a build's
+// paths there where one may be read (see StartupTries), or a file mvdan/sh cannot parse.
+// The shell reads no file that is there and that it cannot read, and bash stops at one in
+// its list of login files (probed: an unreadable or folder ~/.bash_profile and no
+// ~/.profile read after it).
+function* startupTries(
+  walker: Walker,
+  tries: StartupTries,
+  at: Scope,
+  startup: Startup,
+  start: NestedStart,
+  filtered: boolean,
+  by: ProgramCommand,
+): Generator<Reached, Scope | null, undefined> {
+  if (tries.paths.length === 0) return at;
+  const unwalked = { kind: 'unwalked', reason: 'unknown-text', by } as const;
+  const { files } = walker;
+  if (files === null) {
+    yield unwalked;
+    return null;
+  }
+  const walked = function* (path: string, text: string) {
+    const ran = yield* startupFile(
+      walker,
+      path,
+      text,
+      at,
+      startup,
+      start,
+      filtered,
+    );
+    if (ran === null) yield unwalked;
+    return ran;
+  };
+  if (tries.kind === 'first') {
+    for (const path of tries.paths) {
+      if (path === null) {
+        yield unwalked;
+        return null;
+      }
+      const read = readFile(files, path);
+      if (read.kind === 'missing') continue;
+      if (read.kind === 'unreadable') return at;
+      return yield* walked(path, read.text);
+    }
+    return at;
+  }
+  const there = tries.paths.flatMap((path) => {
+    const read = readFile(files, path);
+    return read.kind === 'missing' ? [] : [{ path, read }];
+  });
+  const texts = there.flatMap(({ path, read }) =>
+    read.kind === 'text' ? [{ path, text: read.text }] : [],
+  );
+  const [file] = texts;
+  if (file === undefined) return at;
+  if (tries.kind === 'build' && there.length === 1)
+    return yield* walked(file.path, file.text);
+  yield unwalked;
+  return null;
+}
+
+// The scope after a startup file of `text` ran in a shell from `scope`, or null where
+// mvdan/sh cannot parse it. It is walked as `source` walks one, in the started shell, where
+// a `return` ends the file. An `exit` in it ends the shell before its script, which the
+// walk still reads, from every path out of the file.
+function* startupFile(
+  walker: Walker,
+  path: string,
+  text: string,
+  scope: Scope,
+  startup: Startup,
+  start: NestedStart,
+  filtered: boolean,
+): Generator<Reached, Scope | null, undefined> {
+  const tree = fileTree(walker, path, text, scope.options.variant);
+  if (tree === null) return null;
+  const ends = yield* within(walker, { loops: 0, function: true }, () =>
+    walkScript(tree, text, scope, {
+      parser: walker.parser,
+      files: walker.files,
+      interactive: startup.interactive,
+      depth: walker.depth + 1,
+      filtered,
+      remote: start.remote,
+      repeated: walker.repeated || start.repeated,
+      rereads: 0,
+      outer: walker,
+      oneRead: false,
+      calls: 0,
+      silent: false,
+      memo: null,
+    }),
+  );
+  return joined(ends) ?? scope;
 }
 
 // The commands a command starts beside its own: a shell's script; the command of find
@@ -3138,7 +3770,6 @@ function* runs(
       }
       if (text === 'none') continue;
       // $SHELL, which the walk does not name, may be bash under a BASH_ENV or zsh.
-      yield { kind: 'unwalked', reason: 'unknown-text', by };
       yield* nested(
         walker,
         text,
@@ -3146,7 +3777,7 @@ function* runs(
         shellStart(walker, by),
         filtered,
         by,
-        { sourced: true, options: NO_FLAGS },
+        { files: UNKNOWN_FILES, options: NO_FLAGS, interactive: false },
       );
     }
     const remote = {
@@ -3221,10 +3852,10 @@ function* runs(
       yield { kind: 'unwalked', reason: 'unknown-text', by };
     else if (after.kind === 'call' && after.script !== null) {
       // The user's login shell, which the walk does not name, may read a startup file.
-      yield { kind: 'unwalked', reason: 'unknown-text', by };
       yield* nested(walker, after.script, 'posix', user, filtered, by, {
-        sourced: true,
+        files: UNKNOWN_FILES,
         options: NO_FLAGS,
+        interactive: false,
       });
     } else if (after.kind === 'next')
       yield* nestedShell(
@@ -3431,8 +4062,8 @@ function* nestedShell(
   by: ProgramCommand,
   shell: 'named' | 'login' = 'named',
 ): Generator<Reached, void, undefined> {
-  const flags = shellFlags(variant, values(words));
-  const { runsString, readsStdin, emulation } = flags;
+  const flags = argv0(shellFlags(variant, values(words)), by);
+  const { runsString, readsStdin } = flags;
   if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };
   const operand =
     flags.operand === undefined ? undefined : words[flags.operand];
@@ -3445,10 +4076,6 @@ function* nestedShell(
     }
     const [script] = fields;
     if (script === undefined) return;
-    const sourced =
-      shell === 'login' ||
-      readsStartupFile(variant, start.environment, emulation);
-    if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     yield* nested(
       walker,
       script,
@@ -3456,7 +4083,11 @@ function* nestedShell(
       { ...start, oneRead: variant === 'zsh' },
       filtered,
       by,
-      { sourced, options: flags.options },
+      {
+        files: readsAtStart(start, flags, shell),
+        options: flags.options,
+        interactive: flags.starts.interactive,
+      },
     );
     return;
   }
@@ -3468,30 +4099,151 @@ function* nestedShell(
   if (script.kind === 'unknown')
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text') {
-    const sourced =
-      shell === 'login' ||
-      readsStartupFile(variant, start.environment, emulation);
-    if (sourced) yield { kind: 'unwalked', reason: 'unknown-text', by };
     yield* nested(walker, script.text, variant, start, filtered, by, {
-      sourced,
+      files: readsAtStart(start, flags, shell),
       options: flags.options,
+      interactive: flags.starts.interactive,
     });
   }
 }
 
-// Whether a shell runs a file the walk does not read before its script. bash with no
-// terminal runs the file its environment's BASH_ENV names, after expanding it (`$(…)` runs
-// too), where BASH_ENV may be set to a text that is not empty (bash 5.3); sh, bash in POSIX
-// mode, reads none. zsh reads /etc/zshenv, which -f and NO_RCS do not stop, then
-// $ZDOTDIR/.zshenv, unless it emulates sh or ksh (zsh 5.9.1).
-function readsStartupFile(
-  variant: ShellVariant,
-  environment: Environment,
-  emulation: string | null,
-): boolean {
-  if (variant === 'zsh') return emulation !== 'sh' && emulation !== 'ksh';
-  if (variant !== 'bash') return false;
-  const value = environment.variables.get('BASH_ENV');
-  if (value === undefined) return environment.rest === 'unknown';
-  return value.kind !== 'set' || value.value !== '';
+// The flags of a shell that `exec` runs, with the name it gives the shell: `exec -l`, or
+// `exec -a NAME` with a NAME that starts with `-`, makes a login shell, as login(1) does
+// (bash 5.3 exec.def; probed: `exec -a -bash bash -c` and `exec -l bash -c` read
+// ~/.bash_profile); a NAME the walk does not know may.
+function argv0(flags: ShellFlags, by: ProgramCommand): ShellFlags {
+  const wrapper = by.wrappers.at(-1);
+  if (wrapper?.name !== 'exec') return flags;
+  const read = readOptions(
+    { short: 'cla:', long: [], permute: false },
+    wrapper.words.map((word) => ({
+      written: word.text,
+      value: word.kind === 'known' ? word.value : null,
+    })),
+    0,
+  );
+  let login: boolean | null = false;
+  if (read.kind === 'unknown-option') login = null;
+  else
+    for (const option of read.options)
+      if (option.name === '-l') login = true;
+      else if (option.name === '-a' && login === false)
+        login = option.value === null ? null : option.value.startsWith('-');
+  if (login === false || flags.starts.login === true) return flags;
+  const starts: Starts = { ...flags.starts, login };
+  return { ...flags, starts };
+}
+
+// The global zshenv a zsh build reads: /etc/zshenv, Debian's and Arch's /etc/zsh/zshenv,
+// and Homebrew's under /opt/homebrew/etc and /usr/local/etc.
+const ZSHENV_PATHS = [
+  '/etc/zshenv',
+  '/etc/zsh/zshenv',
+  '/opt/homebrew/etc/zshenv',
+  '/usr/local/etc/zshenv',
+];
+
+// The startup files a shell runs before its script (bash(1) INVOCATION, bash 5.3 shell.c
+// run_startup_files; zsh(1) STARTUP/SHUTDOWN FILES; dash(1) Invocation; each probed).
+// - bash in POSIX mode reads ENV where it is interactive, and no other file.
+// - bash as a login shell reads /etc/profile, then the first of ~/.bash_profile,
+//   ~/.bash_login and ~/.profile, unless --noprofile; as an interactive shell that is no
+//   login shell, its build's system bashrc, which a build may not have (Debian's and
+//   Arch's /etc/bash.bashrc, NixOS's /etc/bashrc), then ~/.bashrc or the --rcfile file,
+//   unless --norc; with no terminal, after them, the file BASH_ENV names. Privileged, it
+//   reads neither BASH_ENV nor ENV.
+// - sh, bash or dash, as a login shell reads /etc/profile and ~/.profile, and where it is
+//   interactive the file ENV names; no non-interactive sh reads ENV.
+// - zsh reads its build's global zshenv (see ZSHENV_PATHS), then, where rcs is still on
+//   and it is not privileged, its zshenv in ZDOTDIR or HOME, each path as the file before
+//   it left the variables; as a login or interactive shell it reads more, which the walk
+//   does not read; emulating sh or ksh it reads none of them.
+// - mksh as a login or interactive shell reads files the walk does not read.
+// - su's login shell is the user's, which the walk does not name.
+// Where a flag the walk does not know may make the shell a login, an interactive or a
+// privileged one, or the walk does not know whether bash is in POSIX mode, the files are
+// not known.
+function readsAtStart(
+  start: NestedStart,
+  flags: ShellFlags,
+  shell: 'named' | 'login',
+): StartupFiles {
+  const { starts } = flags;
+  const { login, interactive } = starts;
+  if (shell === 'login' || login === null || interactive === null)
+    return UNKNOWN_FILES;
+  const unread = fixedFile(first(null));
+  const files = (...each: StartupFile[]): StartupFiles => ({
+    kind: 'files',
+    files: each,
+  });
+  const profiles = (noprofile: boolean, ...names: string[]): StartupFile[] =>
+    login && !noprofile
+      ? [fixedFile(first('/etc/profile')), homeFile(...names)]
+      : [];
+  // A file a privileged shell skips, unknown where it may be privileged and names one.
+  const unprivileged = (file: StartupFile): StartupFile[] => {
+    if (!('privileged' in starts) || starts.privileged === false) return [file];
+    if (starts.privileged) return [];
+    return [namedUnknown(file)];
+  };
+  switch (starts.variant) {
+    case 'mksh':
+      return login || interactive ? files(unread) : NO_FILES;
+    case 'zsh': {
+      if (flags.emulation === null) return UNKNOWN_FILES;
+      if (flags.emulation === 'sh' || flags.emulation === 'ksh')
+        return login || interactive ? files(unread) : NO_FILES;
+      const zshenv = fixedFile({ kind: 'build', paths: ZSHENV_PATHS });
+      return files(
+        zshenv,
+        ...unprivileged(zdotFile),
+        ...(login || interactive ? [unread] : []),
+      );
+    }
+    case 'posix':
+      return files(
+        ...profiles(starts.noprofile, '.profile'),
+        ...(interactive ? unprivileged(variableFile('ENV', 'unknown')) : []),
+      );
+    case 'bash':
+      break;
+  }
+  const options = flagged(
+    startOptions('bash', start.environment),
+    flags.options,
+  );
+  const posix = isBashOptions(options) ? options.posix : null;
+  if (posix === null) {
+    if (login || interactive) return UNKNOWN_FILES;
+    // Out of POSIX mode it reads BASH_ENV, in it none: a file BASH_ENV names is not known.
+    return files(
+      ...unprivileged(namedUnknown(variableFile('BASH_ENV', 'home'))),
+    );
+  }
+  if (posix)
+    return interactive
+      ? files(...unprivileged(variableFile('ENV', 'home')))
+      : NO_FILES;
+  const { rcfile } = starts;
+  let rc: StartupFile = homeFile('.bashrc');
+  if (rcfile === null) rc = unread;
+  else if (rcfile !== undefined)
+    rc = (at) => {
+      const path = tildeHome(at, rcfile);
+      return first(path === null ? null : fromFolder(at.cwd, path));
+    };
+  return files(
+    ...profiles(starts.noprofile, '.bash_profile', '.bash_login', '.profile'),
+    ...(interactive && !login && !starts.norc
+      ? [
+          fixedFile({
+            kind: 'maybe-build',
+            paths: ['/etc/bash.bashrc', '/etc/bashrc'],
+          }),
+          rc,
+        ]
+      : []),
+    ...(interactive ? [] : unprivileged(variableFile('BASH_ENV', 'home'))),
+  );
 }

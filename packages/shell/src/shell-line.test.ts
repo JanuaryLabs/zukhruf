@@ -2104,20 +2104,20 @@ suite('nested scripts', () => {
         ],
       ],
       [
-        'the -c script of a bash past an option word the walk does not know',
+        'the -c script of a bash past an option word the walk does not know, which may be -l, after startup files it does not know',
         `bash "$flags" -c 'git push'`,
         [
           `0:bash /start inherited bash $flags -c git push`,
-          '1:bash /start inherited git push',
+          '1:bash null inherited git push',
         ],
       ],
       [
-        'the stdin script of an sh past an option word the walk does not know',
+        'the stdin script of an sh past an option word the walk does not know, which may be -l, after startup files it does not know',
         `echo 'git push' | sh "$flags" x`,
         [
           '0:bash /start redirected echo git push',
           '0:bash /start inherited sh $flags x',
-          '1:posix /start inherited git push',
+          '1:posix null inherited git push',
         ],
       ],
       [
@@ -2409,7 +2409,7 @@ suite('nested scripts', () => {
   void test.each(
     [
       ['bash --norc', 'bash'],
-      ['bash --login', 'bash'],
+      ['bash --login --noprofile', 'bash'],
       ['bash --noprofile', 'bash'],
       ['bash --posix', 'bash'],
       ['bash --rcfile ~/.rc', 'bash'],
@@ -5226,18 +5226,26 @@ suite('environment', () => {
         [],
       ],
       [
-        'a bash whose option word the walk does not know, which may be -x before -c',
+        'a bash whose option word the walk does not know, which may be -x before -c or -l, which reads startup files',
         `bash "$flags" -c 'git push'`,
         [],
         'unset',
-        [['unknown-option', 'bash']],
+        [
+          ['unknown-option', 'bash'],
+          ['unknown-text', 'bash'],
+          ['unknown-text', 'git'],
+        ],
       ],
       [
-        'an sh whose option word the walk does not know, which may be -s before its stdin',
+        'an sh whose option word the walk does not know, which may be -s before its stdin or -l, which reads startup files',
         `echo 'git push' | sh "$flags" x`,
         [],
         'unset',
-        [['unknown-option', 'sh']],
+        [
+          ['unknown-option', 'sh'],
+          ['unknown-text', 'sh'],
+          ['unknown-text', 'git'],
+        ],
       ],
       [
         'a bash whose -c word the walk does not know',
@@ -5247,12 +5255,13 @@ suite('environment', () => {
         [['unknown-text', 'bash']],
       ],
       [
-        'a docker exec sh whose option word the walk does not know',
+        'a docker exec sh whose option word the walk does not know, which may be -l, which reads startup files',
         `docker exec box sh "$flags" -c 'git push'`,
         [],
         'unset',
         [
           ['unknown-option', 'docker'],
+          ['unknown-text', 'docker'],
           ['unknown-text', 'git'],
         ],
       ],
@@ -7326,5 +7335,1499 @@ suite('control flow', () => {
       [command.name, command.place.environment.variables.get('GIT_INDEX_FILE')],
       ['git', MAYBE_UNSET],
     );
+  });
+});
+
+suite('files the host reads', () => {
+  // The files of the rows, as /tmp/pkg-survey-2026-12-16/impl-8849-read/probe.sh writes
+  // them for bash 5.3.9, dash 0.5.13 and zsh 5.9.1.
+  const FILES = new Map([
+    ['/start/a.sh', 'cd /tmp\nexport G=1\nf() { git push; }\n'],
+    ['/start/r.sh', 'echo before\nreturn\ngit push\n'],
+    ['/start/b.sh', '. /start/a.sh\n'],
+    ['/start/args.sh', '"$1" push\n'],
+    ['/start/env.sh', 'git fetch\n'],
+    ['/start/self.sh', '. /start/self.sh\n'],
+    ['/etc/zshenv', ''],
+    ['/home/me/.zshenv', 'git fetch\n'],
+    ['/start/bare.sh', 'git fetch\n'],
+    ['/start/sub/bare.sh', 'git pull\n'],
+    ['/start/rc', 'echo rcfile\n'],
+    ['/etc/profile', 'echo etc-profile\n'],
+    ['/home/me/.bash_login', 'echo bash-login\n'],
+    ['/home/me/.profile', 'echo dot-profile\n'],
+    ['/home/me/.bashrc', 'echo bashrc\n'],
+    ['/start/count.sh', 'n=$((n + 1))\n'],
+  ]);
+
+  // A file of a row: its text, or the code of the error Node's readFileSync throws for it
+  // (null is ENOENT, no such file).
+  type RowFile = string | null | { readonly code: string };
+
+  // A reader of `files` that throws as readFileSync throws: an Error with Node's code.
+  const reader =
+    (files: (path: string) => RowFile | undefined) =>
+    (path: string): string => {
+      const file = files(path);
+      if (typeof file === 'string') return file;
+      throw Object.assign(new Error(`cannot read ${path}`), {
+        code: file?.code ?? 'ENOENT',
+      });
+    };
+
+  // Each walked item: a command as `commands` gives it, or an unwalked script.
+  function walked(
+    text: string,
+    variant: ShellVariant,
+    files: Readonly<Record<string, RowFile>> = {},
+  ): string[] {
+    return new ShellParser(SH_SYNTAX)
+      .parse(text, variant)
+      .walk({
+        ...START,
+        read: reader((path) =>
+          Object.hasOwn(files, path) ? files[path] : FILES.get(path),
+        ),
+      })
+      .flatMap((item) => {
+        if (item.kind === 'unwalked') return [`unwalked ${item.reason}`];
+        if (item.kind === 'script') return [];
+        const place = item.place.kind === 'local' ? `${item.place.cwd}` : '';
+        const g =
+          item.place.kind === 'local'
+            ? item.place.environment.variables.get('G')
+            : undefined;
+        return [
+          `${item.depth} ${place} ${[item.program, ...item.args].map(wordText).join(' ')}${g?.kind === 'set' ? ` G=${g.value}` : ''}`,
+        ];
+      })
+      .toArray();
+  }
+
+  void test.each(
+    [
+      // bash, dash and zsh: /tmp, G=1, f-ran. A cd before ; may fail, so pwd's folder is
+      // null (#8849 finding 14).
+      [
+        'a sourced file that cds, exports and declares a function called later',
+        'bash',
+        '. ./a.sh; pwd; f',
+        [
+          '0 /start . ./a.sh',
+          '0 /start cd /tmp',
+          '0 null pwd G=1',
+          '0 null f G=1',
+          '0 null git push G=1',
+        ],
+      ],
+      [
+        'zsh source of a file that cds, exports and declares a function',
+        'zsh',
+        'source ./a.sh; pwd; f',
+        [
+          '0 /start source ./a.sh',
+          '0 /start cd /tmp',
+          '0 null pwd G=1',
+          '0 null f G=1',
+          '0 null git push G=1',
+        ],
+      ],
+      // sh reads export as a command, whose export the walk does not follow (#8912).
+      [
+        'sh . of a file that cds, exports and declares a function',
+        'posix',
+        '. ./a.sh; pwd; f',
+        [
+          '0 /start . ./a.sh',
+          '0 /start cd /tmp',
+          '0 null export G=1',
+          '0 null pwd',
+          '0 null f',
+          '0 null git push',
+        ],
+      ],
+      // bash: f-ran
+      [
+        'a sourced file that sources another',
+        'bash',
+        '. ./b.sh; f',
+        [
+          '0 /start . ./b.sh',
+          '0 /start . /start/a.sh',
+          '0 /start cd /tmp',
+          '0 null f G=1',
+          '0 null git push G=1',
+        ],
+      ],
+      // bash, dash and zsh: before|next; in a function: before|in-f
+      [
+        'a sourced file that returns early',
+        'bash',
+        '. ./r.sh; echo next',
+        [
+          '0 /start . ./r.sh',
+          '0 /start echo before',
+          '0 /start return',
+          '0 /start echo next',
+        ],
+      ],
+      [
+        'a sourced file that returns early in a function',
+        'bash',
+        'f() { . ./r.sh; echo in-f; }; f',
+        [
+          '0 /start f',
+          '0 /start . ./r.sh',
+          '0 /start echo before',
+          '0 /start return',
+          '0 /start echo in-f',
+        ],
+      ],
+      // bash: one=x; zsh: one=q; dash passes no arguments: one=
+      [
+        '. with arguments, whose positional parameters the walk does not know',
+        'bash',
+        '. ./args.sh git',
+        ['0 /start . ./args.sh git', '0 /start $1 push'],
+      ],
+      [
+        'zsh source past --',
+        'zsh',
+        'source -- ./args.sh git',
+        ['0 /start source -- ./args.sh git', '0 /start $1 push'],
+      ],
+      // bash: missing.sh: No such file or directory, st=1
+      [
+        'a file the reader does not give',
+        'bash',
+        'source missing.sh; git push',
+        [
+          '0 /start source missing.sh',
+          'unwalked unknown-text',
+          '0 null git push',
+        ],
+      ],
+      // zsh: in-cwd; bash's bare name follows sourcepath, which the walk does not hold
+      [
+        'zsh source of a bare name, from the folder first',
+        'zsh',
+        'source a.sh; pwd',
+        ['0 /start source a.sh', '0 /start cd /tmp', '0 null pwd G=1'],
+      ],
+      [
+        'bash . of a bare name',
+        'bash',
+        '. a.sh',
+        ['0 /start . a.sh', 'unwalked unknown-text'],
+      ],
+      // bash: in-cwd
+      [
+        'bash source -p PATH',
+        'bash',
+        'source -p /start a.sh; pwd',
+        [
+          '0 /start source -p /start a.sh',
+          '0 /start cd /tmp',
+          '0 null pwd G=1',
+        ],
+      ],
+      [
+        'a file that sources itself',
+        'bash',
+        '. ./self.sh',
+        [
+          '0 /start . ./self.sh',
+          '0 /start . /start/self.sh',
+          '0 /start . /start/self.sh',
+          '0 /start . /start/self.sh',
+          '0 /start . /start/self.sh',
+          'unwalked depth',
+        ],
+      ],
+      // bash: bashenv-ran|script
+      [
+        'a nested bash under BASH_ENV',
+        'bash',
+        `BASH_ENV=env.sh bash -c 'git push'`,
+        [
+          '0 /start bash -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // zsh: home-zshenv-ran|script; with -f, script
+      [
+        'a nested zsh, which reads /etc/zshenv and ~/.zshenv',
+        'bash',
+        `zsh -c 'git push'`,
+        ['0 /start zsh -c git push', '1 /start git fetch', '1 /start git push'],
+      ],
+      [
+        'a nested zsh -f, which reads /etc/zshenv only',
+        'bash',
+        `zsh -f -c 'git push'`,
+        ['0 /start zsh -f -c git push', '1 /start git push'],
+      ],
+      [
+        'a nested zsh -l, which reads more files',
+        'bash',
+        `zsh -l -c 'git push'`,
+        [
+          '0 /start zsh -l -c git push',
+          '1 /start git fetch',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+    ] as const,
+    ([shape, variant, text, expected]) =>
+      test(`walks ${shape}`, () => {
+        // Act
+        const items = walked(text, variant);
+
+        // Assert
+        assert.deepEqual(items, expected);
+      }),
+  );
+
+  // Each row's real-shell output is in /tmp/pkg-survey-2026-12-16/impl-8849-read2/rows.out
+  // (bash 5.3.9, dash 0.5.13, zsh 5.9.1); `files` adds to FILES, or takes a file away (null).
+  void test.each(
+    [
+      // bash: No such file or directory|or
+      [
+        'a . whose file no shell can read, which fails',
+        'bash',
+        '. ./missing.sh && git push || git fetch',
+        {},
+        ['0 /start . ./missing.sh', '0 /start git fetch'],
+      ],
+      // bash: st=1
+      [
+        'a . whose file no shell can read, after which bash goes on',
+        'bash',
+        '. ./missing.sh; git push',
+        {},
+        ['0 /start . ./missing.sh', '0 /start git push'],
+      ],
+      // bash: or. The walk knows the status of the . alone, so f may pass or fail.
+      [
+        'a function whose last command is a failing .',
+        'bash',
+        'f() { . ./missing.sh; }; f && git push || git fetch',
+        {},
+        [
+          '0 /start f',
+          '0 /start . ./missing.sh',
+          '0 /start git push',
+          '0 /start git fetch',
+        ],
+      ],
+      // bash --posix, sh as bash, dash: the shell ends
+      [
+        'a failing . in POSIX mode, which ends the shell',
+        'bash',
+        'set -o posix; . ./missing.sh; git push',
+        {},
+        ['0 /start set -o posix', '0 /start . ./missing.sh'],
+      ],
+      [
+        'a failing . in sh, which ends the shell',
+        'posix',
+        '. ./missing.sh; git push',
+        {},
+        ['0 /start . ./missing.sh'],
+      ],
+      // bash --posix: st=1; dash: st=2
+      [
+        'a failing command . in sh, after which sh goes on',
+        'posix',
+        'command . ./missing.sh; git push',
+        {},
+        ['0 /start . ./missing.sh', '0 /start git push'],
+      ],
+      // zsh: or
+      [
+        'a failing zsh source',
+        'zsh',
+        'source ./missing.sh && git push || git fetch',
+        {},
+        ['0 /start source ./missing.sh', '0 /start git fetch'],
+      ],
+      // bash: in-sub
+      [
+        'bash . of a bare name, from the first PATH entry that has it',
+        'bash',
+        'PATH=/start/sub:/start; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // bash: in-cwd
+      [
+        'bash . of a bare name past a PATH entry without it',
+        'bash',
+        'PATH=/start/nope:/start; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git fetch'],
+      ],
+      // bash: in-cwd, st=0
+      [
+        'bash . of a bare name in no PATH entry, from the folder',
+        'bash',
+        'PATH=/nope; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git fetch'],
+      ],
+      // bash --posix: file not found, the shell ends
+      [
+        'bash . of a bare name in no PATH entry in POSIX mode',
+        'bash',
+        'set -o posix; PATH=/nope; . bare.sh; git push',
+        {},
+        ['0 /start set -o posix', '0 /start . bare.sh'],
+      ],
+      // bash: in-cwd
+      [
+        'bash . of a bare name with sourcepath off, from the folder',
+        'bash',
+        'shopt -u sourcepath; PATH=/start/sub; . bare.sh',
+        {},
+        [
+          '0 /start shopt -u sourcepath',
+          '0 /start . bare.sh',
+          '0 /start git fetch',
+        ],
+      ],
+      // bash: file not found, st=1
+      [
+        'bash source -p of a list without the name, with no folder after it',
+        'bash',
+        'source -p /nope bare.sh && git push || git fetch',
+        {},
+        ['0 /start source -p /nope bare.sh', '0 /start git fetch'],
+      ],
+      // dash, sh as bash: not found, the shell ends
+      [
+        'sh . of a bare name in PATH',
+        'posix',
+        'PATH=/start/nope:/start/sub; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-cwd
+      [
+        'zsh source of a bare name, from the folder before PATH',
+        'zsh',
+        'PATH=/start/sub; source bare.sh',
+        {},
+        ['0 /start source bare.sh', '0 /start git fetch'],
+      ],
+      // zsh: in-sub
+      [
+        'zsh . of a bare name, from PATH',
+        'zsh',
+        'PATH=/start/nope:/start/sub; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // bash: s
+      [
+        'a nested bash whose BASH_ENV file no shell can read',
+        'bash',
+        `BASH_ENV=missing.sh bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash: etc-profile|bash_login|s (no ~/.bash_profile)
+      [
+        'a nested bash -l, which reads /etc/profile and the first of its login files',
+        'bash',
+        `bash -l -c 'git push'`,
+        {},
+        [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a nested bash --login',
+        'bash',
+        `bash --login -c 'git push'`,
+        {},
+        [
+          '0 /start bash --login -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git push',
+        ],
+      ],
+      // bash: etc-profile|bash_profile|envfile|s
+      [
+        'a nested bash -l, which reads BASH_ENV after its login files',
+        'bash',
+        `BASH_ENV=/start/env.sh bash -l -c 'git push'`,
+        {},
+        [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // bash: s
+      [
+        'a nested bash --noprofile -l',
+        'bash',
+        `bash --noprofile -l -c 'git push'`,
+        {},
+        ['0 /start bash --noprofile -l -c git push', '1 /start git push'],
+      ],
+      // bash: bashrc|s
+      [
+        'a nested bash -i, which reads ~/.bashrc',
+        'bash',
+        `bash -i -c 'git push'`,
+        {},
+        [
+          '0 /start bash -i -c git push',
+          '1 /start echo bashrc',
+          '1 /start git push',
+        ],
+      ],
+      // bash: etc-bashrc|bashrc|s on a build that reads /etc/bashrc; Debian's reads /etc/bash.bashrc
+      [
+        'a nested bash -i where a system bashrc is there, which a build may read',
+        'bash',
+        `bash -i -c 'git push'`,
+        { '/etc/bashrc': 'git status\n' },
+        [
+          '0 /start bash -i -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      // bash: s
+      [
+        'a nested bash --norc -i',
+        'bash',
+        `bash --norc -i -c 'git push'`,
+        {},
+        ['0 /start bash --norc -i -c git push', '1 /start git push'],
+      ],
+      // bash: rcfile|s
+      [
+        'a nested bash --rcfile FILE -i',
+        'bash',
+        `bash --rcfile /start/rc -i -c 'git push'`,
+        {},
+        [
+          '0 /start bash --rcfile /start/rc -i -c git push',
+          '1 /start echo rcfile',
+          '1 /start git push',
+        ],
+      ],
+      // bash: etc-profile|bash_profile|s
+      [
+        'a nested bash -l -i, which reads no bashrc',
+        'bash',
+        `bash -l -i -c 'git push'`,
+        {},
+        [
+          '0 /start bash -l -i -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git push',
+        ],
+      ],
+      // bash --posix -i: envfile|s
+      [
+        'a nested bash --posix -i, which reads ENV',
+        'bash',
+        `ENV=/start/env.sh bash --posix -i -c 'git push'`,
+        {},
+        [
+          '0 /start bash --posix -i -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // dash, sh as bash: etc-profile|dot-profile|s
+      [
+        'a nested sh -l, which reads /etc/profile and ~/.profile, and no ENV',
+        'bash',
+        `ENV=/start/env.sh sh -l -c 'git push'`,
+        {},
+        [
+          '0 /start sh -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo dot-profile',
+          '1 /start git push',
+        ],
+      ],
+      // dash, sh as bash: envfile|s
+      [
+        'a nested sh -i, which reads ENV',
+        'bash',
+        `ENV=/start/env.sh sh -i -c 'git push'`,
+        {},
+        [
+          '0 /start sh -i -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // zsh: etc-zshenv|s
+      [
+        'a nested zsh -o norcs',
+        'bash',
+        `zsh -o norcs -c 'git push'`,
+        {},
+        ['0 /start zsh -o norcs -c git push', '1 /start git push'],
+      ],
+      // zsh: home-zshenv|s, and the login files
+      [
+        'a nested zsh --login',
+        'bash',
+        `zsh --login -c 'git push'`,
+        {},
+        [
+          '0 /start zsh --login -c git push',
+          '1 /start git fetch',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      // zsh: etc-zshenv|s
+      [
+        'a nested zsh whose /etc/zshenv runs unsetopt rcs',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': 'unsetopt rcs\n' },
+        [
+          '0 /start zsh -c git push',
+          '1 /start unsetopt rcs',
+          '1 /start git push',
+        ],
+      ],
+      // zsh: zd-zshenv|s
+      [
+        'a nested zsh whose /etc/zshenv sets ZDOTDIR',
+        'bash',
+        `zsh -c 'git push'`,
+        {
+          '/etc/zshenv': 'ZDOTDIR=/start/zd\n',
+          '/start/zd/.zshenv': 'git pull\n',
+        },
+        ['0 /start zsh -c git push', '1 /start git pull', '1 /start git push'],
+      ],
+      // zsh 5.9.1 with both there reads only the one of its build (/etc/zshenv)
+      [
+        'a nested zsh where both global zshenv paths are there',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zsh/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a nested zsh where only /etc/zsh/zshenv is there',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': null, '/etc/zsh/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh -c git push',
+          '1 /start git pull',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // zsh: home-zshenv|s
+      [
+        'a nested zsh where no global zshenv is there',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': null },
+        ['0 /start zsh -c git push', '1 /start git fetch', '1 /start git push'],
+      ],
+      // zsh: s (an unreadable ~/.zshenv is skipped)
+      [
+        'a nested zsh whose ~/.zshenv no shell can read',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/home/me/.zshenv': null },
+        ['0 /start zsh -c git push', '1 /start git push'],
+      ],
+      // dash: source: not found|after; sh as bash: the shell ends
+      [
+        'a failing source in sh, which may be dash, where it is no builtin',
+        'posix',
+        'source ./missing.sh; git push',
+        {},
+        ['0 /start source ./missing.sh', '0 /start git push'],
+      ],
+      // bash: the shell ends in POSIX mode, else goes on
+      [
+        'a failing . where POSIX mode is not known',
+        'bash',
+        'set -o "$o"; . ./missing.sh; git push',
+        {},
+        ['0 /start set -o $o', '0 /start . ./missing.sh', '0 /start git push'],
+      ],
+      // bash +O sourcepath: in-cwd. A flag that changes sourcepath leaves it unknown.
+      [
+        'bash . of a bare name in a bash whose flag turns sourcepath off',
+        'bash',
+        `bash +O sourcepath -c 'PATH=/start/sub; . bare.sh'`,
+        {},
+        [
+          '0 /start bash +O sourcepath -c PATH=/start/sub; . bare.sh',
+          '1 /start . bare.sh',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'bash . of a bare name after a shopt of a name the walk does not know',
+        'bash',
+        'shopt -u "$o"; PATH=/start/sub; . bare.sh',
+        {},
+        ['0 /start shopt -u $o', '0 /start . bare.sh', 'unwalked unknown-text'],
+      ],
+      // bash: shopt -u -- sourcepath; in-cwd
+      [
+        'bash . of a bare name after shopt -u -- of a name the walk does not know',
+        'bash',
+        'shopt -u -- "$o"; PATH=/start/sub; . bare.sh',
+        {},
+        [
+          '0 /start shopt -u -- $o',
+          '0 /start . bare.sh',
+          'unwalked unknown-text',
+        ],
+      ],
+      // bash: home-env|s
+      [
+        'a nested bash whose BASH_ENV holds a $',
+        'bash',
+        `BASH_ENV='$HOME/env.sh' bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a nested bash under BASH_ENV whose POSIX mode is not known',
+        'bash',
+        `BASH_ENV=/start/env.sh bash -o "$o" -c 'git push'`,
+        {},
+        [
+          '0 /start bash -o $o -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+    ] as const,
+    ([shape, variant, text, files, expected]) =>
+      test(`walks ${shape}`, () => {
+        // Act
+        const items = walked(text, variant, files);
+
+        // Assert
+        assert.deepEqual(items, expected);
+      }),
+  );
+
+  // The rows of the review of #8849 part 1 (~/.claude/scratch/review/8849-part1.md), each
+  // with the real shells' output of the review (/tmp/pkg-survey-2026-12-16/review-8849-read)
+  // or of /tmp/pkg-survey-2026-12-16/impl-8849-read3/p1.sh to p3.sh (bash 5.3.9, zsh 5.9.1);
+  // a file of `files` that the reader cannot read throws Node's error of its code.
+  void test.each(
+    [
+      // bash, dash: push after v.sh alone (review real3.out push-b)
+      [
+        'a . that fails on one pass of a loop and reads its file on the next',
+        'bash',
+        'for f in m v; do . "/start/$f.sh" && git push; done',
+        { '/start/v.sh': 'G=1\n' },
+        [
+          '0 /start . /start/m.sh',
+          '0 /start . /start/v.sh',
+          '0 /start git push',
+        ],
+      ],
+      // bash: push on the second read (review real3.out)
+      [
+        'a file sourced twice whose . fails on the first read and reads its file on the second',
+        'bash',
+        'D=a; . /start/x.sh; D=b; . /start/x.sh',
+        {
+          '/start/x.sh': '. "/start/$D/inner.sh" && git push\n',
+          '/start/b/inner.sh': 'G=1\n',
+        },
+        [
+          '0 /start . /start/x.sh',
+          '0 /start . /start/a/inner.sh',
+          '0 /start . /start/x.sh',
+          '0 /start . /start/b/inner.sh',
+          '0 /start git push',
+        ],
+      ],
+      // bash, bash --posix, dash, zsh: in-sub (review real1.out PATH prefix)
+      [
+        'a . whose own PATH assignment is the one its search reads',
+        'bash',
+        'PATH=/nope; PATH=/start/sub . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      [
+        'an sh . whose own PATH assignment is the one its search reads',
+        'posix',
+        'PATH=/nope; PATH=/start/sub . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      [
+        'a zsh . whose own PATH assignment is the one its search reads',
+        'zsh',
+        'PATH=/nope; PATH=/start/sub . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // bash: X=/start/sub in the file, after=1 (probe p1.out "bash prefix")
+      [
+        'a . whose own assignment holds in the file and is given back after it',
+        'bash',
+        'X=/tmp; X=/start/sub . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'git -C "$X" push\n' },
+        [
+          '0 /start . ./f.sh',
+          '0 /start git -C /start/sub push',
+          '0 /start git -C /tmp fetch',
+        ],
+      ],
+      // bash --posix: after=2
+      [
+        'a . in POSIX mode, which keeps its own assignment after it',
+        'bash',
+        'set -o posix; X=/tmp; X=/start/sub . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'git -C "$X" push\n' },
+        [
+          '0 /start set -o posix',
+          '0 /start . ./f.sh',
+          '0 /start git -C /start/sub push',
+          '0 /start git -C /start/sub fetch',
+        ],
+      ],
+      // zsh: after=1
+      [
+        'a zsh . whose own assignment is given back after it',
+        'zsh',
+        'X=/tmp; X=/start/sub . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'git -C "$X" push\n' },
+        [
+          '0 /start . ./f.sh',
+          '0 /start git -C /start/sub push',
+          '0 /start git -C /tmp fetch',
+        ],
+      ],
+      // zsh emulate sh: after=2
+      [
+        'a zsh . emulating sh, which keeps its own assignment after it',
+        'zsh',
+        'emulate sh; X=/tmp; X=/start/sub . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'git -C "$X" push\n' },
+        [
+          '0 /start emulate sh',
+          '0 /start . ./f.sh',
+          '0 /start git -C /start/sub push',
+          '0 /start git -C /start/sub fetch',
+        ],
+      ],
+      // bash: a file that sets X=3 still gives after=1
+      [
+        'a . whose file sets the variable of its own assignment, which bash gives back after it',
+        'bash',
+        'X=/tmp; X=/start/sub . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'X=/elsewhere\n' },
+        ['0 /start . ./f.sh', '0 /start git -C /tmp fetch'],
+      ],
+      [
+        'a . whose own assignment is exported to the commands of its file',
+        'bash',
+        'G=2 . ./f.sh',
+        { '/start/f.sh': 'git push\n' },
+        ['0 /start . ./f.sh G=2', '0 /start git push G=2'],
+      ],
+      // bash: in-home-bin (review real1.out)
+      [
+        'a bash . that searches a PATH entry that starts with ~ in HOME',
+        'bash',
+        `PATH='~/bin'; . bare.sh`,
+        { '/home/me/bin/bare.sh': 'git pull\n' },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // dash: not found, the shell ends
+      [
+        'an sh . that searches a PATH entry that starts with ~ as written, and ends the shell',
+        'posix',
+        `PATH='~/bin'; . bare.sh; git push`,
+        { '/home/me/bin/bare.sh': 'git pull\n' },
+        ['0 /start . bare.sh'],
+      ],
+      // bash --posix: in-sub
+      [
+        'a . in POSIX mode that searches a PATH entry that starts with ~ as written',
+        'bash',
+        `set -o posix; PATH='~/bin:/start/sub'; . bare.sh`,
+        { '/home/me/bin/bare.sh': 'git push\n' },
+        ['0 /start set -o posix', '0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-sub
+      [
+        'a zsh . that searches a PATH entry that starts with ~ as written',
+        'zsh',
+        `PATH='~/bin:/start/sub'; . bare.sh`,
+        { '/home/me/bin/bare.sh': 'git push\n' },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // bash reads the passwd entry, which the walk does not know
+      [
+        'a bash . that searches a PATH entry that starts with ~ with HOME unset',
+        'bash',
+        `unset HOME; PATH='~/bin:/start/sub'; . bare.sh`,
+        {},
+        ['0 /start unset HOME', '0 /start . bare.sh', 'unwalked unknown-text'],
+      ],
+      // bash: env-ran (review real2.out)
+      [
+        'a nested bash whose BASH_ENV starts with ~',
+        'bash',
+        `BASH_ENV='~/env.sh' bash -c 'git push'`,
+        { '/home/me/env.sh': 'git fetch\n' },
+        [
+          '0 /start bash -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'an interactive sh whose ENV starts with ~, which bash expands and dash does not',
+        'bash',
+        `ENV='~/env.sh' sh -i -c 'git push'`,
+        { '/home/me/env.sh': 'git fetch\n' },
+        [
+          '0 /start sh -i -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      // bash --posix -i: env-ran
+      [
+        'an interactive bash in POSIX mode whose ENV starts with ~',
+        'bash',
+        `ENV='~/env.sh' bash --posix -i -c 'git push'`,
+        { '/home/me/env.sh': 'git fetch\n' },
+        [
+          '0 /start bash --posix -i -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // dash: yes; bash --posix: is a directory|st=1, goes on
+      [
+        'an sh . of a folder, which dash reads as empty and bash fails without ending the shell',
+        'posix',
+        '. ./dirent && git push',
+        { '/start/dirent': { code: 'EISDIR' } },
+        ['0 /start . ./dirent', '0 /start git push'],
+      ],
+      // zsh: yes|st=0 (probe p1.out)
+      [
+        'a zsh source of a folder, which zsh reads as an empty file',
+        'zsh',
+        'source ./dirent && git push || git fetch',
+        { '/start/dirent': { code: 'EISDIR' } },
+        ['0 /start source ./dirent', '0 /start git push', '0 /start git fetch'],
+      ],
+      // bash: is a directory|st=1
+      [
+        'a bash . of a folder, which fails',
+        'bash',
+        '. ./dirent && git push || git fetch',
+        { '/start/dirent': { code: 'EISDIR' } },
+        ['0 /start . ./dirent', '0 /start git fetch'],
+      ],
+      // bash --posix: is a directory|st=1, after
+      [
+        'a . of a folder in POSIX mode, which fails and goes on',
+        'bash',
+        'set -o posix; . ./dirent; git push',
+        { '/start/dirent': { code: 'EISDIR' } },
+        ['0 /start set -o posix', '0 /start . ./dirent', '0 /start git push'],
+      ],
+      // zsh: permission denied|st=127, GIT_DIR unset (probe p2.out lock); a folder it cannot search is skipped (p3.out nox)
+      [
+        'a zsh . whose search meets a file it cannot read, which may stop it',
+        'zsh',
+        'PATH=/start/lockd:/start/sub; . bare.sh; git push',
+        { '/start/lockd/bare.sh': { code: 'EACCES' } },
+        ['0 /start . bare.sh', 'unwalked unknown-text', '0 null git push'],
+      ],
+      [
+        'an sh . whose search meets a file it cannot read, which dash may stop at',
+        'posix',
+        'PATH=/start/lockd:/start/sub; . bare.sh; git push',
+        { '/start/lockd/bare.sh': { code: 'EACCES' } },
+        ['0 /start . bare.sh', 'unwalked unknown-text', '0 null git push'],
+      ],
+      // bash: in-sub (probe p1.out lock)
+      [
+        'a bash . whose search skips a file it cannot read',
+        'bash',
+        'PATH=/start/lockd:/start/sub; . bare.sh',
+        { '/start/lockd/bare.sh': { code: 'EACCES' } },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-sub (probe p2.out loopd)
+      [
+        'a zsh . whose search skips a loop of links',
+        'zsh',
+        'PATH=/start/loopd:/start/sub; . bare.sh',
+        { '/start/loopd/bare.sh': { code: 'ELOOP' } },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-sub (probe p2.out file/f)
+      [
+        'a zsh . whose search skips a path through a file',
+        'zsh',
+        'PATH=/start/file:/start/sub; . bare.sh',
+        { '/start/file/bare.sh': { code: 'ENOTDIR' } },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-sub (probe p2.out isdir)
+      [
+        'a zsh . whose search skips a folder',
+        'zsh',
+        'PATH=/start/isdir:/start/sub; . bare.sh',
+        { '/start/isdir/bare.sh': { code: 'EISDIR' } },
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: permission denied|st=127 (probe p3.out)
+      [
+        'a zsh . of a file it cannot read, which fails',
+        'zsh',
+        '. ./locked.sh && git push || git fetch',
+        { '/start/locked.sh': { code: 'EACCES' } },
+        ['0 /start . ./locked.sh', '0 /start git fetch'],
+      ],
+      // bash --posix: Too many levels of symbolic links, no st (probe p1.out)
+      [
+        'a . of a loop of links in POSIX mode, which ends the shell',
+        'bash',
+        'set -o posix; . ./loop.sh; git push',
+        { '/start/loop.sh': { code: 'ELOOP' } },
+        ['0 /start set -o posix', '0 /start . ./loop.sh'],
+      ],
+      // bash --posix -i: after (review real1.out -i)
+      [
+        'an interactive bash in POSIX mode, whose failing . goes on',
+        'bash',
+        `bash --posix -i -c '. ./missing.sh; git push'`,
+        {},
+        [
+          '0 /start bash --posix -i -c . ./missing.sh; git push',
+          '1 /start . ./missing.sh',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'an interactive sh, whose failing . bash goes on after and dash ends',
+        'bash',
+        `sh -i -c '. ./missing.sh; git push'`,
+        {},
+        [
+          '0 /start sh -i -c . ./missing.sh; git push',
+          '1 /start . ./missing.sh',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a nested sh, whose failing . ends it',
+        'bash',
+        `sh -c '. ./missing.sh; git push'`,
+        {},
+        ['0 /start sh -c . ./missing.sh; git push', '1 /start . ./missing.sh'],
+      ],
+      // zsh: the line after the . on both passes (review real1.out break)
+      [
+        'a zsh . of a file that breaks, which does not leave the loop around it',
+        'zsh',
+        'for i in 1 2; do . ./brk.sh; git push; done; git fetch',
+        { '/start/brk.sh': 'break\n' },
+        [
+          '0 /start . ./brk.sh',
+          '0 /start break',
+          '0 /start git push',
+          '0 /start git fetch',
+        ],
+      ],
+      // bash, dash: end
+      [
+        'a bash . of a file that breaks, which leaves the loop around it',
+        'bash',
+        'for i in 1 2; do . ./brk.sh; git push; done; git fetch',
+        { '/start/brk.sh': 'break\n' },
+        ['0 /start . ./brk.sh', '0 /start break', '0 /start git fetch'],
+      ],
+      // zsh: home-zshenv (review real2.out row 2)
+      [
+        'a nested zsh with HOME unset, which reads the zshenv of the passwd entry',
+        'bash',
+        `env -u HOME zsh -c 'git push'`,
+        {},
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      // bash -p: script (probe p1.out)
+      [
+        'a privileged bash, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh bash -p -c 'git push'`,
+        {},
+        ['0 /start bash -p -c git push', '1 /start git push'],
+      ],
+      // bash -o privileged: script
+      [
+        'a bash -o privileged, which reads no BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh bash -o privileged -c 'git push'`,
+        {},
+        ['0 /start bash -o privileged -c git push', '1 /start git push'],
+      ],
+      [
+        'a bash whose +p turns privileged off again, which reads BASH_ENV',
+        'bash',
+        `BASH_ENV=/start/env.sh bash -p +p -c 'git push'`,
+        {},
+        [
+          '0 /start bash -p +p -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      // zsh -p: script
+      [
+        'a privileged zsh, which reads no ~/.zshenv',
+        'bash',
+        `zsh -p -c 'git push'`,
+        {},
+        ['0 /start zsh -p -c git push', '1 /start git push'],
+      ],
+      // zsh -o privileged: script
+      [
+        'a zsh --privileged, which reads no ~/.zshenv',
+        'bash',
+        `zsh --privileged -c 'git push'`,
+        {},
+        ['0 /start zsh --privileged -c git push', '1 /start git push'],
+      ],
+      [
+        'a bash -o of a name the walk does not know with no BASH_ENV',
+        'bash',
+        `bash -o "$o" -c 'git push'`,
+        {},
+        ['0 /start bash -o $o -c git push', '1 /start git push'],
+      ],
+      // bash -l: Permission denied|script (probe p3.out)
+      [
+        'a login bash whose ~/.bash_profile it cannot read, which reads no file after it',
+        'bash',
+        `bash -l -c 'git push'`,
+        { '/home/me/.bash_profile': { code: 'EACCES' } },
+        [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start git push',
+        ],
+      ],
+      // bash -l: is a directory|script (probe p3.out)
+      [
+        'a login bash whose ~/.bash_profile is a folder, which reads no file after it',
+        'bash',
+        `bash -l -c 'git push'`,
+        { '/home/me/.bash_profile': { code: 'EISDIR' } },
+        [
+          '0 /start bash -l -c git push',
+          '1 /start echo etc-profile',
+          '1 /start git push',
+        ],
+      ],
+      // zsh: in-sub|yes (review real3.out)
+      [
+        'a zsh . after a write to the array path, which PATH is tied to',
+        'zsh',
+        'PATH=/start/nope; path=(/start/sub); . bare.sh && git push',
+        {},
+        ['0 /start . bare.sh', 'unwalked unknown-text', '0 null git push'],
+      ],
+      [
+        'a zsh . after a write to PATH that follows one to path',
+        'zsh',
+        'path=(/start/nope); PATH=/start/sub; . bare.sh',
+        {},
+        ['0 /start . bare.sh', '0 /start git pull'],
+      ],
+      // zsh: in-sub|st=0 (review real1.out pathdirs)
+      [
+        'a zsh . of a name with a / under path_dirs, which searches PATH too',
+        'zsh',
+        'setopt pathdirs; PATH=/start; . sub/bare.sh && git push',
+        {},
+        [
+          '0 /start setopt pathdirs',
+          '0 /start . sub/bare.sh',
+          'unwalked unknown-text',
+          '0 null git push',
+        ],
+      ],
+      [
+        'a zsh . of a name with a / after set -Q, the letter of path_dirs',
+        'zsh',
+        'set -Q; PATH=/start; . sub/bare.sh && git push',
+        {},
+        [
+          '0 /start set -Q',
+          '0 /start . sub/bare.sh',
+          'unwalked unknown-text',
+          '0 null git push',
+        ],
+      ],
+      [
+        'a zsh . of a name that starts with ./ under path_dirs, which no search takes',
+        'zsh',
+        'setopt pathdirs; . ./sub/bare.sh',
+        {},
+        [
+          '0 /start setopt pathdirs',
+          '0 /start . ./sub/bare.sh',
+          '0 /start git pull',
+        ],
+      ],
+      [
+        'a zsh . of a name with a / without path_dirs, read from the folder',
+        'zsh',
+        'PATH=/nope; . sub/bare.sh',
+        {},
+        ['0 /start . sub/bare.sh', '0 /start git pull'],
+      ],
+      // bash: the error, then after (review w3.out)
+      [
+        'a sourced file mvdan/sh cannot parse',
+        'bash',
+        '. ./bad.sh; git push',
+        { '/start/bad.sh': 'echo "unclosed\n' },
+        ['0 /start . ./bad.sh', 'unwalked unknown-text', '0 null git push'],
+      ],
+      // zsh runs it
+      [
+        'a nested zsh whose ~/.zshenv mvdan/sh cannot parse',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/home/me/.zshenv': 'if [[ -z $X ]] { export X=1 }\n' },
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      // bash: bash_profile|script (probe p1.out)
+      [
+        'a bash that exec -a names with a leading -, a login shell',
+        'bash',
+        `exec -a -bash bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git push',
+        ],
+      ],
+      // bash: bash_profile|script
+      [
+        'a bash that exec -l runs, a login shell',
+        'bash',
+        `exec -l bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          '1 /start echo etc-profile',
+          '1 /start echo bash-login',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a bash that exec -a names with a word the walk does not know',
+        'bash',
+        `exec -a "$n" bash -c 'git push'`,
+        {},
+        [
+          '0 /start bash -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a bash that exec -a names without a leading -',
+        'bash',
+        `exec -a mybash bash -c 'git push'`,
+        {},
+        ['0 /start bash -c git push', '1 /start git push'],
+      ],
+      // bash --posix: no after (review real1.out)
+      [
+        'a failing builtin . in POSIX mode, which ends the shell',
+        'bash',
+        'set -o posix; builtin . ./missing.sh; git push',
+        {},
+        ['0 /start set -o posix', '0 /start . ./missing.sh'],
+      ],
+      [
+        'a failing command . in POSIX mode, which goes on',
+        'bash',
+        'set -o posix; command . ./missing.sh; git push',
+        {},
+        [
+          '0 /start set -o posix',
+          '0 /start . ./missing.sh',
+          '0 /start git push',
+        ],
+      ],
+      // zsh: no after (probe p1.out)
+      [
+        'a failing zsh . emulating sh, which ends the shell',
+        'zsh',
+        'emulate sh; . ./missing.sh; git push',
+        {},
+        ['0 /start emulate sh', '0 /start . ./missing.sh'],
+      ],
+      // zsh: no after
+      [
+        'a failing zsh source under posix_builtins, which ends the shell',
+        'zsh',
+        'setopt posixbuiltins; source ./missing.sh; git push',
+        {},
+        ['0 /start setopt posixbuiltins', '0 /start source ./missing.sh'],
+      ],
+      [
+        'a failing zsh ., which goes on',
+        'zsh',
+        '. ./missing.sh; git push',
+        {},
+        ['0 /start . ./missing.sh', '0 /start git push'],
+      ],
+      [
+        "a nested zsh whose build may read Homebrew's zshenv, the only one there",
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': null, '/opt/homebrew/etc/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh -c git push',
+          '1 /start git pull',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a nested zsh with /etc/zshenv and /usr/local/etc/zshenv there',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/usr/local/etc/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a nested zsh with an /etc/zshenv it cannot read and /etc/zsh/zshenv there',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': { code: 'EACCES' }, '/etc/zsh/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a nested zsh whose only global zshenv it cannot read',
+        'bash',
+        `zsh -c 'git push'`,
+        { '/etc/zshenv': { code: 'EACCES' } },
+        ['0 /start zsh -c git push', '1 /start git fetch', '1 /start git push'],
+      ],
+      // bash: push G=1 where the function is declared, the error alone where not (probe p5.out)
+      [
+        'a source that a function of its name may shadow, which passes only where the function runs',
+        'bash',
+        'if c; then source() { export G=1; }; fi; source ./missing.sh && git push',
+        {},
+        ['0 /start c', '0 /start source ./missing.sh', '0 /start git push G=1'],
+      ],
+      // bash --posix -i: D=/tmp at exit, so the shell went on past the . (probe p5.out)
+      [
+        'an interactive bash in POSIX mode, whose exit trap runs after the line that follows a failing .',
+        'bash',
+        `bash --posix -i -c 'trap "git -C \\$D fetch" EXIT; . ./missing.sh; D=/tmp'`,
+        {},
+        [
+          '0 /start bash --posix -i -c trap "git -C \\$D fetch" EXIT; . ./missing.sh; D=/tmp',
+          '1 /start trap git -C $D fetch EXIT',
+          '1 /start . ./missing.sh',
+          '1 /start git -C /tmp fetch',
+        ],
+      ],
+      // bash --posix: after=1 (probe p4.out)
+      [
+        'a command . in POSIX mode, which gives its own assignment back after it',
+        'bash',
+        'set -o posix; X=/tmp; X=/start/sub command . ./f.sh; git -C "$X" fetch',
+        { '/start/f.sh': 'git -C "$X" push\n' },
+        [
+          '0 /start set -o posix',
+          '0 /start . ./f.sh',
+          '0 /start git -C /start/sub push',
+          '0 /start git -C /tmp fetch',
+        ],
+      ],
+      // bash: home-rc|script (probe p4.out)
+      [
+        'an interactive bash whose --rcfile starts with ~',
+        'bash',
+        `bash --rcfile '~/rc' -i -c 'git push'`,
+        { '/home/me/rc': 'git fetch\n' },
+        [
+          '0 /start bash --rcfile ~/rc -i -c git push',
+          '1 /start git fetch',
+          '1 /start git push',
+        ],
+      ],
+      [
+        'a nested zsh whose --emulate mode the walk does not know, which may read the zshenv files',
+        'bash',
+        `zsh --emulate "$m" -c 'git push'`,
+        { '/etc/zshenv': 'git pull\n' },
+        [
+          '0 /start zsh --emulate $m -c git push',
+          'unwalked unknown-text',
+          '1 null git push',
+          'unwalked unknown-text',
+        ],
+      ],
+    ] as const,
+    ([shape, variant, text, files, expected]) =>
+      test(`walks ${shape}`, () => {
+        // Act
+        const items = walked(text, variant, files);
+
+        // Assert
+        assert.deepEqual(items, expected);
+      }),
+  );
+
+  test('a reader error whose code says nothing of the file propagates from the walk', () => {
+    // Arrange
+    const text = '. ./a.sh';
+
+    // Act
+    const walk = () =>
+      walked(text, 'bash', { '/start/a.sh': { code: 'EMFILE' } });
+
+    // Assert
+    assert.throws(walk, { code: 'EMFILE' });
+  });
+
+  test('a file each pass of a loop sources is parsed once in a walk', () => {
+    // Arrange
+    let parses = 0;
+    class CountingParser extends ShellParser {
+      override parse(text: string, variant: ShellVariant) {
+        parses += 1;
+        return super.parse(text, variant);
+      }
+    }
+    const line = new CountingParser(SH_SYNTAX).parse(
+      'while true; do . /start/count.sh; done',
+      'bash',
+    );
+
+    // Act
+    line.walk({ ...START, read: reader((path) => FILES.get(path)) }).toArray();
+
+    // Assert
+    assert.equal(parses, 2);
+  });
+
+  test('a file whose text changed between two reads is walked as each read gives it', () => {
+    // Arrange
+    const texts = ['G=1\n', 'git push\n'];
+    const line = new ShellParser(SH_SYNTAX).parse(
+      '. /start/v.sh; . /start/v.sh',
+      'bash',
+    );
+
+    // Act
+    const programs = line
+      .walk({ ...START, read: reader(() => texts.shift()) })
+      .flatMap((item) => (item.kind === 'program' ? [item.program] : []))
+      .map(wordText)
+      .toArray();
+
+    // Assert
+    assert.deepEqual(programs, ['.', '.', 'git']);
+  });
+
+  test('a reader that throws propagates its error from the walk', () => {
+    // Arrange
+    const failure = new Error('host failure');
+    const line = new ShellParser(SH_SYNTAX).parse('. ./a.sh', 'bash');
+
+    // Act
+    const walk = () =>
+      line
+        .walk({
+          ...START,
+          read: () => {
+            throw failure;
+          },
+        })
+        .toArray();
+
+    // Assert
+    assert.throws(walk, failure);
   });
 });

@@ -364,6 +364,10 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
     ...ZSH_DEFAULTS,
     localOptions: has('-L') || mode === 'ksh',
     shOptionLetters: mode === 'sh' || mode === 'ksh',
+    posixBuiltins: mode === 'sh' || mode === 'ksh',
+    // Without -R emulate changes only the options of portability, not rcs; with -R it
+    // resets the rest too, which the walk has not probed for rcs.
+    rcs: has('-R') ? null : options.rcs,
   };
   let unknown = false;
   for (const option of rest.options) {
@@ -401,18 +405,76 @@ export function emulateCommand(options: ZshOptions, words: Words): Emulated {
 // What a shell's own words before its script say: whether -c runs a string, whether -s
 // (or no operand) reads its script from stdin, the index of its first operand, the mode
 // zsh's --emulate names (null where a word may name any), whether a word the walk does
-// not know may be any option, and the options it starts with, from the options its
-// environment gives.
+// not know may be any option, the startup files it reads (see Starts), and the options it
+// starts with, from the options its environment gives.
 export interface ShellFlags {
   readonly runsString: boolean;
   readonly readsStdin: boolean;
   readonly operand: number | undefined;
   readonly emulation: string | null;
   readonly unknown: boolean;
+  readonly starts: Starts;
   readonly options: (start: ShellOptions) => ShellOptions;
 }
 
+// What a shell's flags say of the startup files it reads, by variant: whether it is a
+// login shell (-l, --login, zsh's -o login) and whether it is interactive (-i, zsh's -o
+// interactive); in bash, sh and zsh whether it runs privileged (-p, -o privileged), which
+// skips bash's BASH_ENV and ENV and zsh's files in ZDOTDIR or HOME (probed: `bash -p`,
+// `zsh -p`); bash's and sh's --noprofile, which skips the login files; and bash's --norc,
+// which skips the bashrc files, and --rcfile FILE (or --init-file FILE), read in place of
+// ~/.bashrc. Each is null where a word the walk does not know may set it (bash(1)
+// INVOCATION; probed on bash 5.3.9 and zsh 5.9.1).
+export type Starts = BashStarts | ShStarts | ZshStarts | MkshStarts;
+
+interface ShellStarts {
+  readonly login: boolean | null;
+  readonly interactive: boolean | null;
+}
+
+export interface BashStarts extends ShellStarts {
+  readonly variant: 'bash';
+  readonly privileged: boolean | null;
+  readonly noprofile: boolean;
+  readonly norc: boolean;
+  readonly rcfile: string | null | undefined;
+}
+
+export interface ShStarts extends ShellStarts {
+  readonly variant: 'posix';
+  readonly privileged: boolean | null;
+  readonly noprofile: boolean;
+}
+
+export interface ZshStarts extends ShellStarts {
+  readonly variant: 'zsh';
+  readonly privileged: boolean | null;
+}
+
+export interface MkshStarts extends ShellStarts {
+  readonly variant: 'mksh';
+}
+
 type Change = (options: ShellOptions) => ShellOptions;
+
+// The Starts of `variant` from what the flags gave.
+function starts(
+  variant: ShellVariant,
+  shell: ShellStarts,
+  privileged: boolean | null,
+  bash: Pick<BashStarts, 'noprofile' | 'norc' | 'rcfile'>,
+): Starts {
+  switch (variant) {
+    case 'bash':
+      return { variant, ...shell, privileged, ...bash };
+    case 'posix':
+      return { variant, ...shell, privileged, noprofile: bash.noprofile };
+    case 'zsh':
+      return { variant, ...shell, privileged };
+    case 'mksh':
+      return { variant, ...shell };
+  }
+}
 
 // A long option of bash that takes the next word as its value.
 const BASH_VALUE_OPTIONS: ReadonlySet<string> = new Set([
@@ -435,9 +497,34 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
   let runsString = false;
   let readsStdin = false;
   let unknown = false;
+  let login: boolean | null = false;
+  let interactive: boolean | null = false;
+  let privileged: boolean | null = false;
+  let noprofile = false;
+  let norc = false;
+  let rcfile: string | null | undefined;
   let operand: number | undefined;
   let emulation: string | null = 'zsh';
   let i = 1;
+  // The option names of login and interactive in zsh, and of privileged in bash and zsh,
+  // which -o and zsh's long options name (zsh(1) INVOCATION); a name the walk does not know
+  // may be any of them.
+  const named = (name: string | null | undefined, on: boolean): void => {
+    if (name === undefined) return;
+    const zshOn = on && variant === 'zsh';
+    if (name === null) {
+      privileged = null;
+      if (zshOn) {
+        login = null;
+        interactive = null;
+      }
+      return;
+    }
+    const plain = name.toLowerCase().replaceAll('_', '');
+    if (plain === 'privileged') privileged = on;
+    if (zshOn && plain === 'login') login = true;
+    if (zshOn && plain === 'interactive') interactive = true;
+  };
   if (variant === 'zsh' && words[1] === '--emulate') {
     const mode = words[2];
     emulation = mode ?? null;
@@ -456,6 +543,10 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
         break;
       }
       unknown = true;
+      // It may be -l, -i or -p in each variant.
+      login = null;
+      interactive = null;
+      privileged = null;
       readsStdin = true;
       emulation = null;
       changes.push(forgetOptions);
@@ -466,14 +557,19 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
       break;
     }
     if (BASH_VALUE_OPTIONS.has(word)) {
+      if (variant === 'bash') rcfile = words[i + 1] ?? null;
       i += 1;
       continue;
     }
     if (/^(?:--|\+-)[A-Za-z]/.test(word)) {
       if (word === '--posix' && variant !== 'zsh')
         changes.push((options) => setNamed(options, 'posix', true));
+      if (word === '--login' && variant !== 'zsh') login = true;
+      if (word === '--noprofile' && variant !== 'zsh') noprofile = true;
+      if (word === '--norc' && variant !== 'zsh') norc = true;
       if (variant === 'zsh') {
         const name = word.slice(2).replaceAll('-', '_');
+        named(name, word.startsWith('--'));
         changes.push((options) =>
           setNamed(options, name, word.startsWith('--')),
         );
@@ -494,17 +590,26 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
         const rest = word.slice(k + 2);
         const name = rest === '' ? words[i + 1 + taken] : rest;
         if (rest === '') taken += 1;
+        named(name, on);
         if (name !== undefined)
           changes.push((options) => setNamed(options, name, on));
         break;
       } else if (letter === 'o' || (letter === 'O' && variant !== 'zsh')) {
         const name = words[i + 1 + taken];
         taken += 1;
+        if (letter === 'o') named(name, on);
         if (name !== undefined)
           changes.push((options) =>
             setNamed(options, name, on, letter === 'O' ? 'shopt' : 'set'),
           );
-      } else changes.push((options) => setLetter(options, letter, on));
+      } else {
+        // -l and -i make a login and an interactive shell in each variant, and -p a
+        // privileged one.
+        if (letter === 'l' && on) login = true;
+        if (letter === 'i' && on) interactive = true;
+        if (letter === 'p') privileged = on;
+        changes.push((options) => setLetter(options, letter, on));
+      }
     }
     i += taken;
   }
@@ -514,6 +619,11 @@ export function shellFlags(variant: ShellVariant, words: Words): ShellFlags {
     operand,
     emulation,
     unknown,
+    starts: starts(variant, { login, interactive }, privileged, {
+      noprofile,
+      norc,
+      rcfile,
+    }),
     options: (start) =>
       changes.reduce((options, change) => change(options), start),
   };
