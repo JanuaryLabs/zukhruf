@@ -151,8 +151,8 @@ const plugins = [
 
 Each sink:
 
-1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. `FileSink`'s adapter is evlog's `createFsDrain`, and its name is `file`.
-2. `RemoteSink` gives its adapter the event projected to its `allowedFields`, when it has them. `FileSink` keeps the whole event: it stays on the machine.
+1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. `FileSink`'s adapter is evlog's `createFsDrain`, its name is `file`, and it writes one event at a time, so a crash loses no event that waited in a batch. A `RemoteSink` keeps evlog's batching.
+2. `RemoteSink` gives its adapter the event projected to its `allowedFields`, when it has them: an error and any other object leave only through their listed keys whose values are scalars or arrays of scalars, and `timestamp`, `level`, `service` and `environment` always leave. `FileSink` keeps the whole event: it stays on the machine.
 3. `FileSink` creates its folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
 4. Reports each batch that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A `RemoteSink` with `recordDropsIn` also writes the dropped batch as an event into that `FileSink` (`file.recordDrop()`).
 5. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
@@ -235,9 +235,9 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 
 ## Errors
 
-| Error                | When                                                                                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LogsDroppedWarning` | A sink's pipeline dropped a batch: the store refused it, or the buffer was full. It is emitted with `process.emitWarning`, not thrown. Listen to the process `'warning'` event to route it elsewhere. |
+| Error                | When                                                                                                                                                                                                                                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LogsDroppedWarning` | A sink's pipeline dropped a batch: the store refused it, or the buffer was full. Its `code` is `ZUKHRUF_EVLOG_LOGS_DROPPED`; the pipeline's error is its `cause`. It is emitted with `process.emitWarning`, not thrown. Listen to the process `'warning'` event to route it elsewhere. |
 
 ## What the package does not do
 
@@ -303,7 +303,7 @@ export class FileSink implements AsyncDisposable {
 export class RemoteSink implements AsyncDisposable {
   constructor(
     name: string,
-    send: DrainFn,
+    send: DrainFn, // evlog/toolkit: the type evlog's adapters return
     options?: { allowedFields?: AllowedFields; recordDropsIn?: FileSink },
   );
   plugin(): EvlogPlugin;
@@ -316,9 +316,10 @@ export class AllowedFields {
 }
 
 export class LogsDroppedWarning extends Error {
+  readonly code: 'ZUKHRUF_EVLOG_LOGS_DROPPED';
   readonly sink: string;
   readonly count: number;
-  readonly reason: string;
+  readonly reason: DrainDropReason; // evlog/pipeline
 }
 
 export function withWideEvent<T>(
