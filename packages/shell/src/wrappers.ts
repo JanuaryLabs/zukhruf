@@ -60,6 +60,7 @@ type Meaning =
   | 'clear-environment'
   | 'unset'
   | 'read-environment'
+  | 'preserve-environment'
   | 'unknown-folder'
   | 'stay'
   | { readonly sets: readonly string[] };
@@ -94,8 +95,8 @@ type Operands =
 // A word that runs the command after its own options and operands. `path` is true for a
 // program, which a path such as /usr/bin/time also names. `legacy` matches an old option
 // form that the program reads before getopt does (nice -5). `edits` are what it does to
-// the environment before its options do: sudo and doas give the command the environment
-// their policy decides.
+// the environment before its options do, from what its options preserve of it: sudo and
+// doas give the command the environment their policy decides.
 export interface CommandWrapper {
   readonly kind: 'command';
   readonly grammar: Grammar;
@@ -103,8 +104,31 @@ export interface CommandWrapper {
   readonly operands: Operands;
   readonly path: boolean;
   readonly legacy?: RegExp;
-  readonly edits: readonly EnvironmentEdit[];
+  readonly edits: (preserved: Preserved) => readonly EnvironmentEdit[];
 }
+
+// What sudo's -E and --preserve-env options keep of the caller's environment: nothing
+// they name, all of it (-E, a bare --preserve-env), the names a --preserve-env=LIST
+// gives, or names the walk does not know (a LIST it does not know).
+type Preserved =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'all' }
+  | { readonly kind: 'names'; readonly names: readonly string[] }
+  | { readonly kind: 'unknown' };
+
+const NOTHING_PRESERVED: Preserved = { kind: 'none' };
+
+// What sudo keeps where two of its options preserve: all of it over a list, and a list the
+// walk does not know over one it knows.
+function joinPreserved(a: Preserved, b: Preserved): Preserved {
+  if (a.kind === 'none') return b;
+  if (b.kind === 'none') return a;
+  if (a.kind === 'all' || b.kind === 'all') return { kind: 'all' };
+  if (a.kind === 'unknown' || b.kind === 'unknown') return { kind: 'unknown' };
+  return { kind: 'names', names: [...a.names, ...b.names] };
+}
+
+const NO_EDITS = (): readonly EnvironmentEdit[] => [];
 
 // A word whose options are followed by one of its subcommands, each a wrapper of its
 // own (pnpm exec, pnpm dlx).
@@ -140,7 +164,7 @@ function command<const G extends Grammar>(
   more: {
     readonly path?: false;
     readonly legacy?: RegExp;
-    readonly edits?: readonly EnvironmentEdit[];
+    readonly edits?: (preserved: Preserved) => readonly EnvironmentEdit[];
   } = {},
 ): CommandWrapper {
   return {
@@ -150,7 +174,7 @@ function command<const G extends Grammar>(
     operands,
     path: more.path ?? true,
     ...(more.legacy === undefined ? {} : { legacy: more.legacy }),
-    edits: more.edits ?? [],
+    edits: more.edits ?? NO_EDITS,
   };
 }
 
@@ -158,9 +182,95 @@ function command<const G extends Grammar>(
 const GNU = { '--help': 'alone', '--version': 'alone' } as const;
 // util-linux spells them -h and -V.
 const UTIL_LINUX = { '-h': 'alone', '-V': 'alone' } as const;
-// The security policy of sudo (env_reset, env_keep) and doas (keepenv, setenv) decides
-// the command's environment, -E or not.
-const POLICY: readonly EnvironmentEdit[] = [{ kind: 'unknown' }];
+// The security policy of doas (keepenv, setenv in doas.conf, which the walk does not read)
+// decides the command's environment.
+const DOAS_POLICY = (): readonly EnvironmentEdit[] => [
+  { kind: 'unknown', keep: [] },
+];
+// The variables sudo sets whatever its caller gives when -E keeps the rest (sudoers(5):
+// set_logname, secure_path, set_home and always_set_home, SUDO_PS1 as PS1, and the SUDO_*
+// variables; probed with sudo 1.9.17p2: `sudo -n -E env`).
+const SUDO_SETS = [
+  'HOME',
+  'LOGNAME',
+  'MAIL',
+  'PATH',
+  'PS1',
+  'SHELL',
+  'USER',
+  'USERNAME',
+  'SUDO_COMMAND',
+  'SUDO_GID',
+  'SUDO_HOME',
+  'SUDO_UID',
+  'SUDO_USER',
+] as const;
+// The variables of sudo's env_delete list but BASH_ENV and ENV, which -E does not keep
+// (`sudo -V` as root, sudo 1.9.17p2 on Linux). The list varies by system and by sudoers,
+// so each may be unset.
+const SUDO_DELETES = [
+  'BASHOPTS',
+  'CDPATH',
+  'FPATH',
+  'GLOBIGNORE',
+  'HOSTALIASES',
+  'IFS',
+  'JAVA_TOOL_OPTIONS',
+  'LOCALDOMAIN',
+  'NLSPATH',
+  'NULLCMD',
+  'PATH_LOCALE',
+  'PERL5DB',
+  'PERL5LIB',
+  'PERL5OPT',
+  'PERLIO_DEBUG',
+  'PERLLIB',
+  'PS4',
+  'PYTHONHOME',
+  'PYTHONINSPECT',
+  'PYTHONPATH',
+  'PYTHONUSERBASE',
+  'READNULLCMD',
+  'RES_OPTIONS',
+  'RUBYLIB',
+  'RUBYOPT',
+  'SHELLOPTS',
+  'TERMCAP',
+  'TERMINFO',
+  'TERMINFO_DIRS',
+  'TERMPATH',
+  'TMPPREFIX',
+  'ZDOTDIR',
+] as const;
+// sudo's policy (sudoers(5), Command environment). By default env_reset runs the command
+// in a new environment of the variables sudoers sets and those env_keep keeps, which the
+// walk does not read; it drops every exported function (a value that starts with `()`)
+// and keeps neither BASH_ENV nor ENV unless a --preserve-env list names them. -E (and a
+// bare --preserve-env) keeps the caller's environment but the variables sudo sets and
+// those env_delete drops, BASH_ENV, ENV and exported functions among them, and env_file
+// and PAM may add any other. Probed with sudo 1.9.17p2: `sudo -n env`, `-E`,
+// `--preserve-env`, `--preserve-env=BASH_ENV`.
+function sudoPolicy(preserved: Preserved): readonly EnvironmentEdit[] {
+  if (preserved.kind === 'all')
+    return [
+      { kind: 'vary', names: SUDO_SETS },
+      { kind: 'may-set' },
+      { kind: 'unset-functions' },
+      { kind: 'unset', name: 'BASH_ENV' },
+      { kind: 'unset', name: 'ENV' },
+      { kind: 'may-unset', names: SUDO_DELETES },
+    ];
+  const keep = preserved.kind === 'names' ? preserved.names : [];
+  return [
+    { kind: 'unknown', keep },
+    { kind: 'unset-functions' },
+    ...(preserved.kind === 'unknown'
+      ? []
+      : ['BASH_ENV', 'ENV']
+          .filter((name) => !keep.includes(name))
+          .map((name): EnvironmentEdit => ({ kind: 'unset', name }))),
+  ];
+}
 // The variables that preload a library: LD_PRELOAD, and dyld's on macOS.
 const PRELOAD = [
   'LD_PRELOAD',
@@ -362,7 +472,7 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
         '-b': 'inert',
         '-C': 'inert',
         '-c': 'inert',
-        '-E': 'inert',
+        '-E': 'preserve-environment',
         '-g': 'inert',
         '-H': 'inert',
         '-k': 'inert',
@@ -380,7 +490,7 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
         '--host': 'inert',
       },
       { kind: 'assignments-among-options', pattern: /^[^/=][^=]*=/ },
-      { edits: POLICY },
+      { edits: sudoPolicy },
     ),
   ],
   // OpenBSD doas(1): -C checks a config, -L clears a login, -s runs a shell.
@@ -397,7 +507,7 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
         '-u': 'inert',
       },
       NONE,
-      { edits: POLICY },
+      { edits: DOAS_POLICY },
     ),
   ],
   [
@@ -565,15 +675,20 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
 ]);
 
 // What a wrapper does to the environment of its command, in order: env -i,
-// --ignore-environment or `-` empty it; -u NAME drops NAME (null when the walk does not
-// know it); the word at `at`, a NAME=value operand, sets NAME; every variable becomes one
-// the walk does not know (env --env0-from, which reads a file, and the policy of sudo and
-// doas); or the variables `names` do (stdbuf's preload).
+// --ignore-environment or `-` empty it; -u NAME unsets NAME (null when the walk does not
+// know it); the word at `at`, a NAME=value operand, sets NAME; every variable but those of
+// `keep` becomes one the walk does not know (env --env0-from, which reads a file, and the
+// policy of sudo and doas); the variables `names` do (stdbuf's preload); each of `names`
+// may be unset, or each exported function (`BASH_FUNC_NAME%%`) is (sudo's policy); or any
+// variable it does not hold may be set (sudo -E's env_file and PAM).
 export type EnvironmentEdit =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'unknown' }
+  | { readonly kind: 'unknown'; readonly keep: readonly string[] }
   | { readonly kind: 'vary'; readonly names: readonly string[] }
   | { readonly kind: 'unset'; readonly name: string | null }
+  | { readonly kind: 'may-unset'; readonly names: readonly string[] }
+  | { readonly kind: 'unset-functions' }
+  | { readonly kind: 'may-set' }
   | { readonly kind: 'set'; readonly at: number };
 
 // What a wrapper and its options leave: the index of the next word, with the folders its
@@ -709,6 +824,16 @@ type Meant =
 const ended = (words: readonly Token[], at: number): boolean =>
   at > 0 && unquote(words[at - 1]!.written) === '--';
 
+// What one -E or --preserve-env option keeps: the names it lists, a value the walk could
+// not split off (it has an `=`) is names it does not know, and a bare one keeps all.
+function preservedBy(option: Option, words: readonly Token[]): Preserved {
+  if (option.value !== null)
+    return { kind: 'names', names: option.value.split(',') };
+  if (unquote(words[option.at]!.written).includes('='))
+    return { kind: 'unknown' };
+  return { kind: 'all' };
+}
+
 function meant(
   wrapper: CommandWrapper | SubcommandWrapper,
   words: readonly Token[],
@@ -745,9 +870,8 @@ function meant(
     at += 1;
   }
   const folders: (string | null)[] = [];
-  const edits: EnvironmentEdit[] = [
-    ...(wrapper.kind === 'command' ? wrapper.edits : []),
-  ];
+  const edits: EnvironmentEdit[] = [];
+  let preserved = NOTHING_PRESERVED;
   let call: { readonly script: string | null } | null = null;
   let shell = false;
   let alone = false;
@@ -794,7 +918,10 @@ function meant(
         edits.push({ kind: 'unset', name: option.value });
         break;
       case 'read-environment':
-        edits.push({ kind: 'unknown' });
+        edits.push({ kind: 'unknown', keep: [] });
+        break;
+      case 'preserve-environment':
+        preserved = joinPreserved(preserved, preservedBy(option, words));
         break;
       case 'unknown-folder':
         lost = true;
@@ -817,7 +944,11 @@ function meant(
     at,
     options,
     folders,
-    edits: [...edits, ...assigned],
+    edits: [
+      ...(wrapper.kind === 'command' ? wrapper.edits(preserved) : []),
+      ...edits,
+      ...assigned,
+    ],
     call,
     shell,
     stay,
@@ -940,7 +1071,7 @@ function commandOptions(
         break;
       }
       const after = commandOptions(
-        { ...wrapper, operands: NONE, edits: [] },
+        { ...wrapper, operands: NONE, edits: NO_EDITS },
         words,
         at,
         source,

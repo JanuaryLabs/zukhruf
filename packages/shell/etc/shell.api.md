@@ -23,7 +23,7 @@ export interface Environment {
 }
 
 // @public
-export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue;
+export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue | UnsetValue;
 
 // @public
 export interface KnownWord {
@@ -171,6 +171,11 @@ export interface UnknownWord {
     readonly kind: 'unknown';
     readonly node: Word_2;
     readonly text: string;
+}
+
+// @public
+export interface UnsetValue {
+    readonly kind: 'unset';
 }
 
 // @public

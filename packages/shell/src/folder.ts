@@ -75,7 +75,7 @@ const unknownMove = (shell: FolderShell): FolderChange => ({
 // not empty, or to elements, or one the walk does not know.
 function mayHold(variables: Variables, name: string): boolean {
   const { set } = variables.get(name);
-  if (set === undefined) return variables.unlisted !== 'unset';
+  if (set === undefined) return !variables.surelyUnset(name);
   if (set.elements !== undefined)
     return set.elements === null || set.elements.length > 0;
   return set.text !== '';
@@ -170,7 +170,7 @@ export function cd(shell: FolderShell, words: Words): FolderChange {
 // stays where it is; HOME empty is the folder the shell is in.
 function home(shell: FolderShell, resolving: Resolving): FolderChange {
   const { set } = shell.variables.get('HOME');
-  if (set === undefined && shell.variables.unlisted === 'unset')
+  if (shell.variables.surelyUnset('HOME'))
     return shell.options.variant === 'mksh' ? unknownMove(shell) : STAYS;
   if (set?.paths !== 'all' || set.text === null) return unknownMove(shell);
   return to(shell, set.text === '' ? '.' : set.text, resolving);

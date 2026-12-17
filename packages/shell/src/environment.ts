@@ -9,19 +9,20 @@ import { UNSET, type Unlisted, type Variable } from './variables.ts';
 
 export const UNKNOWN: EnvironmentValue = { kind: 'unknown' };
 export const MAYBE_UNSET: EnvironmentValue = { kind: 'maybe-unset' };
+export const UNSET_VALUE: EnvironmentValue = { kind: 'unset' };
 
 // What the environment holds where two paths meet: set where both set it alike, unknown
-// where both set it, else maybe unset (undefined: set on no path).
+// where both set it, unset where neither does, else maybe unset (undefined: set on no
+// path).
 function joinValues(
   a: EnvironmentValue | undefined,
   b: EnvironmentValue | undefined,
 ): EnvironmentValue | undefined {
   if (a === undefined && b === undefined) return undefined;
   if (a?.kind === 'set' && b?.kind === 'set' && a.value === b.value) return a;
-  return a === undefined ||
-    b === undefined ||
-    a.kind === 'maybe-unset' ||
-    b.kind === 'maybe-unset'
+  const kinds = [a?.kind ?? 'unset', b?.kind ?? 'unset'];
+  if (kinds.every((kind) => kind === 'unset')) return UNSET_VALUE;
+  return kinds.some((kind) => kind === 'unset' || kind === 'maybe-unset')
     ? MAYBE_UNSET
     : UNKNOWN;
 }
@@ -122,6 +123,16 @@ export function exportedEnvironment(scope: Scope): Environment {
     const value = contextValue(contexts(scope, name), scope.variables.unlisted);
     if (value !== undefined) variables.set(name, value);
   }
+  // A name unset by name is unset in the environment too, where no outer context gives it,
+  // though the rest may hold any other.
+  if (scope.variables.unlisted === 'exported')
+    for (const name of scope.variables.unsetNames()) {
+      const value = contextValue(
+        contexts(scope, name),
+        scope.variables.unlisted,
+      );
+      variables.set(name, value ?? UNSET_VALUE);
+    }
   for (const [name, paths] of scope.exportedFunctions)
     variables.set(
       exportedFunction(name),

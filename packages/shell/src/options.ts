@@ -214,7 +214,11 @@ export function startOptions(
   if (!isBashOptions(options)) return options;
   const read = (name: string): ((option: string) => OptionState) => {
     const value = environment.variables.get(name);
-    if (value === undefined && environment.rest === 'unset') return () => false;
+    if (
+      value?.kind === 'unset' ||
+      (value === undefined && environment.rest === 'unset')
+    )
+      return () => false;
     if (value?.kind !== 'set') return () => null;
     const names = value.value.split(':');
     return (option) => names.includes(option);
@@ -277,7 +281,10 @@ export function flagged(
 const given = (
   value: EnvironmentValue | undefined,
   rest: Environment['rest'],
-): boolean => (value === undefined ? rest === 'unknown' : value.kind !== 'set');
+): boolean =>
+  value === undefined
+    ? rest === 'unknown'
+    : value.kind === 'unknown' || value.kind === 'maybe-unset';
 
 // The option a `set` letter names in each variant: bash's -a and -P, zsh's -a, -w
 // (chase_links), -T (cdable_vars), -f (no_rcs, so -f turns rcs off) and -Q (path_dirs),

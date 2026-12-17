@@ -221,6 +221,7 @@ export function forgetAll(scope: Scope): void {
       set: variable.set && { ...variable.set, text: null, elements: undefined },
     }));
   variables.unlisted = exports ? 'exported' : weaker(variables.unlisted, 'set');
+  variables.forgetUnset();
 }
 
 // The value a write of `text` stores in `name`: the text as bash stores it there (see
@@ -256,7 +257,7 @@ function appendedTo(
 ): readonly string[] | undefined {
   const held = variables.get(name).set;
   if (held !== undefined) return held.elements;
-  return variables.unlisted === 'unset' ? [] : undefined;
+  return variables.surelyUnset(name) ? [] : undefined;
 }
 
 // How a write of elements treats those the array held: `replace` drops them (`a=(…)`,
@@ -554,7 +555,7 @@ export function posixFollows(scope: Scope): void {
   const { set } = scope.variables.get('POSIXLY_CORRECT');
   let bash: OptionState = null;
   if (set === undefined) {
-    if (scope.variables.unlisted === 'unset') bash = false;
+    if (scope.variables.surelyUnset('POSIXLY_CORRECT')) bash = false;
   } else if (set.paths === 'all') bash = true;
   scope.options = {
     ...options,

@@ -83,14 +83,14 @@ export interface Script {
 
 /** A variable of an environment that is set, to this value, on every path into the command. */
 export interface SetValue {
-  /** Tells a set value from an unknown or maybe-unset one. */
+  /** Tells a set value from an unknown, maybe-unset or unset one. */
   readonly kind: 'set';
   /** The value. */
   readonly value: string;
 }
 /** A variable of an environment that is set on every path into the command, to a value the walk does not know. */
 export interface UnknownValue {
-  /** Tells an unknown value from a set or maybe-unset one. */
+  /** Tells an unknown value from a set, maybe-unset or unset one. */
   readonly kind: 'unknown';
 }
 /**
@@ -99,11 +99,21 @@ export interface UnknownValue {
  * did not read may have unset it. Its value is not known.
  */
 export interface MaybeUnsetValue {
-  /** Tells a maybe-unset value from a set or unknown one. */
+  /** Tells a maybe-unset value from a set, unknown or unset one. */
   readonly kind: 'maybe-unset';
 }
+/**
+ * A variable of an environment that no path into the command sets, where the rest may hold
+ * any name: `env -u NAME` under an unknown rest, sudo's policy, which drops BASH_ENV and ENV
+ * whatever the caller gives, or `export "$n"; unset NAME`.
+ */
+export interface UnsetValue {
+  /** Tells an unset value from a set, unknown or maybe-unset one. */
+  readonly kind: 'unset';
+}
 /** What an environment holds for a variable it names (ADR 0010). */
-export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue;
+export type EnvironmentValue =
+  SetValue | UnknownValue | MaybeUnsetValue | UnsetValue;
 /**
  * The variables of a process environment (ADR 0010): each name the walk knows, and what
  * every other name is. `{ variables: new Map(), rest: 'unset' }` is a clean start.

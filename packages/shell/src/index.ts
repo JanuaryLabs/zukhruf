@@ -18,6 +18,7 @@ export type {
   UnknownProgramCommand,
   UnknownValue,
   UnknownWord,
+  UnsetValue,
   UnwalkedScript,
   Word,
   Wrapped,

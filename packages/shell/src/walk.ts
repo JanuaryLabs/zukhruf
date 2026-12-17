@@ -33,6 +33,7 @@ import { declare, posixDeclaration, saveOptions } from './declarations.ts';
 import {
   MAYBE_UNSET,
   UNKNOWN,
+  UNSET_VALUE,
   exportedEnvironment,
   localPlace,
   passMaintained,
@@ -88,6 +89,7 @@ import {
   type Shadowed,
   type ShellFunction,
   clone,
+  exportedName,
   join,
   same,
   startScope,
@@ -1421,13 +1423,18 @@ function operandSetting(value: string | null, written: string): Setting {
   return { name: /^([^=$`'"\\*?[{~\s]+)=/.exec(written)?.[1] ?? null, value };
 }
 
+// What a variable holds where a path may unset it.
+const mayBeUnset = (value: EnvironmentValue): EnvironmentValue =>
+  value.kind === 'unset' ? value : MAYBE_UNSET;
+
 // The environment a program starts with: `base`, then its own assignments (`NAME=value
 // cmd`), then what the shell passes of the variables it maintains (`passed`), then what
-// each wrapper in front of it does: env -i, --ignore-environment or `-`
-// empty it; -u NAME and --unset=NAME drop NAME, and a NAME the walk does not know may be
-// any variable; NAME=value operands set NAME; env --env0-from and the policy of sudo and
-// doas make every variable one the walk does not know; stdbuf sets the variables it
-// names.
+// each wrapper in front of it does (see EnvironmentEdit): env -i, --ignore-environment or
+// `-` empty it; -u NAME and --unset=NAME unset NAME, whatever the rest holds, and a NAME
+// the walk does not know may be any variable; NAME=value operands set NAME; env
+// --env0-from and the policy of sudo and doas make every variable one the walk does not
+// know, but those sudo's --preserve-env keeps, and sudo unsets BASH_ENV, ENV and each
+// exported function; stdbuf sets the variables it names.
 function processEnvironment(
   base: Environment,
   assigns: readonly Setting[],
@@ -1450,15 +1457,40 @@ function processEnvironment(
         assign(change.setting);
         break;
       case 'unset':
-        if (change.name !== null) environment.delete(change.name);
+        if (change.name !== null) environment.set(change.name, UNSET_VALUE);
         else
-          for (const name of environment.keys())
-            environment.set(name, MAYBE_UNSET);
+          for (const [name, value] of environment)
+            environment.set(name, mayBeUnset(value));
         break;
-      case 'unknown':
-        for (const name of environment.keys()) environment.set(name, UNKNOWN);
+      case 'may-unset':
+        for (const name of change.names) {
+          const value = environment.get(name);
+          if (value !== undefined) environment.set(name, mayBeUnset(value));
+        }
+        break;
+      case 'unset-functions':
+        for (const name of environment.keys())
+          if (exportedName(name) !== undefined)
+            environment.set(name, UNSET_VALUE);
+        break;
+      case 'may-set':
+        for (const [name, value] of environment)
+          if (value.kind === 'unset') environment.set(name, MAYBE_UNSET);
         rest = 'unknown';
         break;
+      case 'unknown': {
+        const kept = new Map(
+          change.keep.flatMap((name) => {
+            const value =
+              environment.get(name) ?? (rest === 'unset' ? UNSET_VALUE : null);
+            return value === null ? [] : [[name, value] as const];
+          }),
+        );
+        for (const name of environment.keys()) environment.set(name, UNKNOWN);
+        for (const [name, value] of kept) environment.set(name, value);
+        rest = 'unknown';
+        break;
+      }
       case 'vary':
         for (const name of change.names) environment.set(name, UNKNOWN);
         break;
@@ -1467,6 +1499,10 @@ function processEnvironment(
         rest = 'unset';
         break;
     }
+  // Under an unset rest a name the environment does not hold is unset already.
+  if (rest === 'unset')
+    for (const [name, value] of environment)
+      if (value.kind === 'unset') environment.delete(name);
   return { variables: environment, rest };
 }
 
@@ -2751,6 +2787,8 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
       set: undefined,
       integer: undefined,
     }));
+    if (scope.variables.get(variable).nameref === undefined)
+      scope.variables.unset(variable);
   }
 }
 
@@ -2894,7 +2932,9 @@ function npmConfigMaySet(by: ProgramCommand, key: string): boolean {
   const name = new RegExp(`^npm_config_${key.replaceAll('-', '[-_]')}$`, 'i');
   return [...variables].some(
     ([variable, value]) =>
-      name.test(variable) && !(value.kind === 'set' && value.value === ''),
+      name.test(variable) &&
+      value.kind !== 'unset' &&
+      !(value.kind === 'set' && value.value === ''),
   );
 }
 
@@ -3388,8 +3428,7 @@ function fromFolder(cwd: string | null, name: string): string | null {
 // where the walk does not know.
 function variableText(scope: Scope, name: string): string | null | undefined {
   const { set } = scope.variables.get(name);
-  if (set === undefined && scope.variables.unlisted === 'unset')
-    return undefined;
+  if (scope.variables.surelyUnset(name)) return undefined;
   return set?.paths === 'all' ? set.text : null;
 }
 
@@ -3533,7 +3572,8 @@ function fileTree(
 // that is there and that they cannot read, which EACCES cannot tell from a folder they
 // cannot search, so the walk does not know what it reads after one. A file the walk cannot
 // name before it, no reader, or a file mvdan/sh cannot parse is an unwalked script. A file
-// that sources itself stops at the depth limit, as eval's text does. Where the shell reads
+// that sources itself stops at the depth limit, as eval's text does. A file on another
+// machine is an unwalked script too (ADR 0012, #9033). Where the shell reads
 // none, the command fails (see sourceFailed); a folder named as it is fails in bash, and
 // zsh and dash read it as an empty file (probed). The command's own assignments
 // (`NAME=v . FILE`) hold for the search and in the file (see sourcePrefix).
@@ -3558,6 +3598,8 @@ function* sourceFile(
     yield { kind: 'unwalked', reason: 'unknown-text', by: command };
     return after(unreadEnds(walker, scope, { ...reach, function: false }));
   };
+  // On another machine the file is that host's, which the host's reader does not give.
+  if (walker.remote !== null) return yield* unwalked();
   let folder = false;
   for (const { path, searched } of sourceTries(builtin, scope)) {
     if (path === null || walker.files === null) return yield* unwalked();
@@ -3711,14 +3753,17 @@ const UNKNOWN_FILES: StartupFiles = { kind: 'unknown' };
 // shell can read them (`first`; a null path is one the walk cannot name); or its build
 // reads one of `paths`, which the walk cannot tell, so where more than one is there the
 // file is not known (`build`); or its build may read one of `paths` or none, so where any
-// is there the file is not known (`maybe-build`).
+// is there the file is not known (`maybe-build`); or files the walk does not follow (zsh's
+// login and interactive files, mksh's), which are a layer in front of the script, as code
+// in a file it reads that it cannot read is (ADR 0012, ADR 0014).
 type StartupFile = (at: Scope) => StartupTries;
 type StartupTries =
   | { readonly kind: 'first'; readonly paths: readonly (string | null)[] }
   | {
       readonly kind: 'build' | 'maybe-build';
       readonly paths: readonly string[];
-    };
+    }
+  | { readonly kind: 'not-followed' };
 
 const first = (...paths: (string | null)[]): StartupTries => ({
   kind: 'first',
@@ -3785,7 +3830,9 @@ const namedUnknown =
   (file: StartupFile): StartupFile =>
   (at) => {
     const tries = file(at);
-    return tries.paths.length === 0 ? tries : first(null);
+    return tries.kind === 'first' && tries.paths.length === 0
+      ? tries
+      : first(null);
   };
 
 const fixedFile =
@@ -3823,7 +3870,8 @@ function* nested(
   // A shell that its environment gives no PWD sets it from getcwd, the path by the links
   // on disk, where the parent's folder is its own path, which may hold a link (bash 5.3
   // and zsh 5.9.1, after `unset PWD`; probed).
-  if (start.environment.variables.get('PWD') === undefined)
+  const pwd = start.environment.variables.get('PWD');
+  if (pwd === undefined || pwd.kind === 'unset')
     setVariable(scope, 'PWD', null);
   setShellOptions(scope, flagged(scope.options, startup.options));
   const started = yield* startupFiles(
@@ -3894,9 +3942,12 @@ function* startupFiles(
     yield { kind: 'unwalked', reason: 'unknown-text', by };
     return unreadFrom(new Map(), scope);
   }
-  const unnamed = files.files.map((file) =>
-    file(scope).paths.some((path) => path === null),
-  );
+  const unnamed = files.files.map((file) => {
+    const tries = file(scope);
+    return (
+      tries.kind !== 'not-followed' && tries.paths.some((path) => path === null)
+    );
+  });
   let at = scope;
   let hidden = false;
   for (const [i, file] of files.files.entries()) {
@@ -3940,6 +3991,8 @@ function* startupTries(
   start: NestedStart,
   filtered: boolean,
 ): Steps<StartupRan | null> {
+  if (tries.kind === 'not-followed')
+    return { scope: unreadFrom(new Map(), at), hidden: true };
   const none = { scope: at, hidden: false };
   if (tries.paths.length === 0) return none;
   const { files } = walker;
@@ -4596,7 +4649,7 @@ function readsAtStart(
   const { login, interactive } = starts;
   if (shell === 'login' || login === null || interactive === null)
     return UNKNOWN_FILES;
-  const unread = fixedFile(first(null));
+  const notFollowed = fixedFile({ kind: 'not-followed' });
   const files = (...each: StartupFile[]): StartupFiles => ({
     kind: 'files',
     files: each,
@@ -4613,16 +4666,16 @@ function readsAtStart(
   };
   switch (starts.variant) {
     case 'mksh':
-      return login || interactive ? files(unread) : NO_FILES;
+      return login || interactive ? files(notFollowed) : NO_FILES;
     case 'zsh': {
       if (flags.emulation === null) return UNKNOWN_FILES;
       if (flags.emulation === 'sh' || flags.emulation === 'ksh')
-        return login || interactive ? files(unread) : NO_FILES;
+        return login || interactive ? files(notFollowed) : NO_FILES;
       const zshenv = fixedFile({ kind: 'build', paths: ZSHENV_PATHS });
       return files(
         zshenv,
         ...unprivileged(zdotFile),
-        ...(login || interactive ? [unread] : []),
+        ...(login || interactive ? [notFollowed] : []),
       );
     }
     case 'posix':
@@ -4651,7 +4704,7 @@ function readsAtStart(
       : NO_FILES;
   const { rcfile } = starts;
   let rc: StartupFile = homeFile('.bashrc');
-  if (rcfile === null) rc = unread;
+  if (rcfile === null) rc = fixedFile(first(null));
   else if (rcfile !== undefined)
     rc = (at) => {
       const path = tildeHome(at, rcfile);

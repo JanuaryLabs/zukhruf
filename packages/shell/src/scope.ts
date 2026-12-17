@@ -138,7 +138,7 @@ export interface Scope extends Known {
 // The environment variable through which bash gives an exported function to the shells it
 // starts, and the function such a variable names.
 export const exportedFunction = (name: string): string => `BASH_FUNC_${name}%%`;
-const exportedName = (variable: string): string | undefined =>
+export const exportedName = (variable: string): string | undefined =>
   /^BASH_FUNC_(.+)%%$/s.exec(variable)?.[1];
 
 const plainVariable = (
@@ -250,7 +250,14 @@ export function startScope(
   const imports = variant === 'bash' || variant === 'posix';
   const imported = new Map<string, OnPaths>();
   const exports = new Map<string, EnvironmentValue>();
+  // A name the environment gives as unset is one the shell does not get, where the rest
+  // may give any other.
+  const unset: string[] = [];
   for (const [variable, value] of environment.variables) {
+    if (value.kind === 'unset') {
+      unset.push(variable);
+      continue;
+    }
     const name = imports ? exportedName(variable) : undefined;
     if (name === undefined) exports.set(variable, value);
     else imported.set(name, value.kind === 'maybe-unset' ? 'some' : 'all');
@@ -278,7 +285,7 @@ export function startScope(
   const environmentPwd = exports.get('PWD');
   const keeps =
     environmentPwd === undefined
-      ? environment.rest === 'unset'
+      ? environment.rest === 'unset' || unset.includes('PWD')
       : environmentPwd.kind === 'set' && environmentPwd.value === cwd;
   values.set(
     'PWD',
@@ -290,8 +297,8 @@ export function startScope(
   if (
     isBashOptions(options) &&
     options.posix !== false &&
-    environment.variables.get('POSIXLY_CORRECT') === undefined &&
-    environment.rest === 'unset'
+    !exports.has('POSIXLY_CORRECT') &&
+    (environment.rest === 'unset' || unset.includes('POSIXLY_CORRECT'))
   )
     values.set(
       'POSIXLY_CORRECT',
@@ -368,6 +375,7 @@ export function startScope(
       ]),
     ],
     environment.rest === 'unknown' ? 'exported' : 'unset',
+    unset,
   );
   // bash starts with OLDPWD exported, unset where its environment gives none or one that
   // names no folder (variables.c initialize_shell_variables: att_exported and

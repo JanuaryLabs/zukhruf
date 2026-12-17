@@ -123,20 +123,27 @@ const isUnset = (variable: Variable): boolean =>
   variable.integer === undefined &&
   variable.nameref === undefined;
 
-// The variables of a scope: what the walk knows of each it holds a fact of, and what every
-// other name is (`unlisted`). A name whose variable no path sets, exports or gives an
-// attribute is not listed, so two scopes that know the same hold the same names.
+// The variables of a scope: what the walk knows of each it holds a fact of, what every
+// other name is (`unlisted`), and the names surely unset where `unlisted` says any name may
+// be set (`#unset`: `unset G` after `export "$n"`, or a start environment that gives a
+// name as unset under an unknown rest, as sudo gives BASH_ENV). A name whose variable no
+// path sets, exports or gives an attribute is not listed, so two scopes that know the same
+// hold the same names.
 export class Variables {
   readonly #listed: Map<string, Variable>;
+  readonly #unset: Set<string>;
   unlisted: Unlisted;
 
   constructor(
     listed: Iterable<readonly [string, Variable]>,
     unlisted: Unlisted,
+    unset: Iterable<string> = [],
   ) {
     this.#listed = new Map();
-    for (const [name, variable] of listed) this.put(name, variable);
+    this.#unset = new Set();
     this.unlisted = unlisted;
+    for (const name of unset) this.unset(name);
+    for (const [name, variable] of listed) this.put(name, variable);
   }
 
   // What the walk knows of the variable `name`: UNSET when it holds no fact of it.
@@ -159,9 +166,35 @@ export class Variables {
     );
   }
 
+  // Whether no path sets `name` and nothing the walk did not read may have: unset on every
+  // path where `unlisted` is `unset`, or unset by name since.
+  surelyUnset(name: string): boolean {
+    return (
+      this.#listed.get(name)?.set === undefined &&
+      (this.unlisted === 'unset' || this.#unset.has(name))
+    );
+  }
+
+  // The names unset by name where any other may be set (see #unset).
+  unsetNames(): string[] {
+    return [...this.#unset];
+  }
+
   put(name: string, variable: Variable): void {
+    this.#unset.delete(name);
     if (isUnset(variable)) this.#listed.delete(name);
     else this.#listed.set(name, variable);
+  }
+
+  // Removes the variable `name`, with its export and attributes: it is unset on every path.
+  unset(name: string): void {
+    this.#listed.delete(name);
+    if (this.unlisted !== 'unset') this.#unset.add(name);
+  }
+
+  // A write the walk cannot name may have set any variable, those unset by name too.
+  forgetUnset(): void {
+    this.#unset.clear();
   }
 
   update(name: string, change: (variable: Variable) => Variable): void {
@@ -183,12 +216,14 @@ export class Variables {
   }
 
   clone(): Variables {
-    return new Variables(this.#listed, this.unlisted);
+    return new Variables(this.#listed, this.unlisted, this.#unset);
   }
 
   same(other: Variables): boolean {
     return (
       this.unlisted === other.unlisted &&
+      this.#unset.size === other.#unset.size &&
+      [...this.#unset].every((name) => other.#unset.has(name)) &&
       this.#listed.size === other.#listed.size &&
       [...this.#listed].every(([name, variable]) => {
         const theirs = other.#listed.get(name);
@@ -198,14 +233,20 @@ export class Variables {
   }
 
   // The variables where the paths of `this` and `other` meet: each joined (see
-  // joinVariable), and what every other name is the weaker of the two.
+  // joinVariable), what every other name is the weaker of the two, and unset by name each
+  // that both paths leave surely unset.
   join(other: Variables): Variables {
+    const surelyAbsent = (variables: Variables, name: string) =>
+      !variables.#listed.has(name) && variables.surelyUnset(name);
     return new Variables(
       [...new Set([...this.#listed.keys(), ...other.#listed.keys()])].map(
         (name) =>
           [name, joinVariable(this.get(name), other.get(name))] as const,
       ),
       weaker(this.unlisted, other.unlisted),
+      [...new Set([...this.#unset, ...other.#unset])].filter(
+        (name) => surelyAbsent(this, name) && surelyAbsent(other, name),
+      ),
     );
   }
 }

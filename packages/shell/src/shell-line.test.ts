@@ -63,6 +63,7 @@ const WITH_CDPATH: Start = {
 // The values of an environment.
 const UNKNOWN = { kind: 'unknown' } as const;
 const MAYBE_UNSET = { kind: 'maybe-unset' } as const;
+const UNSET = { kind: 'unset' } as const;
 const setTo = (value: string) => ({ kind: 'set', value }) as const;
 
 // What bash exports as it starts in /start whatever its environment gives: PWD, SHLVL and
@@ -5246,16 +5247,128 @@ suite('environment', () => {
       ],
       [
         'sudo VAR=value, which sets a variable',
-        'sudo A=1 git push',
+        'sudo A=1 BASH_ENV=/x git push',
         [],
-        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, A: setTo('1') },
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          A: setTo('1'),
+          BASH_ENV: setTo('/x'),
+          ENV: UNSET,
+        },
+        'unknown',
+      ],
+      // sudo 1.9.17p2, sudoers' defaults (/tmp/pkg-survey-2026-12-16/impl-9033b/
+      // sudo-probe.out): `sudo -n env` passes neither BASH_ENV, ENV nor an exported function;
+      // -E and a bare --preserve-env keep GIT_DIR and drop the env_delete list (BASH_ENV,
+      // ENV, ZDOTDIR, IFS, the function); --preserve-env=LIST keeps what it names.
+      [
+        'sudo, whose policy decides the environment and unsets BASH_ENV, ENV and each exported function',
+        'export FOO=1 BASH_ENV=/x; f() { :; }; export -f f; sudo git push',
+        [],
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          FOO: UNKNOWN,
+          BASH_ENV: UNSET,
+          ENV: UNSET,
+          'BASH_FUNC_f%%': UNSET,
+        },
+        'unknown',
+      ],
+      ...(['-E', '--preserve-env'] as const).map(
+        (option) =>
+          [
+            `sudo ${option}, which keeps the caller's environment but what sudo sets and env_delete drops`,
+            `export GIT_DIR=/g BASH_ENV=/x ZDOTDIR=/z; f() { :; }; export -f f; sudo ${option} git push`,
+            [],
+            {
+              ...BASH_EXPORTS,
+              ...Object.fromEntries(
+                [
+                  'HOME',
+                  'LOGNAME',
+                  'MAIL',
+                  'PATH',
+                  'PS1',
+                  'SHELL',
+                  'USER',
+                  'USERNAME',
+                  'SUDO_COMMAND',
+                  'SUDO_GID',
+                  'SUDO_HOME',
+                  'SUDO_UID',
+                  'SUDO_USER',
+                ].map((name) => [name, UNKNOWN]),
+              ),
+              GIT_DIR: setTo('/g'),
+              BASH_ENV: UNSET,
+              ENV: UNSET,
+              ZDOTDIR: MAYBE_UNSET,
+              'BASH_FUNC_f%%': UNSET,
+            },
+            'unknown',
+          ] as const,
+      ),
+      [
+        'sudo --preserve-env=LIST, which keeps the variables it names, unset ones too',
+        'export GIT_DIR=/g BASH_ENV=/x FOO=1; sudo --preserve-env=BASH_ENV,GIT_DIR,ENV git push',
+        [],
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          FOO: UNKNOWN,
+          GIT_DIR: setTo('/g'),
+          BASH_ENV: setTo('/x'),
+          ENV: UNSET,
+        },
         'unknown',
       ],
       [
-        'sudo, whose policy decides the environment',
-        'export FOO=1; sudo git push',
+        'sudo --preserve-env= of a list the walk does not know, which may name any variable',
+        'export BASH_ENV=/x; sudo --preserve-env="$l" git push',
         [],
-        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, FOO: UNKNOWN },
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, BASH_ENV: UNKNOWN },
+        'unknown',
+      ],
+      // bash 5.3.9: `export "$n"; env -u G env` and `export "$n"; unset G; env` pass no G
+      // whatever n names.
+      [
+        'env -u under a rest that may hold any name',
+        'export "$n" G=1; env -u G git push',
+        [],
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, G: UNSET },
+        'unknown',
+      ],
+      [
+        'unset after an export of a name the walk does not know',
+        'export "$n" G=1; unset G; git push',
+        [],
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, G: UNSET },
+        'unknown',
+      ],
+      [
+        'unset on one path, where the other may hold the name through the rest',
+        'export "$n"; if [ -n "$a" ]; then unset G; fi; git push',
+        [],
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
+        'unknown',
+      ],
+      [
+        'unset, then a script the walk does not read',
+        'export "$n"; unset G; eval "$x"; git push',
+        [],
+        { PWD: MAYBE_UNSET, SHLVL: MAYBE_UNSET, _: UNKNOWN },
+        'unknown',
+      ],
+      [
+        'unset, then a write to a name the walk does not know',
+        'export "$n"; unset G; read "$m"; git push',
+        [],
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
         'unknown',
       ],
       [
@@ -9262,7 +9375,96 @@ suite('files the host reads', () => {
         'a login zsh, whose login files the walk does not follow',
         `zsh -lc 'git status'`,
         {},
-        ['unknown-text by zsh'],
+        [],
+        true,
+      ],
+      // zsh 5.9.1: a function `git` that ZDOTDIR's .zshrc or .zlogin defines runs for
+      // `zsh -ic` and `zsh -lc` (/tmp/pkg-survey-2026-12-16/impl-9033b/real.out).
+      [
+        'an interactive zsh, whose interactive files the walk does not follow',
+        `zsh -ic 'git status'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'a login mksh, whose startup files the walk does not follow',
+        `mksh -l -c 'git status'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'an interactive bash whose rcfile is a name the walk does not know, which the line gives',
+        `bash --rcfile "$x" -ic 'git status'`,
+        {},
+        ['unknown-text by bash'],
+        true,
+      ],
+      // bash 5.3.9 under sudo 1.9.17p2: `export BASH_ENV=/tmp/env.sh; sudo -n bash -c` runs
+      // no /tmp/env.sh, and `sudo -n --preserve-env=BASH_ENV bash -c` runs it (real.out).
+      [
+        'a nested bash under sudo, whose policy unsets BASH_ENV',
+        `sudo -n bash -c 'git status'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'a nested bash under sudo -E, which drops BASH_ENV as env_delete says',
+        `export BASH_ENV=/env.sh; sudo -E bash -c 'git status'`,
+        { '/env.sh': 'eval "$x"\n' },
+        [],
+        true,
+      ],
+      [
+        'a nested bash under sudo --preserve-env=BASH_ENV, which keeps the file the line names, read unless the rest puts bash in POSIX mode',
+        `export BASH_ENV=/env.sh; sudo --preserve-env=BASH_ENV bash -c 'git status'`,
+        { '/env.sh': 'git fetch\n' },
+        ['unknown-text by bash'],
+        true,
+      ],
+      [
+        'a nested bash under sudo --preserve-env= of a list the walk does not know',
+        `sudo --preserve-env="$l" bash -c 'git status'`,
+        {},
+        ['unknown-text by bash'],
+        true,
+      ],
+      [
+        'a nested bash under a rest that may hold any name, whose BASH_ENV env -u unsets',
+        `export "$n"; env -u BASH_ENV bash -c 'git status'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'a nested bash under a rest that may hold any name, after unset BASH_ENV',
+        `export "$n"; unset BASH_ENV; bash -c 'git status'`,
+        {},
+        [],
+        true,
+      ],
+      [
+        'a nested bash under a rest that may hold any name, whose env -u leaves it out of POSIX mode',
+        `export "$n" BASH_ENV=/env.sh; env -u SHELLOPTS -u POSIXLY_CORRECT bash -c 'git status'`,
+        { '/env.sh': 'git fetch\n' },
+        [],
+        true,
+      ],
+      [
+        'a nested bash under a rest that may hold any name, which may hold BASH_ENV',
+        `export "$n"; bash -c 'git status'`,
+        {},
+        ['unknown-text by bash'],
+        true,
+      ],
+      // The file `.` reads on another machine is that host's, not the one the reader gives.
+      [
+        "a source on another machine of a file the host's reader gives",
+        `ssh h '. /etc/bashrc; git status'`,
+        { '/etc/bashrc': 'git fetch\n' },
+        ['unknown-text by .'],
         true,
       ],
       [
@@ -9504,7 +9706,6 @@ suite('files the host reads', () => {
         [
           '0 /start zsh -l -c git push',
           '1 /start git fetch',
-          'unwalked unknown-text',
           '1 null git push',
         ],
       ],
@@ -9980,7 +10181,6 @@ suite('files the host reads', () => {
         [
           '0 /start zsh --login -c git push',
           '1 /start git fetch',
-          'unwalked unknown-text',
           '1 null git push',
         ],
       ],

@@ -1,5 +1,7 @@
 # The host may give a file reader, and the walk reads sourced and startup files with it
 
+Amended on 2026-12-17 (#9033, round 2): a startup file the walk does not follow (zsh's login and interactive files, mksh's) is the layer of ADR 0014 too, with no item; and a `.` or `source` on another machine (ssh's script, docker's shells) never reads the file with the host's reader, which gives this machine's file, not that host's: it stays an `UnwalkedScript` of reason `unknown-text`, as D5 says (`ssh h '. /etc/bashrc; git status'` read this machine's /etc/bashrc before).
+
 Amended on 2026-12-17 (#9033, [ADR 0014](./0014-a-word-an-unseen-layer-may-stand-in-front-of-is-the-program-it-names-with-a-flag.md)): code in a startup file that the walk cannot read (an `eval` or a `source` of text it does not know, a file mvdan/sh cannot parse) is a layer in front of the script and yields no item, and so are the startup files of a shell on another machine, which the walk no longer reads with the host's reader.
 
 Amended on 2026-12-17 (#8849): the reader throws Node's error where it cannot read a file, in place of returning null, and the walk tells a file that is not there (`ENOENT`) from one that is there and cannot be read (`EACCES`, `EISDIR`, `ELOOP`, `ENOTDIR`), as the shells do. The Decision below is the amended one.
@@ -43,7 +45,7 @@ agent-plugin's 14-day replay of @zukhruf/shell 0.8.597 had 284 false refusals; m
 - A line with `source FILE` and no reader yields an `UnwalkedScript` for the file; before, the walk passed over the file's commands in silence (a D5 gap of ADR 0003).
 - A nested `bash -l`, `--login` or `-i`, and `sh -l` or `-i`, without a reader yields an `UnwalkedScript` for its startup files, after which its script starts from what the walk does not know; before, the walk read them as reading nothing (fail-open). So does a nested bash or sh after an option word the walk does not know (`bash "$flags" -c`).
 - The hosts pass `(path) => readFileSync(path, 'utf8')`, with no try.
-- Not followed: bash's act-like-sh mode from `exec -a sh bash`, Debian's SSH_SOURCE_BASHRC, zsh's login and interactive files, mksh's `.` and its startup files, and a PATH search under zsh's path_dirs; each is an `UnwalkedScript` or is read as the program word names it.
+- Not followed: bash's act-like-sh mode from `exec -a sh bash`, Debian's SSH_SOURCE_BASHRC, zsh's login and interactive files, mksh's `.` and its startup files, and a PATH search under zsh's path_dirs; each is an `UnwalkedScript` or is read as the program word names it, but a startup file the walk does not follow, which is the layer of ADR 0014 (round 2 of #9033).
 
 ## Confirmation
 
