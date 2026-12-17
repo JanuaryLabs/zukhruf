@@ -39,6 +39,11 @@ async function workspace() {
     }),
     'packages/island/project.json': JSON.stringify({ tags: ['layer:island'] }),
     'packages/island/src/case.ts': 'export {};\n',
+    'packages/database/package.json': JSON.stringify({
+      name: '@zukhruf/database',
+      nx: { tags: ['layer:island'] },
+    }),
+    'packages/database/src/case.ts': 'export {};\n',
     'apps/host/project.json': JSON.stringify({ tags: ['scope:app'] }),
     'apps/host/src/case.ts': 'export {};\n',
     'node_modules/@zukhruf/schema-drift/package.json': JSON.stringify({
@@ -347,5 +352,21 @@ test('the apply inside an install that the module exports is the host entry poin
       filename: island,
       errors: [{ messageId: 'apply' }],
     })),
+  });
+});
+
+test('the apply of a declaration inside @zukhruf/database passes, as root ADR 0016 makes the database provision each store; the same apply in another package is reported', async () => {
+  await using fixture = await workspace();
+  const code = `import { PostgresDeclaration } from '@zukhruf/schema-drift'; export async function provision(session: unknown, statements: readonly string[]) { await new PostgresDeclaration(statements).apply(session, { rows: 'keep' }); }`;
+
+  typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
+    valid: [{ code, filename: fixture.path('packages/database/src/case.ts') }],
+    invalid: [
+      {
+        code,
+        filename: fixture.path('packages/island/src/case.ts'),
+        errors: [{ messageId: 'apply' }],
+      },
+    ],
   });
 });

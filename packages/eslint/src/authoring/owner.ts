@@ -15,6 +15,7 @@ import { workspaceRootOf } from '../workspace/workspace-root.ts';
 export const OWNERS = [
   'zukhruf',
   '@zukhruf/async',
+  '@zukhruf/database',
   '@zukhruf/fs',
   '@zukhruf/process',
   '@zukhruf/schema-drift',

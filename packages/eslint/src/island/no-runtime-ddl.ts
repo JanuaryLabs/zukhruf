@@ -163,9 +163,6 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     const declared = new Set<TSESTree.Node>();
     const declarationNames = new Set<string>();
 
-    const variableOf = (identifier: TSESTree.Identifier) =>
-      ASTUtils.findVariable(source.getScope(identifier), identifier);
-
     // Every literal that `node` holds or names through a variable of this
     // file: the statements that flow into a declaration.
     function markDeclared(
@@ -178,7 +175,10 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         declared.add(node);
       }
       if (node.type === 'Identifier') {
-        for (const definition of variableOf(node)?.defs ?? []) {
+        for (const definition of ASTUtils.findVariable(
+          source.getScope(node),
+          node,
+        )?.defs ?? []) {
           if (
             definition.node.type === 'VariableDeclarator' &&
             definition.node.init
@@ -211,7 +211,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
           : undefined;
       }
       if (expression.type === 'TemplateLiteral') {
-        return textOf(expression, seen);
+        return readText(expression, seen);
       }
       if (
         expression.type === 'CallExpression' &&
@@ -231,7 +231,10 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         );
       }
       if (expression.type !== 'Identifier') return undefined;
-      const definition = variableOf(expression)?.defs[0];
+      const definition = ASTUtils.findVariable(
+        source.getScope(expression),
+        expression,
+      )?.defs[0];
       if (
         definition?.node.type !== 'VariableDeclarator' ||
         definition.parent?.type !== 'VariableDeclaration' ||
@@ -243,7 +246,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       return interpolated(definition.node.init, seen);
     }
 
-    function textOf(
+    function readText(
       node: TSESTree.Literal | TSESTree.TemplateLiteral,
       seen = new Set<TSESTree.Node>(),
     ): string | undefined {
@@ -268,7 +271,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       if (node.type === 'Literal' && node.parent.type === 'TemplateLiteral') {
         return;
       }
-      const text = textOf(node);
+      const text = readText(node);
       const [statement] = text === undefined ? [] : keptDdl(text);
       if (statement) candidates.push({ node, statement });
     }
@@ -335,9 +338,14 @@ function isNode(value: unknown): value is TSESTree.Node {
   );
 }
 
-// Applying a declaration is the job of @zukhruf/schema-drift (its ADR 0007),
-// and @zukhruf/testing makes the databases of tests.
+// Applying a declaration is the job of @zukhruf/schema-drift (its ADR 0007)
+// and of @zukhruf/database, which provisions each store's declaration (root
+// ADR 0016), and @zukhruf/testing makes the databases of tests.
 export default scopedRule(
   eslintRule(rule),
-  outsidePackages(['@zukhruf/schema-drift', '@zukhruf/testing']),
+  outsidePackages([
+    '@zukhruf/database',
+    '@zukhruf/schema-drift',
+    '@zukhruf/testing',
+  ]),
 );
