@@ -2,6 +2,7 @@ export type {
   Assignment,
   Environment,
   EnvironmentValue,
+  ExecutionEnvironment,
   KnownWord,
   LocalPlace,
   MaybeUnsetValue,

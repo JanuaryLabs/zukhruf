@@ -221,6 +221,28 @@ export interface Substitution {
   readonly outer: Substitution | null;
 }
 
+/**
+ * A shell execution environment (POSIX "shell execution environment", bash "command execution
+ * environment"): the one shell, with its folder, variables, functions, options and traps, that
+ * runs a command. Two commands that hold the same object run in the same shell, so a `cd` or an
+ * assignment in the first holds for the second; compare them with `===`. A subshell is a new
+ * environment that starts as a copy of its parent's and changes nothing of it: `( )`, `$( )`,
+ * backticks, `<( )` and `>( )`, a statement sent with `&`, a coprocess, and each command of a
+ * pipe, each forked from the pipe's shell, but the last one in zsh and in bash under `shopt -s
+ * lastpipe` (where the walk cannot tell whether lastpipe is on, the last one counts as the
+ * pipe's own shell, where it may run). A
+ * shell that a command starts (`bash -c`, `sh` with a heredoc, `ssh`) is a new environment too,
+ * whose parent is the command's. `source`, `.`, `eval`, a function's body and a trap's action
+ * run in the environment of the shell that runs them.
+ */
+export interface ExecutionEnvironment {
+  /**
+   * The environment that forked this one or ran the command that started it; null for the
+   * shell that runs the line.
+   */
+  readonly parent: ExecutionEnvironment | null;
+}
+
 /** What each simple command has, whether the walk knows its program word or not. */
 interface SimpleCommand {
   /** The script that holds the command. */
@@ -257,6 +279,8 @@ interface SimpleCommand {
   readonly path: readonly PathFrame[];
   /** The innermost substitution around the command; null when none. */
   readonly substitution: Substitution | null;
+  /** The shell execution environment the command runs in. */
+  readonly executionEnvironment: ExecutionEnvironment;
 }
 /** A simple command whose program word the walk knows. */
 export interface ProgramCommand extends SimpleCommand {

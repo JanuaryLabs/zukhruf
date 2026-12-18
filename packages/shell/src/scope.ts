@@ -15,6 +15,7 @@ import {
 import type {
   Environment,
   EnvironmentValue,
+  ExecutionEnvironment,
   PathFrame,
   ProgramCommand,
   Script,
@@ -126,8 +127,10 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // environment, and a start whose rest is unknown may hold any. `passedIFS` is the IFS zsh
 // passes on to the commands it starts: the one its environment gave, as given, until the
 // line exports IFS (zsh 5.9.1); undefined where the environment gave none, or the shell
-// exports its own.
+// exports its own. `environment` is the shell execution environment the scope is of: a
+// subshell walks a copy of the scope with an environment of its own (see subshell).
 export interface Scope extends Known {
+  readonly environment: ExecutionEnvironment;
   cwd: string | null;
   positional: Positional;
   options: ShellOptions;
@@ -253,6 +256,7 @@ export function startScope(
   cwd: string | null,
   environment: Environment,
   variant: ShellVariant,
+  parent: ExecutionEnvironment | null,
 ): Scope {
   // bash, and sh as bash in POSIX mode, declare each function the environment exports,
   // whose body the walk does not read; zsh and mksh keep it as a variable.
@@ -397,6 +401,7 @@ export function startScope(
         variant === 'bash' || variable.exported === 'all' ? 'all' : 'some',
     }));
   return {
+    environment: { parent },
     cwd,
     positional: null,
     variables,
@@ -425,6 +430,7 @@ export function startScope(
 
 // A copy of `scope` that one path changes on its own.
 export const clone = (scope: Scope): Scope => ({
+  environment: scope.environment,
   cwd: scope.cwd,
   positional: scope.positional,
   variables: scope.variables.clone(),
@@ -710,6 +716,8 @@ export function join(
   if (a === undefined) return b;
   if (b === undefined) return a;
   return {
+    // Paths that meet run in one shell.
+    environment: a.environment,
     cwd: a.cwd === b.cwd ? a.cwd : null,
     positional: joinPositional(a.positional, b.positional),
     variables: a.variables.join(b.variables),

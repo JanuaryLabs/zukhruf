@@ -26,6 +26,11 @@ export interface Environment {
 export type EnvironmentValue = SetValue | UnknownValue | MaybeUnsetValue | UnsetValue;
 
 // @public
+export interface ExecutionEnvironment {
+    readonly parent: ExecutionEnvironment | null;
+}
+
+// @public
 export interface KnownWord {
     readonly kind: 'known';
     readonly node: Word_2;

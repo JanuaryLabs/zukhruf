@@ -231,7 +231,7 @@ export function* walkLine(
   yield* walkScript(
     file,
     text,
-    startScope(start.cwd, start.environment, variant),
+    startScope(start.cwd, start.environment, variant, null),
     {
       parser,
       files:
@@ -711,7 +711,8 @@ function* substitutions(
   }
 }
 
-// A subshell of the shell in `scope`, which `steps` walks from a copy of it with no EXIT
+// A subshell of the shell in `scope`, which `steps` walks from a copy of it, in an
+// execution environment of its own whose parent is the shell's, with no EXIT
 // trap of its parent's: a path out of it, on any edge, ends where the subshell exits and
 // runs its EXIT traps, and no loop of this shell stands around it (`( break )` breaks no
 // loop).
@@ -720,12 +721,45 @@ function* subshell(
   scope: Scope,
   steps: (own: Scope) => Steps<Ends>,
 ): Steps<void> {
-  const own = clone(scope);
+  const own: Scope = {
+    ...clone(scope),
+    environment: { parent: scope.environment },
+  };
   own.exit.clear();
   const ends = yield* within(walker, { ...walker.reach, loops: 0 }, () =>
     steps(own),
   );
   yield* atExit(walker, joined(ends));
+}
+
+// The left side of a pipe runs in a subshell of the shell in `scope`. sh-syntax reads
+// `a | b | c` as `(a | b) | c`, but the shell runs each command of the pipe in a subshell
+// of its own, forked from this shell, and none of them in this shell (bash 5.3.9, zsh
+// 5.9.1 and dash: the parent pid of `a` and of `b` is the shell's), so each side of a pipe
+// on the left is a side of this one.
+function* leftOfPipe(
+  walker: Walker,
+  stmt: Stmt | null,
+  scope: Scope,
+): Steps<void> {
+  const cmd = stmt?.cmd;
+  if (
+    stmt === null ||
+    cmd?.type !== 'BinaryCmd' ||
+    (cmd.op !== BinCmdOperator.Pipe && cmd.op !== BinCmdOperator.PipeAll)
+  ) {
+    yield* subshell(walker, scope, (own) => statement(walker, stmt, own, true));
+    return;
+  }
+  passStdin(walker, stmt, [cmd.x]);
+  if (cmd.y)
+    walker.piped.set(cmd.y, yield* literalOutput(walker, cmd.x, scope));
+  yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
+    leftOfPipe(walker, cmd.x, scope),
+  );
+  yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
+    subshell(walker, scope, (own) => statement(walker, cmd.y, own, true)),
+  );
 }
 
 function* command(
@@ -760,7 +794,7 @@ function* command(
         if (cmd.y)
           walker.piped.set(cmd.y, yield* literalOutput(walker, cmd.x, scope));
         yield* framed(walker, { kind: 'binary', cmd, side: 'x' }, () =>
-          subshell(walker, scope, (own) => statement(walker, cmd.x, own, true)),
+          leftOfPipe(walker, cmd.x, scope),
         );
         // zsh runs the last command of a pipe in this shell: `echo git | read x` sets x;
         // so do bash and sh under `shopt -s lastpipe`, and where it may hold, the paths
@@ -1832,6 +1866,7 @@ function simpleCommand(
     repeated: walker.repeated,
     path: [...walker.path],
     substitution: walker.substitution,
+    executionEnvironment: scope.environment,
   } as const;
   const program = word(words[found.at]!);
   if (program.kind === 'unknown')
@@ -4231,7 +4266,13 @@ function* nested(
     yield { kind: 'unwalked', reason: 'depth', by };
     return;
   }
-  const scope = startScope(start.cwd, start.environment, variant);
+  // The shell is a process of its own, which `by` starts.
+  const scope = startScope(
+    start.cwd,
+    start.environment,
+    variant,
+    by.executionEnvironment,
+  );
   scope.positional = startup.positional;
   // A shell that its environment gives no PWD sets it from getcwd, the path by the links
   // on disk, where the parent's folder is its own path, which may hold a link (bash 5.3

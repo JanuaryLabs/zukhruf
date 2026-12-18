@@ -12,6 +12,7 @@ import { Command } from '@zukhruf/process';
 
 import {
   type EnvironmentValue,
+  type ExecutionEnvironment,
   type PathFrame,
   type ProgramCommand,
   ShellParser,
@@ -8982,6 +8983,126 @@ suite('path and substitution', () => {
     // Assert
     assert.deepEqual(paths, [['list'], ['list', 'binary'], ['list', 'binary']]);
   });
+});
+
+// Each row was run in bash 5.3.9, zsh 5.9.1 and dash 0.5.13.3, with a probe in each
+// command's place that prints the pid and parent pid of the shell that runs it, read from
+// /proc/self/stat by the shell itself: commands that share an environment share a pid, and
+// the parent pid of an environment's shell is its parent's.
+suite('execution environment', () => {
+  void test.each(
+    [
+      [
+        'a ( ), and a ( ) in it',
+        'a; (b; (c); d); e',
+        'bash',
+        ['a 0', 'b 0>1', 'c 0>1>2', 'd 0>1', 'e 0'],
+      ],
+      ['a $( ) and backticks', 'a $(b) `c`', 'bash', ['b 0>1', 'c 0>2', 'a 0']],
+      ['a <( ) and a >( )', 'a <(b) >(c)', 'bash', ['b 0>1', 'c 0>2', 'a 0']],
+      ['a statement sent with &', 'a & b', 'bash', ['a 0>1', 'b 0']],
+      ['a coprocess', 'coproc a; b', 'bash', ['a 0>1', 'b 0']],
+      [
+        'each command of a pipe in bash',
+        'a | b | c',
+        'bash',
+        ['a 0>1', 'b 0>2', 'c 0>3'],
+      ],
+      [
+        'each command of a pipe in sh',
+        'a | b | c',
+        'posix',
+        ['a 0>1', 'b 0>2', 'c 0>3'],
+      ],
+      [
+        'the last command of a pipe in zsh, in the shell',
+        'a | b | c',
+        'zsh',
+        ['a 0>1', 'b 0>2', 'c 0'],
+      ],
+      [
+        'the last command of a pipe in bash under shopt -s lastpipe, in the shell',
+        'shopt -s lastpipe; a | b | c',
+        'bash',
+        ['shopt 0', 'a 0>1', 'b 0>2', 'c 0'],
+      ],
+      [
+        'the last command of a pipe in bash under shopt -u lastpipe',
+        'shopt -u lastpipe; a | b',
+        'bash',
+        ['shopt 0', 'a 0>1', 'b 0>2'],
+      ],
+      [
+        'the last command of a pipe in bash where shopt -s lastpipe may hold, in the shell',
+        '[ -n "$A" ] && shopt -s lastpipe; a | b',
+        'bash',
+        ['[ 0', 'shopt 0', 'a 0>1', 'b 0'],
+      ],
+      [
+        'a bash -c, a shell of its own that the command starts',
+        "a; bash -c 'b; (c)'; d",
+        'bash',
+        ['a 0', 'bash 0', 'b 0>1', 'c 0>1>2', 'd 0'],
+      ],
+      [
+        'eval, a function body and a sourced file, in the caller',
+        'eval b; f() { c; }; f; . /s',
+        'bash',
+        ['eval 0', 'b 0', 'f 0', 'c 0', '. 0', 'd 0'],
+      ],
+      [
+        'a $( ) in a ( ), whose parent is the ( )',
+        '(a; x=$(b)); c',
+        'bash',
+        ['a 0>1', 'b 0>1>2', 'c 0'],
+      ],
+      [
+        'a program word the walk does not know, in a ( )',
+        '(a; $x)',
+        'bash',
+        ['a 0>1', '$x 0>1'],
+      ],
+      [
+        "an EXIT trap's action in a ( ), at its exit",
+        '(trap b EXIT; a); c',
+        'bash',
+        ['trap 0>1', 'a 0>1', 'b 0>1', 'c 0'],
+      ],
+    ] as const,
+    ([shape, text, variant, expected]) =>
+      test(`each command names the environment it runs in, for ${shape}`, async () => {
+        // Arrange
+        const labels = new Map<ExecutionEnvironment, number>();
+        const chain = (environment: ExecutionEnvironment): string => {
+          const outer =
+            environment.parent === null ? '' : `${chain(environment.parent)}>`;
+          const label = labels.get(environment) ?? labels.size;
+          labels.set(environment, label);
+          return `${outer}${label}`;
+        };
+
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX)
+            .parse(text, variant)
+            .walk({ ...START, read: () => 'd' }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items
+            .filter(
+              (item) =>
+                item.kind === 'program' || item.kind === 'unknown-program',
+            )
+            .map(
+              (command) =>
+                `${command.program.text} ${chain(command.executionEnvironment)}`,
+            ),
+          expected,
+        );
+      }),
+  );
 });
 
 // Each row holds on every path bash may take: where the paths give a variable,
