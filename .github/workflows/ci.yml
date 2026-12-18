@@ -294,7 +294,11 @@ jobs:
         background: true
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends zsh coreutils-from-gnu time
+          sudo apt-get install --yes --no-install-recommends zsh time
+          # coreutils-from-uutils is essential and conflicts with the GNU
+          # selector, so the swap removes it in the same transaction (probed
+          # in ubuntu:26.04: timeout and nohup report GNU coreutils 9.7 after).
+          sudo apt-get install --yes --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
           bash -c 'echo "bash $BASH_VERSION"'
           zsh -f -c 'echo "zsh $ZSH_VERSION"'
           command -v dash
