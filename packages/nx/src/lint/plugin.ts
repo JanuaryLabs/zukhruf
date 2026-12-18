@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 
+import { includeIgnoreFile } from '@eslint/config-helpers';
 import {
   type CreateNodes,
   type CreateNodesContext,
@@ -51,7 +51,7 @@ export const createNodes: CreateNodes = [
       (file) => dirname(file) !== '.',
     );
     const rootConfigs = await rootEslintConfigs(context.workspaceRoot);
-    const ignored = await rootIgnorePatterns(context.workspaceRoot);
+    const ignored = rootIgnorePatterns(context.workspaceRoot);
     const rootTargetNames = new Set(
       entries.entries.map(({ options }) => targetName(options)),
     );
@@ -152,64 +152,25 @@ function rootLint(
 
 // Nx leaves out of its file map, so out of the root's `default` input, the
 // files that the root `.gitignore` and `.nxignore` match, and so does its
-// walk of a nested `.gitignore`. ESLint reads none of them: a flat config
-// takes them through `includeIgnoreFile` of `@eslint/compat`, and the CLI has
-// no `--ignore-path` any more. A nested ignore file is not read here; it
-// mostly sits in a project root, which the target ignores whole.
+// walk of a nested `.gitignore`. ESLint's CLI reads no ignore file and has no
+// `--ignore-path`; a flat config takes one through `includeIgnoreFile`, which
+// gives the patterns here. A nested ignore file is not read; it mostly sits
+// in a project root, which the target ignores whole. A missing file ignores
+// nothing.
 const rootIgnoreFiles = ['.gitignore', '.nxignore'];
 
-/**
- * The patterns of the root ignore files, as `includeIgnoreFile` of
- * `@eslint/compat` 2.1.1 reads them (`dist/esm/index.js:553-568`): each line
- * trimmed, blank lines and comments left out, each converted to a minimatch
- * pattern relative to the root.
- */
-async function rootIgnorePatterns(workspaceRoot: string) {
-  const texts = await Promise.all(
-    rootIgnoreFiles.map((file) => ignoreFileText(join(workspaceRoot, file))),
-  );
-  return texts
-    .flatMap((text) => text.split(/\r?\n/u))
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'))
-    .map(minimatchPattern);
-}
-
-async function ignoreFileText(path: string) {
-  try {
-    return await readFile(path, 'utf8');
-  } catch (error) {
-    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
-      return '';
+function rootIgnorePatterns(workspaceRoot: string) {
+  return rootIgnoreFiles.flatMap((file) => {
+    try {
+      const { ignores = [] } = includeIgnoreFile(join(workspaceRoot, file));
+      return ignores;
+    } catch (error) {
+      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
     }
-    throw error;
-  }
-}
-
-/**
- * A gitignore pattern as a minimatch pattern relative to the ignore file's
- * folder. A copy of `convertIgnorePatternToMinimatch` of `@eslint/compat`
- * 2.1.1 (`dist/esm/index.js:503-542`), which `@zukhruf/nx` does not depend on
- * (#9291): a pattern with no slash but a trailing one matches at any depth,
- * a leading slash anchors it, `{` and `(` are literal in gitignore and are
- * escaped for minimatch, and a trailing `/**` matches inside too.
- */
-function minimatchPattern(pattern: string) {
-  const negated = pattern.startsWith('!');
-  const prefix = negated ? '!' : '';
-  const body = (negated ? pattern.slice(1) : pattern).trimEnd();
-  if (['', '**', '/**', '**/'].includes(body)) {
-    return `${prefix}${body}`;
-  }
-  const slash = body.indexOf('/');
-  const everywhere = slash < 0 || slash === body.length - 1 ? '**/' : '';
-  const anchored = slash === 0 ? body.slice(1) : body;
-  const escaped = anchored.replaceAll(
-    /(?=((?:\\.|[^{(])*))\1([{(])/guy,
-    String.raw`$1\$2`,
-  );
-  const inside = body.endsWith('/**') ? '/*' : '';
-  return `${prefix}${everywhere}${escaped}${inside}`;
+  });
 }
 
 // Nx runs the command in a shell. An argument with a character outside this

@@ -339,7 +339,13 @@ test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node
       ),
     },
     plugins: [eslintEntry, '@zukhruf/nx/lint'],
-    links: ['nx', 'eslint', '@nx/eslint', '@nx/devkit'],
+    links: [
+      'nx',
+      'eslint',
+      '@nx/eslint',
+      '@nx/devkit',
+      '@eslint/config-helpers',
+    ],
     packages: {
       ...installed,
       'node_modules/@zukhruf/nx': { version: '0.8.70', license: 'MIT' },
@@ -366,7 +372,13 @@ test('lint hashes the test.json of @zukhruf/nx by its path when the workspace ho
       'tools/nx/test.json': await source('../../test.json'),
     },
     plugins: [eslintEntry, './tools/nx/src/lint/plugin.ts'],
-    links: ['nx', 'eslint', '@nx/eslint', '@nx/devkit'],
+    links: [
+      'nx',
+      'eslint',
+      '@nx/eslint',
+      '@nx/devkit',
+      '@eslint/config-helpers',
+    ],
     packages: installed,
     signal: t.signal,
   });
