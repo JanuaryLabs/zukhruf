@@ -253,7 +253,7 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 | `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
 | Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                | meddit #9017                      |
 | text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
-| semantic-layer server                                         | Better Stack and Sentry `RemoteSink`s                                                                | semantic-layer #9018              |
+| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`; Sentry waits on #9226 | semantic-layer #9018              |
 | virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
 | factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
 | agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                       | agent-plugin #9019                |
