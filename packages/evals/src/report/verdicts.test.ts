@@ -157,7 +157,7 @@ const texts = (section: Verdicts<string, Weighted>) => {
   return { columns, rows: rows.map((cells) => cells.map(({ text }) => text)) };
 };
 
-test('each row gives Experiment#total of each run and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
+test('each tested row gives the means of its verdict, here Experiment#total of each run, and the numbers of its verdict, with the primary score first and the secondary scores in the order of the verdicts', () => {
   const ratios = (recall: Ratio, precision: Ratio, f1: Ratio) => ({
     recall,
     precision,

@@ -1,5 +1,7 @@
 # Two runs are compared by a paired bootstrap over their tests
 
+Changed 2026-12-18 (#8365): a tested `Verdict` also gives `means`, the ratio of sums of each experiment over the paired tests (`change − baseline` is `difference.observed`), and `effectSize`, the observed difference over the sample deviation of the tests' delta-method terms, or a constant difference when those terms are all equal ([ADR 0022](./0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md)).
+
 Changed 2026-12-15 (#8363) for point 9: `PairedComparison` takes a `PercentileInterval`, where it took any `ConfidenceIntervalMethod`, so that a family can cut the same quantile method again at the local level of each score (`PercentileInterval#atAlpha`; [ADR 0019](./0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). `Bootstrap` still takes any `ConfidenceIntervalMethod`.
 
 Superseded in part on 2026-12-14 (#8224) for point 9. The generator stays an input, but each verdict draws from its own stream: `PairedComparison` takes `stream`, which gives the stream of one verdict by the ids of its two experiments and its name, where it took one `randomIndex` for all its verdicts ([ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)). The order of the calls is no longer the order of the draws.
