@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   Experiment,
@@ -16,7 +16,9 @@ import {
 // fixtures/paired-comparison/expected.json holds the paired comparison of the
 // README ("Compare two experiments") as NumPy 2.5.4 and CPython 3.12.9 compute
 // it: generate.py makes it, the bootstrap's draws first and the permutation
-// test's next, from one generator, with the p rule of scipy 1.18.0. Its cases
+// test's next, from one generator, with the p rule of scipy 1.18.0 and the
+// levels of its BCa interval (_bca_interval), read with numpy's linear
+// quantile (ADR 0023). Its cases
 // give a better, a worse and an inconclusive verdict, for a name where higher
 // is better and for one where lower is better, and an interval of [0, 0]. Each
 // add is [test id, {name: [part, whole]}, weight].
@@ -80,16 +82,12 @@ const experimentOf = (adds: readonly Add[]) => {
 };
 
 void test.each(cases, (fixture) =>
-  test(`PairedComparison gives the verdict of NumPy to the last bit: ${fixture.case}`, () => {
+  test(`PairedComparison gives the verdict of NumPy and SciPy's BCa levels to the last bit: ${fixture.case}`, () => {
     const generator = defaultRng(fixture.seed);
     const paired = new PairedComparison({
       nResamples: fixture.nResamples,
       stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-      interval: new PercentileInterval({
-        low: 0.025,
-        high: 0.975,
-        method: new Linear(),
-      }),
+      interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
     });
 
     const verdict = paired.verdict(

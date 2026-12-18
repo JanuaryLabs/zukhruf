@@ -8,7 +8,7 @@
 
 1. Make one `Experiment` for the baseline and one `Experiment` for the change.
 2. Add the scorecard of each test to its experiment with `experiment.add(testId, scorecard, weight)`. Give the same test ids to the two experiments.
-3. Make a `PairedComparison` with the number of resamples, a `stream` that gives each verdict a new seeded generator, and a `PercentileInterval`.
+3. Make a `PairedComparison` with the number of resamples, a `stream` that gives each verdict a new seeded generator, and a `BcaInterval`.
 4. Call `verdict(baseline, change, name, { higherIsBetter })` once for each name, with each experiment and its id.
 
 ## The program
@@ -18,7 +18,7 @@ The program builds the scorecards in memory: 12 pages, each with its expected of
 ```ts title="compare-runs.ts"
 import { Experiment, PairedComparison, Ratio } from '@zukhruf/evals';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 // One row for each test: its id, the expected offers, and for each run the
 // offers that the answer stated and the hits among them.
@@ -62,11 +62,7 @@ const paired = new PairedComparison({
     const generator = defaultRng(42);
     return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
   },
-  interval: new PercentileInterval({
-    low: 0.025,
-    high: 0.975,
-    method: new Linear(),
-  }),
+  interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
 });
 
 for (const name of ['recall', 'precision']) {

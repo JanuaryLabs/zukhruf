@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   type IdentifiedExperiment,
@@ -11,20 +11,17 @@ import type { Declared, MarginalInterval } from './comparison-result.ts';
 import { RunScorecards } from './run-scorecards.ts';
 import type { RunScores } from './run-scores.ts';
 
-// The marginal interval of every paired test of runs: the percentile interval
-// at 0.025 and 0.975, its quantiles read as numpy.quantile's linear method.
+// The marginal interval of every paired test of runs: the 95% BCa interval,
+// the default of scipy.stats.bootstrap (ADR 0023), its quantiles read as
+// numpy.quantile's linear method.
 const quantile = new Linear();
-const interval = new PercentileInterval({
-  low: 0.025,
-  high: 0.975,
-  method: quantile,
-});
+const interval = new BcaInterval({ alpha: 0.05, method: quantile });
 
 // That interval as a comparison names it in its test, as
 // scipy.stats.bootstrap names it. compareRuns reads it; the package does not
 // export it.
 export const marginalInterval: MarginalInterval = {
-  method: 'percentile',
+  method: 'bca',
   level: interval.level,
   quantile: quantile.name,
 };

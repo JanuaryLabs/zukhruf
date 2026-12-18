@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   type AdjustedVerdict,
@@ -119,11 +119,7 @@ const scripted = (resamples: number, ...extreme: number[]) => {
       swapped += 1;
       return resample < count ? 0 : 1;
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
   return { comparison, counter };
 };
@@ -225,11 +221,7 @@ test('a change that is worse on its primary score, on 200 noisy tests, gets no c
     comparison: new PairedComparison({
       nResamples: 2000,
       stream: () => (n) => draws.integers(0, n, 1)[0] ?? Number.NaN,
-      interval: new PercentileInterval({
-        low: 0.025,
-        high: 0.975,
-        method: new Linear(),
-      }),
+      interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
     }),
   }).verdicts({
     baseline: { id: 'baseline', experiment: baseline },
@@ -1083,11 +1075,7 @@ const apart = (
         return resample < permutation ? 0 : 1;
       };
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 };
 
@@ -1201,9 +1189,12 @@ test('two changes that are not rejected each hold half of 0.05 at the end, so th
   const verdicts = new ManyToOneVerdicts({
     primary: higher('primary'),
     secondaries: [],
+    // 5 of the 81 bootstrap resamples are [a, a], which give −1: the BCa
+    // levels of the marginal interval leave them out, and those of the cut at
+    // 0.025 take them in.
     comparison: apart(
-      { bootstrap: 2, permutation: 40 },
-      { bootstrap: 2, permutation: 40 },
+      { bootstrap: 5, permutation: 40 },
+      { bootstrap: 5, permutation: 40 },
     ),
   }).verdicts({ baseline, changes });
 

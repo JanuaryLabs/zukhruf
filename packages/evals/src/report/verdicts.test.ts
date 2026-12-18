@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   type AdjustedVerdict,
@@ -25,11 +25,7 @@ import { Verdicts } from './index.ts';
 const log = (label: string, samples: Sample<string, Weighted>[]) =>
   new RunLog({ id: label, label, createdAt: new Date(0) }, samples);
 
-const percentile = new PercentileInterval({
-  low: 0.025,
-  high: 0.975,
-  method: new Linear(),
-});
+const bca = new BcaInterval({ alpha: 0.05, method: new Linear() });
 
 // Two tests, a and b, on which each score rises or falls by 0.5 from the
 // baseline to the change. A bootstrap resample of [a, a] moves the score the
@@ -120,7 +116,7 @@ const scripted = (...extreme: number[]) => {
       swapped += 1;
       return resample < count ? 0 : 1;
     },
-    interval: percentile,
+    interval: bca,
   });
 };
 
@@ -207,7 +203,7 @@ test('each tested row gives the means of its verdict, here Experiment#total of e
     comparison: new PairedComparison({
       nResamples: 200,
       stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-      interval: percentile,
+      interval: bca,
     }),
   }).verdicts({
     baseline: { id: 'baseline', experiment: baseline },
@@ -247,7 +243,7 @@ test('each tested row gives the means of its verdict, here Experiment#total of e
   // not, end with half of its weight each: 0.025, cut at 97.5%.
   assert.deepEqual(
     rows.map((cells) => cells.at(-2)),
-    ['[0, ∞)', '[-0.039, +0.273] at 97.5%', '[-0.114, +0.586] at 97.5%'],
+    ['[0, ∞)', '[-0.083, +0.263] at 97.5%', '[-0.150, +0.503] at 97.5%'],
   );
   assert.deepEqual(
     rows.map(([name]) => name),
@@ -501,7 +497,7 @@ const oneResample = () =>
   new PairedComparison({
     nResamples: 1,
     stream: () => () => 0,
-    interval: percentile,
+    interval: bca,
   });
 
 void test.each(
@@ -636,7 +632,7 @@ void test.each(
         comparison: new PairedComparison({
           nResamples,
           stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-          interval: percentile,
+          interval: bca,
         }),
       });
 
@@ -682,7 +678,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     comparison: new PairedComparison({
       nResamples: 2,
       stream: () => () => draws.shift() ?? Number.NaN,
-      interval: percentile,
+      interval: bca,
     }),
   });
 

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-18 (zukhruf #8365). It changes [ADR 0004](./0004-two-runs-are-compared-by-a-paired-bootstrap-over-their-tests.md) (a tested verdict's fields), [ADR 0019](./0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md) (point 6: what `JsonVerdicts` refuses) and [ranking ADR 0017](./ranking/0017-runs-compare-from-their-per-query-scores-and-the-verdicts-are-a-json-format-as-ranx-compare-and-report-save-do.md) (the `test` of a result); [ADR 0014](./0014-a-verdicts-p-comes-from-the-paired-permutation-test.md) stands.
 
+Changed 2026-12-18 (#8364, [ADR 0023](./0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)): the marginal interval is BCa: `test.interval.method` is `'bca'`, which `compareRuns` fills from the `BcaInterval` that it gives every verdict (alpha 0.05, so `level` 0.95). Point 6: `JsonVerdicts` refuses `'percentile'` with a `SyntaxError` that says to compare the runs again, and any other method as one it does not know.
+
 Decision-makers: Ezz, on the ticket (#8365: the verdicts file self-contained, as MLflow's `ScorerComparison` and ranx's `Report` hold one; the effect size in the record only, not printed by a host's compare or the report); the zukhruf session of #8365, on the names, the union and the JSON.
 
 ## Context

@@ -24,7 +24,7 @@ import {
   type Weighted,
 } from '@zukhruf/evals';
 import { AllPairs, MarkdownRenderer, Page } from '@zukhruf/evals/report';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 // A run of nDCG@10 on 12 queries: one sample per query, its score as
 // Ratio(value, 1), so the run's total is the mean over the queries.
@@ -77,11 +77,7 @@ const verdicts = new AllPairsVerdicts({
   comparison: new PairedComparison({
     nResamples: 2000,
     stream,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   }),
 }).verdicts([identified(logs[0]), identified(logs[1]), identified(logs[2])]);
 

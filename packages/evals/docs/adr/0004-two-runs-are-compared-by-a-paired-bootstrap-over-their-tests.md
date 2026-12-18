@@ -18,6 +18,8 @@ Status, 2026-11-28 (#6267): a resample where either run has no whole on its test
 
 Status, 2026-11-28 (#6367): point 6 no longer reads the interval. The result is `decide(p, observed, higherIsBetter)` of `src/scoring/paired-bootstrap.ts`: inconclusive when p is above 0.05, else better or worse by the sign of the observed difference in the direction of the name, the rule by which `Verdicts` of `./report` decides each deciding p (backlog #6299). The interval and the p agree but at p = 0.05 exactly, where a percentile bound can reach 0 while p counts; the rule then had two answers. mteb's `pairedBootstrapTest` made the same move first. The interval stays in the verdict for reading.
 
+Status, 2026-12-18 (#8364): the interval is the 95% BCa interval of the paired bootstrap, read with the observed difference and the jackknife that leaves out one test at a time ([ADR 0023](./0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)); `PairedComparison` takes a `BcaInterval`.
+
 ## Context
 
 A caller runs one harness two times on the same tests: once with the baseline model and once with a change, such as another model. The caller then asks: "Is the change better than the baseline on this harness?" Two means side by side do not answer this question. A difference of 0.02 can be noise on 121 tests. promptfoo 0.125.1 shows the two means and has no interval or p-value (probe of 2026-11-06).

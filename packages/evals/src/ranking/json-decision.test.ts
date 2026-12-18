@@ -89,7 +89,11 @@ test('JsonDecision reads back an untested measure and a rule with no success mea
       guardrails: [{ measure: 'S@5', margin: { absolute: 0.03 } }],
       secondaries: [],
     },
-    test: { resamples: 300, seed: 7 },
+    test: {
+      resamples: 300,
+      seed: 7,
+      interval: { method: 'bca', level: 0.95, quantile: 'linear' },
+    },
     decision: 'dont-ship',
     measures: [
       {
@@ -298,6 +302,32 @@ void test.each(
       },
       message:
         '$.measures[0].higherIsBetter of the decision JSON is a boolean, not "yes"',
+    },
+    {
+      refusal:
+        'a test with no marginal interval, as a file written before decisions named it',
+      edit: (file: any) => {
+        delete file.test.interval;
+      },
+      message:
+        '$.test.interval of the decision JSON is missing: the file was written before a decision named its marginal interval; decide the runs again',
+    },
+    {
+      refusal:
+        'a percentile marginal interval, as a file written before the marginal interval was BCa',
+      edit: (file: any) => {
+        file.test.interval.method = 'percentile';
+      },
+      message:
+        '$.test.interval.method of the decision JSON is "percentile": the file was written before the marginal interval was BCa; decide the runs again',
+    },
+    {
+      refusal: 'a marginal interval of another method',
+      edit: (file: any) => {
+        file.test.interval.method = 'basic';
+      },
+      message:
+        '$.test.interval.method of the decision JSON is one of "bca", not "basic"',
     },
   ] as const,
   ({ refusal, edit, message }) =>

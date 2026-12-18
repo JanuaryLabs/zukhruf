@@ -63,7 +63,7 @@ const manyToOne: ManyToOneResult = {
   test: {
     resamples: 100,
     seed: 42,
-    interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+    interval: { method: 'bca', level: 0.95, quantile: 'linear' },
   },
   coverage: { k: 10, unjudged: { bm25: 0, dense: 0.05 } },
   verdicts: [openGate],
@@ -80,7 +80,7 @@ const allPairs: AllPairsResult = {
   test: {
     resamples: 100,
     seed: 42,
-    interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+    interval: { method: 'bca', level: 0.95, quantile: 'linear' },
   },
   coverage: { k: 10, unjudged: { bm25: 0, dense: 0.05, sparse: 0.1 } },
   families: [
@@ -213,7 +213,7 @@ test('jsonVerdicts.stringify writes the settings, then the coverage, then the ve
     "resamples": 100,
     "seed": 42,
     "interval": {
-      "method": "percentile",
+      "method": "bca",
       "level": 0.95,
       "quantile": "linear"
     }
@@ -537,11 +537,24 @@ void test.each(
         ...allPairs,
         test: {
           ...allPairs.test,
-          interval: { ...allPairs.test.interval, method: 'bca' },
+          interval: { ...allPairs.test.interval, method: 'basic' },
         },
       }),
       message:
-        '$.test.interval.method of the verdicts JSON is one of "percentile", not "bca"',
+        '$.test.interval.method of the verdicts JSON is one of "bca", not "basic"',
+    },
+    {
+      refusal:
+        'a percentile marginal interval, which a file written before the interval was BCa holds',
+      text: JSON.stringify({
+        ...allPairs,
+        test: {
+          ...allPairs.test,
+          interval: { ...allPairs.test.interval, method: 'percentile' },
+        },
+      }),
+      message:
+        '$.test.interval.method of the verdicts JSON is "percentile": the file was written before the marginal interval was BCa; compare the runs again',
     },
     ...[0, 1].map((level) => ({
       refusal: `a marginal interval at the level ${level}`,

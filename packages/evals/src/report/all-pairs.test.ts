@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   AllPairsVerdicts,
@@ -47,11 +47,7 @@ const logOf = (label: string, parts: Parts) =>
     ),
   );
 
-const percentile = new PercentileInterval({
-  low: 0.025,
-  high: 0.975,
-  method: new Linear(),
-});
+const bca = new BcaInterval({ alpha: 0.05, method: new Linear() });
 
 // The section that a host composes: AllPairsVerdicts over the runs of the
 // logs, in their order, and AllPairs over the logs and the verdicts. The
@@ -75,7 +71,7 @@ const sectionOf = (
     comparison: new PairedComparison({
       nResamples: 256,
       stream: () => (n) => drawn++ % n,
-      interval: percentile,
+      interval: bca,
     }),
   }).verdicts([identified(first), identified(second), ...rest.map(identified)]);
   return new AllPairs(logs, { verdicts });
@@ -373,7 +369,7 @@ test('each pair shows the p and the Holm-adjusted p of its verdict', () => {
     return new PairedComparison({
       nResamples: 500,
       stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-      interval: percentile,
+      interval: bca,
     });
   };
   const identified = (log: RunLog<string, Weighted>) => ({
@@ -413,7 +409,7 @@ test('a difference from fewer resamples than the bootstrap drew says how many it
     comparison: new PairedComparison({
       nResamples: 2,
       stream: () => () => draws.shift() ?? Number.NaN,
-      interval: percentile,
+      interval: bca,
     }),
   }).verdicts([
     { id: 'bm25', experiment: logs[0].experiment() },
@@ -488,7 +484,7 @@ void test.each(
         comparison: new PairedComparison({
           nResamples: 2,
           stream: () => () => 0,
-          interval: percentile,
+          interval: bca,
         }),
       }).verdicts([first, second, ...rest]);
 

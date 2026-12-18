@@ -51,11 +51,11 @@ export type Coverage = {
 
 /**
  * The marginal interval of each tested verdict, as `scipy.stats.bootstrap`
- * names it: its `method`, `'percentile'`, its `confidence_level`, and the
+ * names it: its `method`, `'bca'` (ADR 0023), its `confidence_level`, and the
  * `method=` of `numpy.quantile` that reads its two quantiles.
  */
 export type MarginalInterval = {
-  readonly method: 'percentile';
+  readonly method: 'bca';
   readonly level: number;
   readonly quantile: QuantileMethodName;
 };

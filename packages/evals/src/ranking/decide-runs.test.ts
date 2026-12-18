@@ -67,6 +67,13 @@ test('decideRuns ships a change whose success measure wins and whose guardrail i
   );
 
   assert.equal(result.decision, 'ship');
+  // The declared test, with the marginal interval that the bounds are cut
+  // from, as compareRuns names it (ADR 0023).
+  assert.deepEqual(result.test, {
+    resamples: 1000,
+    seed: 7,
+    interval: { method: 'bca', level: 0.95, quantile: 'linear' },
+  });
   assert.deepEqual(
     result.measures.map((measure) => ({
       role: measure.role,
@@ -316,8 +323,10 @@ test('decideRuns leaves a measure of one query untested, and a guardrail that is
   assert.equal(result.decision, 'dont-ship');
 });
 
-// Five guardrails beside one success measure. G1 loses 0.25 on 12 of 40
-// queries and gains 0.25 on 5; G2 to G5 move both ways and even out.
+// Five guardrails beside one success measure. G1 loses 0.25 on 13 of 40
+// queries and gains 0.25 on 5; G2 to G5 move both ways and even out. (With
+// 12 losses, the high end of G1's 90% BCa interval is 0, which does not
+// reject alone.)
 const guarded = (g1: (at: number) => number) => {
   const even = (at: number) => [0.25, -0.25, 0, 0.125, -0.125][at % 5] ?? 0;
   return [
@@ -350,7 +359,7 @@ const guardrailDirections = [
 const fiveGuardrails = (['G1', 'G2', 'G3', 'G4', 'G5'] as const).map(
   (measure) => ({ measure, margin: { absolute: 1 } }),
 );
-const drifts = (at: number) => (at < 12 ? -0.25 : at < 17 ? 0.25 : 0);
+const drifts = (at: number) => (at < 13 ? -0.25 : at < 18 ? 0.25 : 0);
 
 test('decideRuns tests each deterioration at 0.05 over the success measures and guardrails (Prop 4.1), so neutral guardrails do not block a winning change', () => {
   const scores = guarded(drifts);

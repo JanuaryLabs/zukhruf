@@ -193,19 +193,24 @@ function readTest(value: unknown): ComparisonTest {
   };
 }
 
-// The marginal interval of a comparison's verdicts: the percentile method at
-// a level above 0 and below 1, its quantiles read by a method of
-// numpy.quantile.
+// The marginal interval of a comparison's verdicts: the BCa method at a level
+// above 0 and below 1, its quantiles read by a method of numpy.quantile. A
+// percentile interval is a file written before the marginal interval was BCa
+// (ADR 0023): a SyntaxError that says to compare the runs again.
 function marginalInterval(value: unknown, at: string): MarginalInterval {
   const read = object(
     written(value, at, 'a comparison named its marginal interval'),
     at,
   );
+  if (read.method === 'percentile')
+    throw new SyntaxError(
+      `${at}.method of the verdicts JSON is "percentile": the file was written before the marginal interval was BCa; compare the runs again`,
+    );
   const level = number(read.level, `${at}.level`);
   if (!(level > 0 && level < 1))
     throw refused(`${at}.level`, 'a level above 0 and below 1', level);
   return {
-    method: oneOf(read.method, `${at}.method`, ['percentile']),
+    method: oneOf(read.method, `${at}.method`, ['bca']),
     level,
     quantile: oneOf(read.quantile, `${at}.quantile`, quantileMethodNames),
   };

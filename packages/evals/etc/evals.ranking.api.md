@@ -4,10 +4,10 @@
 
 ```ts
 
+import { BcaInterval } from '@zukhruf/statistics';
 import { ConfidenceInterval } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
 import { FileSystem } from '@zukhruf/fs';
-import { PercentileInterval } from '@zukhruf/statistics';
 import type { QuantileMethodName } from '@zukhruf/statistics';
 import type { SchemaElement } from 'hyparquet';
 
@@ -157,7 +157,9 @@ export function decideRuns(declared: DeclaredDecision, scores: readonly RunScore
 // Warning: (ae-forgotten-export) The symbol "Decision" needs to be exported by the entry point index.d.ts
 //
 // @public
-export type DecisionResult = Omit<DeclaredDecision, 'rule'> & Decision;
+export type DecisionResult = Omit<DeclaredDecision, 'rule' | 'test'> & {
+    readonly test: ComparisonTest;
+} & Decision;
 
 // @public
 export type Declared = {
@@ -353,7 +355,7 @@ export type ManyToOneResult = Omit<Declared, 'test'> & {
 
 // @public
 export type MarginalInterval = {
-    readonly method: 'percentile';
+    readonly method: 'bca';
     readonly level: number;
     readonly quantile: QuantileMethodName;
 };
