@@ -8,7 +8,7 @@
 
 1. Make one `MssqlDataSource` with the server, the login and the database. `await using` closes its connections at the end.
 2. Make the schema. Give the data source as it is to a `SqlServerDatabase` with that schema, and give the database to a `CheckpointStore`. The first claim makes the tables of the store.
-3. Commit a checkpoint with a `write` that inserts a row of the host's own table. The `write` gets the database bound to the transaction of the commit.
+3. Commit a checkpoint with a `write` that inserts a row of the host's own table. The `write` gets the database of the commit's transaction.
 4. Bound a query of your own with `AbortSignal.timeout`.
 5. Run a transaction of your own, and catch the error kind that you expect.
 

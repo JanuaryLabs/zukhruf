@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/database",
   "version": "0.8.70",
-  "description": "The database a host builds once over its connection to SQLite, Postgres or SQL Server: it applies (or only checks) each store's tables once, at the store's first operation, and gives a transaction's work a database bound to it.",
+  "description": "The database a host builds once over SQLite, Postgres or SQL Server: it provisions each store's tables at the store's first operation, lends a connection with reserve(), and gives a transaction's work its own database type.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -70,22 +70,12 @@
   "devDependencies": {
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
+    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "mssql": "^12.8.5",
     "pg": "^8.23.1"
-  },
-  "peerDependencies": {
-    "@types/mssql": "^12.3.2",
-    "mssql": "^12.8.5"
-  },
-  "peerDependenciesMeta": {
-    "@types/mssql": {
-      "optional": true
-    },
-    "mssql": {
-      "optional": true
-    }
   }
 }

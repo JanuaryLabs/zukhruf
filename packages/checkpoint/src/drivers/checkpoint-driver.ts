@@ -3,7 +3,7 @@ import type {
   StateChanges,
   StoredCheckpoint,
 } from '../checkpoint.ts';
-import type { Engine, Engines, Write } from '../engines.ts';
+import type { Engine, Engines, Transactions, Write } from '../engines.ts';
 import type { Row } from '../rows.ts';
 
 /**
@@ -48,7 +48,7 @@ export interface CheckpointDriver<E extends Engine> {
   /** Runs work in a transaction of the database, which locks for writes. */
   transaction(
     database: Engines[E],
-    work: (transaction: Engines[E]) => Outcome<E, void>,
+    work: (transaction: Transactions[E]) => Outcome<E, void>,
   ): Outcome<E, void>;
   /** Raises the epoch of the key in one atomic write; the row has `epoch`. */
   claim(
@@ -79,15 +79,15 @@ export interface CheckpointDriver<E extends Engine> {
   ): Outcome<E, Page<E>>;
   /** Locks the checkpoint row in the transaction, and reads its `epoch`. */
   fence(
-    transaction: Engines[E],
+    transaction: Transactions[E],
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Outcome<E, Row | undefined>;
   /** Runs the host's write of a commit in the transaction. */
-  write(transaction: Engines[E], write: Write<E>): Outcome<E, void>;
+  write(transaction: Transactions[E], write: Write<E>): Outcome<E, void>;
   /** Writes the changes and the checkpoint in the transaction (ADR 0015). */
   save(
-    transaction: Engines[E],
+    transaction: Transactions[E],
     key: CheckpointKey,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,

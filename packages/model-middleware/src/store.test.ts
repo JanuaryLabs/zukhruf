@@ -659,3 +659,30 @@ test('sqlite: a store whose table the host names in another case reads and write
   // Assert
   assert.deepEqual(found, new Map([[k, new Uint8Array([1])]]));
 });
+
+// `nx run model-middleware:typecheck` proves each line under
+// `@ts-expect-error`: it fails when such a line compiles. The function never
+// runs.
+function aStoreTakesNoTransaction(
+  postgres: PostgresDatabase,
+  sqlServer: SqlServerDatabase,
+  sqlite: SqliteDatabase,
+): void {
+  void postgres.transaction(async (transaction) => {
+    // @ts-expect-error -- its statements would run in the host's transaction
+    void new ModelCacheStore(transaction, { table: 'model_cache' });
+  });
+  void sqlServer.transaction(async (transaction) => {
+    // @ts-expect-error -- its statements would run in the host's transaction
+    void new ModelCacheStore(transaction, { table: 'model_cache' });
+  });
+  sqlite.transaction((transaction) => {
+    // @ts-expect-error -- its statements would run in the host's transaction
+    void new ModelCacheStore(transaction, { table: 'model_cache' });
+  });
+}
+
+test('a store does not take the database of a transaction on any engine', () => {
+  // Assert: the claims are the @ts-expect-error lines above, which the typecheck target proves.
+  assert.equal(typeof aStoreTakesNoTransaction, 'function');
+});

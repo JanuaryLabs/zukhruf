@@ -21,7 +21,14 @@ export class SqliteDatabase {
         readonly rows: Rows;
         readonly signal?: AbortSignal;
     }): void;
-    transaction<T>(work: (transaction: SqliteDatabase) => T extends PromiseLike<unknown> ? never : T): T;
+    transaction<T>(work: (transaction: SqliteDatabaseTransaction) => T extends PromiseLike<unknown> ? never : T): T;
+}
+
+// @public
+export class SqliteDatabaseTransaction {
+    constructor(connection: DatabaseSync);
+    readonly connection: DatabaseSync;
+    readonly engine = "sqlite";
 }
 
 // (No @packageDocumentation comment for this package)

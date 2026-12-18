@@ -44,7 +44,7 @@ The process that may change them (a deploy step, the writer) builds the same sto
 
 ## Write your own rows in the transaction of a store
 
-`database.transaction(work)` gives `work` a database bound to the transaction. A store that commits in a transaction gives that bound database to the host's code. A commit of `@zukhruf/checkpoint` runs in a transaction of its database, and its `write` gets the bound database, so the host's rows and the checkpoint commit together, or neither does ([checkpoint ADR 0020](../checkpoint/docs/adr/0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md)). On Postgres and SQL Server the `write` runs its statements on `transaction.queryable`.
+`database.transaction(work)` gives `work` the database of the transaction: a `PostgresDatabaseTransaction`, `SqlServerDatabaseTransaction` or `SqliteDatabaseTransaction`, with `engine`, `schema` and `queryable` (`connection` on SQLite), all on the transaction. It has no `transaction`, `provision` or `reserve`, and no store takes it, since a store's statements would then run in a transaction that is not its own (ADR 0004); a nested unit joins with `transaction.queryable.transaction(…)` (sql ADR 0013). A store that commits in a transaction gives that database to the host's code. A commit of `@zukhruf/checkpoint` runs in a transaction of its database, and its `write` gets the database of the transaction, so the host's rows and the checkpoint commit together, or neither does ([checkpoint ADR 0020](../checkpoint/docs/adr/0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md)). On Postgres and SQL Server the `write` runs its statements on `transaction.queryable`.
 
 ```ts
 const group = new ConsumerGroup('mail-copy', new CheckpointStore(database));
@@ -72,6 +72,20 @@ const count = sqliteDatabase.transaction((transaction) => {
 });
 ```
 
+## Hold one connection
+
+A database over a data source of `@zukhruf/sql` (`NodePostgresQueryable`, `PostgresJsQueryable`, `MssqlDataSource`) lends one connection of its pool to one caller with `reserve`: its session keeps its settings, TEMP tables and session locks between calls until the caller releases or destroys it ([sql ADR 0019](../sql/docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). On a database over one connection (`PostgresJsReservedQueryable`) and on SQLite, `reserve` does not compile.
+
+```ts
+const database = new PostgresDatabase(new NodePostgresQueryable(pool), {
+  schema: 'app',
+});
+{
+  await using connection = await database.reserve({ signal });
+  await connection.query('SELECT pg_advisory_lock($1::bigint)', [lock]);
+} // released: back to the pool
+```
+
 ## Signatures
 
 ```ts
@@ -85,7 +99,7 @@ class SqliteDatabase {
   readonly connection: DatabaseSync; // a store's driver runs its statements here
   transaction<T>(
     work: (
-      transaction: SqliteDatabase,
+      transaction: SqliteDatabaseTransaction,
     ) => T extends PromiseLike<unknown> ? never : T,
   ): T; // synchronous, as node:sqlite is
   provision(
@@ -96,18 +110,23 @@ class SqliteDatabase {
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): void; // synchronous, as node:sqlite is
 }
+class SqliteDatabaseTransaction {
+  constructor(connection: DatabaseSync);
+  readonly engine: 'sqlite';
+  readonly connection: DatabaseSync; // inside the open transaction
+}
 
 // @zukhruf/database/postgres
-class PostgresDatabase {
+class PostgresDatabase<Q extends PostgresQueryable = PostgresQueryable> {
   constructor(
-    queryable: PostgresQueryable,
+    queryable: Q,
     options: { readonly schema: string; readonly migrate?: boolean },
   );
   readonly engine: 'postgres';
   readonly schema: string;
-  readonly queryable: PostgresQueryable;
+  readonly queryable: Q;
   transaction<T>(
-    work: (transaction: PostgresDatabase) => Promise<T>,
+    work: (transaction: PostgresDatabaseTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
@@ -120,26 +139,46 @@ class PostgresDatabase {
     },
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void>;
+  reserve(
+    this: PostgresDatabase<PostgresDataSource>, // compiles only over a data source
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<PostgresConnection>;
+}
+class PostgresDatabaseTransaction {
+  constructor(
+    transaction: PostgresQueryable,
+    options: { readonly schema: string },
+  );
+  readonly engine: 'postgres';
+  readonly schema: string;
+  readonly queryable: PostgresQueryable; // the transaction
 }
 
-// @zukhruf/database/sqlserver: SqlServerDatabase, the same shape over SqlServerQueryable and SqlServerIsolationLevel.
+// @zukhruf/database/sqlserver: SqlServerDatabase<Q extends SqlServerQueryable = SqlServerQueryable>
+// and SqlServerDatabaseTransaction, the same shape over SqlServerQueryable, SqlServerIsolationLevel,
+// SqlServerDataSource and SqlServerConnection.
 
 // @zukhruf/database
 type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a store narrows by `engine`
+type DatabaseTransaction =
+  | SqliteDatabaseTransaction
+  | PostgresDatabaseTransaction
+  | SqlServerDatabaseTransaction; // what the work of a transaction gets; no store takes it
 ```
 
 `provision` is for store authors: the store calls it before its first statement. A host never calls it. On SQLite it is synchronous, so a store whose reads are synchronous, such as `Collection` of `@zukhruf/embeddings`, provisions in each of them, and a failure throws at the call; a store over the `Database` union writes `await database.provision(…)` for every engine (ADR 0002).
 
 ## What each call does
 
-| Call                                                             | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new SqliteDatabase(connection)`                                 | Nothing runs. The database keeps the connection and an empty map of provisions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `new ModelCacheStore(database, { table })`                       | Nothing runs. The store writes the statements of its tables for the engine of `database`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| first `store.get(keys)`                                          | `database.provision(declaration, { rows: 'keep' })`: the database builds the declaration of schema-drift, with its ledger in the database's `schema`; with `migrate`, its `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. On SQLite this runs before `provision` returns, and a drift, a name with other statements or an aborted signal throws. Then the read.                                                                                                                                                                                                                                                                                                                                                                              |
-| a later operation of any store with the same declaration name    | The provision is already settled: no query. A failed provision is not kept, so the next operation tries again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `database.transaction(work)`                                     | Postgres and SQL Server: the transaction of the queryable of `@zukhruf/sql` (sql ADR 0006); it commits, then resolves with the value of `work`, and a throw rolls it back and rejects (sql ADR 0017). SQLite: `BEGIN IMMEDIATE` on the connection, `work` runs synchronously, `COMMIT`, then the value of `work` is returned; a throw runs `ROLLBACK` (only while SQLite still holds the transaction) and is rethrown; a `work` that returns a promise is rolled back and refused with a `TypeError`; a transaction of the root database while one is open throws the engine's error. On every engine a transaction of a bound database joins it, as in sql ADR 0013, and gives the value of its own `work`; `work` gets a database that shares the provisions of its root. |
-| a store's own write (checkpoint's `commit(position, { write })`) | The store gives the write the database bound to its transaction, so the host's own rows commit with the store's. On Postgres and SQL Server a provision runs on the root queryable, outside the transaction (SQL Server full-text DDL cannot run in one, schema-drift ADR 0019); on SQLite it runs inside, and a rollback drops it (ADR 0003).                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Call                                                             | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new SqliteDatabase(connection)`                                 | Nothing runs. The database keeps the connection and an empty map of provisions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `new ModelCacheStore(database, { table })`                       | Nothing runs. The store writes the statements of its tables for the engine of `database`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| first `store.get(keys)`                                          | `database.provision(declaration, { rows: 'keep' })`: the database builds the declaration of schema-drift, with its ledger in the database's `schema`; with `migrate`, its `apply` (its own lock and ledger, ADR 0014 of schema-drift); without, `check`. On SQLite this runs before `provision` returns, and a drift, a name with other statements or an aborted signal throws. Then the read.                                                                                                                                                                                                                                                                                                                                                  |
+| a later operation of any store with the same declaration name    | The provision is already settled: no query. A failed provision is not kept, so the next operation tries again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `database.transaction(work)`                                     | Postgres and SQL Server: the transaction of the queryable of `@zukhruf/sql` (sql ADR 0006); it commits, then resolves with the value of `work`, and a throw rolls it back and rejects (sql ADR 0017). SQLite: `BEGIN IMMEDIATE` on the connection, `work` runs synchronously, `COMMIT`, then the value of `work` is returned; a throw runs `ROLLBACK` (only while SQLite still holds the transaction) and is rethrown; a `work` that returns a promise is rolled back and refused with a `TypeError`; a transaction of the database while one is open throws the engine's error. On every engine `work` gets a new `…DatabaseTransaction` over the transaction; a nested unit joins with `transaction.queryable.transaction(…)` (sql ADR 0013). |
+| `database.reserve({ signal })`                                   | Postgres and SQL Server over a data source: `reserve` of the data source (sql ADR 0019), which waits for a connection of its pool and gives it to the caller alone; an aborted signal rejects with its reason.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| a store's own write (checkpoint's `commit(position, { write })`) | The store gives the write the database of its transaction, so the host's own rows commit with the store's. On Postgres and SQL Server a provision of the database during a transaction runs on its queryable, outside the transaction (SQL Server full-text DDL cannot run in one, schema-drift ADR 0019); on SQLite it runs inside, and a rollback drops it (ADR 0003).                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Errors
 
@@ -189,4 +228,4 @@ The database throws no error class of its own. A drift is `SchemaDriftError` of 
 - [ADR 0001](./docs/adr/0001-each-engine-is-a-class-on-its-own-subpath-and-takes-the-connection-that-the-host-built.md): each engine is a class on its own subpath, and takes the connection that the host built (amended by ADR 0004).
 - [ADR 0002](./docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md): a database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks (superseded in part by ADR 0004).
 - [ADR 0003](./docs/adr/0003-a-transaction-gives-its-work-a-database-bound-to-it-and-a-store-joins-it-with-in.md): a transaction gives its work a database bound to it, and a store joins it with `in` (superseded in part by ADR 0004).
-- [ADR 0004](./docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): a database over a data source reserves a connection, and a transaction gives its work a database of its own type (accepted, not built yet: [the paper](../sql/docs/paper/README.md), which spans `@zukhruf/sql` and this package).
+- [ADR 0004](./docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): a database over a data source reserves a connection, and a transaction gives its work a database of its own type (built, #9192: [the paper](../sql/docs/paper/README.md), which spans `@zukhruf/sql` and this package).

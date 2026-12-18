@@ -5,12 +5,14 @@
 ```ts
 
 import type { Rows } from '@zukhruf/schema-drift';
+import type { SqlServerConnection } from '@zukhruf/sql/sqlserver';
+import type { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 import type { SqlServerIsolationLevel } from '@zukhruf/sql/sqlserver';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 
 // @public
-export class SqlServerDatabase {
-    constructor(queryable: SqlServerQueryable, options: {
+export class SqlServerDatabase<Q extends SqlServerQueryable = SqlServerQueryable> {
+    constructor(queryable: Q, options: {
         readonly schema: string;
         readonly migrate?: boolean;
     });
@@ -22,12 +24,25 @@ export class SqlServerDatabase {
         readonly rows: Rows;
         readonly signal?: AbortSignal;
     }): Promise<void>;
-    readonly queryable: SqlServerQueryable;
+    readonly queryable: Q;
+    reserve(this: SqlServerDatabase<SqlServerDataSource>, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<SqlServerConnection>;
     readonly schema: string;
-    transaction<T>(work: (transaction: SqlServerDatabase) => Promise<T>, options?: {
+    transaction<T>(work: (transaction: SqlServerDatabaseTransaction) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: SqlServerIsolationLevel;
     }): Promise<T>;
+}
+
+// @public
+export class SqlServerDatabaseTransaction {
+    constructor(transaction: SqlServerQueryable, options: {
+        readonly schema: string;
+    });
+    readonly engine = "sqlserver";
+    readonly queryable: SqlServerQueryable;
+    readonly schema: string;
 }
 
 // (No @packageDocumentation comment for this package)

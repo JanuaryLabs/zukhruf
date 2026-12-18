@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
-import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import {
+  SqlServerDatabase,
+  type SqlServerDatabaseTransaction,
+} from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { MssqlDataSource } from '@zukhruf/sql/mssql';
@@ -65,7 +68,10 @@ checkpointStoreWriteContract({
       {},
     );
     const ran: string[] = [];
-    const insert = async (transaction: SqlServerDatabase, row: string) => {
+    const insert = async (
+      transaction: SqlServerDatabaseTransaction,
+      row: string,
+    ) => {
       ran.push(row);
       await transaction.queryable.query(
         'INSERT INTO dbo.output (row) VALUES (@row)',

@@ -5,9 +5,13 @@
 ```ts
 
 import type { DatabaseSync } from 'node:sqlite';
+import type { PostgresConnection } from '@zukhruf/sql/postgres';
+import type { PostgresDataSource } from '@zukhruf/sql/postgres';
 import type { PostgresIsolationLevel } from '@zukhruf/sql/postgres';
 import type { PostgresQueryable } from '@zukhruf/sql/postgres';
 import type { Rows } from '@zukhruf/schema-drift';
+import type { SqlServerConnection } from '@zukhruf/sql/sqlserver';
+import type { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 import type { SqlServerIsolationLevel } from '@zukhruf/sql/sqlserver';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 
@@ -17,6 +21,13 @@ import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 //
 // @public
 export type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase;
+
+// Warning: (ae-forgotten-export) The symbol "SqliteDatabaseTransaction" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "PostgresDatabaseTransaction" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "SqlServerDatabaseTransaction" needs to be exported by the entry point index.d.ts
+//
+// @public
+export type DatabaseTransaction = SqliteDatabaseTransaction | PostgresDatabaseTransaction | SqlServerDatabaseTransaction;
 
 // (No @packageDocumentation comment for this package)
 

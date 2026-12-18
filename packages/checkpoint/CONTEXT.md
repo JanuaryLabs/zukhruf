@@ -73,7 +73,7 @@ The act that saves the position, the changes of each map state and the next chec
 _Avoid_: Flush, update, checkpoint (as a verb)
 
 **Write**:
-The output of the reader that a commit runs in its own transaction, after it checks the epoch, with the database bound to that transaction. Thus the output and the checkpoint commit together. A SQLite write is synchronous and returns `undefined`; a Postgres or SQL Server write is async.
+The output of the reader that a commit runs in its own transaction, after it checks the epoch, with the database of that transaction (a `…DatabaseTransaction`, database ADR 0004). Thus the output and the checkpoint commit together. A SQLite write is synchronous and returns `undefined`; a Postgres or SQL Server write is async.
 _Avoid_: Callback, hook, sink
 
 **Reset**:

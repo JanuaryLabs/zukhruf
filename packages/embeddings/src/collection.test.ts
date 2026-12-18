@@ -862,3 +862,20 @@ test('the types refuse a document with both a text and a vector, and one with ne
   // Assert: the claims are the @ts-expect-error lines above, which the typecheck target proves.
   assert.equal(typeof refusedByTheTypes, 'function');
 });
+
+// `nx run embeddings:typecheck` proves the line under `@ts-expect-error`: it
+// fails when that line compiles. The function never runs.
+function aCollectionTakesNoTransaction(
+  database: SqliteDatabase,
+  options: ConstructorParameters<typeof Collection>[1],
+): void {
+  database.transaction((transaction) => {
+    // @ts-expect-error -- its statements would commit or roll back with the host's transaction
+    void new Collection(transaction, options);
+  });
+}
+
+test('a collection does not take the database of a transaction', () => {
+  // Assert: the claim is the @ts-expect-error line above, which the typecheck target proves.
+  assert.equal(typeof aCollectionTakesNoTransaction, 'function');
+});
