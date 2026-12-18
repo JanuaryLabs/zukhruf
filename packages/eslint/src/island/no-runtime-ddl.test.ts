@@ -343,30 +343,22 @@ test('the apply of a declaration of schema-drift or sqlite-drift is reported in 
   });
 });
 
-test('the apply inside an install that the module exports is the host entry point and passes; an apply in any other function is reported', async () => {
+test('the apply of a declaration is reported in every function of library code, an install that the module exports included, as root ADR 0016 makes the database provision each store', async () => {
   await using fixture = await workspace();
   const island = fixture.path('packages/island/src/case.ts');
   const make = `import { SqliteDeclaration } from '@zukhruf/schema-drift'; const d = new SqliteDeclaration([]); declare function transaction(database: unknown, run: () => void): void;`;
   const apply = `d.apply(database, { rows: 'keep' });`;
 
   typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
-    valid: [
-      // PostgresStore.install of @zukhruf/mutex.
+    valid: [],
+    invalid: [
       `${make} export class Store { static async install(database: unknown) { ${apply} } }`,
-      // Contractor.install of @zukhruf/sqlite-queue, in a callback of its transaction.
       `${make} export class Contractor { static install(database: unknown): void { transaction(database, () => { ${apply} }); } }`,
       `${make} export function install(database: unknown) { ${apply} }`,
       `${make} class Tables { static install(database: unknown) { ${apply} } } export { Tables };`,
-      // SqliteJobQueue.install hands over to the install of its tables.
-      `${make} export class Tables { static install(database: unknown) { ${apply} } } export class Queue { static install(database: unknown) { Tables.install(database); } }`,
-    ].map((code) => ({ code, filename: island })),
-    invalid: [
       `${make} export class Store { static open(database: unknown) { ${apply} } }`,
       `${make} export class Store { install(database: unknown) { ${apply} } }`,
       `${make} export class Store { private static install(database: unknown) { ${apply} } }`,
-      `${make} export class Store { static #install(database: unknown) { ${apply} } }`,
-      `${make} class Store { static install(database: unknown) { ${apply} } }`,
-      `${make} function install(database: unknown) { ${apply} }`,
       `${make} export const install = (database: unknown) => { ${apply} };`,
     ].map((code) => ({
       code,

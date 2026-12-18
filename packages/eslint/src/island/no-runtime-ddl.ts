@@ -107,61 +107,6 @@ function isDatabaseMethod(property: ts.Node, checker: ts.TypeChecker): boolean {
   );
 }
 
-/**
- * Whether `node` is the host's entry point to the package's declarations: a
- * function named `install` that its module exports, or a public static
- * method named `install` of a class that its module exports. The host calls
- * it, as River's rivermigrate and graphile-worker's runMigrations are called.
- */
-function isInstall(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (ts.isFunctionDeclaration(node)) {
-    return node.name?.text === 'install' && isExported(node, checker);
-  }
-  if (
-    !ts.isMethodDeclaration(node) ||
-    !ts.isIdentifier(node.name) ||
-    node.name.text !== 'install' ||
-    !ts.isClassDeclaration(node.parent)
-  ) {
-    return false;
-  }
-  const flags = ts.getCombinedModifierFlags(node);
-  return (
-    (flags & ts.ModifierFlags.Static) !== 0 &&
-    (flags & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) === 0 &&
-    isExported(node.parent, checker)
-  );
-}
-
-/** Whether the module of `node` exports it: with `export`, or in an export list. */
-function isExported(
-  node: ts.FunctionDeclaration | ts.ClassDeclaration,
-  checker: ts.TypeChecker,
-): boolean {
-  if ((ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0) {
-    return true;
-  }
-  const own = node.name && checker.getSymbolAtLocation(node.name);
-  const module = checker.getSymbolAtLocation(node.getSourceFile());
-  if (!own || !module) return false;
-  return checker
-    .getExportsOfModule(module)
-    .some(
-      (exported) =>
-        (exported.flags & ts.SymbolFlags.Alias
-          ? checker.getAliasedSymbol(exported)
-          : exported) === own,
-    );
-}
-
-/** Whether `node` is inside the body of an install entry point. */
-function isInInstall(node: ts.Node, checker: ts.TypeChecker): boolean {
-  for (let outer = node.parent; outer !== undefined; outer = outer.parent) {
-    if (isInstall(outer, checker)) return true;
-  }
-  return false;
-}
-
 const rule = ESLintUtils.RuleCreator.withoutDocs({
   meta: {
     type: 'problem',
@@ -351,12 +296,11 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
           return;
         }
         if (node.callee.property.name !== 'apply') return;
-        const call = services.esTreeNodeToTSNodeMap.get(node);
-        // An install entry point is the host's apply.
-        if (isInInstall(call, checker)) return;
         if (
           isInPackage(
-            checker.getResolvedSignature(call)?.declaration,
+            checker.getResolvedSignature(
+              services.esTreeNodeToTSNodeMap.get(node),
+            )?.declaration,
             DRIFT_PACKAGES,
           )
         ) {
