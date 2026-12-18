@@ -590,6 +590,7 @@ export interface UnwalkedScript {
 - [ADR 0012](./docs/adr/0012-the-host-may-give-a-file-reader-and-the-walk-reads-sourced-and-startup-files-with-it.md): the host may give a file reader, and the walk reads sourced and startup files with it.
 - [ADR 0013](./docs/adr/0013-the-walk-is-async-so-npms-parser-loads-on-first-use.md): the walk is async so npm's parser loads on first use
 - [ADR 0014](./docs/adr/0014-a-word-an-unseen-layer-may-stand-in-front-of-is-the-program-it-names-with-a-flag.md): a word that an unseen layer may stand in front of is the program it names, with a flag
+- [ADR 0015](./docs/adr/0015-the-expected-facts-of-a-differential-row-come-from-the-real-shells.md): the expected facts of a differential row (program, words, folder, named variables) come from real bash, zsh and dash, run in a temporary tree with a stub on PATH for each program, not from the row.
 
 ## Layers
 

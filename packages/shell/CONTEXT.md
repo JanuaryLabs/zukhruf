@@ -104,6 +104,10 @@ _Avoid_: Filtered (shell-lex's word, which says why a guard cares)
 
 ### How it walks
 
+**Oracle** (of a differential row):
+Real bash, zsh and dash, which give the expected facts of a row of `shell-oracle.test.ts`: each program the shell started from PATH, with its words, its folder and the variables the row names (`src/testing/real-shells.ts`, ADR 0015). A row gives only its line and its start; the test fails where the shell started a program that no command of the walk explains, and a fact the walk does not know passes against any value.
+_Avoid_: Golden file, expected value (the row holds none), pair harness (the scratch tool it replaces)
+
 **Path**:
 One way through the line that bash may take. Where the walk does not know which one bash takes, it walks each: at an `if`, a `case`, the right side of `&&` or `||` and a loop body, each branch is a path of its own, from the scope where it forks. A `test`, `[` or `[[ ]]` whose operands the walk knows has a **known status**: it passes or fails as the shell's does, so only the branch the shell takes is a path. The builtin `exit` ends a path, and so do `return` in a function and `break` or `continue` in a loop; a function of that name, or `enable -n`, lets the path run on. Under errexit (`set -e`) a command that fails ends the shell, so its failed path ends too, except where the shell ignores errexit: an `if`, `while` or `until` condition, a part of `&&` or `||` but the last, and after `!` (#9130). A loop's paths reach a fixpoint before the pass that yields its commands, and a function's body is a path of each call, walked where it is called (ADR 0009). A script the walk does not read may take any path out of where it runs, with every fact unknown.
 _Avoid_: Branch (one side of one construct), flow
