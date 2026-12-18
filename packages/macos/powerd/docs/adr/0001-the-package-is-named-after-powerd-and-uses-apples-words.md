@@ -1,8 +1,8 @@
 # The package is named after powerd and uses Apple's words
 
-Status: Proposed 2026-12-18 (context-compiler #9177).
+Status: Accepted 2026-12-18 (context-compiler #9177).
 
-Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from root ADR 0013 and the naming survey of the research record macos-power-leaders (2026-12-18).
+Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from root ADR 0013 and the naming survey of the research record macos-power-leaders (2026-12-18); the maintainer chose the name over `@zukhruf/power-management` ("@zukhruf/powerd", 2026-12-18).
 
 Root [ADR 0013](../../../../../docs/adr/0013-macos-packages-share-one-folder-and-keep-their-names.md) names each macOS package after an Apple subsystem: launchd, the service manager; TCC, Transparency, Consent, and Control. Each name is clear alone, with no `macos-` prefix.
 

@@ -1,0 +1,32 @@
+{
+  "name": "powerd",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/macos/powerd/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base", "platform:darwin", "release:darwin"],
+  "targets": {
+    "helper": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/src/helper/**",
+        {
+          "runtime": "xcrun swiftc --version"
+        }
+      ],
+      "outputs": ["{projectRoot}/dist/helper"],
+      "options": {
+        "command": "mkdir -p dist/helper && xcrun swiftc -O -target arm64-apple-macos27 -import-objc-header src/helper/IOPMLibSPI.h -framework IOKit src/helper/main.swift -o dist/helper/zukhruf-power-events",
+        "cwd": "{projectRoot}"
+      }
+    },
+    "test": {
+      "dependsOn": ["helper"]
+    },
+    "lint": {
+      "options": {
+        "max-warnings": 0
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # A fake helper under testing stands in where macOS cannot sleep on demand
 
-Status: Proposed 2026-12-18 (context-compiler #9177).
+Status: Accepted 2026-12-18 (context-compiler #9177).
 
 Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from elt's `StubEventKitHelper` and the write-test rules.
 
@@ -23,8 +23,10 @@ The package's own tests use the real helper for each case that a running Mac giv
 ## Consequences
 
 - The fake proves the package and the program against the protocol, not against macOS. The live proof of the real helper across a sleep is in [ADR 0002](./0002-the-system-power-state-comes-from-iopmconnection.md).
-- The fake needs Node on the `PATH` of the test process, as elt's stub does.
+- The fake starts with the absolute path of the test's own Node in its `#!` line, as elt's stub does (`stub-eventkit-helper.ts:127`), so it needs no `PATH`: `PowerHelper` starts the helper with an empty environment.
+- The fake lives in the flat file `src/testing.ts`, which the build compiles, as `@zukhruf/git-hooks` does with its `./testing`; the folder `src/testing/` is left out of the build in many packages.
 
 ## Confirmation
 
+- `src/power-monitor.test.ts` drives 13 cases through the fake and passes on Linux (`npx nx run powerd:test --excludeTaskDependencies`), and `src/exports.test.ts` imports `@zukhruf/powerd/testing` by its published name in a Node process of its own.
 - elt `packages/sdks/apple/eventkit/src/testing/stub-eventkit-helper.ts`, the class comment: "A real executable that stands in for the eventkit helper where EventKit cannot produce the case".

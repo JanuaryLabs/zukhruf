@@ -1,0 +1,62 @@
+{
+  "name": "@zukhruf/powerd",
+  "version": "0.8.70",
+  "description": "The power state of macOS from powerd, pushed by a helper: full wake, dark wake or sleep, the power source and the thermal state, with each change, and a will-sleep that waits for the program's work. After Electron powerMonitor, on IOPMConnection.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/macos/powerd"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/macos/powerd#readme",
+  "keywords": [
+    "powerd",
+    "power",
+    "sleep",
+    "wake",
+    "dark-wake",
+    "battery",
+    "thermal",
+    "power-monitor",
+    "macos"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@zukhruf/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
+    },
+    "./helper": "./dist/helper/zukhruf-power-events"
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/process": "^0.8.70",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/testing": "^0.8.70"
+  }
+}
