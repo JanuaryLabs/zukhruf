@@ -1,6 +1,6 @@
 # @zukhruf/powerd
 
-> **Built and proven on a Mac; private until the first release.** The design was ruled on by Ezz on 2026-12-18 (name, IOPMConnection, the release job of ADR 0005). Each fact of this page is proven by the tests in `src/` or by the live runs on a Mac mini with macOS 27.2.1 that the ADRs cite. The package stays `"private": true` until the commit that adds `release-darwin` to the Release workflow, because the Linux release cannot build the helper.
+> **Built and proven on a Mac.** The design was ruled on by Ezz on 2026-12-18 (name, IOPMConnection, the release job of ADR 0005). Each fact of this page is proven by the tests in `src/` or by the live runs on a Mac mini with macOS 27.2.1 that the ADRs cite. The `release-darwin` job of the Release workflow builds the helper on a Mac and publishes the package, because the Linux release cannot build it.
 
 Tell a Node.js program the power state of macOS, and tell it when the state changes. macOS keeps the state in **powerd**, its power daemon: whether the system is in a **full wake** (the display is on, and a user can be there), in a **dark wake** (the CPU runs for a few seconds of maintenance, with the display off, and the system sleeps again), or about to **sleep**; which **power source** feeds the Mac (AC, battery or a UPS); and the **thermal state**. A program that does work in the background needs these facts: work that starts in a dark wake freezes when the system sleeps again seconds later, and work that is in flight at a sleep must finish or stop first.
 

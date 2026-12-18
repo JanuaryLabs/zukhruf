@@ -26,7 +26,7 @@ The helper reads the system power state from IOPMConnection. It declares the fun
 
 ## Consequences
 
-- Apple promises nothing about a private interface. The darwin job of CI runs the helper on each new image of `macos-latest`, so a change of IOPMConnection fails a test there first (root ADR 0005), as for the private `responsibility_get_pid_responsible_for_pid` of tcc ([tcc ADR 0004](../../../tcc/docs/adr/0004-the-client-comes-from-macos-through-node-ffi.md)).
+- Apple promises nothing about a private interface. The darwin job of CI runs the helper on each new image of its runner (`xcode-27`, macOS 27, [ADR 0005](./0005-the-helper-is-built-on-a-mac-outside-build-and-a-macos-job-publishes-the-package.md)), so a change of IOPMConnection fails a test there first (root ADR 0005), as for the private `responsibility_get_pid_responsible_for_pid` of tcc ([tcc ADR 0004](../../../tcc/docs/adr/0004-the-client-comes-from-macos-through-node-ffi.md)).
 - The App Store refuses private interfaces. The helper is for programs distributed outside it, with a Developer ID.
 - Power source and thermal state come from public interfaces: `IOPSCreateLimitedPowerNotification` with `IOPSGetProvidingPowerSourceType`, and `ProcessInfo.thermalState` with `thermalStateDidChangeNotification`, read once before the helper subscribes, as `NSProcessInfo.h` asks.
 
