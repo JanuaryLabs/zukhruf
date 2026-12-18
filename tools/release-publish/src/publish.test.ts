@@ -135,17 +135,21 @@ async function workspace(origin: string) {
   return folder;
 }
 
-function run(folder: string) {
-  return new Command(process.execPath, ['--import', fastClock, publish], {
-    env: {
-      ...process.env,
-      NX_DAEMON: 'false',
-      NX_NO_CLOUD: 'true',
-      npm_config_userconfig: join(folder, 'user.npmrc'),
+function run(folder: string, args: readonly string[] = []) {
+  return new Command(
+    process.execPath,
+    ['--import', fastClock, publish, ...args],
+    {
+      env: {
+        ...process.env,
+        NX_DAEMON: 'false',
+        NX_NO_CLOUD: 'true',
+        npm_config_userconfig: join(folder, 'user.npmrc'),
+      },
+      clock: globalThis,
+      cwd: folder,
     },
-    clock: globalThis,
-    cwd: folder,
-  }).run();
+  ).run();
 }
 
 const staged = 'Cannot publish over previously staged version';
@@ -231,6 +235,16 @@ void test('a run publishes only the version that the registry lacks', async () =
   assert.equal(exitCode, 0, stderr);
   assert.deepEqual(fake.published, ['b']);
   assert.match(stdout, /^b@0\.1\.1 is on the registry after 0 s\.$/m);
+});
+
+void test('a run publishes only the release projects that --projects selects', async () => {
+  await using fake = await registry([], () => ({ status: 200, serves: 0 }));
+  await using folder = await workspace(fake.origin);
+
+  const { exitCode, stderr } = await run(folder.path, ['--projects=*,!b']);
+
+  assert.equal(exitCode, 0, stderr);
+  assert.deepEqual(fake.published, ['a']);
 });
 
 void test('a run waits for a version that npm stages for nearly ten minutes, polling every 15 s, and publishes it once', async () => {

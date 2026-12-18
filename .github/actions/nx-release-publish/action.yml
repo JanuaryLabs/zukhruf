@@ -19,4 +19,4 @@ runs:
         NODE_AUTH_TOKEN: ${{ inputs.token }}
         PROJECTS: ${{ inputs.projects }}
         NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
-      run: node --input-type=module - < "$GITHUB_ACTION_PATH/publish.mjs"
+      run: node --input-type=module - --projects="$PROJECTS" < "$GITHUB_ACTION_PATH/publish.mjs"
