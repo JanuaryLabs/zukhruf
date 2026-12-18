@@ -235,8 +235,4 @@ Built on 2026-12-18 with #9371, in the order below. `Notification` is exported f
 
 ## Open
 
-- **The build order** of #9372 and #9371: the papers, then this package's build, then the queue's, then the migration, then #9184 step C, then the release.
-- **The thread entry's API report** warns that `Notification` and `FileOptions` are forgotten exports (`etc/sqlite-notify.thread.api.md`). With the options inline, `FileOptions` leaves the report; `Notification` should be exported from `./thread` too.
-- **The prepared statements** move from the constructor to after the first provision. A store that prepares in its constructor fails with "no such table" on a new file; the build must keep each `prepare` behind the provision.
-- **The pool's `Store.open`** (a static of `@zukhruf/pool`) stays; it is another package's item.
-- **ADRs 0001, 0009, 0012, 0013 and 0014 have status paragraphs** that name the parts ADRs 0015 to 0017 supersede; ADR 0012's "the thread opens the file" stays true.
+Nothing is open: the Built section above records how each point of the build was met.

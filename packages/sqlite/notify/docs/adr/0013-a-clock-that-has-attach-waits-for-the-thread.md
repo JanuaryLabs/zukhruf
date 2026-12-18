@@ -1,6 +1,6 @@
 # A clock that has attach waits for the thread
 
-Superseded in part on 2026-12-18 (#9372) for the moment of the attach, by [ADR 0016](./0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), accepted and not built yet ([the paper](../paper/README.md)): `NotificationsThread.create` goes, and the first `listen`, `unlisten` or `notify` of a `new NotificationsThread(…)` attaches the clock, before the first thread opens. Where this record says `create` attaches, read "the first call". The rest of the decision below stays true.
+Superseded in part on 2026-12-18 (#9372) for the moment of the attach, by [ADR 0016](./0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), accepted and built on 2026-12-18 (c5934615) ([the paper](../paper/README.md)): `NotificationsThread.create` goes, and the first `listen`, `unlisten` or `notify` of a `new NotificationsThread(…)` attaches the clock, before the first thread opens. Where this record says `create` attaches, read "the first call". The rest of the decision below stays true.
 
 Status: Accepted 2026-11-29 (backlog #6432). It replaces the option "A TestClock attached across the thread" that [ADR 0012](./0012-the-notifications-run-in-a-thread-of-their-own.md) turned down.
 

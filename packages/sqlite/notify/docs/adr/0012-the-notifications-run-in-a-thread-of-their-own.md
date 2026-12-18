@@ -1,6 +1,6 @@
 # The notifications run in a thread of their own
 
-Superseded in part on 2026-12-18 (#9372) by [ADR 0016](./0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), accepted and not built yet ([the paper](../paper/README.md)): `NotificationsThread.create(options)` goes. `new NotificationsThread({ path, clock, maxQueuedNotifications? })` runs nothing, and its first `listen`, `unlisten` or `notify` spawns the thread, which builds a `SqliteDatabase` over the path and a `Notifications` that provisions its tables there; a failed spawn rejects that call. The thread still opens the file itself with synchronous FULL, and the rest of the decision below stays true.
+Superseded in part on 2026-12-18 (#9372) by [ADR 0016](./0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), accepted and built on 2026-12-18 (c5934615) ([the paper](../paper/README.md)): `NotificationsThread.create(options)` goes. `new NotificationsThread({ path, clock, maxQueuedNotifications? })` runs nothing, and its first `listen`, `unlisten` or `notify` spawns the thread, which builds a `SqliteDatabase` over the path and a `Notifications` that provisions its tables there; a failed spawn rejects that call. The thread still opens the file itself with synchronous FULL, and the rest of the decision below stays true.
 
 Status: Accepted 2026-11-28 (backlog #4984, step 3).
 

@@ -235,11 +235,7 @@ Ezz gave his go on 2026-12-18 in session a9043e99 ("Go, as shown"). Each questio
 
 ## Open
 
-- **#9372, sqlite-notify:** `start()` on a file builds `new Notifications(database, { clock })` over the same `SqliteDatabase`. The queue's build lands after notify's build (the order of #9371: papers, notify's build, the queue's build, the migration, #9184 step C). `Notifications.install` is no longer called by the queue.
-- **Main-thread hosts carry two pragmas** (synchronous FULL, `busy_timeout = 0`), as the `{ database }` form does today (README, "The rules"). The path form that set them goes. The thread form keeps setting them itself.
-- **#7931:** this move deletes 5 of its 157 sites (the four statics of `Contractor` in `src/contractor.ts`, and `SqliteJobQueue.install`). `Release.current` is a static field and goes too. The internal class `Database` (`src/database.ts`, its statics `isUniqueViolation`, `isForeignKeyViolation` and `notNullColumn`) stays for #7931, and its name now clashes with `@zukhruf/database`'s concept: rename it there.
-- **#4369, #4388, #4393** get status notes: superseded by ADR 0013 and notify's ADR 0017.
-- **ADRs 0004, 0005, 0006, 0007, 0009 and 0010 have status paragraphs** that name the parts that ADRs 0012 to 0014 supersede.
+Nothing is open: the Built section records the build (c5934615). The internal `Database` class went with it, its checks now in `src/constraints.ts`; #7931 and #4369, #4388 and #4393 carry their notes.
 
 ## Built
 
