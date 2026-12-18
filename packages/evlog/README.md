@@ -66,6 +66,8 @@ The `@zukhruf/nx` node-app generator writes these two files. The app owns them a
 
 The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
 
+`requestLogging()` types the variables it sets, as Hono's own middlewares do: `c.var.log` is evlog's logger and `c.var.requestId` is a string, so an app writes no `declare module 'hono'` block for them.
+
 `wideEventRoute()` gives the route of the current wide event. An OpenTelemetry HTTP middleware uses it to name the server span, so the span and the logs group by the same route:
 
 ```ts

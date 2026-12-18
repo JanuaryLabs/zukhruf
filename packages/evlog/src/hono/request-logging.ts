@@ -1,8 +1,19 @@
 import { type EvlogConfig, toMiddlewareOptions } from 'evlog';
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import type { Context, MiddlewareHandler, Next } from 'hono';
-import { requestId } from 'hono/request-id';
+import { type RequestIdVariables, requestId } from 'hono/request-id';
 import { routePath } from 'hono/route';
+
+// The variables that requestLogging() sets, declared beside it as Hono's own
+// middlewares declare theirs (hono/request-id, hono/jwt): a host that imports
+// requestLogging() reads c.var.log and c.var.requestId typed, with no declare
+// block of its own. log is always set: an excluded route gets evlog's no-op
+// logger.
+declare module 'hono' {
+  interface ContextVariableMap extends RequestIdVariables {
+    log: EvlogVariables['Variables']['log'];
+  }
+}
 
 // One middleware for the four steps of request logging, in a fixed order
 // (ADR 0004): evlog's middleware, Hono's requestId() echoing evlog's id, then,
