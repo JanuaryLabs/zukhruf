@@ -658,6 +658,36 @@ test('the lint of the workspace root fails on a file that no project holds and p
   assert.equal(passed?.exitCode, 0, passed?.output);
 });
 
+test('the lint of the workspace root skips the files that the root .gitignore and .nxignore ignore and still fails on a root file they keep', async (t) => {
+  await using probe = await temporaryWorkspace<Target>({
+    files: {
+      ...linted,
+      'eslint.config.mjs':
+        "export default [{ rules: { 'no-debugger': 'error' } }];\n",
+      '.gitignore': '# test apps\n.test-workspaces/\n*.generated.js\n',
+      '.nxignore': '/scratch\n',
+      '.test-workspaces/app/index.js': 'debugger;\n',
+      'tools/deep/client.generated.js': 'debugger;\n',
+      'scratch/probe.js': 'debugger;\n',
+      'tools/release.js': 'debugger;\n',
+    },
+    plugins: [eslintEntry, pluginEntry],
+    links: ['nx', 'eslint', '@nx/eslint'],
+    packages: installed,
+    signal: t.signal,
+  });
+
+  const run = await probe.nx('run', 'probe:lint');
+
+  assert.notEqual(run.exitCode, 0, run.output);
+  assert.match(run.output, /tools\/release\.js[\s\S]*no-debugger/);
+  assert.doesNotMatch(
+    run.output,
+    /\.test-workspaces\/app|client\.generated\.js|scratch\/probe\.js/,
+  );
+  assert.match(run.output, /1 problem \(1 error/);
+});
+
 test('a workspace root with no ESLint config is no project', async (t) => {
   const { 'eslint.config.mjs': _, ...files } = linted;
   await using probe = await temporaryWorkspace<Target>({

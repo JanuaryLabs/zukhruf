@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 
@@ -50,6 +51,7 @@ export const createNodes: CreateNodes = [
       (file) => dirname(file) !== '.',
     );
     const rootConfigs = await rootEslintConfigs(context.workspaceRoot);
+    const ignored = await rootIgnorePatterns(context.workspaceRoot);
     const rootTargetNames = new Set(
       entries.entries.map(({ options }) => targetName(options)),
     );
@@ -62,7 +64,7 @@ export const createNodes: CreateNodes = [
                 targets: Object.fromEntries(
                   [...rootTargetNames].map((name) => [
                     name,
-                    rootLint(nested, rootConfigs, ours),
+                    rootLint(ignored, nested, rootConfigs, ours),
                   ]),
                 ),
               },
@@ -117,18 +119,25 @@ const rootManifest = 'package.json';
  * Nx gives a file to the deepest project root above it, so `eslint .` skips
  * each other root. `@nx/eslint/plugin` gives the root no lint unless it has a
  * `src` or `lib` folder (`plugin.js:323`). Nx names the root project from the
- * root `package.json` (ADR 0035).
+ * root `package.json` (ADR 0035). `eslint .` also skips what the root ignore
+ * files ignore, which flat config never reads (#9291).
  */
 function rootLint(
+  ignorePatterns: readonly string[],
   nested: readonly string[],
   configs: readonly string[],
   ours: Inputs,
 ): TargetConfiguration {
-  const ignored = [...new Set(nested.map((file) => dirname(file)))]
+  const roots = [...new Set(nested.map((file) => dirname(file)))]
     .sort()
-    .map((root) => `--ignore-pattern=${root}/`);
+    .map((root) => `${root}/`);
   return {
-    command: ['eslint .', ...ignored].join(' '),
+    command: [
+      'eslint .',
+      ...[...ignorePatterns, ...roots].map((pattern) =>
+        shellArgument(`--ignore-pattern=${pattern}`),
+      ),
+    ].join(' '),
     options: { cwd: '.' },
     cache: true,
     inputs: [
@@ -139,6 +148,77 @@ function rootLint(
     ],
     outputs: [],
   };
+}
+
+// Nx leaves out of its file map, so out of the root's `default` input, the
+// files that the root `.gitignore` and `.nxignore` match, and so does its
+// walk of a nested `.gitignore`. ESLint reads none of them: a flat config
+// takes them through `includeIgnoreFile` of `@eslint/compat`, and the CLI has
+// no `--ignore-path` any more. A nested ignore file is not read here; it
+// mostly sits in a project root, which the target ignores whole.
+const rootIgnoreFiles = ['.gitignore', '.nxignore'];
+
+/**
+ * The patterns of the root ignore files, as `includeIgnoreFile` of
+ * `@eslint/compat` 2.1.1 reads them (`dist/esm/index.js:553-568`): each line
+ * trimmed, blank lines and comments left out, each converted to a minimatch
+ * pattern relative to the root.
+ */
+async function rootIgnorePatterns(workspaceRoot: string) {
+  const texts = await Promise.all(
+    rootIgnoreFiles.map((file) => ignoreFileText(join(workspaceRoot, file))),
+  );
+  return texts
+    .flatMap((text) => text.split(/\r?\n/u))
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .map(minimatchPattern);
+}
+
+async function ignoreFileText(path: string) {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      return '';
+    }
+    throw error;
+  }
+}
+
+/**
+ * A gitignore pattern as a minimatch pattern relative to the ignore file's
+ * folder. A copy of `convertIgnorePatternToMinimatch` of `@eslint/compat`
+ * 2.1.1 (`dist/esm/index.js:503-542`), which `@zukhruf/nx` does not depend on
+ * (#9291): a pattern with no slash but a trailing one matches at any depth,
+ * a leading slash anchors it, `{` and `(` are literal in gitignore and are
+ * escaped for minimatch, and a trailing `/**` matches inside too.
+ */
+function minimatchPattern(pattern: string) {
+  const negated = pattern.startsWith('!');
+  const prefix = negated ? '!' : '';
+  const body = (negated ? pattern.slice(1) : pattern).trimEnd();
+  if (['', '**', '/**', '**/'].includes(body)) {
+    return `${prefix}${body}`;
+  }
+  const slash = body.indexOf('/');
+  const everywhere = slash < 0 || slash === body.length - 1 ? '**/' : '';
+  const anchored = slash === 0 ? body.slice(1) : body;
+  const escaped = anchored.replaceAll(
+    /(?=((?:\\.|[^{(])*))\1([{(])/guy,
+    String.raw`$1\$2`,
+  );
+  const inside = body.endsWith('/**') ? '/*' : '';
+  return `${prefix}${everywhere}${escaped}${inside}`;
+}
+
+// Nx runs the command in a shell. An argument with a character outside this
+// set is put in double quotes, which keep a glob and a space for both `sh` and
+// `cmd.exe`, with the characters `sh` reads inside them escaped.
+function shellArgument(argument: string) {
+  return /^[\w@%+=:,./-]+$/u.test(argument)
+    ? argument
+    : `"${argument.replaceAll(/["$`\\]/gu, String.raw`\$&`)}"`;
 }
 
 // The flat config names of `@nx/eslint` (`utils/flat-config.js`
