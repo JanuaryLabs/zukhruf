@@ -196,9 +196,9 @@
       "implementation": "./dist/migrations/update-0-8-660/remove-hono-variables-of-zukhruf-evlog.js"
     },
     "merge-newest-release-scopes": {
-      "version": "0.8.665",
+      "version": "0.8.666",
       "description": "NewestRelease of @zukhruf/git-hooks takes scopes, a list, in place of scope, and moves its scopes in one commit, one install and one stop of the push, since a move of @zukhruf alone failed on the old @eltjs release that imported an export it removed (git-hooks ADR 0007, #9300). In .husky/pre-push.ts, each new NewestRelease({ scope: X }) becomes new NewestRelease({ scopes: [X] }), and NewestRelease steps that stand next to each other in an array, such as the one of prePush([...]), become one step with their scopes in order, at the place of the first, with the comments above the later ones above it. A hook without NewestRelease stays and is logged; a call of another shape, such as new NewestRelease(options), stays and is logged with its line.",
-      "implementation": "./dist/migrations/update-0-8-665/merge-newest-release-scopes.js"
+      "implementation": "./dist/migrations/update-0-8-666/merge-newest-release-scopes.js"
     },
     "remove-mksh-shell-variant": {
       "version": "0.8.665",
