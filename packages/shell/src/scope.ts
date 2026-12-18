@@ -44,6 +44,8 @@ export type Ready = ReadonlyMap<Script, number>;
 export interface Alias {
   readonly text: string | null;
   readonly ready: Ready;
+  // The script whose `alias` defined it (ScriptSource `alias`).
+  readonly definedIn: Script;
 }
 
 // The action of `trap ACTION EXIT`, which the shell runs when it exits: in the folder it is
@@ -52,6 +54,8 @@ export interface ExitTrap {
   readonly action: string;
   readonly by: ProgramCommand;
   readonly filtered: boolean;
+  // The script whose `trap` set it (ScriptSource `trap`).
+  readonly in: Script;
 }
 
 // A function as `NAME() BODY` declares it: its body in the script that holds it, the
@@ -717,6 +721,7 @@ export function join(
         : {
             text: x.text === y.text ? x.text : null,
             ready: joinReady(x.ready, y.ready),
+            definedIn: x.definedIn,
           },
     ),
     functions: joinEach(a.functions, b.functions, sameFunction, joinFunction),

@@ -97,11 +97,27 @@ export interface Script {
     readonly depth: number;
     readonly kind: 'script';
     readonly place: Place;
+    readonly source: ScriptSource;
     readonly stmts: readonly Stmt[];
     readonly text: string;
     readonly variant: ShellVariant;
     word(node: Word_2): Word;
 }
+
+// @public
+export type ScriptSource = {
+    readonly kind: 'line';
+} | {
+    readonly kind: 'file' | 'startup-file';
+    readonly path: string;
+} | {
+    readonly kind: 'argument' | 'heredoc' | 'here-string' | 'pipe' | 'eval' | 'emulate' | 'trap' | 'array' | 'split';
+    readonly in: Script;
+} | {
+    readonly kind: 'alias';
+    readonly in: Script;
+    readonly definedIn: Script;
+};
 
 // @public
 export interface SetValue {

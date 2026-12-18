@@ -28,6 +28,10 @@ _Avoid_: Dialect (agent-plugin's word for the agent's shell), language, sh, ksh
 A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`, `su USER -c x`, `flock FILE -c x`, `script -c x`), or a text that a shell reads again in place (`eval`, `trap`'s action, an alias, an array in the program's place).
 _Avoid_: Subscript, nested command
 
+**Script source**:
+Where the text of a script comes from (`Script.source`, ADR 0016). Three kinds are roots: the line, a file that `source` or `.` reads (and `/dev/null` on a shell's stdin), and a startup file. Every other kind names, in `in`, the script whose text holds it: the script whose words carried a `-c` argument, a heredoc, a here-string, a pipe's left side, eval's or `emulate -c`'s text, an array or a split word; for an alias, the script whose words named it (its value is followed by the rest of those words), with the script that defined it in `definedIn` (the first alias's only, where a value ending in a blank chains another), and for a trap's action, the script that set it. Following `in` up ends at a root, which tells the line's own text from a file's.
+_Avoid_: Origin, provenance (the field is `source`)
+
 **Depth**:
 How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, `trap`'s action, an alias and an array in the program's place keep the depth, because the same shell reads them.
 _Avoid_: Level, nesting
