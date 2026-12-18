@@ -92,10 +92,10 @@ export class SqliteJobQueueThread extends EventEmitter<Pick<PgBossEventMap, 'err
     work(name: string, options: WorkOptions, handler: WorkHandler<unknown>): Promise<string>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SqliteJobQueueSettings" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "SqliteJobQueueOptions" needs to be exported by the entry point index.d.ts
 //
 // @public (undocumented)
-export interface SqliteJobQueueThreadOptions extends SqliteJobQueueSettings {
+export interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
     path: string;
     resourceLimits?: ResourceLimits;
 }

@@ -48,6 +48,7 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/rpc": "^0.8.70",

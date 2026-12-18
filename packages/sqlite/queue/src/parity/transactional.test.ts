@@ -8,7 +8,7 @@ import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
 import { jobStates } from '../testing/job-states.ts';
 import { poll } from '../testing/poll.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: 'resolved', or what it rejected with. An AssertionError
 // keeps the fields node:assert derives from how it was raised, so a refusal

@@ -5,7 +5,7 @@ import { untilAborted } from '@zukhruf/async';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 describe('batches', () => {
   it('fail a handler that outlives its expireInSeconds, and abort every job signal once the batch settles', async () => {

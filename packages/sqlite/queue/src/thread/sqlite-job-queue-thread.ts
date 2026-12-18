@@ -30,8 +30,8 @@ import {
 import { Future, isAttachable } from '@zukhruf/async';
 import { ConnectionLostError } from '@zukhruf/rpc';
 
-import { Attorney } from '../attorney.ts';
-import type { SqliteJobQueueSettings } from '../index.ts';
+import * as Attorney from '../attorney.ts';
+import type { SqliteJobQueueOptions } from '../index.ts';
 import type {
   FetchOptions,
   FoundJob,
@@ -40,7 +40,7 @@ import type {
   StartOptions,
   WorkOptions,
 } from '../job-queue.ts';
-import { Timers } from '../timers.ts';
+import * as Timers from '../timers.ts';
 import { EngineThread, type ThreadHost } from './engine-thread.ts';
 import {
   type CrossingWip,
@@ -51,7 +51,7 @@ import {
   queueAnswers,
 } from './protocol.ts';
 
-export interface SqliteJobQueueThreadOptions extends SqliteJobQueueSettings {
+export interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
   /** The queue file, which the thread opens with `synchronous` FULL. */
   path: string;
   /** The limits of the thread's heap and stack (`new Worker`). */
@@ -608,15 +608,25 @@ export class SqliteJobQueueThread
     }
   }
 
-  #threadHost(): ThreadHost {
-    const handlerOf = (key: number) => this.#works.get(key)?.handler;
-    const idOf = (threadId: string) =>
+  /** The id that `work()` gave its caller for the id of a work on the thread that runs now. */
+  #callerId(threadId: string): string {
+    return (
       this.#works.values().find((work) => work.threadId === threadId)?.id ??
-      threadId;
+      threadId
+    );
+  }
+
+  #threadHost(): ThreadHost {
     return {
       clock: this.#clock,
       remote: this.#remote,
-      handlerOf,
+      handle: async (key, jobs) => {
+        const work = this.#works.get(key);
+        if (!work) {
+          throw new Error(`No handler of work ${key} runs on this queue.`);
+        }
+        return work.handler(jobs);
+      },
       error: (error) =>
         this.emit(
           'error',
@@ -628,8 +638,8 @@ export class SqliteJobQueueThread
           'wip',
           workers.map((worker): WipData => ({
             ...worker,
-            id: idOf(worker.id),
-            workId: idOf(worker.workId),
+            id: this.#callerId(worker.id),
+            workId: this.#callerId(worker.workId),
             lastError: asObject(
               worker.lastError === null
                 ? null

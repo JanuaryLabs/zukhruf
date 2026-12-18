@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 const lower = '0000000a-0000-4000-8000-00000000000b';
 const hex = lower.replaceAll('-', '');

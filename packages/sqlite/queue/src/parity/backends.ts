@@ -12,6 +12,7 @@ import {
   getConstructionPlans,
 } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -206,8 +207,8 @@ export class PgBossBackend {
 
   async open(options: RunOptions = {}): Promise<ParityRun> {
     const pglite = new PGlite({ loadDataDir: await bareDatabase });
-    // The host installs the schema, and start() only checks it, as
-    // SqliteJobQueue.install() and start() do (ADR 0010).
+    // The oracle's schema is made before the run; the SQLite queue makes its
+    // own at its first call (docs/adr/0012).
     await pglite.exec(getConstructionPlans('pgboss', { backend: 'pglite' }));
     const errors: Error[] = [];
     const clock = new TestClock(ParityRun.start);
@@ -249,12 +250,10 @@ export class SqliteBackend {
     // The caller supplies the database, as the oracle's caller supplies
     // PGlite, and closes it after the queue stops.
     const database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
     const errors: Error[] = [];
     const clock = new TestClock(ParityRun.start);
     const events = new RunEvents(clock);
-    const queue = new SqliteJobQueue({
-      database,
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
       schedule: false,
       supervise: false,
       clock,
@@ -272,7 +271,7 @@ export class SqliteBackend {
     const handle = { backend: this.name, sql, rows };
     return new ParityRun(queue, errors, events, clock, handle, async () => {
       try {
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       } finally {
         database.close();
       }
@@ -305,7 +304,6 @@ export class SqliteThreadBackend {
     queue.on('warning', events.onWarning);
     queue.on('stopped', events.onStopped);
     const own = open(path);
-    SqliteJobQueue.install(own, { rows: 'keep' });
     const sql = async (text: string) => {
       own.exec(text);
     };

@@ -1,10 +1,12 @@
 // The worker thread of a SqliteJobQueueThread: it runs the engine on the
 // queue file and serves it to the host over the port to its parent.
+import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 
 import type { Job, StopOptions } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import {
   Client,
   ConnectionSupervisor,
@@ -12,8 +14,9 @@ import {
   type RpcMessage,
   Server,
 } from '@zukhruf/rpc';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 
-import { SqliteJobQueue } from '../index.ts';
+import { SqliteJobQueue, type SqliteJobQueueOptions } from '../index.ts';
 import type { StartOptions, WorkOptions } from '../job-queue.ts';
 import { HostClock } from './host-clock.ts';
 import {
@@ -29,8 +32,10 @@ import {
   unpack,
 } from './protocol.ts';
 
-/** The engine of the thread: none until the host opens it. */
-type Engine = { kind: 'unopened' } | { kind: 'open'; queue: SqliteJobQueue };
+/** The engine of the thread and the connection it runs on: none until the host opens it. */
+type Engine =
+  | { kind: 'unopened' }
+  | { kind: 'open'; queue: SqliteJobQueue; connection: DatabaseSync };
 
 /** The methods the host calls, on the engine of this thread. */
 class QueueThread implements ThreadMethods {
@@ -59,10 +64,21 @@ class QueueThread implements ThreadMethods {
     madeAt: number,
   ) {
     const host = this.#host;
+    const { path, ...settings } = options;
+    // The thread builds the database of its engine (ADR 0014): the file syncs
+    // each commit (ADR 0005), and a write that meets the lock of another
+    // process waits in LockWait, off the thread, so busy_timeout is 0, set
+    // after the open, whose WAL step spends the timeout of the open (ADR
+    // 0009, sqlite-open ADR 0009). The first call of the engine provisions.
+    const connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    connection.exec('PRAGMA busy_timeout = 0');
+    const database = new SqliteDatabase(connection);
     const queue =
       kind === 'remote'
-        ? this.#onHostClock(options, madeAt)
-        : new SqliteJobQueue(options);
+        ? this.#onHostClock(database, settings, madeAt)
+        : new SqliteJobQueue(database, settings);
     queue.on('warning', (warning) => host.notify('warning', [warning]));
     queue.on('wip', (workers) =>
       host.notify('wip', [
@@ -74,7 +90,7 @@ class QueueThread implements ThreadMethods {
       ]),
     );
     queue.on('stopped', () => host.notify('stopped', []));
-    this.#engine = { kind: 'open', queue };
+    this.#engine = { kind: 'open', queue, connection };
     this.errorListeners(errorListeners);
   }
 
@@ -87,7 +103,7 @@ class QueueThread implements ThreadMethods {
   }
 
   async work(name: string, key: number, options: WorkOptions | undefined) {
-    const handler = this.#handlerOf(key);
+    const handler = this.#hostHandler(key);
     return options === undefined
       ? this.#queue().work(name, handler)
       : this.#queue().work(name, options, handler);
@@ -131,8 +147,10 @@ class QueueThread implements ThreadMethods {
     if (count > 0) queue.on('error', this.#forwardError);
   }
 
+  /** Closes the link, then the connection of the engine, which the host stopped first. */
   async end() {
     await this.#link.close();
+    if (this.#engine.kind === 'open') this.#engine.connection.close();
   }
 
   /**
@@ -141,12 +159,16 @@ class QueueThread implements ThreadMethods {
    * (worker.js:64-67), which reads the host's clock too, as a host on a
    * TestClock reads it with its Date following the clock.
    */
-  #onHostClock(options: EngineOptions, madeAt: number): SqliteJobQueue {
+  #onHostClock(
+    database: SqliteDatabase,
+    settings: Omit<SqliteJobQueueOptions, 'clock'>,
+    madeAt: number,
+  ): SqliteJobQueue {
     const clock = this.#clock;
     Date.now = () => clock.now();
     const now = clock.now();
     clock.update(madeAt);
-    const queue = new SqliteJobQueue({ ...options, clock });
+    const queue = new SqliteJobQueue(database, { ...settings, clock });
     clock.update(now);
     return queue;
   }
@@ -163,7 +185,7 @@ class QueueThread implements ThreadMethods {
    * there as an abort. A job's signal also aborts after its handler returns,
    * when the batch settles (manager.js:606), so the listener stays until then.
    */
-  #handlerOf(key: number) {
+  #hostHandler(key: number) {
     return (jobs: Job<unknown>[]) => {
       const batch = this.#nextBatch++;
       for (const { id, signal } of jobs) {

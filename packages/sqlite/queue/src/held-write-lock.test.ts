@@ -2,13 +2,19 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import type { Warning } from 'pg-boss';
+
+import { untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 import { Sqlite } from '@zukhruf/testing/sqlite';
 
-import { SqliteJobQueue } from './index.ts';
+import { type JobQueue, SqliteJobQueue } from './index.ts';
+import { openQueueFile } from './testing/queue-file.ts';
+import { SqliteJobQueueThread } from './thread/index.ts';
 
 interface Write {
   readonly method: string;
@@ -123,12 +129,8 @@ describe(
     it('a send waits while another process holds the write lock, and gives the id of its job once the lock is free', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
-      {
-        using installing = open(path);
-        SqliteJobQueue.install(installing, { rows: 'keep' });
-      }
-      const queue = new SqliteJobQueue({
-        path,
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
         schedule: false,
         supervise: false,
       });
@@ -144,19 +146,128 @@ describe(
         const [job] = await queue.findJobs('q', { id: String(id) });
         assert.deepEqual(job?.data, { n: 1 });
       } finally {
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       }
     });
+
+    // pg-boss runs its create plan in locked() (plans.js:154), and the first
+    // call provisions the tables as it does (docs/adr/0012).
+    it("a start on a new file waits while another process holds the write lock, and makes the queue's tables once the lock is free", async () => {
+      await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+      const path = join(dir.path, 'queue.db');
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+        schedule: false,
+        supervise: false,
+      });
+      try {
+        {
+          // The holder lets the lock go after 7 s by itself.
+          await using _lock = await new Sqlite().writeLock(path, 7000);
+          await queue.start();
+        }
+
+        await queue.createQueue('q');
+
+        assert.deepEqual(
+          (await queue.getQueues()).map(({ name }) => name),
+          ['q'],
+        );
+      } finally {
+        await queue.stop({ graceful: false });
+      }
+    });
+
+    // The first listen provisions the tables of the notifications, a write
+    // that waits for the lock as start's own provision does: a listen that
+    // failed would leave the workers on their poll for the life of the queue.
+    void test.each(
+      [
+        {
+          form: 'SqliteJobQueue',
+          open: (path: string, warnings: Warning[]) => {
+            const connection = openQueueFile(path);
+            const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+              schedule: false,
+              supervise: false,
+              useListenNotify: true,
+            });
+            queue.on('warning', (warning) => warnings.push(warning));
+            return {
+              queue,
+              [Symbol.asyncDispose]: async () => {
+                await queue.stop({ graceful: false });
+                connection.close();
+              },
+            };
+          },
+        },
+        {
+          form: 'SqliteJobQueueThread',
+          open: (path: string, warnings: Warning[]) => {
+            const queue = new SqliteJobQueueThread({
+              path,
+              schedule: false,
+              supervise: false,
+              useListenNotify: true,
+            });
+            queue.on('warning', (warning) => warnings.push(warning));
+            return {
+              queue,
+              [Symbol.asyncDispose]: () => queue[Symbol.asyncDispose](),
+            };
+          },
+        },
+      ],
+      ({ form, open: openForm }) =>
+        test(`a start of ${form} with useListenNotify on a file without the tables of the notifications waits while another process holds the write lock, then listens: no warning, and a send wakes a worker that polls once an hour`, async (t) => {
+          // Arrange: the queue's own tables are there, so only the tables of
+          // the notifications meet the lock.
+          await using dir = await new TemporaryFiles().directory(
+            'sqlite-queue-',
+          );
+          const path = join(dir.path, 'queue.db');
+          {
+            using connection = openQueueFile(path);
+            await new SqliteJobQueue(new SqliteDatabase(connection), {
+              schedule: false,
+              supervise: false,
+            }).getQueues();
+          }
+          const warnings: Warning[] = [];
+          await using subject = openForm(path, warnings);
+          const queue: JobQueue = subject.queue;
+          const handled = Promise.withResolvers<unknown>();
+
+          // Act: the holder lets the lock go after 500 ms by itself.
+          {
+            await using _lock = await new Sqlite().writeLock(path, 500);
+            await queue.start();
+          }
+
+          // Assert
+          assert.deepEqual(warnings, []);
+          await queue.createQueue('jobs', { notify: true });
+          await queue.work(
+            'jobs',
+            { pollingIntervalSeconds: 3600 },
+            ([job]) => {
+              handled.resolve(job?.data);
+              return Promise.resolve();
+            },
+          );
+          await queue.send('jobs', { n: 1 });
+          assert.deepEqual(await untilAborted(handled.promise, t.signal), {
+            n: 1,
+          });
+        }),
+    );
 
     it('a stop ends the wait of a send, which rejects with SQLITE_BUSY while the other process still holds the lock', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
-      {
-        using installing = open(path);
-        SqliteJobQueue.install(installing, { rows: 'keep' });
-      }
-      const queue = new SqliteJobQueue({
-        path,
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
         schedule: false,
         supervise: false,
       });
@@ -166,7 +277,7 @@ describe(
       await using _lock = await new Sqlite().writeLock(path, 600_000);
       const sent = queue.send('q', { n: 1 });
 
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
 
       await assert.rejects(sent, { code: 'ERR_SQLITE_ERROR', errcode: 5 });
     });
@@ -178,9 +289,7 @@ describe(
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
       using database = open(path);
-      SqliteJobQueue.install(database, { rows: 'keep' });
-      const queue = new SqliteJobQueue({
-        database,
+      const queue = new SqliteJobQueue(new SqliteDatabase(database), {
         schedule: false,
         supervise: false,
       });
@@ -198,7 +307,7 @@ describe(
         });
       } finally {
         if (database.isTransaction) database.exec('ROLLBACK');
-        await queue.stop({ graceful: false, close: false });
+        await queue.stop({ graceful: false });
       }
     });
 
@@ -207,12 +316,8 @@ describe(
     it('a createQueue gives up with SQLITE_BUSY once it has waited 30 s for the lock', async () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
-      {
-        using installing = open(path);
-        SqliteJobQueue.install(installing, { rows: 'keep' });
-      }
-      const queue = new SqliteJobQueue({
-        path,
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
         schedule: false,
         supervise: false,
       });
@@ -230,7 +335,7 @@ describe(
         const waited = performance.now() - started;
         assert.ok(waited >= 30_000, `createQueue gave up after ${waited} ms`);
       } finally {
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       }
     });
 
@@ -238,12 +343,8 @@ describe(
       test(`${method} waits while another process holds the write lock, and lands once the lock is free`, async () => {
         await using dir = await new TemporaryFiles().directory('sqlite-queue-');
         const path = join(dir.path, 'queue.db');
-        {
-          using installing = open(path);
-          SqliteJobQueue.install(installing, { rows: 'keep' });
-        }
-        const queue = new SqliteJobQueue({
-          path,
+        using connection = openQueueFile(path);
+        const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
           schedule: false,
           supervise: false,
         });
@@ -259,7 +360,7 @@ describe(
           }
           await check(queue, id, result);
         } finally {
-          await queue.stop({ graceful: false, close: true });
+          await queue.stop({ graceful: false });
         }
       }),
     );
@@ -267,12 +368,8 @@ describe(
     it("a worker's settle waits while another process holds the write lock, and its job completes on its first attempt once the lock is free", async (t) => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
-      {
-        using installing = open(path);
-        SqliteJobQueue.install(installing, { rows: 'keep' });
-      }
-      const queue = new SqliteJobQueue({
-        path,
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
         schedule: false,
         supervise: false,
       });
@@ -307,19 +404,15 @@ describe(
         }
         assert.deepEqual(errors, []);
       } finally {
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       }
     });
 
     it("a worker's fetch waits while another process holds the write lock, and its job runs once the lock is free", async (t) => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const path = join(dir.path, 'queue.db');
-      {
-        using installing = open(path);
-        SqliteJobQueue.install(installing, { rows: 'keep' });
-      }
-      const queue = new SqliteJobQueue({
-        path,
+      using connection = openQueueFile(path);
+      const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
         schedule: false,
         supervise: false,
       });
@@ -345,7 +438,7 @@ describe(
         // A fetch that failed would be an error event of the worker.
         assert.deepEqual(errors, []);
       } finally {
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       }
     });
   },

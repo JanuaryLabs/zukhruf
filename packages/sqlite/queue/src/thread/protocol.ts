@@ -10,6 +10,8 @@ import type {
 } from 'pg-boss';
 
 import { type EncodedReason, ErrorCodec, isEncodedReason } from '@zukhruf/rpc';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
+import { QueueFullError } from '@zukhruf/sqlite-notify';
 import {
   DeniedError,
   MissingError,
@@ -17,7 +19,7 @@ import {
 } from '@zukhruf/sqlite-open';
 
 import { DatabaseError } from '../database-error.ts';
-import type { SqliteJobQueueSettings } from '../index.ts';
+import type { SqliteJobQueueOptions } from '../index.ts';
 import type {
   FoundJob,
   ListedQueue,
@@ -32,15 +34,19 @@ import { TimekeeperWarning } from '../timekeeper-warning.ts';
 export const tag = '@zukhruf/sqlite-queue';
 
 /**
- * The classes the engine throws or warns with. The built-ins, and the errors
- * of `node:sqlite` (an `Error` with `errcode` and `errstr`), cross without a
- * list, so `instanceof` and the result code read as on the main thread.
+ * The classes the engine throws or warns with, with the `SchemaDriftError` of
+ * a provision and the `QueueFullError` of a notify. The built-ins, and the
+ * errors of `node:sqlite` (an `Error` with `errcode` and `errstr`), cross
+ * without a list, so `instanceof` and the result code read as on the main
+ * thread.
  */
 export const errors = new ErrorCodec([
   AssertionError,
   DatabaseError,
   DeniedError,
   MissingError,
+  QueueFullError,
+  SchemaDriftError,
   UnavailableError,
   UnsupportedStartAfterError,
   SqliteJobQueueWarning,
@@ -48,7 +54,7 @@ export const errors = new ErrorCodec([
 ]);
 
 /** The engine's options as they cross: no `database` and no clock, which cannot cross a thread. */
-export type EngineOptions = Omit<SqliteJobQueueSettings, 'clock'> & {
+export type EngineOptions = Omit<SqliteJobQueueOptions, 'clock'> & {
   path: string;
 };
 

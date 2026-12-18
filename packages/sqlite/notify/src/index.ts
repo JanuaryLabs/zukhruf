@@ -1,10 +1,4 @@
-export {
-  type ConnectionOptions,
-  type FileOptions,
-  type Notification,
-  Notifications,
-  type NotificationsOptions,
-} from './notifications.ts';
+export { type Notification, Notifications } from './notifications.ts';
 export { DisposedError } from './disposed-error.ts';
 export { QueueFullError } from './queue-full-error.ts';
 export {

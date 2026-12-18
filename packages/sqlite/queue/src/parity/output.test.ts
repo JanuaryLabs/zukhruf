@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // An output with each serialized error's stack replaced by whether it was
 // there, since stacks differ by backend and line.

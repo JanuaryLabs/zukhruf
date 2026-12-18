@@ -5,7 +5,7 @@ import { FileLock, Presence, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
-import { CallerPresence } from './caller-presence.ts';
+import { CallerPresenceFile } from './caller-presence.ts';
 
 // A Pool takes its presence at a new pipe address, so no test can hold the
 // file before the take; the class takes a known address.
@@ -40,9 +40,11 @@ void test.each(momentaryHolders, ({ name, hold }) =>
     holder.use(hold(path));
     const released = setTimeout(() => holder.dispose(), 100);
     try {
-      const presence = await CallerPresence.take(store, '/pipes/a', globalThis);
+      const presence = await new CallerPresenceFile(store, '/pipes/a').take(
+        globalThis,
+      );
 
-      assert.equal(CallerPresence.lives(store, '/pipes/a'), true);
+      assert.equal(new CallerPresenceFile(store, '/pipes/a').lives(), true);
       await presence.end();
     } finally {
       clearTimeout(released);
@@ -58,9 +60,12 @@ test('a take while an owner holds the presence file fails, naming the file as lo
   using owner = Presence.tryOpen(path);
   assert.ok(owner);
 
-  await assert.rejects(CallerPresence.take(store, '/pipes/a', globalThis), {
-    message: `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one caller only. Another program opened it.`,
-  });
+  await assert.rejects(
+    new CallerPresenceFile(store, '/pipes/a').take(globalThis),
+    {
+      message: `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one caller only. Another program opened it.`,
+    },
+  );
 
   assert.equal(Presence.check(path), 'present');
 });

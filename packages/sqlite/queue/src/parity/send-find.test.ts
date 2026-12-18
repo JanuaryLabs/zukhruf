@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { outcome } from '../testing/outcome.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 describe('send and findJobs', () => {
   it('validates send arguments the way pg-boss does', async () => {

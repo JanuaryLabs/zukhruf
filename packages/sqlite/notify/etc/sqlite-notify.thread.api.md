@@ -8,21 +8,30 @@ import { Clock } from '@zukhruf/async';
 import { EventEmitter } from 'node:events';
 
 // @public
+export interface Notification {
+    // (undocumented)
+    channel: string;
+    // (undocumented)
+    payload: string;
+    // (undocumented)
+    processId: number;
+}
+
+// @public
 export class NotificationsThread extends EventEmitter<{
     notification: [Notification];
     error: [unknown];
 }> implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "FileOptions" needs to be exported by the entry point index.d.ts
-    static create(options: Omit<FileOptions, 'database'>): Promise<NotificationsThread>;
+    constructor(options: {
+        readonly path: string;
+        readonly clock: Clock;
+        readonly maxQueuedNotifications?: number;
+    });
     listen(channel: string): Promise<void>;
     notify(channel: string, payload?: string): Promise<void>;
     unlisten(channel: string): Promise<void>;
 }
-
-// Warnings were encountered during analysis:
-//
-// src/thread/notifications-thread.ts:37:26 - (ae-forgotten-export) The symbol "Notification" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

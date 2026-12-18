@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { PgBoss, fromPglite } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { type JobQueue, SqliteJobQueue } from '../index.ts';
@@ -70,10 +71,11 @@ describe('stop with no error listener', () => {
     ).finally(() => pglite.close());
 
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database, schedule: false });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
+      schedule: false,
+    });
     const sqlite = await stopUnderWorkerError(queue).finally(() =>
-      queue.stop({ close: true }),
+      queue.stop(),
     );
 
     assert.deepStrictEqual(sqlite, pgBoss);

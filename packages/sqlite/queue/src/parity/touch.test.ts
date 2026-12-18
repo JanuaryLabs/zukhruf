@@ -9,8 +9,8 @@ import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
 import { supervised } from '../testing/supervised.ts';
 import { ParityRun } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 const origin = Date.parse(ParityRun.start);
 

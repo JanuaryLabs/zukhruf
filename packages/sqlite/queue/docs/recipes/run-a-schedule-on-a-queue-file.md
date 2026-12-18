@@ -1,12 +1,12 @@
 # Recipe: Run a cron schedule on a queue file that survives a restart
 
-**Use case.** A desktop app or a service has no Postgres server, but it must do work on a cron schedule: a daily refresh of a connector, or a scheduled watch run. A timer in memory forgets the schedule when the program stops, and a refresh that a stop interrupts does not run again. A `SqliteJobQueue` with `path` keeps the queues, the jobs and the schedules in one queue file. After the next start, the schedule sends its jobs again, and an interrupted job runs again. Two consumers use the queue so: websets sends its scheduled watch runs on their crons (`apps/websets/src/queue.ts` in context-compiler), and text2sql sends its daily connector refresh through the send-it queue, with `schedule: true` (`apps/desktop/backend/src/core/background/chat-queue.ts`).
+**Use case.** A desktop app or a service has no Postgres server, but it must do work on a cron schedule: a daily refresh of a connector, or a scheduled watch run. A timer in memory forgets the schedule when the program stops, and a refresh that a stop interrupts does not run again. A `SqliteJobQueue` over a connection to a file keeps the queues, the jobs and the schedules in that queue file. After the next start, the schedule sends its jobs again, and an interrupted job runs again. Two consumers use the queue so: websets sends its scheduled watch runs on their crons (`apps/websets/src/queue.ts` in context-compiler), and text2sql sends its daily connector refresh through the send-it queue, with `schedule: true` (`apps/desktop/backend/src/core/background/chat-queue.ts`).
 
-**What you need.** `SqliteJobQueue` with `path`, a queue, a schedule on it, and a worker. The program gives the `clock` option a `TestClock` of pg-boss so that a day passes in a moment. A real program gives no `clock`.
+**What you need.** A connection to the queue file, a `SqliteJobQueue` over it, a queue, a schedule on it, and a worker. The program gives the `clock` option a `TestClock` of pg-boss so that a day passes in a moment. A real program gives no `clock`.
 
 ## The steps
 
-1. Install the tables of the queue in the file with `SqliteJobQueue.install(database, { rows: 'keep' })`, on a connection of the program. Then make the queue with `new SqliteJobQueue({ path })`. Add a listener for `error`.
+1. Open the file with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` and `PRAGMA busy_timeout = 0`, as the [README](../../README.md#the-rules) says. Then make the queue with `new SqliteJobQueue(new SqliteDatabase(connection))`. Its first call makes the tables. Add a listener for `error`.
 2. Call `start()`, then `createQueue(name)`.
 3. Call `schedule(name, cron, data)` one time. The queue file keeps the schedule, so a later start does not have to write it again.
 4. Call `work(name, handler)` after each start.
@@ -23,15 +23,20 @@ import { join } from 'node:path';
 
 import { TestClock } from 'pg-boss';
 
-import { open } from '@zukhruf/sqlite-open';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'queue-'));
 const path = join(scratch.path, 'jobs.sqlite');
-{
-  using database = open(path);
-  SqliteJobQueue.install(database, { rows: 'keep' });
-}
+// Each program opens its own connection to the file, and closes it.
+const connect = () => {
+  const connection = open(path, {
+    journal: new WriteAheadLog({ synchronous: 'full' }),
+  });
+  connection.exec('PRAGMA busy_timeout = 0');
+  return connection;
+};
 
 // A clock that the program moves by hand, so a day passes in a moment.
 const clock = new TestClock('2026-01-01T08:59:30.000Z');
@@ -40,7 +45,8 @@ const at = () => new Date(clock.now()).toISOString().slice(0, 16);
 // The program before the restart: it writes the schedule, and a stop
 // interrupts the first refresh.
 {
-  const queue = new SqliteJobQueue({ path, clock });
+  using connection = connect();
+  const queue = new SqliteJobQueue(new SqliteDatabase(connection), { clock });
   queue.on('error', (error) => console.error(error));
   await queue.start();
   await queue.createQueue('refresh');
@@ -56,7 +62,8 @@ const at = () => new Date(clock.now()).toISOString().slice(0, 16);
 // The program after the restart: a new SqliteJobQueue on the same file. It
 // does not write the schedule again.
 {
-  const queue = new SqliteJobQueue({ path, clock });
+  using connection = connect();
+  const queue = new SqliteJobQueue(new SqliteDatabase(connection), { clock });
   queue.on('error', (error) => console.error(error));
   await queue.start();
   const [interrupted] = await queue.findJobs('refresh');

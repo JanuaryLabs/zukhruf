@@ -92,13 +92,17 @@ _Avoid_: Heartbeat, lock file, pid file
 A listener at the lowest position, when that position is below the highest id. The trim waits for it. At its trim, a sender wakes each laggard, whatever its channels. Postgres's comment says a listener that is "far behind" (`SignalBackends`, `async.c`).
 _Avoid_: Straggler, slow consumer, blocker
 
-**Release**:
-A published version of this package, by the `version` of its `package.json`. The file records the release that last installed the tables, in `zukhruf_notify_version`. A release leaves a file of a later release as it is (ADR 0009), and its constructor accepts that file as it is (ADR 0014).
-_Avoid_: Schema version (no person keeps a schema number), migration, user_version
+**Database**:
+The `SqliteDatabase` of `@zukhruf/database` that the host builds once over its own connection to the file, and that `Notifications` takes (ADR 0015). The host opens the connection with `journal_mode = WAL` and `synchronous = FULL` (`open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` of `@zukhruf/sqlite-open`), and closes it after the dispose; the package never closes it. Every store on that connection takes the same database. `NotificationsThread` builds its own in its thread, over the path.
+_Avoid_: Connection (the `DatabaseSync` under it), store, pool
 
-**Install**:
-`Notifications.install(database, { rows })`, which a program that uses the file calls when it chooses, before its first construction. It makes the tables and records this release, and leaves a file of a later release as it is. The constructor only checks the tables (ADR 0014).
-_Avoid_: Migrate, apply (the verb of the declaration, which records no release), create
+**Provision**:
+What the first `listen` or `notify` of a `Notifications` does before any statement: `database.provision` of the declaration `@zukhruf/sqlite-notify/schema`, with rows `'keep'`, once for each database (ADR 0015). It makes or fixes the tables; with `migrate: false` it only checks them. The host writes no step for the tables.
+_Avoid_: Install (the call of 0.8.x that it replaced), migrate, create
+
+**Release**:
+A published version of this package, by the `version` of its `package.json`. One release works on a file: the file records no release, and a newer release brings an older file's tables up to its shape at its first provision (ADR 0017). A file of 0.8.x keeps the table `zukhruf_notify_version`, which the provision refuses to drop; the host drops it once, or deletes the file.
+_Avoid_: Schema version (no person keeps a schema number), migration, user_version
 
 **Thread form**:
 `NotificationsThread`, from `@zukhruf/sqlite-notify/thread`: a `Notifications` in a worker thread of its own, so its synchronous transactions never block the host. Its `notify` resolves after its own commit and cannot join a transaction of the caller (ADR 0012). `@zukhruf/sqlite-queue` names its thread form the same way.

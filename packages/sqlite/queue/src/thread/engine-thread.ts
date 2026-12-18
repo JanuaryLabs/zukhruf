@@ -1,7 +1,7 @@
 import { extname } from 'node:path';
 import { type ResourceLimits, Worker } from 'node:worker_threads';
 
-import type { Clock, ClockTimer, WorkHandler } from 'pg-boss';
+import type { Clock, ClockTimer, Job } from 'pg-boss';
 
 import { Latch } from '@zukhruf/async';
 import {
@@ -37,7 +37,8 @@ export interface ThreadHost {
   readonly clock: Clock;
   /** Whether the engine's timers and time come from `clock`. */
   readonly remote: boolean;
-  handlerOf(key: number): WorkHandler<unknown> | undefined;
+  /** Runs the handler of the work that `key` names, as `work()` registered it. */
+  handle(key: number, jobs: Job<unknown>[]): Promise<unknown>;
   error(error: unknown): void;
   warning(warning: Parameters<HostMethods['warning']>[0]): void;
   wip(workers: CrossingWip): void;
@@ -207,11 +208,8 @@ export class EngineThread {
         const controllers = new Map<string, AbortController>();
         this.#batches.set(batch, controllers);
         try {
-          const handler = host.handlerOf(key);
-          if (!handler) {
-            throw new Error(`No handler of work ${key} runs on this queue.`);
-          }
-          const output: unknown = await handler(
+          const output: unknown = await host.handle(
+            key,
             jobs.map((job) => {
               const controller = new AbortController();
               controllers.set(job.id, controller);

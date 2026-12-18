@@ -27,38 +27,41 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { type Notification, Notifications } from '@zukhruf/sqlite-notify';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
-import { transaction } from '@zukhruf/sqlite-transaction';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'notify-'));
 const path = join(scratch.path, 'app.sqlite');
 
-// The sender's connection. The host installs the tables on it first.
-using database = open(path, {
+// The listener. In real use it is another program on the same file, with a
+// connection of its own.
+using listenerConnection = open(path, {
   journal: new WriteAheadLog({ synchronous: 'full' }),
 });
-Notifications.install(database, { rows: 'keep' });
-
-// The listener. In real use it is another program on the same file.
-await using listener = new Notifications({ path, clock: globalThis });
+await using listener = new Notifications(
+  new SqliteDatabase(listenerConnection),
+  { clock: globalThis },
+);
 listener.on('error', (error) => console.error(error));
 const heard = Promise.withResolvers<Notification>();
 listener.on('notification', heard.resolve);
+// The first listen makes the tables, then registers.
 await listener.listen('jobs');
 
-// The sender writes a job and its notification in one transaction.
-await using sender = new Notifications({ database, clock: globalThis });
+// The sender writes a job and its notification in one transaction of the
+// database, whose rollback would also undo a first provision of the tables.
+using connection = open(path, {
+  journal: new WriteAheadLog({ synchronous: 'full' }),
+});
+const database = new SqliteDatabase(connection);
+await using sender = new Notifications(database, { clock: globalThis });
 sender.on('error', (error) => console.error(error));
-database.exec('CREATE TABLE jobs (name TEXT NOT NULL) STRICT');
-transaction(
-  database,
-  () => {
-    database.prepare('INSERT INTO jobs VALUES (?)').run('email');
-    sender.notify('jobs', 'email');
-  },
-  { mode: 'immediate' },
-);
+connection.exec('CREATE TABLE jobs (name TEXT NOT NULL) STRICT');
+database.transaction(({ connection: inTransaction }) => {
+  inTransaction.prepare('INSERT INTO jobs VALUES (?)').run('email');
+  sender.notify('jobs', 'email');
+});
 
 const notification = await heard.promise;
 console.log(notification.channel, notification.payload);
@@ -81,23 +84,21 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { type Notification, Notifications } from '@zukhruf/sqlite-notify';
-import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
-import { open } from '@zukhruf/sqlite-open';
+import {
+  type Notification,
+  NotificationsThread,
+} from '@zukhruf/sqlite-notify/thread';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'notify-'));
 const path = join(scratch.path, 'app.sqlite');
-{
-  using database = open(path);
-  Notifications.install(database, { rows: 'keep' });
-}
-await using notifications = await NotificationsThread.create({
+await using notifications = new NotificationsThread({
   path,
   clock: globalThis,
 });
 notifications.on('error', (error) => console.error(error));
 const heard = Promise.withResolvers<Notification>();
 notifications.on('notification', heard.resolve);
+// The first call spawns the thread; the thread makes the tables, then registers.
 await notifications.listen('jobs');
 
 // The notify commits in the thread; the host's event loop goes on meanwhile.
@@ -113,58 +114,44 @@ Output:
 jobs email
 ```
 
-- `NotificationsThread.create` takes the options of `new Notifications({ path })`: `path`, `clock` and `maxQueuedNotifications`. It has no `database` option, because a `DatabaseSync` cannot go to another thread. The thread opens the file with `synchronous` FULL and checks the tables. When the open or the check fails, `create` rejects and leaves no thread.
-- The host installs the tables on a connection of its own to the file, and closes it, before `create` (see [The tables](#the-tables)).
+- `new NotificationsThread({ path, clock, maxQueuedNotifications? })` runs nothing: no thread, no attach of the clock. It takes a `path`, not a `SqliteDatabase`, because a `DatabaseSync` cannot go to another thread ([ADR 0016](./docs/adr/0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md)).
+- The first `listen`, `unlisten` or `notify` spawns the thread. The thread opens the file with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })`, builds a `SqliteDatabase` over it and a `Notifications` over that, and closes the connection at its dispose. Its first `listen` or `notify` makes the tables in the thread (see [The tables](#the-tables)). When the open fails, that call rejects and no thread stays; the next call tries again. The host writes no step for the tables.
+- The thread has no `migrate` option. A host that must only check the tables uses `Notifications` over its own `SqliteDatabase` with `migrate: false`.
 - `listen`, `unlisten`, the `notification` event and the `error` event are those of `Notifications`. `unlisten` stops the channel at once, also for a notification that the thread sent before it heard the `unlisten`.
 - `notify` returns a promise, which resolves when the notification has committed in a `BEGIN IMMEDIATE` transaction of the thread's connection. It cannot join a transaction of the caller. This is the one difference from `Notifications`: a sender that writes a row and its notification in one transaction uses `Notifications` on its own connection.
 - With `globalThis` as the clock, the thread uses its own timers. Any other clock is the host's: the thread arms each timer on it and reads its time from the host, so a fake clock moves the backstop as it moves the backstop of `Notifications`.
-- A clock that has `attach`, as pg-boss's `TestClock` has, gets one `idle()` from `create` until the dispose, which lets go of it first ([ADR 0013](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)). `idle()` means what pg-boss's means: it resolves once nothing is in flight, `true` if it had to wait. It waits for a thread that opens, at the first start or a restart, for each call that is out, and for a round trip to the thread, so a backstop that a move of the clock woke has given its notifications first. It is `true` too when a notification reached the host since the last `idle()`, so the clock asks every target again. A clock that moves time by hand asks it before each move, as `TestClock.tick` does. `AttachableClock` and `isAttachable` are of `@zukhruf/async`.
+- A clock that has `attach`, as pg-boss's `TestClock` has, gets one `idle()` from the first call until the dispose, which lets go of it first ([ADR 0013](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)). `idle()` means what pg-boss's means: it resolves once nothing is in flight, `true` if it had to wait. It waits for a thread that opens, at the first start or a restart, for each call that is out, and for a round trip to the thread, so a backstop that a move of the clock woke has given its notifications first. It is `true` too when a notification reached the host since the last `idle()`, so the clock asks every target again. A clock that moves time by hand asks it before each move, as `TestClock.tick` does. `AttachableClock` and `isAttachable` are of `@zukhruf/async`.
 - The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`. An `error` that nobody hears on the host ends the host, as an `error` that nobody hears ends a program with `Notifications`.
 - A thread that ends outside a dispose is started again after 1 s, then 2 s, doubling up to 30 s, on the clock, as pg-boss reconnects its `LISTEN` (`db.js:159-178`). Each attempt that fails emits `error`. The new thread listens again on each channel. A notification that commits while no thread listens does not come, as with a lost `LISTEN` of Postgres. A call that was in flight rejects with `ConnectionLostError` of `@zukhruf/rpc` and is not sent again: a `notify` may have committed, as a lost Postgres commit may. A call made during the restart waits for it, and gets the error of the attempt when that fails.
-- The thread keeps the host alive from `create` to the dispose. The dispose disposes the notifications in the thread, as `Notifications` disposes, and waits for the thread's exit.
+- The thread keeps the host alive from the first call to the dispose. The dispose disposes the notifications in the thread, as `Notifications` disposes, and waits for the thread's exit.
 - A host that `node --eval` started cannot start the thread: the thread takes the host's `--input-type`, which Node allows only for `--eval`. Start the host from a file.
 
 ## The API
 
 ```ts
 import type { EventEmitter } from 'node:events';
-import type { DatabaseSync } from 'node:sqlite';
 
 import type { Clock } from '@zukhruf/async';
-import type { Rows } from '@zukhruf/schema-drift';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 
 export class Notifications
   extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
   implements AsyncDisposable
 {
-  // Makes the tables in the host's database and records this release; a
-  // file that records a later release stays as it is.
-  static install(
-    database: DatabaseSync,
-    options: { readonly rows: Rows },
-  ): void;
-  // Only checks the tables: throws SchemaDriftError when they drift.
-  constructor(options: NotificationsOptions);
+  // Runs no query. Throws TypeError for a database in memory.
+  constructor(
+    database: SqliteDatabase,
+    options: {
+      readonly clock: Clock;
+      readonly maxQueuedNotifications?: number;
+    },
+  );
+  // The first listen or notify makes the tables (rows 'keep').
   listen(channel: string): Promise<void>;
   unlisten(channel: string): Promise<void>;
   notify(channel: string, payload?: string): void;
+  // Leaves the host's connection open.
   [Symbol.asyncDispose](): Promise<void>;
-}
-
-export type NotificationsOptions = FileOptions | ConnectionOptions;
-
-export interface FileOptions {
-  path: string;
-  database?: never;
-  clock: Clock;
-  maxQueuedNotifications?: number;
-}
-
-export interface ConnectionOptions {
-  database: DatabaseSync;
-  path?: never;
-  clock: Clock;
-  maxQueuedNotifications?: number;
 }
 
 /** The `Notification` of `pg` (node-postgres): the same fields and types. */
@@ -188,13 +175,17 @@ export {
 export { UnsafeFolderError } from '@zukhruf/pipes';
 
 // @zukhruf/sqlite-notify/thread
+export type { Notification } from '@zukhruf/sqlite-notify';
 export class NotificationsThread
   extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
   implements AsyncDisposable
 {
-  static create(
-    options: Omit<FileOptions, 'database'>,
-  ): Promise<NotificationsThread>;
+  // Runs nothing: the first listen, unlisten or notify spawns the thread.
+  constructor(options: {
+    readonly path: string;
+    readonly clock: Clock;
+    readonly maxQueuedNotifications?: number;
+  });
   listen(channel: string): Promise<void>;
   unlisten(channel: string): Promise<void>;
   notify(channel: string, payload?: string): Promise<void>;
@@ -204,9 +195,10 @@ export class NotificationsThread
 
 ## The rules
 
-- `new Notifications({ path })` owns its connection to the file. It opens it with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` of `@zukhruf/sqlite-open`, as `@zukhruf/sqlite-queue` does, and closes it at dispose.
-- `new Notifications({ database })` sends on a `DatabaseSync` that the caller opened. The caller closes it. A database in memory has no file that another program can open, so the constructor throws a `TypeError`.
-- The host installs the tables before the first construction (see [The tables](#the-tables)). The constructor only checks them, and throws `SchemaDriftError` when they drift.
+- `new Notifications(database, options)` takes a `SqliteDatabase` of [`@zukhruf/database`](../../database/README.md) that the host built once over its own connection, and runs no query ([ADR 0015](./docs/adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md)). The host builds one `SqliteDatabase` for each connection, and every store on that connection takes it.
+- The host opens the connection with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` of `@zukhruf/sqlite-open`, which sets the two pragmas the package needs: `journal_mode = WAL`, so the listeners read while a sender writes, and `synchronous = FULL`, so a committed notification survives a power loss..
+- The host owns the connection: it closes it after the dispose of the `Notifications`. The dispose never closes it. A database in memory has no file that another program can open, so the constructor throws a `TypeError`.
+- The first `listen` or `notify` makes the tables, through `database.provision` with rows `'keep'` (see [The tables](#the-tables)). With `migrate: false` on the `SqliteDatabase`, it only checks them, and throws `SchemaDriftError` when they are missing or stale.
 - `clock` is required. The backstop waits on it. Give `globalThis` in production, and a fake clock in a test ([`@zukhruf/async`](../../async/README.md#run-a-wait-on-a-clock)).
 - `notify(channel, payload)` is synchronous. When the sending connection is in a transaction, it inserts the row in that transaction. When it is not, it inserts the row in a `BEGIN IMMEDIATE` transaction of its own. `payload` is `''` when you give none, as in Postgres.
 - The wakes go out on the next microtask. A transaction of the family is synchronous ("`work` must be synchronous", [`@zukhruf/sqlite-transaction`](../transaction/README.md)), so by then the transaction has committed or rolled back. After a rollback, the wake finds no row, and the listener gives nothing to its caller. [ADR 0004](./docs/adr/0004-the-wake-goes-out-after-the-synchronous-transaction.md) tells why.
@@ -216,7 +208,7 @@ export class NotificationsThread
 - Each listening `Notifications` serves its own socket: a Unix socket on macOS and Linux, a named pipe on Windows. Nothing serves for a program that only sends. [ADR 0003](./docs/adr/0003-no-hub-each-listener-serves-its-own-socket.md) tells why.
 - The listener reads the queue on its own connection to the file, outside any transaction. It opens that connection at the first `listen` and never sets its journal.
 - Each second, the listener reads `PRAGMA data_version` on its own connection, and reads the queue when it changed. This is the backstop. It finds a row whose wake was lost. The backstop also writes the listener's position, with a busy timeout of 0: `node:sqlite` is synchronous, so a write that waits for the lock would stop the event loop of the listener. A write that finds the file busy fails at once, and the next backstop tries again.
-- A dead listener is one whose connect rejected with `NoServerError` of [`@zukhruf/pipes`](../../pipes/README.md#errors), or that closed the sender's connection. `NoServerError` has the cause `ECONNREFUSED` (a socket file that a killed listener left), `ENOENT` (no file), `ENOTSOCK` (macOS, a file that is not a socket) or `ECONNRESET` (Linux, a listener that closed during the connect) (#5317). On macOS a live listener whose listen queue is full refuses a connect with `ECONNREFUSED` too, so outside Linux an `ECONNREFUSED` makes a listener dead only when its presence is free or missing: each listener holds a `FileLock` of [`@zukhruf/fs`](../../fs/README.md) on `<database>.listeners/<listener id>.presence` from before its row is inserted until after its row is removed. A listener of an older release has no presence file, and counts as dead. A live one's refused wake goes to `error`, and the next send connects again ([ADR 0011](./docs/adr/0011-a-refused-connect-removes-a-listener-only-when-its-presence-is-free.md)). The sender's next transaction removes a dead listener's rows. When that transaction is the sender's own, the sender then removes its socket file, and its presence file under its lock; on Windows there is no socket file to remove. A removal in the caller's transaction commits or rolls back with it, and `node:sqlite` does not tell when that transaction ends. On the next microtask the caller's transaction has ended, so the sender reads whether the rows are still there: rows gone, it removes the socket file and the presence file; rows still there, the caller rolled back, and the next `notify` removes them again ([ADR 0010](./docs/adr/0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md)). Another connect error goes to `error`, and the next send connects again.
+- A dead listener is one whose connect rejected with `NoServerError` of [`@zukhruf/pipes`](../../pipes/README.md#errors), or that closed the sender's connection. `NoServerError` has the cause `ECONNREFUSED` (a socket file that a killed listener left), `ENOENT` (no file), `ENOTSOCK` (macOS, a file that is not a socket) or `ECONNRESET` (Linux, a listener that closed during the connect) (#5317). On macOS a live listener whose listen queue is full refuses a connect with `ECONNREFUSED` too, so outside Linux an `ECONNREFUSED` makes a listener dead only when its presence is free or missing: each listener holds a `FileLock` of [`@zukhruf/fs`](../../fs/README.md) on `<database>.listeners/<listener id>.presence` from before its row is inserted until after its row is removed. A live one's refused wake goes to `error`, and the next send connects again ([ADR 0011](./docs/adr/0011-a-refused-connect-removes-a-listener-only-when-its-presence-is-free.md)). The sender's next transaction removes a dead listener's rows. When that transaction is the sender's own, the sender then removes its socket file, and its presence file under its lock; on Windows there is no socket file to remove. A removal in the caller's transaction commits or rolls back with it, and `node:sqlite` does not tell when that transaction ends. On the next microtask the caller's transaction has ended, so the sender reads whether the rows are still there: rows gone, it removes the socket file and the presence file; rows still there, the caller rolled back, and the next `notify` removes them again ([ADR 0010](./docs/adr/0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md)). Another connect error goes to `error`, and the next send connects again.
 - At its trim, a sender also wakes the laggards: the listeners at the lowest position, when it is below the highest id, whatever their channels. Postgres's `SignalBackends` wakes the listeners that are far behind for the same reason: the tail can then move. A live laggard reads. A dead one refuses the connect, and the sender removes its rows. A hung one accepts the connect and keeps its row, as in Postgres (C10). See [ADR 0010](./docs/adr/0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md).
 - `maxQueuedNotifications` is the number of rows above the lowest position that the queue holds: the highest id minus the lowest position. It counts the rows of every channel. Its default is `1_048_576`: a Postgres queue at its default holds at least that many notifications of the largest payload, one for each page ([ADR 0005](./docs/adr/0005-a-row-stays-until-each-listener-read-it.md)). When `notify` finds that many rows or more, it throws `QueueFullError`. The count uses the position, not the last id, so a row that a listener has read counts until the backstop writes its position, up to one second later (test "C10: a full queue fails the sender program with QueueFullError", `src/queue.test.ts`). With no listener, there is no position, and no count.
 - A sender that listens on the channel gets its own notification, as in Postgres. `processId` is the `process.pid` of the sending program. Compare it with `process.pid` to drop your own. Two instances in one program have the same `processId`.
@@ -249,44 +241,31 @@ The 13 lines of Postgres's contract (research 19 §1), and how this package keep
 
 ## What each call does
 
-| Call or event                   | Rows                                                                                                                                                                                                                                                                                                                                                                                                        | Socket                                                                                                                                                   | Wakes                                                                                                                                          |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Notifications(options)`    | Reads the recorded release and the tables in one read transaction, with no lock. Throws `SchemaDriftError` unless the file records a later release, or fits and records a release. Writes nothing.                                                                                                                                                                                                          | None.                                                                                                                                                    | None.                                                                                                                                          |
-| The first `listen(channel)`     | Opens the listener's own connection, and takes its presence. Another process that holds the presence file for a moment, as a check or a deleter does, is waited out on the clock for at most 1 second. One `BEGIN IMMEDIATE` transaction inserts the listener row with its address, reads the highest id as its position, and inserts the channel row.                                                      | Makes the socket folder and the presence folder if they are missing, locks a new presence file, and serves a new socket.                                 | None. The backstop starts.                                                                                                                     |
-| A later `listen(channel)`       | One `BEGIN IMMEDIATE` transaction inserts the channel row and reads the highest id.                                                                                                                                                                                                                                                                                                                         | None.                                                                                                                                                    | None.                                                                                                                                          |
-| `notify(channel, payload)`      | In the current transaction, or in its own: removes the rows of the listeners that this sender found dead, fails when the queue is full, inserts the row, reads the addresses on the channel, and trims at most 10,000 rows at most once a second. A trim also reads the laggards.                                                                                                                           | None.                                                                                                                                                    | On the next microtask: one wake to each address read, and to each laggard. It connects to an address the first time, and keeps the connection. |
-| A wake comes in                 | Reads the rows above the listener's last id on its own connection, outside a transaction, and emits the rows of its channels.                                                                                                                                                                                                                                                                               | None.                                                                                                                                                    | None.                                                                                                                                          |
-| Each second (the backstop)      | Reads `PRAGMA data_version`, and reads the queue when it changed. Writes the listener's position when it moved; the write has a busy timeout of 0, and a write that finds the file busy waits for the next second.                                                                                                                                                                                          | None.                                                                                                                                                    | None.                                                                                                                                          |
-| A refused connect, or a `close` | `NoServerError` at the connect (cause `ECONNREFUSED`, `ENOENT`, `ENOTSOCK` or `ECONNRESET`), or a `close`: the sender's next transaction removes that listener's rows. Outside Linux, an `ECONNREFUSED` whose presence is locked is a lost wake instead, and goes to `error`. A removal in the caller's transaction is done again in each `notify`, until a read on the next microtask finds the rows gone. | The sender removes that socket file once the removal of the row has committed, and the presence file under its lock; on Windows there is no socket file. | That address gets no more wakes.                                                                                                               |
-| A wake while one is in flight   | None.                                                                                                                                                                                                                                                                                                                                                                                                       | None.                                                                                                                                                    | The connection owes one wake, and writes it when the first one is flushed. A second wake while one is owed adds nothing.                       |
-| `unlisten(channel)`             | Removes the channel row. The last one also removes the listener row, and closes the listener's connection.                                                                                                                                                                                                                                                                                                  | The last one closes the socket, which removes its file, and then deletes the presence file and frees it.                                                 | None.                                                                                                                                          |
-| `[Symbol.asyncDispose]()`       | Removes this listener's rows.                                                                                                                                                                                                                                                                                                                                                                               | Closes its socket, deletes its presence file and frees it, and ends its connections to other listeners.                                                  | Writes the wakes that are due first.                                                                                                           |
+| Call or event                          | Rows                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Socket                                                                                                                                                   | Wakes                                                                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Notifications(database, options)` | Reads `database.connection.location()` and throws `TypeError` when it is `null`. Runs no query and prepares no statement.                                                                                                                                                                                                                                                                                                                                       | None.                                                                                                                                                    | None.                                                                                                                                          |
+| The first `listen(channel)`            | Provisions the tables first (see [The tables](#the-tables)), then prepares the sender's statements once. Opens the listener's own connection, and takes its presence. Another process that holds the presence file for a moment, as a check or a deleter does, is waited out on the clock for at most 1 second. One `BEGIN IMMEDIATE` transaction inserts the listener row with its address, reads the highest id as its position, and inserts the channel row. | Makes the socket folder and the presence folder if they are missing, locks a new presence file, and serves a new socket.                                 | None. The backstop starts.                                                                                                                     |
+| A later `listen(channel)`              | One `BEGIN IMMEDIATE` transaction inserts the channel row and reads the highest id.                                                                                                                                                                                                                                                                                                                                                                             | None.                                                                                                                                                    | None.                                                                                                                                          |
+| `notify(channel, payload)`             | The first one provisions the tables first, synchronously, in the current transaction when there is one, then prepares the sender's statements once. In the current transaction, or in its own: removes the rows of the listeners that this sender found dead, fails when the queue is full, inserts the row, reads the addresses on the channel, and trims at most 10,000 rows at most once a second. A trim also reads the laggards.                           | None.                                                                                                                                                    | On the next microtask: one wake to each address read, and to each laggard. It connects to an address the first time, and keeps the connection. |
+| A wake comes in                        | Reads the rows above the listener's last id on its own connection, outside a transaction, and emits the rows of its channels.                                                                                                                                                                                                                                                                                                                                   | None.                                                                                                                                                    | None.                                                                                                                                          |
+| Each second (the backstop)             | Reads `PRAGMA data_version`, and reads the queue when it changed. Writes the listener's position when it moved; the write has a busy timeout of 0, and a write that finds the file busy waits for the next second.                                                                                                                                                                                                                                              | None.                                                                                                                                                    | None.                                                                                                                                          |
+| A refused connect, or a `close`        | `NoServerError` at the connect (cause `ECONNREFUSED`, `ENOENT`, `ENOTSOCK` or `ECONNRESET`), or a `close`: the sender's next transaction removes that listener's rows. Outside Linux, an `ECONNREFUSED` whose presence is locked is a lost wake instead, and goes to `error`. A removal in the caller's transaction is done again in each `notify`, until a read on the next microtask finds the rows gone.                                                     | The sender removes that socket file once the removal of the row has committed, and the presence file under its lock; on Windows there is no socket file. | That address gets no more wakes.                                                                                                               |
+| A wake while one is in flight          | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                           | None.                                                                                                                                                    | The connection owes one wake, and writes it when the first one is flushed. A second wake while one is owed adds nothing.                       |
+| `unlisten(channel)`                    | Removes the channel row. The last one also removes the listener row, and closes the listener's connection.                                                                                                                                                                                                                                                                                                                                                      | The last one closes the socket, which removes its file, and then deletes the presence file and frees it.                                                 | None.                                                                                                                                          |
+| `[Symbol.asyncDispose]()`              | Removes this listener's rows.                                                                                                                                                                                                                                                                                                                                                                                                                                   | Closes its socket, deletes its presence file and frees it, and ends its connections to other listeners.                                                  | Writes the wakes that are due first.                                                                                                           |
 
 ## The tables
 
-The host makes the tables with `Notifications.install(database, { rows })`, when it chooses: at deploy, at its own start, or from its own tool. The constructor runs no DDL: it only checks the file ([ADR 0014](./docs/adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md)).
+The first `listen` or `notify` of a `Notifications` makes the tables: it calls `database.provision` of [`@zukhruf/database`](../../database/README.md) with the declaration of the package and rows `'keep'`, synchronously, before any statement of its own ([ADR 0015](./docs/adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md)). The host writes no step for them, and the package exports no declaration.
 
-```ts
-import { Notifications } from '@zukhruf/sqlite-notify';
-import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
-
-{
-  using database = open(path, {
-    journal: new WriteAheadLog({ synchronous: 'full' }),
-  });
-  Notifications.install(database, { rows: 'keep' });
-}
-await using notifications = new Notifications({ path, clock: globalThis });
-```
-
-- `install` takes a `DatabaseSync` of the host. For `NotificationsThread`, open a connection of the host to the same file, install, and close it: a `DatabaseSync` cannot go to the thread.
-- `SqliteJobQueue.install` of `@zukhruf/sqlite-queue` installs these tables too, with the same `rows`: a queue on a file builds a `Notifications` on it.
-- `rows` is the host's choice. Give `'keep'`: a release that changes a table keeps the columns that both shapes have, and a listener keeps its rows.
-- The tables are a `SqliteDeclaration` of [`@zukhruf/schema-drift/sqlite`](../../schema-drift). `install` makes each missing object, rebuilds each stale table, and replaces each stale index. No release writes a migration. The package does not export the declaration: `install` also records the release, which an applied declaration would not.
-- The file records the version of the release that last installed the tables, in `zukhruf_notify_version`. The version comes from the `package.json` of the package: no person keeps a number ([ADR 0009](./docs/adr/0009-the-file-records-the-release-that-made-its-tables-and-an-older-release-leaves-them-alone.md)).
-- `install` on a file that records a later release changes nothing. The constructor on that file goes on with it as it is. A column that a release adds must be nullable or have a default, so that an older release can write the row.
-- The constructor on any other file checks the tables, and throws `SchemaDriftError` when an object is missing or stale, or when the tables fit but the file records no release. Tables that fit and record an earlier release are used as they are.
-- A file that records a later release, or records this release and fits, takes no write lock at `install`. Any other file takes it, and waits for it as long as the busy timeout of the host's connection.
+- `provision` runs once for each `SqliteDatabase`. A later `listen` or `notify` runs no query for it. A first `notify` inside `database.transaction` makes the tables in that transaction; its rollback drops them, the database forgets the provision, and the next `listen` or `notify` makes them again.
+- Make a first `notify` in a transaction in `database.transaction`, not in a `transaction` of [`@zukhruf/sqlite-transaction`](../transaction/README.md) or in a `BEGIN` of the host's own. The database learns only of the rollback of its own transaction: when the other one rolls back after the first `notify` made the tables, the database stays sure of tables that are gone, and every later `notify` on it throws SQLite's `no such table` until the host builds a new `SqliteDatabase` (#9381).
+- The declaration is named `@zukhruf/sqlite-notify/schema`. The database applies it as a `SqliteDeclaration` of [`@zukhruf/schema-drift/sqlite`](../../schema-drift), whose `apply` makes each missing object, rebuilds each stale table, and replaces each stale index. No release writes a migration.
+- Rows are `'keep'`, and the host cannot change them: a rebuild keeps the columns that both shapes have, a listener keeps its rows, and the queue keeps its next id in `sqlite_sequence`.
+- With `migrate: false` on the `SqliteDatabase`, the first `listen` or `notify` only checks the tables, and throws `SchemaDriftError` when an object is missing or stale.
+- `NotificationsThread` makes the tables in its thread, at the thread's first `listen` or `notify`, on the `SqliteDatabase` that the thread builds.
+- One release of the package works on a file. The file records no release ([ADR 0017](./docs/adr/0017-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)): a newer release brings the tables of an older file up to its shape at its first `listen` or `notify`, so run one version for each file, and restart a long-running process after an upgrade.
+- A file of 0.8.x has the table `zukhruf_notify_version`, which this release no longer declares. Its first `listen` or `notify` throws the `SchemaDriftError` of `@zukhruf/schema-drift`: `zukhruf_notify_version (table) is removed and has 1 rows`. Run `DROP TABLE zukhruf_notify_version` on the file once, or delete the file. The package has no step for it.
 
 ```sql
 CREATE TABLE zukhruf_notify_queue (
@@ -310,11 +289,6 @@ CREATE TABLE zukhruf_notify_channel (
   listener TEXT NOT NULL,
   PRIMARY KEY (channel, listener)
 ) STRICT, WITHOUT ROWID;
-
-CREATE TABLE zukhruf_notify_version (
-  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-  version TEXT NOT NULL
-) STRICT;
 ```
 
 - `AUTOINCREMENT` is required. A plain `INTEGER PRIMARY KEY` gives the ids of trimmed rows again, and a listener whose last id is higher never reads the new rows (research 20b T2).
@@ -339,18 +313,18 @@ What stays in this package:
 
 ## Errors
 
-| Error                                         | When                                                                                                                                                                                                                                                                                                                                       |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `UnavailableError`                            | The file is missing, or the system denies access to it. It is the class of `@zukhruf/sqlite-open`, which opens the connections: a `MissingError` or a `DeniedError` when the system says which. `cause` is the error of SQLite.                                                                                                            |
-| `QueueFullError`                              | `notify` finds `maxQueuedNotifications` rows that a listener has not read. Its message and `code` are Postgres's: `too many notifications in the NOTIFY queue`, `54000`. The transaction of the call does not commit.                                                                                                                      |
-| `UnsafeFolderError`                           | `listen` finds a socket folder that is not a folder, is a link, belongs to another user, or gives access to its group or others. `path` is the folder. It is the class of `@zukhruf/pipes`, which makes the folder.                                                                                                                        |
-| `RangeError`                                  | A channel or a payload that Postgres refuses, with Postgres's message: `channel name cannot be empty`, `channel name too long` (64 bytes or more), `payload string too long` (8000 bytes or more).                                                                                                                                         |
-| `DisposedError`                               | `listen`, `unlisten` or `notify` after dispose. .NET throws `ObjectDisposedException` for a call on a disposed object. A second dispose resolves.                                                                                                                                                                                          |
-| `TypeError`                                   | `database` is a database in memory.                                                                                                                                                                                                                                                                                                        |
-| `SchemaDriftError` of `@zukhruf/schema-drift` | The constructor, or the thread's at `create` and at each restart, found a table or an index missing or stale, or tables that record no release. `objects` names each object. The next step is the host's: call `Notifications.install` ([ADR 0014](./docs/adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md)). |
-| `Error` of the first `listen`                 | The listener's presence file stays locked for 1 second: `is locked already` while another program holds it as its owner, or `checked it without a pause` while other processes check it with no pause.                                                                                                                                     |
-| The error of SQLite                           | All other failures, for example `database is locked` when the busy timeout ends.                                                                                                                                                                                                                                                           |
-| `ConnectionLostError` of `@zukhruf/rpc`       | `NotificationsThread` only: a call was in flight when its thread ended. It is not sent again.                                                                                                                                                                                                                                              |
+| Error                                         | When                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnavailableError`                            | The file is missing, or the system denies access to it. It is the class of `@zukhruf/sqlite-open`, which opens the connections: a `MissingError` or a `DeniedError` when the system says which. `cause` is the error of SQLite.                                                                                                        |
+| `QueueFullError`                              | `notify` finds `maxQueuedNotifications` rows that a listener has not read. Its message and `code` are Postgres's: `too many notifications in the NOTIFY queue`, `54000`. The transaction of the call does not commit.                                                                                                                  |
+| `UnsafeFolderError`                           | `listen` finds a socket folder that is not a folder, is a link, belongs to another user, or gives access to its group or others. `path` is the folder. It is the class of `@zukhruf/pipes`, which makes the folder.                                                                                                                    |
+| `RangeError`                                  | A channel or a payload that Postgres refuses, with Postgres's message: `channel name cannot be empty`, `channel name too long` (64 bytes or more), `payload string too long` (8000 bytes or more).                                                                                                                                     |
+| `DisposedError`                               | `listen`, `unlisten` or `notify` after dispose. .NET throws `ObjectDisposedException` for a call on a disposed object. A second dispose resolves.                                                                                                                                                                                      |
+| `TypeError`                                   | `new Notifications` over a database in memory.                                                                                                                                                                                                                                                                                         |
+| `SchemaDriftError` of `@zukhruf/schema-drift` | The first `listen` or `notify` found a table or an index missing or stale on a `SqliteDatabase` with `migrate: false`, or found the `zukhruf_notify_version` of a 0.8.x file (see [The tables](#the-tables)). `notify` throws it synchronously. On `NotificationsThread` it rejects the call that met it. `objects` names each object. |
+| `Error` of the first `listen`                 | The listener's presence file stays locked for 1 second: `is locked already` while another program holds it as its owner, or `checked it without a pause` while other processes check it with no pause.                                                                                                                                 |
+| The error of SQLite                           | All other failures, for example `database is locked` when the busy timeout ends.                                                                                                                                                                                                                                                       |
+| `ConnectionLostError` of `@zukhruf/rpc`       | `NotificationsThread` only: a call was in flight when its thread ended. It is not sent again.                                                                                                                                                                                                                                          |
 
 The package throws its own errors. A host that needs its own error translates at its boundary, and keeps the error of the package as `cause`.
 
@@ -389,7 +363,7 @@ The package throws its own errors. A host that needs its own error translates at
 - [0012 The notifications run in a thread of their own](./docs/adr/0012-the-notifications-run-in-a-thread-of-their-own.md) (superseded in part by ADR 0016)
 - [0013 A clock that has attach waits for the thread](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md) (superseded in part by ADR 0016)
 - [0014 The host installs the tables, and the constructor only checks them](./docs/adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md) (superseded by ADRs 0015 to 0017)
-- [0015 `Notifications` takes a `SqliteDatabase` that the host built, and provisions its tables at its first `listen` or `notify`](./docs/adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md) (accepted, not built yet: [the paper](./docs/paper/README.md))
-- [0016 `NotificationsThread` is built with `new`, and its first call spawns the thread](./docs/adr/0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md) (accepted, not built yet)
-- [0017 The file records no release, and one release of the package works on a file](./docs/adr/0017-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md) (accepted, not built yet)
+- [0015 `Notifications` takes a `SqliteDatabase` that the host built, and provisions its tables at its first `listen` or `notify`](./docs/adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md) ([the paper](./docs/paper/README.md))
+- [0016 `NotificationsThread` is built with `new`, and its first call spawns the thread](./docs/adr/0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md)
+- [0017 The file records no release, and one release of the package works on a file](./docs/adr/0017-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)
 - [0018 Hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest](./docs/adr/0018-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md) (accepted, not built yet)

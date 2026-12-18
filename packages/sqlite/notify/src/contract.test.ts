@@ -4,11 +4,13 @@ import { ChildProcess } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { stat } from 'node:fs/promises';
+import type { DatabaseSync } from 'node:sqlite';
 import { describe, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
@@ -17,11 +19,39 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import { Notifications } from './index.ts';
 import {
   type ProgramForm,
-  addressesOf,
   hear,
+  listenerAddresses,
   startProgram,
 } from './testing/program.ts';
 import { NotificationsThread } from './thread/index.ts';
+
+/**
+ * The main thread's form over a connection of its own to the file, which its
+ * dispose closes after the notifications, as a host closes the connection
+ * that it built after the dispose of its store.
+ */
+class ConnectionClosingNotifications extends Notifications {
+  readonly #connection: DatabaseSync;
+
+  constructor(
+    path: string,
+    options: {
+      readonly clock: Clock;
+      readonly maxQueuedNotifications?: number;
+    },
+  ) {
+    const connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    super(new SqliteDatabase(connection), options);
+    this.#connection = connection;
+  }
+
+  override async [Symbol.asyncDispose](): Promise<void> {
+    await super[Symbol.asyncDispose]();
+    if (this.#connection.isOpen) this.#connection.close();
+  }
+}
 
 /**
  * The two forms of the notifications, which keep one contract. The thread's
@@ -34,28 +64,14 @@ const forms: readonly {
   make(options: {
     path: string;
     clock: Clock;
-  }): Promise<Notifications | NotificationsThread>;
+  }): Notifications | NotificationsThread;
 }[] = [
   {
     name: 'main thread',
-    make: async (options) => {
-      {
-        using database = open(options.path);
-        Notifications.install(database, { rows: 'keep' });
-      }
-      return new Notifications(options);
-    },
+    make: ({ path, ...options }) =>
+      new ConnectionClosingNotifications(path, options),
   },
-  {
-    name: 'thread',
-    make: (options) => {
-      {
-        using database = open(options.path);
-        Notifications.install(database, { rows: 'keep' });
-      }
-      return NotificationsThread.create(options);
-    },
-  },
+  { name: 'thread', make: (options) => new NotificationsThread(options) },
 ];
 
 describe('the contract with other programs', () => {
@@ -127,12 +143,12 @@ describe('the contract with other programs', () => {
       const path = `${folder.path}/app.sqlite`;
       // A listener on another channel keeps "before" from the trim; its clock
       // never moves, so it never writes its position.
-      await using keeper = await form.make({ path, clock: createClock() });
+      await using keeper = form.make({ path, clock: createClock() });
       await keeper.listen('other');
       await using sender = await startProgram(path, { signal: t.signal });
       sender.do({ do: 'notify', channel: 'jobs', payloads: ['before'] });
       await sender.printedOne((p) => p.event === 'sent');
-      await using listener = await form.make({ path, clock: createClock() });
+      await using listener = form.make({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');
 
@@ -150,7 +166,7 @@ describe('the contract with other programs', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
       // The clock never moves: the listener reads only on a wake.
-      await using listener = await form.make({ path, clock: createClock() });
+      await using listener = form.make({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');
       await using sender = await startProgram(path, { signal: t.signal });
@@ -173,11 +189,10 @@ describe('the contract with other programs', () => {
     using database = open(`${folder.path}/app.sqlite`, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    await using notifications = new Notifications({
-      database,
-      clock: createClock(),
-    });
+    await using notifications = new Notifications(
+      new SqliteDatabase(database),
+      { clock: createClock() },
+    );
     const heard = hear(notifications);
     await notifications.listen('jobs');
 
@@ -196,7 +211,7 @@ describe('the contract with other programs', () => {
   void it.each(forms, (form) =>
     test(`${form.name}: C6: the limits of a channel and a payload are Postgres limits in UTF-8 bytes, with its messages`, async () => {
       await using folder = await new TemporaryFiles().directory('notify-');
-      await using notifications = await form.make({
+      await using notifications = form.make({
         path: `${folder.path}/app.sqlite`,
         clock: createClock(),
       });
@@ -244,9 +259,7 @@ describe('the contract with other programs', () => {
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({
-      database,
+    await using sender = new Notifications(new SqliteDatabase(database), {
       clock: createClock(),
     });
 
@@ -304,7 +317,7 @@ describe('the contract with other programs', () => {
   void it.each(forms, (form) =>
     test(`${form.name}: C9: an instance that listens hears its own notification, with the pid of this program`, async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
-      await using notifications = await form.make({
+      await using notifications = form.make({
         path: `${folder.path}/app.sqlite`,
         clock: createClock(),
       });
@@ -324,17 +337,17 @@ describe('the contract with other programs', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
       await using sender = await startProgram(path, { signal: t.signal });
-      const listener = await form.make({ path, clock: createClock() });
+      const listener = form.make({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');
-      const [address] = addressesOf(path, process.pid);
+      const [address] = listenerAddresses(path, process.pid);
       assert.ok(address);
       sender.do({ do: 'notify', channel: 'jobs', payloads: ['first'] });
       await heard.count(1, { signal: t.signal });
 
       await listener[Symbol.asyncDispose]();
 
-      assert.deepEqual(addressesOf(path, process.pid), []);
+      assert.deepEqual(listenerAddresses(path, process.pid), []);
       await assert.rejects(stat(address), { code: 'ENOENT' });
       sender.do({ do: 'notify', channel: 'jobs', payloads: ['second'] });
       await sender.printedOne((p) => p.event === 'sent');
@@ -378,7 +391,7 @@ describe('the backstop on the clock', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
       const clock = createClock();
-      await using listener = await form.make({ path, clock });
+      await using listener = form.make({ path, clock });
       const heard = hear(listener);
       await listener.listen('jobs');
       await using sender = await startProgram(path, { signal: t.signal });
@@ -402,8 +415,10 @@ describe('the backstop on the clock', () => {
     });
     // One instance: its own listener reads on the microtask of the wake,
     // with no socket.
-    Notifications.install(database, { rows: 'keep' });
-    await using notifications = new Notifications({ database, clock });
+    await using notifications = new Notifications(
+      new SqliteDatabase(database),
+      { clock: clock },
+    );
     const heard = hear(notifications);
     await notifications.listen('jobs');
 
@@ -427,10 +442,10 @@ describe('the socket folder', () => {
     test(`${form.name}: a listener serves its socket in /tmp/zukhruf-sqlite-notify-<uid>, a folder of mode 0700, at a path of at most 70 bytes`, async () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
-      await using listener = await form.make({ path, clock: createClock() });
+      await using listener = form.make({ path, clock: createClock() });
       await listener.listen('jobs');
 
-      const [address] = addressesOf(path, process.pid);
+      const [address] = listenerAddresses(path, process.pid);
       const socketFolder = `/tmp/zukhruf-sqlite-notify-${process.getuid!()}`;
       assert.match(address!, new RegExp(`^${socketFolder}/[0-9a-f]{32}$`));
       assert.ok(Buffer.byteLength(address!) <= 70);

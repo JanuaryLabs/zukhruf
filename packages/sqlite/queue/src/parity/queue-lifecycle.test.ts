@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { type Clock, PgBoss, type UpdateQueueOptions } from 'pg-boss';
 
-import { TemporaryFiles } from '@zukhruf/fs';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from '../index.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // { retryLimit: undefined }, which pg-boss's types cannot hold under
 // exactOptionalPropertyTypes.
@@ -75,9 +73,10 @@ describe('queue lifecycle', () => {
           clock,
         }),
     );
+    using connection = open(':memory:');
+    const database = new SqliteDatabase(connection);
     const sqlite = observe(
-      (clock) =>
-        new SqliteJobQueue({ path: 'unused.sqlite', schedule: false, clock }),
+      (clock) => new SqliteJobQueue(database, { schedule: false, clock }),
     );
 
     assert.deepStrictEqual(sqlite, pgBoss);
@@ -90,9 +89,9 @@ describe('queue lifecycle', () => {
     });
   });
 
-  it('accepts each call before start on the database that its host installed, as pg-boss with migrate: false does', async () => {
+  it("accepts each call before start on its host's database, as pg-boss does on the schema its host made", async () => {
     const observed = await Parity.assertSameOnTheMainThread(
-      'The thread form owns its file and opens it at start(), so a call before start() meets "Database not opened", as pg-boss with its own connection does (the test "refuses SQL before start … when it owns its database").',
+      'The thread form opens its file in its thread at start(), so a call before start() meets "Database not opened", as pg-boss with its own connection does (node_modules/pg-boss/dist/db.js:112).',
       async ({ queue }) => ({
         createQueue: await outcome(() => queue.createQueue('early')),
         send: typeof (await queue.send('early', { n: 1 })),
@@ -134,70 +133,16 @@ describe('queue lifecycle', () => {
     });
   });
 
-  // No in-process oracle runs pg-boss on its own connection (that needs a
-  // Postgres server), so this pins pg-boss 12.39.0's message for it by
-  // citation: node_modules/pg-boss/dist/db.js:112.
-  it('refuses SQL before start and after a closing stop when it owns its database, and reopens it on restart', async () => {
-    await using dir = await new TemporaryFiles().directory('queue-owned-');
-    {
-      using installing = open(join(dir.path, 'queue.sqlite'));
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({
-      path: join(dir.path, 'queue.sqlite'),
-      schedule: false,
-    });
-    try {
-      const beforeStart = await outcome(() => queue.createQueue('jobs'));
-      await queue.start();
-      await queue.createQueue('jobs');
-      const whileStarted = await outcome(() => queue.send('jobs', { n: 1 }));
-      // A bare stop() closes it: pg-boss's close defaults to true
-      // (node_modules/pg-boss/dist/index.js:273).
-      await queue.stop();
-      const afterClose = await outcome(() => queue.send('jobs', { n: 1 }));
-      await queue.start();
-      const afterRestart = await outcome(() => queue.send('jobs', { n: 2 }));
-      // Stopped without closing, a later closing stop still closes it
-      // (node_modules/pg-boss/dist/index.js:278-286).
-      await queue.stop({ close: false });
-      const afterKeepOpen = await outcome(() => queue.send('jobs', { n: 3 }));
-      await queue.stop();
-      const afterLateClose = await outcome(() => queue.send('jobs', { n: 4 }));
-
-      const notOpened =
-        'AssertionError: Database not opened. Call start() before using pg-boss, or again after stop().';
-      assert.deepStrictEqual(
-        {
-          beforeStart,
-          whileStarted,
-          afterClose,
-          afterRestart,
-          afterKeepOpen,
-          afterLateClose,
-        },
-        {
-          beforeStart: notOpened,
-          whileStarted: 'resolved',
-          afterClose: notOpened,
-          afterRestart: 'resolved',
-          afterKeepOpen: 'resolved',
-          afterLateClose: notOpened,
-        },
-      );
-    } finally {
-      await queue.stop({ graceful: false, close: true });
-    }
-  });
-
   // pg-boss returns its #startingPromise to a start that comes while one
   // runs (node_modules/pg-boss/dist/index.js:141-146).
   it('rejects a start that comes during a failing start with the same error', async () => {
-    await using dir = await new TemporaryFiles().directory('queue-start-');
-    const queue = new SqliteJobQueue({
-      path: join(dir.path, 'missing', 'queue.sqlite'),
-      schedule: false,
-    });
+    // A database that only checks, with no tables: each start fails its
+    // provision with SchemaDriftError.
+    using connection = open(':memory:');
+    const queue = new SqliteJobQueue(
+      new SqliteDatabase(connection, { migrate: false }),
+      { schedule: false },
+    );
     try {
       const [first, second] = await Promise.all([
         outcome(() => queue.start()),
@@ -207,7 +152,7 @@ describe('queue lifecycle', () => {
       assert.notEqual(first, 'resolved');
       assert.equal(second, first);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -238,30 +183,40 @@ describe('queue lifecycle', () => {
   // index.js:162-197, 260-265 (12.37.0): PGlite cannot fail a start without an
   // assertion, so this has no pg-boss run beside it.
   it('tries start() again after a failure that is not an assertion, warns once, and stop() ends the wait', async () => {
-    await using dir = await new TemporaryFiles().directory('queue-start-');
-    const path = join(dir.path, 'missing', 'queue.sqlite');
-    const exhausted = new SqliteJobQueue({ path, schedule: false });
+    // Databases that only check, with no tables: each attempt fails its
+    // provision with SchemaDriftError.
+    using exhaustedConnection = open(':memory:');
+    const exhausted = new SqliteJobQueue(
+      new SqliteDatabase(exhaustedConnection, { migrate: false }),
+      { schedule: false },
+    );
     const warnings: unknown[] = [];
     exhausted.on('warning', (warning) => warnings.push(warning));
-    const stopped = new SqliteJobQueue({ path, schedule: false });
+    using stoppedConnection = open(':memory:');
+    const stopped = new SqliteJobQueue(
+      new SqliteDatabase(stoppedConnection, { migrate: false }),
+      { schedule: false },
+    );
     try {
       const started = performance.now();
       const twice = await outcome(() => exhausted.start({ attempts: 2 }));
       const waited = performance.now() - started;
 
       // The stop comes with the warning of the first failed attempt, before
-      // its wait, and the folder exists after it: a second attempt would
-      // open the file, so only the stop's cancel keeps the start failed. A
-      // stop that came after the folder would race the real 1 s wait (#7349).
+      // its wait, and the tables exist after it: a second attempt would find
+      // them, so only the stop's cancel keeps the start failed. A stop that
+      // came after the tables would race the real 1 s wait (#7349).
       const stopping = Promise.withResolvers<void>();
       stopped.on('warning', () => {
         stopped
-          .stop({ graceful: false, close: true })
+          .stop({ graceful: false })
           .then(stopping.resolve, stopping.reject);
       });
       const waiting = outcome(() => stopped.start({ attempts: 5 }));
       await stopping.promise;
-      await mkdir(join(dir.path, 'missing'));
+      await new SqliteJobQueue(new SqliteDatabase(stoppedConnection), {
+        schedule: false,
+      }).getQueues();
       const cancelled = await waiting;
 
       assert.notEqual(twice, 'resolved');
@@ -278,8 +233,8 @@ describe('queue lifecycle', () => {
       );
       assert.equal(cancelled, twice);
     } finally {
-      await exhausted.stop({ graceful: false, close: true });
-      await stopped.stop({ graceful: false, close: true });
+      await exhausted.stop({ graceful: false });
+      await stopped.stop({ graceful: false });
     }
   });
 

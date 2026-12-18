@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 describe('Parity', () => {
   it('runs the scenario on each backend and resolves to the shared observation', async () => {

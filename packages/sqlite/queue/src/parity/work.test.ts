@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { type Clock, PgBoss, fromPglite, systemClock } from 'pg-boss';
 
 import { untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -13,8 +14,8 @@ import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { ParityRun } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 describe('workers', () => {
   it('validate work arguments the way pg-boss does, before the stopped check', async () => {
@@ -362,10 +363,8 @@ describe('workers', () => {
     );
     const sqliteClock = settableClock();
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
     const sqlite = await fetchedNext(
-      new SqliteJobQueue({
-        database,
+      new SqliteJobQueue(new SqliteDatabase(database), {
         clock: sqliteClock.clock,
         schedule: false,
         supervise: false,

@@ -2,13 +2,13 @@
 
 A program sends jobs to a queue, and workers do the jobs later, also after the program restarts. [pg-boss](https://github.com/timgit/pg-boss) is a job queue that keeps its jobs in Postgres. A program that has no Postgres server, for example a desktop app or a CLI, cannot use it. This package keeps the jobs in one SQLite file through `node:sqlite`, and gives the API of pg-boss: the same method names, the same options, the same results and the same errors. The API is a declared subset of pg-boss: 19 methods of `PgBoss`.
 
-Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: an older release leaves a newer file alone ([ADR 0006](./docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), and `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
+Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: one release of the package works on a queue file, where pg-boss lets an older release run on a newer schema ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), and `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
 ## Use it
 
-This project is an experiment. It uses `node:sqlite`, pg-boss for its types and some of its values, and [`@zukhruf/sqlite-notify`](../notify/README.md) for the notify queues.
+This project is an experiment. It uses `node:sqlite`, pg-boss for its types and some of its values, [`@zukhruf/sqlite-notify`](../notify/README.md) for the notify queues, and the `SqliteDatabase` of [`@zukhruf/database`](../../database/README.md) that the host builds over its connection.
 
 ```sh
 npm install @zukhruf/sqlite-queue
@@ -19,18 +19,18 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { open } from '@zukhruf/sqlite-open';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { type JobQueue, SqliteJobQueue } from '@zukhruf/sqlite-queue';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'queue-'));
-const path = join(scratch.path, 'jobs.sqlite');
-{
-  using database = open(path);
-  SqliteJobQueue.install(database, { rows: 'keep' });
-}
-const queue: JobQueue = new SqliteJobQueue({ path });
+using connection = open(join(scratch.path, 'jobs.sqlite'), {
+  journal: new WriteAheadLog({ synchronous: 'full' }),
+});
+connection.exec('PRAGMA busy_timeout = 0');
+const queue: JobQueue = new SqliteJobQueue(new SqliteDatabase(connection));
 queue.on('error', (error) => console.error(error));
-await queue.start();
+await queue.start(); // the first call makes the tables
 await queue.createQueue('email', { retryLimit: 2 });
 await queue.send('email', { to: 'ada@example.com' });
 
@@ -59,10 +59,11 @@ const queue: JobQueue = new PgBoss(process.env.DATABASE_URL);
 
 ## The rules
 
-- The host installs the tables before the first `start()` (see "Install the tables"). `start()` only checks them.
-- `new SqliteJobQueue({ path })` owns the database file. `start()` opens it and checks the tables, and `stop()` closes it. Its write-ahead log syncs each commit to the disk, so a job that `send` acknowledged survives a power loss, as on Postgres. On macOS the sync is a plain `fsync()`, as Postgres's default there, so a drive's own cache can still lose it ([ADR 0005](./docs/adr/0005-the-queue-keeps-the-durability-of-pg-boss.md)).
-- `new SqliteJobQueue({ database })` uses a `DatabaseSync` that the caller opened. The caller closes it. The queue does not set the busy timeout of that connection. Open it with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` of `@zukhruf/sqlite-open`. It sets a busy timeout of 5000 ms, and syncs each commit to the disk, as Postgres does for pg-boss ([ADR 0005](./docs/adr/0005-the-queue-keeps-the-durability-of-pg-boss.md)).
-- A queue in memory takes a `database` that the host opened with `open(':memory:')` and installed. The constructor refuses a `path` of `':memory:'` or `''`, because no host can install the tables of a database that only the queue's own connection sees.
+- `new SqliteJobQueue(database, options?)` takes a `SqliteDatabase` that the host built over its connection, one for each connection, as pg-boss takes the `db` of its host. The constructor runs no query. The host closes the connection: `stop()` closes nothing ([ADR 0012](./docs/adr/0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md)).
+- Open the queue file as the example does. `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })` of `@zukhruf/sqlite-open` syncs each commit to the disk, so a job that `send` acknowledged survives a power loss, as on Postgres. On macOS the sync is a plain `fsync()`, as Postgres's default there, so a drive's own cache can still lose it ([ADR 0005](./docs/adr/0005-the-queue-keeps-the-durability-of-pg-boss.md)). Then `PRAGMA busy_timeout = 0`: a write that meets the lock of another process then waits on the event loop, and does not block the thread ([ADR 0009](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md)). Set it after the open, because the open's own step to the write-ahead log spends the timeout of the open.
+- The first call, `start()` or any other, makes the queue's tables (see "The tables").
+- One version of the package works on a queue file. Restart a long-running process after an upgrade ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)).
+- A queue in memory is `new SqliteJobQueue(new SqliteDatabase(open(':memory:')))`. Its first call makes its tables.
 - The other options are the options of pg-boss with the same names: `clock`, `supervise`, `superviseIntervalSeconds`, `monitorIntervalSeconds`, `maintenanceIntervalSeconds`, `queueCacheIntervalSeconds`, `warningQueueSize`, `useListenNotify`, `schedule`, `cronMonitorIntervalSeconds`, `cronWorkerIntervalSeconds` and `clockMonitorIntervalSeconds`. The defaults are the defaults of pg-boss.
 - The types of the options, the jobs and the results come from pg-boss. Import them from `pg-boss`, for example `import type { Job, SendOptions } from 'pg-boss'`.
 - Job data is `unknown`. `work()` gives each handler `Job<unknown>`, and `findJobs()` gives `FoundJob<unknown>`. Validate the data that you read.
@@ -77,17 +78,12 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { open } from '@zukhruf/sqlite-open';
-import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 
 await using scratch = await mkdtempDisposable(join(tmpdir(), 'queue-'));
-const path = join(scratch.path, 'jobs.sqlite');
-{
-  using database = open(path);
-  SqliteJobQueue.install(database, { rows: 'keep' });
-}
-await using queue = new SqliteJobQueueThread({ path });
+await using queue = new SqliteJobQueueThread({
+  path: join(scratch.path, 'jobs.sqlite'),
+});
 queue.on('error', (error) => console.error(error));
 await queue.start();
 await queue.createQueue('email');
@@ -108,8 +104,8 @@ send to { to: 'ada@example.com' }
 ```
 
 - It is a `JobQueue`, as `SqliteJobQueue` and `PgBoss` are, and it is `AsyncDisposable`. It emits `error`, `warning`, `wip` and `stopped`.
-- It takes the options of `SqliteJobQueue` without `database`, because a `DatabaseSync` cannot go to another thread, and `path` is necessary. `resourceLimits` sets the limits of the thread's heap and stack, as `new Worker` does. Node reads `--max-old-space-size` once for the process, so with that flag, also in `NODE_OPTIONS`, the thread's `maxOldGenerationSizeMb` does not apply.
-- `start()` starts the thread, opens the file with `synchronous` FULL and starts the engine. When it fails, it rejects and leaves no thread. `stop({ close: true })`, the default, and the dispose end the thread and wait for its exit.
+- It takes `path` and the options of `SqliteJobQueue`, because a `DatabaseSync` cannot go to another thread. The thread opens the file and builds its own `SqliteDatabase` over it ([ADR 0014](./docs/adr/0014-the-thread-form-takes-the-path-and-builds-its-database-inside-its-thread.md)). `resourceLimits` sets the limits of the thread's heap and stack, as `new Worker` does. Node reads `--max-old-space-size` once for the process, so with that flag, also in `NODE_OPTIONS`, the thread's `maxOldGenerationSizeMb` does not apply.
+- `start()` starts the thread, opens the file with `synchronous` FULL and `busy_timeout` 0, and starts the engine, whose first call makes the tables. The host makes no connection for them. When it fails, it rejects and leaves no thread. `stop({ close: true })`, the default, and the dispose end the thread, which closes its connection, and wait for its exit.
 - The `work()` handlers run on the host. The engine in the thread gives each batch to the handler, and a job's `signal` aborts on the host when the engine aborts it.
 - With `systemClock`, or no clock, the engine uses the timers of its thread. Any other clock is the host's: the engine arms each timer on it, and reads its time. A `TestClock` waits in `tick()` for the statements of the engine, as for the statements of pg-boss, from the start of `start()` to the stop, and for a thread that opens, at the first start or a restart: a tick past the 1 s backoff of a restart returns once the new thread runs and the calls that waited for it have answered.
 - The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`, so `sqliteResultCode` reads it as on the main thread.
@@ -126,39 +122,23 @@ A queue with `notify: true` wakes its workers when a job comes, so they do not w
 - The channel is the channel of pg-boss, `pgboss_454650302e472074f72063fd`, and the payload is the queue name.
 - With `useListenNotify`, `start()` listens on the channel. Each `SqliteJobQueue` that listens on the same file wakes the workers of the queue that the payload names, also in another program. The instance that sent the job also hears it.
 - The poll of pg-boss stays. A worker of a notify queue fetches at least every `notifyPollingIntervalSeconds`, 30 by default.
-- When the listen fails, the queue emits the warning of pg-boss, `listen_notify_unavailable`, and the workers poll.
-- On a queue file, `SqliteJobQueue.install` makes the tables of `sqlite-notify`, which start with `zukhruf_notify_`, and `start()` checks them. `stop()` stops the listen.
+- The listen of `start()` makes the tables of `sqlite-notify` on its first call, so it waits up to 30 s for the write lock of another process, as the first call does (see [The tables](#the-tables)). When the listen fails, the queue emits the warning of pg-boss, `listen_notify_unavailable`, and the workers poll.
+- On a queue file, `start()` builds a `Notifications` of `sqlite-notify` over the same `SqliteDatabase`. Its first listen or notify makes the tables of `sqlite-notify`, which start with `zukhruf_notify_`. `stop()` stops the listen.
+- A send that notifies runs in a transaction of the `SqliteDatabase`. When it rolls back after it made the tables of `sqlite-notify`, the database forgets them, and the next listen or notify makes them again. In a transaction of the host, the send runs in a savepoint of it, and a rollback of the host's own `BEGIN` after the first notify on a file leaves the database sure of tables that are gone (#9381).
 - A database in memory has no file that another program can open. A send there wakes only the workers of the same `SqliteJobQueue`, when it listens.
-- A send before `start()`, on a `database` of the caller, does not notify. pg-boss notifies there. The other instances find the job at their poll.
+- A send before `start()` does not notify. pg-boss notifies there. The other instances find the job at their poll.
 
-## Install the tables
+## The tables
 
-The host makes the tables of the queue with `SqliteJobQueue.install(database, { rows })`, when it chooses: at deploy, at its own start, or from its own tool. `start()` runs no DDL: it only checks the file, as pg-boss's `start()` does with `migrate: false` ([ADR 0010](./docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md)).
+The first call of a queue, `start()` or any other, makes its tables in the host's database through `database.provision(…, { rows: 'keep' })`, and every later call finds them made ([ADR 0012](./docs/adr/0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md)). pg-boss's `start()` migrates as well. The rows are `'keep'`: the file keeps the jobs and the schedules, and a release that changes a table keeps the columns that both shapes have ([ADR 0004](./docs/adr/0004-the-schema-is-a-declaration-and-keeps-the-jobs.md)). A host that wants a fresh queue deletes its file.
 
-```ts
-import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
-import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
-
-{
-  using database = open(path, {
-    journal: new WriteAheadLog({ synchronous: 'full' }),
-  });
-  SqliteJobQueue.install(database, { rows: 'keep' });
-}
-const queue = new SqliteJobQueue({ path });
-await queue.start();
-```
-
-- `install` takes a `DatabaseSync` of the host. For `SqliteJobQueueThread`, open a connection of the host to the same file, install, and close it: a `DatabaseSync` cannot go to the thread.
-- `install` also installs the tables of [`@zukhruf/sqlite-notify`](../notify/README.md#the-tables) with the same `rows`, because `start()` on a file builds a `Notifications` on it. The host makes one call.
-- `rows` is the host's choice. Give `'keep'`: the file keeps the jobs and the schedules, and a release that changes a table keeps the columns that both shapes have ([ADR 0004](./docs/adr/0004-the-schema-is-a-declaration-and-keeps-the-jobs.md)).
-- The schema is a `SqliteDeclaration` of [`@zukhruf/schema-drift/sqlite`](../../schema-drift). `install` makes each missing object, rebuilds each stale table, and replaces each stale index. The package does not export the declaration: `install` also records the release, which an applied declaration would not.
-- No release writes a migration. The file records the version of the release that last installed the schema, and the version comes from the package itself: no person keeps a number ([ADR 0006](./docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md)).
-- `install` on a file that records a later release changes nothing. `start()` on that file goes on with it as it is, as pg-boss does on a newer schema.
-- `start()` on any other file checks the tables, and throws `SchemaDriftError` when an object is missing or stale, or when the tables fit but the file records no release. Tables that fit and record an earlier release start as they are.
-- When a kept row does not fit the declared table, `install` fails with the error of SQLite, and the file stays as it was.
-- When `pgboss_queue` is stale, the rebuild turns foreign keys off around its own transaction. Do not call `install` in a transaction of your own.
-- `install` takes the write lock of the file when it changes it, and waits for it as long as the busy timeout of the host's connection.
+- A database built with `new SqliteDatabase(connection, { migrate: false })` only checks. The first call throws `SchemaDriftError` when an object is missing or stale, and changes nothing. A host that keeps DDL out of its app builds its app's database so, and its deploy step builds one with the default and calls any method, for example `getQueues()`.
+- The schema is a declaration of [`@zukhruf/schema-drift`](../../schema-drift) named `@zukhruf/sqlite-queue/schema`. The package does not export it.
+- The file records no release, and no release writes a migration ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)). A newer release brings an older file up to date at its first call. An older release on a newer file rebuilds the file to its own shape, and the newer process then fails on its next write that names a column of its own, until it restarts. So run one version of the package on a file.
+- A file of 0.8.x: the first call rebuilds `pgboss_version` without its `version` column, and keeps the cron claim and every job. The tables of `sqlite-notify` on that file hold `zukhruf_notify_version`, which the notifications of this release refuse with `SchemaDriftError` (`removed`, 1 row): a send to a notify queue on the file fails, and a start with `useListenNotify` warns `listen_notify_unavailable`. Run `DROP TABLE zukhruf_notify_version` on the file once, or delete the file, which loses the jobs that still wait in it.
+- When a kept row does not fit the declared table, the first call fails with the error of SQLite, and the file stays as it was.
+- When `pgboss_queue` is stale, schema-drift turns foreign keys off around its rebuild, which SQLite cannot do inside a transaction. Do not make the first call in a transaction of your own: there it fails before it changes the file.
+- The first call takes the write lock of the file only when it changes it. While the queue starts or runs, it waits up to 30 s for the lock of another process, as pg-boss runs its `create` plan in `locked()`. Outside them it fails at once with `SQLITE_BUSY`, as every write does there ([ADR 0009](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md)).
 
 ## Schedules
 
@@ -197,15 +177,15 @@ Other methods of `PgBoss` are not in the subset, for example `getQueue`, `getJob
 
 ## Errors
 
-| Error                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DatabaseError`                               | The same refusal that Postgres gives pg-boss, with its message and its SQLSTATE in `code`. For example `23503` for a dead letter queue that does not exist, `22P05` for `\u0000` in a JSON value, `23505`.                                                                                                                                                                                                                                                    |
-| `UnsupportedStartAfterError`                  | A `startAfter` string outside the forms that this package resolves: a `Date`, seconds, an ISO 8601 date time or duration, or Postgres interval units with integer amounts.                                                                                                                                                                                                                                                                                    |
-| The `Error` or `AssertionError` of pg-boss    | A refused argument, with the message that pg-boss gives. For example `Workers are disabled. pg-boss is stopped`.                                                                                                                                                                                                                                                                                                                                              |
-| `SchemaDriftError` of `@zukhruf/schema-drift` | `start()` found an object of the queue, or on a file one of `@zukhruf/sqlite-notify`, missing or stale, or tables that record no release. `objects` names each object. The next step is the host's: call `SqliteJobQueue.install` ([ADR 0010](./docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md)).                                                                                                                                   |
-| `SQLITE_BUSY` of SQLite (`errcode` 5)         | Another process holds the write lock, and `createQueue`, `deleteQueue`, or the supervisor's expiry, count cache or deletion waited 30 s for it, as pg-boss's `lock_timeout` in its `locked()` and `transaction()` plans; or `stop()` ended the wait of a write; or a write ran in a read transaction of the caller, which cannot wait ([ADR 0009](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md)). |
-| The error of SQLite                           | All other failures.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `ConnectionLostError` of `@zukhruf/rpc`       | The thread form only: a call was in flight when its thread ended. It is not sent again.                                                                                                                                                                                                                                                                                                                                                                       |
+| Error                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DatabaseError`                               | The same refusal that Postgres gives pg-boss, with its message and its SQLSTATE in `code`. For example `23503` for a dead letter queue that does not exist, `22P05` for `\u0000` in a JSON value, `23505`.                                                                                                                                                                                                                                                                                |
+| `UnsupportedStartAfterError`                  | A `startAfter` string outside the forms that this package resolves: a `Date`, seconds, an ISO 8601 date time or duration, or Postgres interval units with integer amounts.                                                                                                                                                                                                                                                                                                                |
+| The `Error` or `AssertionError` of pg-boss    | A refused argument, with the message that pg-boss gives. For example `Workers are disabled. pg-boss is stopped`.                                                                                                                                                                                                                                                                                                                                                                          |
+| `SchemaDriftError` of `@zukhruf/schema-drift` | The first call, on a database built with `migrate: false`, found an object of the queue missing or stale; or the notifications of `@zukhruf/sqlite-notify` refused the tables of the file at a send to a notify queue. `objects` names each object ([ADR 0012](./docs/adr/0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md)).                                                                                               |
+| `SQLITE_BUSY` of SQLite (`errcode` 5)         | Another process holds the write lock, and the first call's provision, `createQueue`, `deleteQueue`, or the supervisor's expiry, count cache or deletion waited 30 s for it, as pg-boss's `lock_timeout` in its `locked()` and `transaction()` plans; or `stop()` ended the wait of a write; or a write ran in a read transaction of the caller, which cannot wait ([ADR 0009](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md)). |
+| The error of SQLite                           | All other failures.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `ConnectionLostError` of `@zukhruf/rpc`       | The thread form only: a call was in flight when its thread ended. It is not sent again.                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Code that runs on both engines examines `code`, not the class. On Postgres, the error comes from the driver, not from this package, and `instanceof DatabaseError` is false. The `code` is the same on both engines.
 
@@ -319,7 +299,7 @@ type ListedQueue = Omit<
   singletonsActive: (string | null)[] | null; // null for a job with no key
 };
 
-interface SqliteJobQueueSettings
+interface SqliteJobQueueOptions
   extends
     Pick<
       MaintenanceOptions,
@@ -341,10 +321,6 @@ interface SqliteJobQueueSettings
   useListenNotify?: boolean; // default: false
 }
 
-// The queue file, or a connection that the caller opened and closes.
-type SqliteJobQueueOptions = SqliteJobQueueSettings &
-  ({ path: string } | { database: DatabaseSync });
-
 // The events are error, warning, wip and stopped, with the payloads of pg-boss.
 class SqliteJobQueue
   extends EventEmitter<
@@ -352,15 +328,9 @@ class SqliteJobQueue
   >
   implements JobQueue
 {
-  // Makes the tables in the host's database and records this release; a
-  // file that records a later release stays as it is.
-  static install(
-    database: DatabaseSync,
-    options: { readonly rows: Rows },
-  ): void;
-  // A string is the path of the queue file: new SqliteJobQueue(path) is
-  // new SqliteJobQueue({ path }). Refuses ':memory:' and ''.
-  constructor(options: string | SqliteJobQueueOptions);
+  // The SqliteDatabase of @zukhruf/database/sqlite that the host built over
+  // its connection. Runs no query: the first call makes the tables.
+  constructor(database: SqliteDatabase, options?: SqliteJobQueueOptions);
   send<TData extends object>(
     name: string,
     data?: TData | null,
@@ -418,7 +388,7 @@ class TimekeeperWarning extends Error {
 
 ```ts
 // @zukhruf/sqlite-queue/thread
-interface SqliteJobQueueThreadOptions extends SqliteJobQueueSettings {
+interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
   path: string;
   resourceLimits?: ResourceLimits; // node:worker_threads
 }
@@ -432,8 +402,6 @@ class SqliteJobQueueThread
   constructor(options: SqliteJobQueueThreadOptions);
 }
 ```
-
-`src/several-processes.test.ts` opens the queue file with the string form, `new SqliteJobQueue(path)`.
 
 ## Documentation
 
@@ -454,10 +422,10 @@ class SqliteJobQueueThread
 - [0009 A write that meets the lock of another process waits for it off the thread, until stop()](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md) (changed in part by ADR 0012)
 - [0010 The host installs the tables, and start() only checks them](./docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md) (superseded by ADRs 0012 to 0014)
 - [0011 fetch() and work() take no sort options](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)
-- [0012 The queue takes a SqliteDatabase that the host built, and provisions its tables at its first operation](./docs/adr/0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md) (accepted, not built yet: [the paper](./docs/paper/README.md))
-- [0013 The file records no release, and one release of the package works on a file](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md) (accepted, not built yet)
-- [0014 The thread form takes the path, and builds its database inside its thread](./docs/adr/0014-the-thread-form-takes-the-path-and-builds-its-database-inside-its-thread.md) (accepted, not built yet)
-- [0015 Hosts move with a migration of @zukhruf/nx that rewrites each call it can prove, and logs the rest](./docs/adr/0015-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md) (accepted, not built yet)
+- [0012 The queue takes a SqliteDatabase that the host built, and provisions its tables at its first operation](./docs/adr/0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md)
+- [0013 The file records no release, and one release of the package works on a file](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)
+- [0014 The thread form takes the path, and builds its database inside its thread](./docs/adr/0014-the-thread-form-takes-the-path-and-builds-its-database-inside-its-thread.md)
+- [0015 Hosts move with a migration of @zukhruf/nx that rewrites each call it can prove, and logs the rest](./docs/adr/0015-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)
 
 ## Development
 

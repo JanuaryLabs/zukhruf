@@ -5,7 +5,7 @@ import { type Clock, Latch, WaitGroup } from '@zukhruf/async';
 import { isErrno } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 
-import { ListenerPresence } from './listener-presence.ts';
+import { ListenerPresenceFile } from './listener-presence.ts';
 
 /** A listener as a sender reads it from its row. */
 export interface Addressed {
@@ -66,7 +66,7 @@ export class Wakes {
       this.#dead.delete(id);
       this.#removeFile(address);
       this.#track(
-        ListenerPresence.removeIfEnded(this.#database, id, this.#clock),
+        new ListenerPresenceFile(this.#database, id).removeIfEnded(this.#clock),
       );
     }
   }
@@ -121,7 +121,7 @@ export class Wakes {
   #mayLive(id: string, error: NoServerError): boolean {
     if (process.platform === 'linux' || !isErrno(error.cause, 'ECONNREFUSED'))
       return false;
-    return ListenerPresence.lives(this.#database, id);
+    return new ListenerPresenceFile(this.#database, id).lives();
   }
 
   // A killed listener's socket file stays (research 20a P1); the sender that

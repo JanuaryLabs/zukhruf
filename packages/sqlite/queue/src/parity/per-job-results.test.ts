@@ -5,8 +5,8 @@ import type { FoundJob } from '../index.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // An output with each serialized error's stack replaced by whether it was
 // there, since stacks differ by backend and line.

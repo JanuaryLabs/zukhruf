@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
@@ -16,7 +17,8 @@ import {
   Notifications,
   UnavailableError,
 } from './index.ts';
-import { addressesOf, hear, startProgram } from './testing/program.ts';
+import { hear, listenerAddresses, startProgram } from './testing/program.ts';
+import { NotificationsThread } from './thread/index.ts';
 
 const numbered = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`);
@@ -31,23 +33,25 @@ describe('other programs fail', () => {
     killed.do({ do: 'listen', channel: 'jobs' });
     await alive.printedOne((p) => p.event === 'listened');
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     assert.ok((await stat(address)).isSocket());
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock: createClock() });
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock: createClock() },
+    );
     const errors = hear(sender).errors;
 
     let sent = 0;
     await waitFor(
       () => {
         sender.notify('jobs', `n${sent++}`);
-        assert.deepEqual(addressesOf(path, killed.pid), []);
+        assert.deepEqual(killed.addresses(), []);
       },
       { signal: t.signal },
     );
@@ -129,11 +133,13 @@ describe('other programs fail', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     // The clock never moves, so only wakes deliver.
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock: createClock() });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: createClock() },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     await using sender = await startProgram(path, { signal: t.signal });
@@ -155,11 +161,13 @@ describe('other programs fail', () => {
   test('a sender program that woke a listener and never disposed exits on its own', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock: createClock() });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: createClock() },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     await using sender = await startProgram(path, { signal: t.signal });
@@ -179,11 +187,13 @@ describe('dispose and unlisten', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     // The clock never moves, so only the wake delivers.
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock: createClock() });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: createClock() },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     await using sender = await startProgram(path, { signal: t.signal });
@@ -200,19 +210,18 @@ describe('dispose and unlisten', () => {
   test('unlisten stops the channel at once; the last unlisten removes the rows and the socket file; repeated calls do nothing', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using notifications = new Notifications({
-      path,
-      clock: createClock(),
+    using connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    await using notifications = new Notifications(
+      new SqliteDatabase(connection),
+      { clock: createClock() },
+    );
     const heard = hear(notifications);
     await notifications.listen('jobs');
     await notifications.listen('jobs');
     await notifications.listen('mail');
-    const [address] = addressesOf(path, process.pid);
+    const [address] = listenerAddresses(path, process.pid);
     assert.ok(address);
 
     // The unlisten waits behind a listen that is still running, and the wake
@@ -228,12 +237,12 @@ describe('dispose and unlisten', () => {
       (await heard.count(1, { signal: t.signal })).map((n) => n.payload),
       ['heard'],
     );
-    assert.equal(addressesOf(path, process.pid).length, 1);
+    assert.equal(listenerAddresses(path, process.pid).length, 1);
 
     await notifications.unlisten('news');
     await notifications.unlisten('mail');
 
-    assert.deepEqual(addressesOf(path, process.pid), []);
+    assert.deepEqual(listenerAddresses(path, process.pid), []);
     await assert.rejects(stat(address), { code: 'ENOENT' });
     notifications.notify('mail', 'after');
     await new Promise(setImmediate);
@@ -247,14 +256,13 @@ describe('dispose and unlisten', () => {
   test('two listen calls at once register one listener row, and each channel gets its notifications', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using notifications = new Notifications({
-      path,
-      clock: createClock(),
+    using connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    await using notifications = new Notifications(
+      new SqliteDatabase(connection),
+      { clock: createClock() },
+    );
     const heard = hear(notifications);
 
     await Promise.all([
@@ -264,7 +272,7 @@ describe('dispose and unlisten', () => {
     notifications.notify('jobs', 'job');
     notifications.notify('mail', 'letter');
 
-    assert.equal(addressesOf(path, process.pid).length, 1);
+    assert.equal(listenerAddresses(path, process.pid).length, 1);
     assert.deepEqual(
       (await heard.count(2, { signal: t.signal })).map((n) => n.payload),
       ['job', 'letter'],
@@ -272,26 +280,23 @@ describe('dispose and unlisten', () => {
     assert.deepEqual(heard.errors, []);
   });
 
-  test('{ path } closes its own connection at dispose; { database } leaves the caller connection open', async () => {
+  test("dispose closes the listener's own connection and leaves the host's connection open", async () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    const borrowed = new Notifications({ database, clock: createClock() });
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    const owned = new Notifications({ path, clock: createClock() });
+    const notifications = new Notifications(new SqliteDatabase(database), {
+      clock: createClock(),
+    });
+    await notifications.listen('jobs');
+    notifications.notify('jobs', 'email');
 
-    await borrowed[Symbol.asyncDispose]();
-    await owned[Symbol.asyncDispose]();
+    await notifications[Symbol.asyncDispose]();
 
     assert.equal(database.prepare('SELECT 1 AS one').get()?.['one'], 1);
-    // The owned connection is closed, so its file has no WAL connection left
-    // but the caller's: the caller can switch the journal.
+    // The listener's connection is closed, so the file has no WAL connection
+    // left but the host's: the host can switch the journal.
     assert.equal(
       database.prepare('PRAGMA journal_mode = DELETE').get()?.['journal_mode'],
       'delete',
@@ -302,12 +307,10 @@ describe('dispose and unlisten', () => {
 describe('errors', () => {
   test('a call after dispose throws DisposedError, and a second dispose resolves', async () => {
     await using folder = await new TemporaryFiles().directory('notify-');
-    {
-      using installing = open(`${folder.path}/app.sqlite`);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    const notifications = new Notifications({
-      path: `${folder.path}/app.sqlite`,
+    using connection = open(`${folder.path}/app.sqlite`, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    const notifications = new Notifications(new SqliteDatabase(connection), {
       clock: createClock(),
     });
     await notifications.listen('jobs');
@@ -323,14 +326,13 @@ describe('errors', () => {
   test('a notification listener that throws sends its error to error, and the next notifications of the read still come', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using notifications = new Notifications({
-      path,
-      clock: createClock(),
+    using connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    await using notifications = new Notifications(
+      new SqliteDatabase(connection),
+      { clock: createClock() },
+    );
     const heard = hear(notifications);
     const thrown = new Error('handler');
     notifications.once('notification', () => {
@@ -349,7 +351,7 @@ describe('errors', () => {
   });
 
   test(
-    'a database in memory is a TypeError; a missing folder is a MissingError; a denied file is a DeniedError',
+    "a database in memory is a TypeError; the thread's first call on a missing folder is a MissingError, and on a denied file a DeniedError",
     {
       skip: process.getuid?.() === 0 && 'root reads a file of mode 000',
     },
@@ -361,22 +363,26 @@ describe('errors', () => {
       await chmod(denied, 0o000);
 
       assert.throws(
-        () => new Notifications({ database: memory, clock: createClock() }),
-        TypeError,
-      );
-      assert.throws(
         () =>
-          new Notifications({
-            path: `${folder.path}/missing/app.sqlite`,
+          new Notifications(new SqliteDatabase(memory), {
             clock: createClock(),
           }),
+        TypeError,
+      );
+      await using missing = new NotificationsThread({
+        path: `${folder.path}/missing/app.sqlite`,
+        clock: createClock(),
+      });
+      await assert.rejects(
+        missing.listen('jobs'),
         (error) =>
           error instanceof MissingError && error instanceof UnavailableError,
       );
-      assert.throws(
-        () => new Notifications({ path: denied, clock: createClock() }),
-        DeniedError,
-      );
+      await using refused = new NotificationsThread({
+        path: denied,
+        clock: createClock(),
+      });
+      await assert.rejects(refused.notify('jobs'), DeniedError);
     },
   );
 });

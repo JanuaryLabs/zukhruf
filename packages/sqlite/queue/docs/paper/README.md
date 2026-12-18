@@ -1,6 +1,6 @@
 # The job queue over a database that the host built
 
-> **Design, accepted 2026-12-18 (#9371); not built yet.** This paper applies [root ADR 0016](../../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) to `@zukhruf/sqlite-queue`. Its decisions are ADRs 0012 to 0015, which Ezz accepted on 2026-12-18 in session a9043e99 ("Go, as shown"); the section [Decided](#decided) has his rulings.
+> **Design, accepted 2026-12-18 (#9371); built 2026-12-18 (#9371), as the section [Built](#built) says.** This paper applies [root ADR 0016](../../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) to `@zukhruf/sqlite-queue`. Its decisions are ADRs 0012 to 0015, which Ezz accepted on 2026-12-18 in session a9043e99 ("Go, as shown"); the section [Decided](#decided) has his rulings.
 
 `SqliteJobQueue` takes a `SqliteDatabase` of [`@zukhruf/database`](../../../../database/README.md) that the host built, and the options of pg-boss. The constructor runs no query. The first call, whether `start()`, `send()` or any other, provisions the queue's tables with rows `'keep'`. The static `install`, the `path` and `database` options, the queue's own release ledger in `pgboss_version.version`, and the host's `rows` all go. `SqliteJobQueueThread` keeps its `path`, and builds its `SqliteDatabase` inside its thread.
 
@@ -240,3 +240,13 @@ Ezz gave his go on 2026-12-18 in session a9043e99 ("Go, as shown"). Each questio
 - **#7931:** this move deletes 5 of its 157 sites (the four statics of `Contractor` in `src/contractor.ts`, and `SqliteJobQueue.install`). `Release.current` is a static field and goes too. The internal class `Database` (`src/database.ts`, its statics `isUniqueViolation`, `isForeignKeyViolation` and `notNullColumn`) stays for #7931, and its name now clashes with `@zukhruf/database`'s concept: rename it there.
 - **#4369, #4388, #4393** get status notes: superseded by ADR 0013 and notify's ADR 0017.
 - **ADRs 0004, 0005, 0006, 0007, 0009 and 0010 have status paragraphs** that name the parts that ADRs 0012 to 0014 supersede.
+
+## Built
+
+The build of 2026-12-18 follows the paper, with these differences and facts:
+
+- **The plan of the provision is `'create'`, not `'provision'`.** `src/plan.ts` lists the plans of pg-boss whose SQL the writes port, and `plan.test.ts` checks the wait of each against pg-boss: `create` runs in `locked()` there (`plans.js:154`), so it joins `lockedPlans`.
+- **Each statement provisions through the getter of the connection** (`db` of `src/index.ts`): the first one runs `database.provision(queueDeclaration, { rows: 'keep' })`, and a later one finds the name provisioned. `start()` runs its provision in `LockWait` with the `create` plan. Before `start()` and after `stop()` no write waits for a lock (ADR 0009), so there a provision fails at once with `SQLITE_BUSY`, as its wait would.
+- **The writes that notify run in a transaction of the database.** `send`, the cron pass's insert and the scheduled sends call `database.transaction` when they own the transaction, so a rollback forgets a provision of notify's tables that ran inside it (`provision.test.ts`, "a send whose transaction rolls back"). In a transaction of the host they run in a savepoint, and a rollback of the host's own `BEGIN` after the first notify stays the gap of `@zukhruf/database` (#9381).
+- **A file of 0.8.x**, made by `SqliteJobQueue.install` of 0.8.671, measured with this build: the queue's first call rebuilds `pgboss_version` without `version`, keeps `cron_on` and the job that waited, and the thread form starts on it too. The notifications of the file refuse it with `SchemaDriftError` (`zukhruf_notify_version`, `removed`, 1 row), at `listen`, at `notify` and at the queue's send to a notify queue. After `DROP TABLE zukhruf_notify_version`, listen and notify work, the ledger row of the table is gone, and the job still waits. The README of the queue and of the pool give that step.
+- **The tests:** `install.test.ts` and `releases.test.ts` are gone. `provision.test.ts` holds the claims at the first call, the two cases of a newer release that the paper kept, the file of 0.8.x and the rollback; `held-write-lock.test.ts` holds a start on a new file under another process's lock.

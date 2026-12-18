@@ -5,8 +5,8 @@ import type { LeaderSelectorListener, Term } from '@zukhruf/election';
 import { isErrno } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 
-import { CallerPresence } from './caller-presence.ts';
-import { WorkerUnavailableError } from './errors.ts';
+import { CallerPresenceFile } from './caller-presence.ts';
+import { WorkerUnavailableError, failureFromError } from './errors.ts';
 import type { Eviction } from './eviction.ts';
 import type { PoolStats } from './pool-stats.ts';
 import { PoolWarning } from './pool-warning.ts';
@@ -66,7 +66,7 @@ const STANDBY: Role = {
  */
 export class Owner<Input, Output> implements LeaderSelectorListener {
   readonly #kind: WorkerKind<Input, Output>;
-  readonly #store: Store;
+  readonly #store: Store<Input, Output>;
   readonly #clock: WallClock;
   readonly #create: () => Worker<Input, Output>;
   readonly #size: Sizing;
@@ -85,7 +85,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
 
   constructor(options: {
     kind: WorkerKind<Input, Output>;
-    store: Store;
+    store: Store<Input, Output>;
     clock: WallClock;
     create: () => Worker<Input, Output>;
     size: Sizing;
@@ -257,8 +257,13 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
     try {
       // A job of an exclusive kind may be shared, and a caller of a shared job
       // that is gone only leaves it (ADR 0020).
+      const { data } = job;
       const caller =
-        this.#kind.policy === 'standard' ? callerOf(job.data) : undefined;
+        this.#kind.policy === 'standard' &&
+        isEnvelope(data) &&
+        typeof data.caller === 'string'
+          ? data.caller
+          : undefined;
       if (caller !== undefined) {
         try {
           connection = await new PipeAddress(caller).connect();
@@ -306,14 +311,14 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
         await this.#store.queue.fail(
           this.#kind.queue,
           attempt,
-          failure(outcome.failure),
+          failureFromError(outcome.failure),
         );
       else if ('expired' in outcome)
         await this.#store.queue.fail(
           this.#kind.queue,
           attempt,
           // The error of pg-boss's work at the time limit (manager.js:606).
-          failure(
+          failureFromError(
             new Error(
               `handler execution exceeded ${this.#kind.expireInSeconds}s`,
             ),
@@ -338,7 +343,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   #mayLive(caller: string, error: NoServerError): boolean {
     if (process.platform === 'linux' || !isErrno(error.cause, 'ECONNREFUSED'))
       return false;
-    return CallerPresence.lives(this.#store.path, caller);
+    return new CallerPresenceFile(this.#store.path, caller).lives();
   }
 
   // A caller that lives but refused the connect has no connection whose
@@ -349,7 +354,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   ): Promise<Outcome<Output>> {
     for (;;) {
       await delay(TOUCH_INTERVAL, { clock: this.#clock, signal: ended });
-      if (!CallerPresence.lives(this.#store.path, caller))
+      if (!new CallerPresenceFile(this.#store.path, caller).lives())
         return { left: true };
     }
   }
@@ -359,7 +364,9 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   // finds the caller gone.
   async #forget(caller: string): Promise<void> {
     try {
-      await CallerPresence.removeIfEnded(this.#store.path, caller, this.#clock);
+      await new CallerPresenceFile(this.#store.path, caller).removeIfEnded(
+        this.#clock,
+      );
     } catch (error) {
       process.emitWarning(
         new PoolWarning(error, {
@@ -488,13 +495,6 @@ function isEnvelope<Input>(data: unknown): data is Envelope<Input> {
   return typeof data === 'object' && data !== null && 'input' in data;
 }
 
-// The pipe of the caller that a run wrote on its job, if any.
-function callerOf(data: unknown): string | undefined {
-  return isEnvelope(data) && typeof data.caller === 'string'
-    ? data.caller
-    : undefined;
-}
-
 // Whether the reason of a run's end is the end of the kind's time limit. A
 // run that throws ends with an AbortError instead of an outcome.
 function isExpired(reason: unknown): boolean {
@@ -528,11 +528,4 @@ function left<Output>(
   return new Promise((resolve) => {
     connection.once('close', () => resolve({ left: true }));
   });
-}
-
-/** A failure as data: its name and its message (ADR 0019). */
-function failure(error: unknown): { name: string; message: string } {
-  return Error.isError(error)
-    ? { name: error.name, message: error.message }
-    : { name: 'Error', message: String(error) };
 }

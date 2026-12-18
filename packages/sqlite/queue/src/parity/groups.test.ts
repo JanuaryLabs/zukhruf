@@ -11,8 +11,8 @@ import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
 import { jobStates } from '../testing/job-states.ts';
 import { poll } from '../testing/poll.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // The fields a claim and a restore write on a job.
 async function attempt(queue: JobQueue, n: number) {

@@ -37,6 +37,9 @@
     },
     {
       "path": "../../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../../database/tsconfig.lib.json"
     }
   ]
 }

@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { type Job, PgBoss, type TestClock, fromPglite } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -14,8 +15,8 @@ import { id } from '../testing/job-id.ts';
 import { keyed } from '../testing/keyed.ts';
 import { supervised } from '../testing/supervised.ts';
 import { ParityRun, type RunOptions } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 const origin = Date.parse(ParityRun.start);
 
@@ -1125,6 +1126,7 @@ describe('supervisor', () => {
     // (index.js:82, attorney.js:410-431), before it touches its database.
     const pglite = new PGlite();
     const database = open(':memory:');
+    const shared = new SqliteDatabase(database);
     let pgBoss;
     let sqlite;
     try {
@@ -1139,7 +1141,7 @@ describe('supervisor', () => {
         ),
       );
       sqlite = cases.map((options) =>
-        outcome(() => new SqliteJobQueue({ database, ...options })),
+        outcome(() => new SqliteJobQueue(shared, options)),
       );
     } finally {
       database.close();

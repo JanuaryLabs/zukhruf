@@ -1,11 +1,13 @@
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 
-// The queue's tables and indexes. SqliteJobQueue.install makes a file store
-// them as declared, with the host's rows, and start() only checks them
-// (docs/adr/0010); with rows 'keep' the jobs and schedules of a file an
-// earlier release made survive (docs/adr/0004).
-export const queueSchema = new SqliteDeclaration(
-  [
+// The queue's tables and indexes, which the first verb of a queue provisions
+// with rows 'keep' through the host's SqliteDatabase (docs/adr/0012), so the
+// jobs and schedules of a file an earlier release made survive (docs/adr/
+// 0004). The name is the one of the releases before, so a file that they
+// made fits with nothing to run but the rebuild of pgboss_version.
+export const queueDeclaration = {
+  name: '@zukhruf/sqlite-queue/schema',
+  statements: [
     `CREATE TABLE pgboss_queue (
     name TEXT PRIMARY KEY,
     policy TEXT NOT NULL DEFAULT 'standard',
@@ -107,12 +109,11 @@ export const queueSchema = new SqliteDeclaration(
     sent_on TEXT,
     PRIMARY KEY (queue_name, key)
   )`,
-    // One row (node_modules/pg-boss/dist/plans.js:311-321): the release that
-    // made the schema (docs/adr/0006), and the instance-wide cron claim, when
-    // a pass last ran (plans.js:1503-1513).
+    // One row (node_modules/pg-boss/dist/plans.js:311-321): the
+    // instance-wide cron claim, when a pass last ran (plans.js:1503-1513),
+    // which the claim inserts. No release is recorded (docs/adr/0013).
     `CREATE TABLE pgboss_version (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    version TEXT,
     cron_on TEXT
   )`,
     `CREATE INDEX pgboss_job_fetch_i
@@ -154,5 +155,11 @@ export const queueSchema = new SqliteDeclaration(
     ON pgboss_job (queue_name, singleton_key, state DESC, created_on)
     WHERE state IN ('created', 'retry') AND policy = 'key_strict_fifo'`,
   ],
-  { name: '@zukhruf/sqlite-queue/schema' },
-);
+};
+
+// The first statement of a queue makes its tables fit, and a later one finds
+// them provisioned; a provision that threw or that a rollback of the
+// database's transaction undid runs again (docs/adr/0012).
+export function provisionQueueTables(database: SqliteDatabase): void {
+  database.provision(queueDeclaration, { rows: 'keep' });
+}

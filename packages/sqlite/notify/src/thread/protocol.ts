@@ -1,5 +1,6 @@
 import { NoServerError, UnsafeFolderError } from '@zukhruf/pipes';
 import { type EncodedReason, ErrorCodec, isEncodedReason } from '@zukhruf/rpc';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
   DeniedError,
   MissingError,
@@ -7,14 +8,15 @@ import {
 } from '@zukhruf/sqlite-open';
 
 import { DisposedError } from '../disposed-error.ts';
-import type { FileOptions, Notification } from '../notifications.ts';
+import type { Notification } from '../notifications.ts';
 import { QueueFullError } from '../queue-full-error.ts';
 
 /** The envelope of the messages of the notifications on the port of their thread. */
 export const tag = '@zukhruf/sqlite-notify';
 
 /**
- * The classes that the notifications throw or give to `error`. The built-ins,
+ * The classes that the notifications throw or give to `error`, with the
+ * `SchemaDriftError` of their first provision. The built-ins,
  * and the errors of `node:sqlite` (an `Error` with `errcode` and `errstr`),
  * cross without a list, so `instanceof` and the result code read as on the
  * main thread.
@@ -25,12 +27,16 @@ export const errors = new ErrorCodec([
   MissingError,
   NoServerError,
   QueueFullError,
+  SchemaDriftError,
   UnavailableError,
   UnsafeFolderError,
 ]);
 
-/** The options of the notifications as they cross: the clock cannot cross a thread. */
-export type EngineOptions = Omit<FileOptions, 'database' | 'clock'>;
+/** The options of the thread's notifications as they cross: the clock cannot cross a thread. */
+export interface EngineOptions {
+  readonly path: string;
+  readonly maxQueuedNotifications?: number;
+}
 
 /**
  * `local`: the thread runs the notifications on its own timers, as the main

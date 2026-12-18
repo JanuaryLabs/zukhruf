@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: its result, or the error class and message it rejected with.
 async function outcome(call: () => Promise<unknown>) {

@@ -60,8 +60,8 @@ function source(
 ) {
   const make =
     form === 'thread'
-      ? `await NotificationsThread.create({ path: ${JSON.stringify(path)}, clock: globalThis, maxQueuedNotifications: ${String(maxQueuedNotifications)} })`
-      : `new Notifications({ database, clock: globalThis, maxQueuedNotifications: ${String(maxQueuedNotifications)} })`;
+      ? `new NotificationsThread({ path: ${JSON.stringify(path)}, clock: globalThis, maxQueuedNotifications: ${String(maxQueuedNotifications)} })`
+      : `new Notifications(new SqliteDatabase(database), { clock: globalThis, maxQueuedNotifications: ${String(maxQueuedNotifications)} })`;
   const notify =
     form === 'thread' ? 'await notifications.notify' : 'notifications.notify';
   // A program from a file resolves a package from the file's folder, where
@@ -73,6 +73,7 @@ function source(
   return `
 import { createInterface } from 'node:readline';
 import { Lock } from ${resolved('@zukhruf/async')};
+import { SqliteDatabase } from ${resolved('@zukhruf/database/sqlite')};
 import { Notifications } from ${JSON.stringify(packageIndex)};
 import { NotificationsThread } from ${JSON.stringify(threadIndex)};
 import { WriteAheadLog, open } from ${resolved('@zukhruf/sqlite-open')};
@@ -80,7 +81,6 @@ import { transaction } from ${resolved('@zukhruf/sqlite-transaction')};
 
 const print = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const database = open(${JSON.stringify(path)}, { journal: new WriteAheadLog({ synchronous: 'full' }) });
-Notifications.install(database, { rows: 'keep' });
 const notifications = ${make};
 database.exec('CREATE TABLE IF NOT EXISTS jobs (name TEXT NOT NULL) STRICT');
 notifications.on('notification', (notification) => print({ event: 'notification', ...notification }));
@@ -166,6 +166,8 @@ export interface Program extends AsyncDisposable {
   printedOne(match: (printed: Printed) => boolean): Promise<Printed>;
   /** Resolves when the program got `count` notifications. */
   heard(count: number): Promise<readonly Printed[]>;
+  /** The address of each listener row of the program. */
+  addresses(): string[];
 }
 
 export interface ProgramOptions {
@@ -253,6 +255,9 @@ export async function startProgram(
           `waited for ${String(count)} notifications and heard ${String(notifications().length)}`,
       );
     },
+    addresses() {
+      return listenerAddresses(path, started.pid);
+    },
     async [Symbol.asyncDispose]() {
       if (started.signal('SIGCONT')) {
         program.do({ do: 'dispose' });
@@ -261,7 +266,8 @@ export async function startProgram(
         } catch {
           started.signal('SIGKILL');
           await started.ended;
-          await removeSocketFiles(path, program.pid);
+          for (const address of program.addresses())
+            await rm(address, { force: true });
         }
       }
       await started[Symbol.asyncDispose]();
@@ -320,18 +326,13 @@ function describeEvent(printed: Printed): string {
     : printed.event;
 }
 
-/** The address of each listener row of the program with the process id. */
-export function addressesOf(path: string, processId: number): string[] {
+/** The address of each listener row of the process `processId` in the file at `path`. */
+export function listenerAddresses(path: string, processId: number): string[] {
   using reader = open(path, { readOnly: true });
   return reader
     .prepare('SELECT address FROM zukhruf_notify_listener WHERE process_id = ?')
     .all(processId)
     .map((row) => String(row['address']));
-}
-
-async function removeSocketFiles(path: string, processId: number) {
-  for (const address of addressesOf(path, processId))
-    await rm(address, { force: true });
 }
 
 /** The notifications and errors that a `Notifications` of the test process gets. */

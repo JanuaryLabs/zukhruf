@@ -5,7 +5,7 @@ import { ConnectionLostError } from '@zukhruf/rpc';
 
 import { DisposedError } from '../disposed-error.ts';
 import { checkChannel, checkPayload } from '../limits.ts';
-import type { FileOptions, Notification } from '../notifications.ts';
+import type { Notification } from '../notifications.ts';
 import { EngineThread, type ThreadHost } from './engine-thread.ts';
 import type { EngineOptions, ThreadMethods } from './protocol.ts';
 
@@ -15,12 +15,14 @@ const backoff = (failures: number) => Math.min(2 ** failures, 30) * 1000;
 const unattached: AsyncDisposable = { async [Symbol.asyncDispose]() {} };
 
 /**
- * Where the thread is: an attempt that waits its backoff on the clock, an
- * attempt that spawns one and opens the notifications on it in real time
- * (the first, or one that replaces a lost thread), the thread that runs, or a
- * dispose, which every later call finds.
+ * Where the thread is: none before the first call or after a first attempt
+ * that failed, an attempt that waits its backoff on the clock, an attempt
+ * that spawns one and opens the notifications on it in real time (the first,
+ * or one that replaces a lost thread), the thread that runs, or a dispose,
+ * which every later call finds.
  */
 type Phase =
+  | { kind: 'unstarted' }
   | { kind: 'backoff'; attempt: Future<EngineThread> }
   | { kind: 'opening'; attempt: Future<EngineThread> }
   | { kind: 'live'; thread: EngineThread }
@@ -44,41 +46,28 @@ export class NotificationsThread
   readonly #wanted = new Set<string>();
   readonly #ended = new AbortController();
   #failures = 0;
-  #phase: Phase;
+  #phase: Phase = { kind: 'unstarted' };
   #attachment = unattached;
 
-  private constructor(options: Omit<FileOptions, 'database'>) {
+  /**
+   * Runs nothing (ADR 0016). The first `listen`, `unlisten` or `notify`
+   * attaches a clock that has `attach`, as pg-boss's TestClock, which gets
+   * the thread's idle() until the dispose, and spawns the thread, which opens
+   * the file with `synchronous` FULL and builds a `SqliteDatabase` over it.
+   * A failure rejects that call and leaves no thread; the next call tries
+   * again.
+   */
+  constructor(options: {
+    readonly path: string;
+    readonly clock: Clock;
+    /** Rows above the lowest listener position; default 1_048_576 (ADR 0005). */
+    readonly maxQueuedNotifications?: number;
+  }) {
     super();
     const { clock, ...engine } = options;
     this.#options = engine;
     this.#clock = clock;
     this.#remote = clock !== globalThis;
-    this.#phase = this.#attempt(0, false);
-  }
-
-  /**
-   * Spawns the thread, which opens the file with `synchronous` FULL. A
-   * failure rejects, and leaves no thread. A clock that has `attach`, as
-   * pg-boss's TestClock, gets the thread's idle(), until the dispose.
-   */
-  static async create(
-    options: Omit<FileOptions, 'database'>,
-  ): Promise<NotificationsThread> {
-    const notifications = new NotificationsThread(options);
-    const { clock } = options;
-    try {
-      // Before the first thread opens, so the clock waits for it too.
-      if (notifications.#remote && isAttachable(clock)) {
-        notifications.#attachment = await clock.attach({
-          idle: () => notifications.#idle(),
-        });
-      }
-      await notifications.#thread();
-    } catch (error) {
-      await notifications[Symbol.asyncDispose]();
-      throw error;
-    }
-    return notifications;
   }
 
   /** Resolves when the registration has committed; each notification that commits after it comes to `notification`. */
@@ -128,10 +117,7 @@ export class NotificationsThread
       this.#ended.abort();
       phase = {
         kind: 'disposed',
-        ended: Future.run(async () => {
-          await this.#attachment[Symbol.asyncDispose]();
-          await this.#dispose(ending);
-        }),
+        ended: Future.run(() => this.#dispose(ending)),
       };
       this.#phase = phase;
     }
@@ -139,35 +125,38 @@ export class NotificationsThread
   }
 
   async #dispose(phase: Exclude<Phase, { kind: 'disposed' }>) {
+    if (phase.kind === 'unstarted') {
+      await this.#attachment[Symbol.asyncDispose]();
+      return;
+    }
     if (phase.kind === 'live') {
+      await this.#attachment[Symbol.asyncDispose]();
       await phase.thread.close();
       return;
     }
-    // An attempt that sees the dispose closes its own thread.
+    // An attempt that sees the dispose closes its own thread. The first one
+    // attaches the clock before it spawns, so the attachment is known once
+    // it settled.
     const [attempt] = await Promise.allSettled([phase.attempt.wait()]);
+    await this.#attachment[Symbol.asyncDispose]();
     if (attempt.status === 'fulfilled') await attempt.value.close();
   }
 
   /**
    * Sends the call in the caller's turn when the thread runs, so calls reach
-   * it in the order they were made. A call made during a restart waits for
-   * the attempt, and gets its error when it fails.
+   * it in the order they were made. The first call starts the first attempt.
+   * A call made during an attempt waits for it, and gets its error when it
+   * fails.
    */
   #call<M extends 'listen' | 'unlisten' | 'notify'>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ): Promise<void> {
+    if (this.#phase.kind === 'unstarted') this.#phase = this.#attempt(0, false);
     const phase = this.#phase;
     if (phase.kind === 'live') return phase.thread.call(method, params);
     if (phase.kind === 'disposed') return Promise.reject(new DisposedError());
     return phase.attempt.wait().then((thread) => thread.call(method, params));
-  }
-
-  #thread(): Promise<EngineThread> {
-    const phase = this.#phase;
-    if (phase.kind === 'live') return Promise.resolve(phase.thread);
-    if (phase.kind === 'disposed') return Promise.reject(new DisposedError());
-    return phase.attempt.wait();
   }
 
   #assertOpen(): void {
@@ -194,14 +183,24 @@ export class NotificationsThread
     }
   }
 
-  /** The first attempt's failure goes to `create`; each failed restart goes to `error`, and the next one waits longer. */
-  #attempt(wait: number, restart: boolean): Phase {
+  /**
+   * The first attempt attaches the clock in the turn of the first call, so
+   * the clock waits for the thread too; its failure goes to the calls that
+   * wait for it and leaves the next call to start again. Each failed restart
+   * goes to `error`, and the next one waits longer.
+   */
+  #attempt(
+    wait: number,
+    restart: boolean,
+  ): Extract<Phase, { kind: 'backoff' | 'opening' }> {
+    const attaching = restart ? Promise.resolve() : this.#attach();
     const attempt: Future<EngineThread> = Future.run(async () => {
       await this.#backoff(wait);
       // The attempt leaves its backoff for the real time of its thread.
       if (this.#phase.kind === 'backoff' && this.#phase.attempt === attempt)
         this.#phase = { kind: 'opening', attempt };
-      return this.#launch();
+      await attaching;
+      return this.#launch(restart);
     });
     void attempt.wait().then(
       (thread) => {
@@ -210,13 +209,30 @@ export class NotificationsThread
           this.#phase = { kind: 'live', thread };
       },
       (error: unknown) => {
-        if (!restart || this.#ended.signal.aborted) return;
+        if (this.#ended.signal.aborted) return;
+        if (!restart) {
+          if (this.#phase.kind === 'opening' && this.#phase.attempt === attempt)
+            this.#phase = { kind: 'unstarted' };
+          return;
+        }
         this.#failures++;
         this.#phase = this.#attempt(backoff(this.#failures), true);
         this.#error(error);
       },
     );
     return { kind: wait > 0 ? 'backoff' : 'opening', attempt };
+  }
+
+  /** Gives a clock that has `attach` the thread's idle(), once, until the dispose. */
+  async #attach(): Promise<void> {
+    const clock = this.#clock;
+    if (
+      !this.#remote ||
+      !isAttachable(clock) ||
+      this.#attachment !== unattached
+    )
+      return;
+    this.#attachment = await clock.attach({ idle: () => this.#idle() });
   }
 
   /** Waits `wait` ms on the clock, or until the dispose. */
@@ -231,11 +247,12 @@ export class NotificationsThread
   }
 
   /**
-   * Spawns a thread, opens the notifications on it and listens on each
-   * channel that the calls want. A thread whose attempt failed or that the
-   * dispose overtook does not stay.
+   * Spawns a thread and opens the notifications on it. A restart listens
+   * again on each channel that the calls want; the calls that wait for the
+   * first attempt listen themselves. A thread whose attempt failed or that
+   * the dispose overtook does not stay.
    */
-  async #launch(): Promise<EngineThread> {
+  async #launch(restart: boolean): Promise<EngineThread> {
     const ended = this.#ended.signal;
     if (ended.aborted) throw new DisposedError();
     const thread = new EngineThread(this.#threadHost());
@@ -244,9 +261,10 @@ export class NotificationsThread
         this.#options,
         this.#remote ? 'remote' : 'local',
       ]);
-      for (const channel of this.#wanted) {
-        await thread.call('listen', [channel]);
-      }
+      if (restart)
+        for (const channel of this.#wanted) {
+          await thread.call('listen', [channel]);
+        }
     } catch (error) {
       await thread.terminate();
       // A thread that crashed loses each call with ConnectionLostError: its

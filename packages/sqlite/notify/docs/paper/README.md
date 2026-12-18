@@ -1,6 +1,6 @@
 # `Notifications` over a `SqliteDatabase` that the host built
 
-> **Design, accepted 2026-12-18 (#9372); not built yet.** This paper applies [root ADR 0016](../../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) to `@zukhruf/sqlite-notify`. Its decisions are ADRs 0015 to 0018, which Ezz accepted on 2026-12-18 in session a9043e99 ("Go, as shown"); the section [Decided](#decided) has his rulings.
+> **Design, accepted 2026-12-18 (#9372), and built on 2026-12-18 with #9371; the README and ADRs 0015 to 0018 describe the built package.** This paper applies [root ADR 0016](../../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) to `@zukhruf/sqlite-notify`. Its decisions are ADRs 0015 to 0018, which Ezz accepted on 2026-12-18 in session a9043e99 ("Go, as shown"); the section [Decided](#decided) has his rulings.
 
 `Notifications` takes a `SqliteDatabase` of [`@zukhruf/database`](../../../../database/README.md) that the host built once. Its constructor runs no query. The first `listen` or `notify` provisions the three tables with rows `'keep'`. `NotificationsThread` is built with `new`, and its first call spawns the thread, which builds its own `SqliteDatabase` over the path. `Notifications.install`, `NotificationsThread.create`, the `path` form of the constructor and the table `zukhruf_notify_version` go.
 
@@ -228,6 +228,10 @@ Ezz gave his go on 2026-12-18 in session a9043e99 ("Go, as shown"). Each questio
 3. **`NotificationsThread` has no `migrate` option ([ADR 0016](../adr/0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), point 4).** The thread builds its own `SqliteDatabase` inside the worker, so a check-only thread would need `migrate?: boolean` in its options, a per-store switch that database ADR 0002 rejected for a database the host builds. On SQLite the right to write a file is also the right to change its tables, and a program that notifies always writes rows, so there is no login that may write and may not make tables. A host that must only check uses `Notifications` over its own `SqliteDatabase` with `migrate: false`.
 4. **The class names stay `Notifications` and `NotificationsThread`.** Postgres's `pg` client emits `notification`, and the package's words are those of `LISTEN` and `NOTIFY`; root ADR 0016 asks for one class per concept, which this is, and does not ask for a `Store` suffix. A rename (`NotificationsStore`) has no leader behind it.
 5. **Rows `'keep'` are fixed by the store ([ADR 0015](../adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md), point 4), and hosts move with one migration shared with sqlite-queue ([ADR 0018](../adr/0018-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)).**
+
+## Built
+
+Built on 2026-12-18 with #9371, in the order below. `Notification` is exported from `./thread`, each `prepare` runs behind the first provision, and the thread's codec carries `SchemaDriftError`. The pool's `Store.open` went too: the store is a class whose constructor runs nothing and whose first call opens it (pool ADR 0028, amendment of 2026-12-18). A provision inside a raw transaction that rolls back is #9381.
 
 ## Open
 

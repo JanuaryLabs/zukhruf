@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: the value it resolved with, or the error class and
 // message it rejected with.

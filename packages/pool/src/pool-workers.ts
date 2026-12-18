@@ -17,7 +17,7 @@ import { Store, StoreFile } from './store.ts';
 import { type WorkerKind, newJobChannel } from './worker-kind.ts';
 import type { Worker } from './worker.ts';
 
-// The slots of a host whose store has not opened: a standby's.
+// The slots of a host that has no owner yet: a standby's.
 const STANDBY: { readonly stats: PoolStats } = {
   stats: { starting: 0, idle: 0, lent: 0, waiting: 0 },
 };
@@ -46,7 +46,7 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   readonly #kind: WorkerKind<Input, Output>;
   readonly #clock: WallClock;
   readonly #election: SqliteElection;
-  // The owner of this host's workers once the store opened, which reads the
+  // The owner of this host's workers once its #live began, which reads the
   // slots of the term that runs.
   #role: { readonly stats: PoolStats } = STANDBY;
   readonly #disposed = new AbortController();
@@ -109,9 +109,8 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
 
   // Offers the workers until the disposal or the deprecation of its revision,
   // and then closes the store, so every disposal waits for the one end. A
-  // store that fails to open or to start ends the host with its failure; a
-  // folder on a network file system is refused before anything exists in it
-  // (#6197).
+  // store that fails to start ends the host with its failure; a folder on a
+  // network file system is refused before anything exists in it (#6197).
   async #live(
     file: StoreFile,
     options: {
@@ -122,7 +121,8 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
     },
   ): Promise<void> {
     const offering = this.#offering;
-    const store = await Store.open(file, this.#clock);
+    const newJob = newJobChannel(this.#kind);
+    await using store = new Store(file, this.#clock, this.#kind, newJob);
     try {
       const owner = new Owner({
         kind: this.#kind,
@@ -152,7 +152,6 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
           }),
         ),
       );
-      const newJob = newJobChannel(this.#kind);
       store.notifications.on('notification', ({ channel, payload }) => {
         if (channel !== newJob) return;
         // A wake only says "read the store", and the store decides whether a
@@ -163,9 +162,8 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
         }
         owner.hear();
       });
-      await store.start(this.#kind);
       // Listens before its first fetch, so a job sent in between is not lost.
-      await store.notifications.listen(newJob);
+      await store.start();
       // A host of a deprecated revision never campaigns (ADR 0022).
       await this.#learn(store);
       // It tells of its revision, so an older owner steps down and an older
@@ -176,7 +174,6 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
       if (error !== offering.reason) throw error;
     } finally {
       await this.#reads.wait({ signal: undefined });
-      await store[Symbol.asyncDispose]();
     }
   }
 
@@ -184,7 +181,7 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   // selector ends the term that runs and starts no round after it.
   async #lead(
     offering: AbortSignal,
-    store: Store,
+    store: Store<Input, Output>,
     owner: Owner<Input, Output>,
   ): Promise<void> {
     offering.throwIfAborted();
@@ -209,7 +206,7 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   // or was lost, learns of it before it starts a worker. The deprecation
   // reaches the owner at once, before the dispose of the selector does.
   async #own(
-    store: Store,
+    store: Store<Input, Output>,
     owner: Owner<Input, Output>,
     term: Term,
     signal: AbortSignal,
@@ -221,9 +218,9 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
   // Deprecates this host for good once the store holds a newer revision of
   // the kind (ADR 0022). A read that fails is a warning, and the next turn or
   // wake reads again.
-  async #learn(store: Store): Promise<void> {
+  async #learn(store: Store<Input, Output>): Promise<void> {
     try {
-      const deprecated = await store.deprecation(this.#kind);
+      const deprecated = await store.deprecation();
       if (deprecated !== undefined) this.#deprecated.abort(deprecated);
     } catch (error) {
       process.emitWarning(

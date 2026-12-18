@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import fsPromises, { mkdir, readdir, rm } from 'node:fs/promises';
+import fsPromises, { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
@@ -20,11 +20,12 @@ import {
   delay,
   untilAborted,
 } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
-import { open } from '@zukhruf/sqlite-open';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import {
   SqliteJobQueue,
   type SqliteJobQueueOptions,
@@ -340,17 +341,27 @@ function hostKind(settings: {
  * fake clock it stamps its jobs with the time of the owner's clock.
  */
 async function sender(store: string, clock?: TestClock) {
-  {
-    using database = open(store);
-    SqliteJobQueue.install(database, { rows: 'keep' });
-  }
-  const jobs = await new SqliteJobQueue({
-    path: store,
+  // Opened as the queue's README opens a file: each commit synced, and no
+  // busy timeout, so a write that meets the lock waits off the thread.
+  const connection = open(store, {
+    journal: new WriteAheadLog({ synchronous: 'full' }),
+  });
+  connection.exec('PRAGMA busy_timeout = 0');
+  const jobs = await new SqliteJobQueue(new SqliteDatabase(connection), {
     supervise: false,
     schedule: false,
     ...(clock && { clock: bossClock(clock) }),
   }).start();
-  return { jobs, [Symbol.asyncDispose]: () => jobs.stop() };
+  return {
+    jobs,
+    [Symbol.asyncDispose]: async () => {
+      try {
+        await jobs.stop();
+      } finally {
+        connection.close();
+      }
+    },
+  };
 }
 
 const owns = (report: Report) => 'created' in report;
@@ -3256,11 +3267,10 @@ describe('PoolWorkers when its campaign fails', () => {
     process.on('warning', onWarning);
     using listening = new DisposableStack();
     listening.defer(() => process.off('warning', onWarning));
-    await using host = hostOf(
+    await using host = new HeldWorkers().offer(
       clock,
       join(folder.path, 'store.sqlite'),
-      echoOf(1),
-      new HeldWorkers(),
+      echoKind(1),
     );
     const ready = host.offered.ready();
     // The clock runs one timer at a time and stands still while the campaign
@@ -3334,11 +3344,10 @@ describe('PoolWorkers when its campaign fails', () => {
     process.on('warning', onWarning);
     using listening = new DisposableStack();
     listening.defer(() => process.off('warning', onWarning));
-    await using _host = hostOf(
+    await using _host = new HeldWorkers().offer(
       clock,
       join(folder.path, 'store.sqlite'),
-      echoOf(1),
-      new HeldWorkers(),
+      echoKind(1),
     );
 
     // Act: after the first failure the clock runs one timer at a time and
@@ -3376,15 +3385,15 @@ describe('PoolWorkers when its campaign fails', () => {
     [
       {
         stop: 'its disposal',
-        act: (host: ReturnType<typeof hostOf>) =>
+        act: (host: ReturnType<HeldWorkers['offer']>) =>
           host.offered[Symbol.asyncDispose](),
         ends: { name: 'AbortError' },
       },
       {
         stop: 'a newer revision',
-        act: async (_host: ReturnType<typeof hostOf>, store: string) => {
+        act: async (_host: ReturnType<HeldWorkers['offer']>, store: string) => {
           await using newer = new Pool({
-            kind: echoOf(2),
+            kind: echoKind(2),
             store,
             clock: globalThis,
           });
@@ -3417,7 +3426,7 @@ describe('PoolWorkers when its campaign fails', () => {
         process.on('warning', onWarning);
         using listening = new DisposableStack();
         listening.defer(() => process.off('warning', onWarning));
-        await using host = hostOf(clock, store, echoOf(1), new HeldWorkers());
+        await using host = new HeldWorkers().offer(clock, store, echoKind(1));
         const ready = assert.rejects(host.offered.ready(), ends);
         await untilAborted(backingOff.promise, t.signal);
 
@@ -3458,11 +3467,10 @@ describe('PoolWorkers in a folder on a network file system', () => {
       // Act: nothing but the start.
       await using clock = new TestClock(t, Date.now());
       const host = onStatfs(nfs, () =>
-        hostOf(
+        new HeldWorkers().offer(
           clock,
           join(folder.path, 'store.sqlite'),
-          echoOf(1),
-          new HeldWorkers(),
+          echoKind(1),
         ),
       );
 
@@ -3523,6 +3531,18 @@ describe('PoolWorkers in a folder on a network file system', () => {
           await assert.rejects(pool.start('never'), NetworkDirectoryError);
         },
       },
+      {
+        host: 'run of a Pool',
+        refused: async (store: string) => {
+          await using pool = new Pool({
+            kind: echo(),
+            store,
+            clock: globalThis,
+          });
+          // A run of a standard kind serves its caller pipe and presence.
+          await assert.rejects(pool.run('never'), NetworkDirectoryError);
+        },
+      },
     ],
     ({ host, refused }) =>
       test(
@@ -3554,6 +3574,108 @@ describe('PoolWorkers in a folder on a network file system', () => {
         },
       ),
   );
+});
+
+describe('A Pool opens its store at its first call', () => {
+  void test.each(
+    [{ policy: 'standard' as const }, { policy: 'exclusive' as const }],
+    ({ policy }) =>
+      test(`a Pool of a ${policy} kind that is disposed with no call leaves no folder and no file`, async () => {
+        // Arrange: the store's own folder does not exist yet.
+        await using folder = await new TemporaryFiles().directory('pool-');
+
+        // Act
+        const pool = new Pool({
+          kind: echoKind(1, { policy }),
+          store: join(folder.path, 'pool', 'store.sqlite'),
+          clock: globalThis,
+        });
+        await pool[Symbol.asyncDispose]();
+
+        // Assert
+        assert.deepEqual(await readdir(folder.path, { recursive: true }), []);
+      }),
+  );
+
+  test('the calls of a Pool whose store folder cannot be made reject with one failure, and the next call opens the store', async (t) => {
+    // Arrange: a file holds the path of the store's folder.
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const blocked = join(folder.path, 'pool');
+    await writeFile(blocked, '');
+    await using pool = new Pool({
+      kind: echo(),
+      store: join(blocked, 'store.sqlite'),
+      clock: globalThis,
+    });
+
+    // Act: two calls at once, then a call once the path is free.
+    const [start, stats] = await Promise.allSettled([
+      pool.start('refused'),
+      pool.stats(),
+    ]);
+    await rm(blocked);
+    await pool.start('sent');
+
+    // Assert: both calls got the failure of one open, and the store holds
+    // only the job of the call after it. The counts lag up to one pass of
+    // the store's monitor.
+    assert.ok(start.status === 'rejected' && stats.status === 'rejected');
+    assert.equal(start.reason, stats.reason);
+    assert.equal(start.reason?.code, 'EEXIST', String(start.reason));
+    await waitFor(
+      async () =>
+        assert.deepEqual(await pool.stats(), { waiting: 1, running: 0 }),
+      { signal: t.signal, interval: 10 },
+    );
+  });
+});
+
+describe('A Pool of a standard kind whose caller pipe cannot be served', () => {
+  test('answers stats and start, and its run rejects with the failure of the pipe', async () => {
+    // Arrange: a file holds the path of the folder of the callers' presences.
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await writeFile(`${store}.callers`, '');
+    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+
+    // Act
+    const run = assert.rejects(pool.run('refused'), { code: 'EEXIST' });
+    const started = await pool.start('started');
+    const counts = await pool.stats();
+
+    // Assert: start sends no caller, so it needs no pipe (ADR 0026).
+    assert.equal(typeof started.id, 'string');
+    assert.equal(counts.running, 0);
+    await run;
+  });
+
+  test('serves the pipe at the next run once the cause is gone, and the run gets its output', async () => {
+    // Arrange: a file holds the path of the folder of the callers' presences.
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await writeFile(`${store}.callers`, '');
+    await using owner = lending(store, {
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new EchoWorker();
+        worker.release();
+        return worker;
+      },
+    });
+    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await owner.ready();
+    await assert.rejects(pool.run('refused'), { code: 'EEXIST' });
+
+    // Act
+    await rm(`${store}.callers`);
+    const output = await pool.run('served');
+
+    // Assert
+    assert.equal(output, 'served');
+    assert.equal((await listCallerPresences(store)).length, 1);
+  });
 });
 
 // The Pool that sends the jobs, beside the PoolWorkers that run them.
@@ -4504,7 +4626,7 @@ describe('Pool disposed while the store has not answered', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const pool = new Pool({
-      kind: echoOf(1, { policy: 'exclusive' }),
+      kind: echoKind(1, { policy: 'exclusive' }),
       store,
       clock: globalThis,
     });
@@ -5039,7 +5161,7 @@ describe(
           assert.equal(workers.killed('busy'), false);
           workers.answer('busy');
           await using pool = new Pool({
-            kind: echoOf(1),
+            kind: echoKind(1),
             store,
             clock: globalThis,
           });
@@ -5121,7 +5243,7 @@ describe(
             },
             { signal: t.signal, interval: 20 },
           );
-          assert.deepEqual(await callerPresencesOf(store), []);
+          assert.deepEqual(await listCallerPresences(store), []);
         } finally {
           for (const socket of queued) socket.destroy();
           workers.answerAll();
@@ -5130,30 +5252,35 @@ describe(
       },
     );
 
-    test('a Pool of a standard kind holds a presence file beside the store while it lives, and its disposal removes it; a Pool of an exclusive kind holds none', async () => {
+    test('a Pool of a standard kind holds a presence file beside the store while it lives, and its disposal removes it; a Pool of an exclusive kind holds none', async (t) => {
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       {
         await using exclusive = new Pool({
-          kind: echoOf(1, { policy: 'exclusive' }),
+          kind: echoKind(1, { policy: 'exclusive' }),
           store,
           clock: globalThis,
         });
         await exclusive.start({ id: 'b' });
-        assert.deepEqual(await callerPresencesOf(store), []);
+        assert.deepEqual(await listCallerPresences(store), []);
       }
       {
         await using standard = new Pool({
-          kind: echoOf(1),
+          kind: echoKind(1),
           store,
           clock: globalThis,
         });
-        // A start waits for the Pool's pipe and its presence.
+        // The presence comes with the first call, beside the open, and a
+        // start does not wait for it, so the test waits for the file.
         await standard.start({ id: 'a' });
-        assert.equal((await callerPresencesOf(store)).length, 1);
+        await waitFor(
+          async () =>
+            assert.equal((await listCallerPresences(store)).length, 1),
+          { signal: t.signal, interval: 10 },
+        );
       }
 
-      assert.deepEqual(await callerPresencesOf(store), []);
+      assert.deepEqual(await listCallerPresences(store), []);
     });
 
     test('an owner removes the presence file of a caller program that was killed before its job started, and the job never runs', async (t) => {
@@ -5173,7 +5300,7 @@ describe(
           { signal: t.signal, interval: 10 },
         );
       }
-      assert.equal((await callerPresencesOf(store)).length, 1);
+      assert.equal((await listCallerPresences(store)).length, 1);
       const workers = new HeldWorkers();
       await using owner = heldOwner(store, workers, 'standard');
 
@@ -5187,7 +5314,7 @@ describe(
         { signal: t.signal, interval: 10 },
       );
       assert.equal(workers.running('killed'), false);
-      assert.deepEqual(await callerPresencesOf(store), []);
+      assert.deepEqual(await listCallerPresences(store), []);
     });
   },
 );
@@ -5471,11 +5598,11 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using newer = new Pool({ kind: echoOf(2), store, clock });
+    await using newer = new Pool({ kind: echoKind(2), store, clock });
     // A read waits for the Pool's start, which creates the queue of its
     // revision.
     await newer.stats();
-    await using older = new Pool({ kind: echoOf(1), store, clock });
+    await using older = new Pool({ kind: echoKind(1), store, clock });
 
     // The clock stands still, and no owner runs anywhere: only the store can
     // end these waits.
@@ -5490,8 +5617,8 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using older = new Pool({ kind: echoOf(1), store, clock });
-    await using other = new Pool({ kind: echoOf(1), store, clock });
+    await using older = new Pool({ kind: echoKind(1), store, clock });
+    await using other = new Pool({ kind: echoKind(1), store, clock });
     const a = await older.start({ id: 'a' });
     const b = await older.start({ id: 'b' });
     const waits = Promise.allSettled([
@@ -5501,7 +5628,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
       b.result(),
     ]);
 
-    await using newer = new Pool({ kind: echoOf(2), store, clock });
+    await using newer = new Pool({ kind: echoKind(2), store, clock });
     await newer.stats();
     // Each wait reads the store again at its backstop.
     await clock.tick(1_000);
@@ -5519,16 +5646,16 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
-    const olderKind = echoOf(1, { policy: 'exclusive' });
-    const newerKind = echoOf(2, { policy: 'exclusive' });
-    await using older = hostOf(clock, store, olderKind, olderWorkers);
+    const olderKind = echoKind(1, { policy: 'exclusive' });
+    const newerKind = echoKind(2, { policy: 'exclusive' });
+    await using older = olderWorkers.offer(clock, store, olderKind);
     await older.offered.ready();
     await using olderPool = new Pool({ kind: olderKind, store, clock });
     const a = await olderPool.start({ id: 'a' });
     const b = await olderPool.start({ id: 'b' });
     await untilRunning(t, olderWorkers, 'a', 'b');
 
-    await using newer = hostOf(clock, store, newerKind, newerWorkers);
+    await using newer = newerWorkers.offer(clock, store, newerKind);
     await using newerPool = new Pool({ kind: newerKind, store, clock });
     const same = await newerPool.start({ id: 'a' });
     const d = await newerPool.start({ id: 'd' });
@@ -5576,8 +5703,8 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
-    const olderKind = echoOf(1, { expireInSeconds: 7 });
-    await using older = hostOf(clock, store, olderKind, olderWorkers);
+    const olderKind = echoKind(1, { expireInSeconds: 7 });
+    await using older = olderWorkers.offer(clock, store, olderKind);
     await older.offered.ready();
     await using olderPool = new Pool({ kind: olderKind, store, clock });
     const hung = await olderPool.start({ id: 'hung' });
@@ -5586,8 +5713,8 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     // limit counts from now.
     const limit = clock.Date.now() + 7_000;
 
-    await using newer = hostOf(clock, store, echoOf(2), newerWorkers);
-    await using newerPool = new Pool({ kind: echoOf(2), store, clock });
+    await using newer = newerWorkers.offer(clock, store, echoKind(2));
+    await using newerPool = new Pool({ kind: echoKind(2), store, clock });
     const d = await newerPool.start({ id: 'd' });
     await clock.tick(limit - 10 - clock.Date.now());
     assert.equal(newerWorkers.running('d'), false);
@@ -5614,12 +5741,12 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using clock = new TestClock(t, Date.now());
     const olderWorkers = new HeldWorkers();
     const newerWorkers = new HeldWorkers();
-    await using older = hostOf(clock, store, echoOf(1), olderWorkers);
+    await using older = olderWorkers.offer(clock, store, echoKind(1));
     await older.offered.ready();
     assert.equal(older.created(), 2);
-    await using newerPool = new Pool({ kind: echoOf(2), store, clock });
+    await using newerPool = new Pool({ kind: echoKind(2), store, clock });
     {
-      await using newer = hostOf(clock, store, echoOf(2), newerWorkers);
+      await using newer = newerWorkers.offer(clock, store, echoKind(2));
       const d = await newerPool.start({ id: 'd' });
       await clock.until(newer.offered.ready());
       await untilRunning(t, newerWorkers, 'd');
@@ -5647,12 +5774,12 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
     const newerWorkers = new HeldWorkers();
-    await using owner = hostOf(clock, store, echoOf(1), new HeldWorkers());
+    await using owner = new HeldWorkers().offer(clock, store, echoKind(1));
     await owner.offered.ready();
-    await using standby = hostOf(clock, store, echoOf(1), new HeldWorkers());
+    await using standby = new HeldWorkers().offer(clock, store, echoKind(1));
     const ready = Promise.allSettled([standby.offered.ready()]);
-    await using newer = hostOf(clock, store, echoOf(2), newerWorkers);
-    await using newerPool = new Pool({ kind: echoOf(2), store, clock });
+    await using newer = newerWorkers.offer(clock, store, echoKind(2));
+    await using newerPool = new Pool({ kind: echoKind(2), store, clock });
 
     const d = await newerPool.start({ id: 'd' });
 
@@ -5670,10 +5797,10 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using newer = hostOf(clock, store, echoOf(2), new HeldWorkers());
+    await using newer = new HeldWorkers().offer(clock, store, echoKind(2));
     await newer.offered.ready();
 
-    await using older = hostOf(clock, store, echoOf(1), new HeldWorkers());
+    await using older = new HeldWorkers().offer(clock, store, echoKind(1));
 
     // The clock stands still: the newer host owns for as long as it lives and
     // a campaign's back-off never ends, so only the store can end this wait.
@@ -5688,12 +5815,12 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using owner = hostOf(clock, store, echoOf(1), new HeldWorkers());
+    await using owner = new HeldWorkers().offer(clock, store, echoKind(1));
     await owner.offered.ready();
-    await using standby = hostOf(clock, store, echoOf(1), new HeldWorkers());
+    await using standby = new HeldWorkers().offer(clock, store, echoKind(1));
     const standbyReady = Promise.allSettled([standby.offered.ready()]);
 
-    await using newer = hostOf(clock, store, echoOf(2), new HeldWorkers());
+    await using newer = new HeldWorkers().offer(clock, store, echoKind(2));
 
     await clock.until(newer.offered.ready());
     assert.deepEqual(owner.offered.stats, {
@@ -5712,7 +5839,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using older = new Pool({ kind: echoOf(1), store, clock });
+    await using older = new Pool({ kind: echoKind(1), store, clock });
     await older.stats();
     // Hosts of revisions 2 to 100 and 999 started on the store. By the bytes
     // of their names, echo.r999 comes after echo.r99, on the second read.
@@ -5728,10 +5855,10 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     await using clock = new TestClock(t, Date.now());
-    await using older = new Pool({ kind: echoOf(1), store, clock });
+    await using older = new Pool({ kind: echoKind(1), store, clock });
     await older.start({ id: 'a' });
     await older.start({ id: 'b' });
-    await using newer = new Pool({ kind: echoOf(2), store, clock });
+    await using newer = new Pool({ kind: echoKind(2), store, clock });
     await newer.start({ id: 'c' });
 
     // The counts come from the store's monitor, which counts each second.
@@ -5775,6 +5902,40 @@ class HeldWorkers {
 
   answerAll(): void {
     for (const { answer } of this.#jobs.values()) answer();
+  }
+
+  /**
+   * PoolWorkers of `kind` in the test process on `clock`, with two of these
+   * workers, which owns or stands by; `created()` counts the workers it
+   * started.
+   */
+  offer(
+    clock: WallClock,
+    store: string,
+    kind: WorkerKind<{ id: string }, { id: string }>,
+  ) {
+    let created = 0;
+    const offered = new PoolWorkers({
+      kind,
+      store,
+      clock,
+      create: () => {
+        created++;
+        return this.create();
+      },
+      size: new Fixed(2),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+    });
+    return {
+      offered,
+      created: () => created,
+      /** Answers every held job first, so a failed test does not wait for a time limit on a clock that stands still. */
+      [Symbol.asyncDispose]: () => {
+        this.answerAll();
+        return offered[Symbol.asyncDispose]();
+      },
+    };
   }
 
   #job(id: string): HeldJob {
@@ -6405,7 +6566,7 @@ function succeedLastOwner(store: string): AsyncDisposable {
 }
 
 /** The "echo" kind of `revision`, whose input and output are an id, run once. */
-function echoOf(
+function echoKind(
   revision: number,
   settings: {
     policy?: 'standard' | 'exclusive';
@@ -6419,41 +6580,6 @@ function echoOf(
     retryLimit: 0,
     expireInSeconds: settings.expireInSeconds ?? 60,
   });
-}
-
-/**
- * PoolWorkers of `kind` in the test process on `clock`, with two workers of
- * `workers`, which owns or stands by; `created()` counts the workers it
- * started.
- */
-function hostOf(
-  clock: WallClock,
-  store: string,
-  kind: WorkerKind<{ id: string }, { id: string }>,
-  workers: HeldWorkers,
-) {
-  let created = 0;
-  const offered = new PoolWorkers({
-    kind,
-    store,
-    clock,
-    create: () => {
-      created++;
-      return workers.create();
-    },
-    size: new Fixed(2),
-    startup: new Parallel(),
-    eviction: new NoEviction(),
-  });
-  return {
-    offered,
-    created: () => created,
-    /** Answers every held job first, so a failed test does not wait for a time limit on a clock that stands still. */
-    [Symbol.asyncDispose]: () => {
-      workers.answerAll();
-      return offered[Symbol.asyncDispose]();
-    },
-  };
 }
 
 /** Checks a DeprecatedRevisionError of the "echo" kind, as assert.rejects takes a check. */
@@ -6473,7 +6599,7 @@ function deprecatedFrom(revision: number, newest: number) {
  * The presence files of the callers on the store at `store` (#5424): the
  * folder beside the store, which no public operation lists.
  */
-async function callerPresencesOf(store: string): Promise<string[]> {
+async function listCallerPresences(store: string): Promise<string[]> {
   try {
     return await readdir(`${store}.callers`);
   } catch (error) {

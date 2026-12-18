@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import type { SendOptions } from 'pg-boss';
 
 import { id } from '../testing/job-id.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: 'resolved', or the error class, message and code it
 // rejected with.

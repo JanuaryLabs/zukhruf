@@ -8,8 +8,8 @@ import { jobStates } from '../testing/job-states.ts';
 import { keyed } from '../testing/keyed.ts';
 import { poll } from '../testing/poll.ts';
 import { ParityRun } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: its result, or the error class and message it rejected
 // with, plus a driver error's SQLSTATE.

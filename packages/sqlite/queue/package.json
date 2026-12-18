@@ -48,6 +48,7 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/rpc": "^0.8.70",
     "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sqlite-notify": "^0.8.70",

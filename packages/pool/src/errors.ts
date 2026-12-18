@@ -9,6 +9,33 @@ export interface Failure {
   readonly message: string;
 }
 
+/** What a worker threw as a failure, which the owner fails the job with. */
+export function failureFromError(error: unknown): Failure {
+  return Error.isError(error)
+    ? { name: error.name, message: error.message }
+    : { name: 'Error', message: String(error) };
+}
+
+/**
+ * The failure of a failed job, from its output in the store: the name and
+ * the message that the owner failed it with, or the message of the store's
+ * monitor, which fails a job whose time limit or heartbeat ended (pg-boss
+ * plans.js:2376, 2384).
+ */
+export function failureFromOutput(output: object | null): Failure {
+  if (output !== null && 'name' in output && 'message' in output)
+    return { name: String(output.name), message: String(output.message) };
+  if (
+    output !== null &&
+    'value' in output &&
+    typeof output.value === 'object' &&
+    output.value !== null &&
+    'message' in output.value
+  )
+    return { name: 'Error', message: String(output.value.message) };
+  return { name: 'Error', message: JSON.stringify(output) };
+}
+
 /**
  * The job failed its last run: the worker failed or exited, the kind's time
  * limit ended, or its heartbeat lapsed. Temporal's ApplicationFailure.

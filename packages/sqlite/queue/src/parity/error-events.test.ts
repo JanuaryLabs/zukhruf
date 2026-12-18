@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { untilAborted } from '@zukhruf/async';
 
 import type { JobQueue } from '../index.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // Resolves with the next error event. The wait of a backend that never
 // emits ends at the test's limit, when `signal` aborts.

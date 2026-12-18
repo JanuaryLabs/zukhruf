@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { type AttachableClock, PgBoss, TestClock, fromPglite } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import type { JobQueue } from '../index.ts';
@@ -12,8 +13,8 @@ import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { flush } from '../testing/flush.ts';
 import { outcome } from '../testing/outcome.ts';
 import { ParityRun, type RunOptions } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // The queue pg-boss's cron pass files each due occurrence in, which its own
 // worker forwards to the schedule's queue (node_modules/pg-boss/dist/
@@ -53,7 +54,7 @@ async function createdOn(queue: JobQueue, name: string) {
   return (await jobs(queue, name)).map((job) => job.createdOn);
 }
 
-function errorsOf(errors: Error[]) {
+function summarize(errors: Error[]) {
   return errors.map((error) => ({ name: error.name, message: error.message }));
 }
 
@@ -103,11 +104,11 @@ describe('timekeeper', () => {
       await run.queue.createQueue('fifo', { policy: 'key_strict_fifo' });
       await run.queue.schedule('fifo', '* * * * *');
       await run.clock.tick(30_000);
-      const at30 = errorsOf(run.errors);
+      const at30 = summarize(run.errors);
       await run.clock.tick(30_000);
       return {
         at30,
-        at60: errorsOf(run.errors),
+        at60: summarize(run.errors),
         targets: await jobs(run.queue, 'fifo'),
         sendIt: (await jobs(run.queue, SEND_IT)).map(
           ({ state, createdOn, completedOn }) => ({
@@ -145,7 +146,7 @@ describe('timekeeper', () => {
       return {
         targets: await jobs(run.queue, 'jobs'),
         sendIt: await jobs(run.queue, SEND_IT),
-        errors: errorsOf(run.errors),
+        errors: summarize(run.errors),
       };
     }, timekeeping);
 
@@ -225,7 +226,7 @@ describe('timekeeper', () => {
       return {
         targets: await jobs(run.queue, 'jobs'),
         sendIt: await jobs(run.queue, SEND_IT),
-        errors: errorsOf(run.errors),
+        errors: summarize(run.errors),
         // The send-it worker's batches emit no wip (manager.js:1399-1413).
         wip: [...run.wip],
       };
@@ -343,7 +344,7 @@ describe('timekeeper', () => {
           ),
         ],
         sendIt: (await jobs(run.queue, SEND_IT)).length,
-        errors: errorsOf(run.errors),
+        errors: summarize(run.errors),
         warnings: run.warnings.map(({ message }) => message),
       };
     }, timekeeping);
@@ -512,7 +513,6 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
     const pgBoss = await read(
       new TestClock(ParityRun.start),
       (clock) =>
@@ -525,7 +525,11 @@ describe('timekeeper', () => {
     );
     const sqlite = await read(
       new TestClock(ParityRun.start),
-      (clock) => new SqliteJobQueue({ database, clock, supervise: false }),
+      (clock) =>
+        new SqliteJobQueue(new SqliteDatabase(database), {
+          clock,
+          supervise: false,
+        }),
     );
 
     assert.deepStrictEqual(sqlite, pgBoss);
@@ -579,7 +583,6 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
     const pgBoss = await read(
       new TestClock(ParityRun.start),
       (clock, cronMonitorIntervalSeconds) =>
@@ -594,8 +597,7 @@ describe('timekeeper', () => {
     const sqlite = await read(
       new TestClock(ParityRun.start),
       (clock, cronMonitorIntervalSeconds) =>
-        new SqliteJobQueue({
-          database,
+        new SqliteJobQueue(new SqliteDatabase(database), {
           clock,
           cronMonitorIntervalSeconds,
           supervise: false,
@@ -1027,7 +1029,6 @@ describe('timekeeper', () => {
     const observe = async (options: object) => {
       await using pglite = new PGlite();
       using database = open(':memory:');
-      SqliteJobQueue.install(database, { rows: 'keep' });
 
       const pgBossClock = new TestClock(ParityRun.start);
       const sqliteClock = new TestClock(ParityRun.start);
@@ -1043,8 +1044,7 @@ describe('timekeeper', () => {
           pgBossClock,
         ),
         sqlite: await read(
-          new SqliteJobQueue({
-            database,
+          new SqliteJobQueue(new SqliteDatabase(database), {
             clock: sqliteClock,
             supervise: false,
             ...options,
@@ -1198,7 +1198,6 @@ describe('timekeeper', () => {
 
     await using pglite = new PGlite();
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
 
     const pgBossClock = new TestClock(ParityRun.start);
     const sqliteClock = new TestClock(ParityRun.start);
@@ -1212,7 +1211,10 @@ describe('timekeeper', () => {
       pgBossClock,
     );
     const sqlite = await observe(
-      new SqliteJobQueue({ database, clock: sqliteClock, supervise: false }),
+      new SqliteJobQueue(new SqliteDatabase(database), {
+        clock: sqliteClock,
+        supervise: false,
+      }),
       sqliteClock,
     );
 
@@ -1261,6 +1263,7 @@ describe('timekeeper', () => {
     // (index.js:82, attorney.js:410-431), before it touches its database.
     const pglite = new PGlite();
     const database = open(':memory:');
+    const shared = new SqliteDatabase(database);
     const pgBoss: string[] = [];
     const sqlite: string[] = [];
     try {
@@ -1275,9 +1278,7 @@ describe('timekeeper', () => {
               }),
           ),
         );
-        sqlite.push(
-          await outcome(() => new SqliteJobQueue({ database, ...options })),
-        );
+        sqlite.push(await outcome(() => new SqliteJobQueue(shared, options)));
       }
     } finally {
       database.close();

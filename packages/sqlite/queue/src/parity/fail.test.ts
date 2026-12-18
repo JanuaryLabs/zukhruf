@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // What a call did: its result, or the error class, message and SQLSTATE it
 // rejected with.

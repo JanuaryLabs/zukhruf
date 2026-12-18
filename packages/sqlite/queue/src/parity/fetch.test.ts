@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 describe('fetch', () => {
   it('takes jobs by priority then creation, ignoring ignoreStartAfter', async () => {

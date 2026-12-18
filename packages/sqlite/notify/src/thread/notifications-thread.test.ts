@@ -3,6 +3,7 @@ import { AsyncLocalStorage, createHook } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import { describe } from 'node:test';
 import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
@@ -10,11 +11,17 @@ import { Worker } from 'node:worker_threads';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { type Clock, untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 import { ConnectionLostError, ServerWarning } from '@zukhruf/rpc';
-import { SQLITE_BUSY, open, sqliteResultCode } from '@zukhruf/sqlite-open';
+import {
+  SQLITE_BUSY,
+  WriteAheadLog,
+  open,
+  sqliteResultCode,
+} from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 import { Sqlite } from '@zukhruf/testing/sqlite';
 
@@ -24,9 +31,37 @@ import {
   Notifications,
   QueueFullError,
 } from '../index.ts';
-import { addressesOf, hear, startProgram } from '../testing/program.ts';
+import { hear, listenerAddresses, startProgram } from '../testing/program.ts';
 import { NotificationsThread } from './index.ts';
 import { errors } from './protocol.ts';
+
+/**
+ * The main thread's form over a connection of its own to the file, which its
+ * dispose closes after the notifications, as a host closes the connection
+ * that it built after the dispose of its store.
+ */
+class ConnectionClosingNotifications extends Notifications {
+  readonly #connection: DatabaseSync;
+
+  constructor(
+    path: string,
+    options: {
+      readonly clock: Clock;
+      readonly maxQueuedNotifications?: number;
+    },
+  ) {
+    const connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    super(new SqliteDatabase(connection), options);
+    this.#connection = connection;
+  }
+
+  override async [Symbol.asyncDispose](): Promise<void> {
+    await super[Symbol.asyncDispose]();
+    if (this.#connection.isOpen) this.#connection.close();
+  }
+}
 
 /** A form of the notifications: the main thread's, or the thread's. */
 interface Form {
@@ -35,31 +70,16 @@ interface Form {
     path: string;
     clock: Clock;
     maxQueuedNotifications?: number;
-  }): Promise<Notifications | NotificationsThread>;
+  }): Notifications | NotificationsThread;
 }
 
-// Each form's host installs the tables, then makes its notifications.
 const forms: readonly Form[] = [
   {
     name: 'main thread',
-    make: async (options) => {
-      {
-        using database = open(options.path);
-        Notifications.install(database, { rows: 'keep' });
-      }
-      return new Notifications(options);
-    },
+    make: ({ path, ...options }) =>
+      new ConnectionClosingNotifications(path, options),
   },
-  {
-    name: 'thread',
-    make: (options) => {
-      {
-        using database = open(options.path);
-        Notifications.install(database, { rows: 'keep' });
-      }
-      return NotificationsThread.create(options);
-    },
-  },
+  { name: 'thread', make: (options) => new NotificationsThread(options) },
 ];
 
 /** What a caller reads of a thrown value: its class, its text and its own fields. */
@@ -189,13 +209,10 @@ async function startHost(dir: string, scenario: string) {
     `
       import { join } from 'node:path';
       import { DatabaseSync } from 'node:sqlite';
+      import { SqliteDatabase } from ${JSON.stringify(import.meta.resolve('@zukhruf/database/sqlite'))};
       import { Notifications } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
       import { NotificationsThread } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
       const dir = ${JSON.stringify(dir)};
-      const install = (path) => {
-        using database = new DatabaseSync(path);
-        Notifications.install(database, { rows: 'keep' });
-      };
       const outcome = (promise) => promise.then(
         (value) => ({ value }),
         (error) => ({ name: error.name, message: error.message }),
@@ -249,11 +266,7 @@ describe('NotificationsThread', () => {
     // Arrange: another process holds the write lock, for 60 s at most.
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using notifications = await NotificationsThread.create({
+    await using notifications = new NotificationsThread({
       path,
       clock: globalThis,
     });
@@ -294,6 +307,34 @@ describe('NotificationsThread', () => {
     ]);
   });
 
+  it('starts again at the next call after a first call whose thread could not open the file', async (t) => {
+    // Arrange: the file's folder is missing at the first call.
+    await using folder = await new TemporaryFiles().directory('notify-');
+    const dir = join(folder.path, 'db');
+    await using notifications = new NotificationsThread({
+      path: join(dir, 'app.sqlite'),
+      clock: createClock(),
+    });
+    const heard = hear(notifications);
+    const first = await untilAborted(
+      notifications.listen('jobs'),
+      t.signal,
+    ).catch((error: unknown) => error);
+    await mkdir(dir);
+
+    // Act
+    await untilAborted(notifications.listen('jobs'), t.signal);
+    await untilAborted(notifications.notify('jobs', 'email'), t.signal);
+
+    // Assert
+    assert.ok(first instanceof MissingError, String(first));
+    assert.deepEqual(
+      (await heard.count(1, { signal: t.signal })).map((n) => n.payload),
+      ['email'],
+    );
+    assert.deepEqual(heard.errors, []);
+  });
+
   describe('when its thread ends', () => {
     it('rejects the call in flight with ConnectionLostError caused by the exit of the thread, and does not send it again', async (t) => {
       // Arrange: the lock keeps the notify from committing until the thread is gone.
@@ -301,17 +342,16 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path,
         clock,
       });
       await using listener = await startProgram(path, { signal: t.signal });
       listener.do({ do: 'listen', channel: 'jobs' });
       await listener.printedOne((p) => p.event === 'listened');
+      // The first call spawns the thread: an unlisten of a channel that it
+      // never listened on changes nothing.
+      await notifications.unlisten('none');
       const holder = open(path);
       try {
         holder.exec('BEGIN IMMEDIATE');
@@ -353,11 +393,7 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path,
         clock,
       });
@@ -404,15 +440,14 @@ describe('NotificationsThread', () => {
       const path = join(dir, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path,
         clock,
       });
       const heard = hear(notifications);
+      // The first call spawns the thread: an unlisten of a channel that it
+      // never listened on changes nothing.
+      await notifications.unlisten('none');
       const [thread] = threads.workers;
       assert.ok(thread);
       await thread.terminate();
@@ -441,11 +476,6 @@ describe('NotificationsThread', () => {
         waits.push({ ms, early, due: threads.workers.length === spawned + 1 });
       }
       await mkdir(dir);
-      // The folder is new, so its host installs the tables again.
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
       await clock.tickAsync(30000);
       const later = await untilAborted(
         notifications.notify('jobs', 'later'),
@@ -469,15 +499,14 @@ describe('NotificationsThread', () => {
       await mkdir(dir);
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(join(dir, 'app.sqlite'));
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path: join(dir, 'app.sqlite'),
         clock,
       });
       const heard = hear(notifications);
+      // The first call spawns the thread: an unlisten of a channel that it
+      // never listened on changes nothing.
+      await notifications.unlisten('none');
       await threads.workers.at(-1)?.terminate();
       await rm(dir, { recursive: true });
       await clock.tickAsync(1000);
@@ -485,11 +514,6 @@ describe('NotificationsThread', () => {
         signal: t.signal,
       });
       await mkdir(dir);
-      // The folder is new, so its host installs the tables again.
-      {
-        using installing = open(join(dir, 'app.sqlite'));
-        Notifications.install(installing, { rows: 'keep' });
-      }
       await clock.tickAsync(2000);
       await untilAborted(notifications.notify('jobs', 'opened'), t.signal);
       const spawned = threads.workers.length;
@@ -514,11 +538,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(join(folder.path, 'app.sqlite'));
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path: join(folder.path, 'app.sqlite'),
         clock,
       });
@@ -558,11 +578,7 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path,
         clock,
       });
@@ -607,7 +623,7 @@ describe('NotificationsThread', () => {
           error: 'a QueueFullError with its code',
           kind: QueueFullError,
           act: async (form: Form, path: string) => {
-            await using notifications = await form.make({
+            await using notifications = form.make({
               path,
               clock: createClock(),
               maxQueuedNotifications: 1,
@@ -621,26 +637,34 @@ describe('NotificationsThread', () => {
         {
           error: 'a MissingError of a file that cannot be opened',
           kind: MissingError,
-          act: (form: Form, path: string) =>
-            form.make({
+          act: async (form: Form, path: string) => {
+            await using notifications = form.make({
               path: join(path, '..', 'missing', 'app.sqlite'),
               clock: createClock(),
-            }),
+            });
+            await notifications.listen('jobs');
+          },
         },
         {
           error: 'a TypeError of a database in memory',
           kind: TypeError,
-          act: (form: Form) =>
-            form.make({ path: ':memory:', clock: createClock() }),
+          act: async (form: Form) => {
+            await using notifications = form.make({
+              path: ':memory:',
+              clock: createClock(),
+            });
+            await notifications.listen('jobs');
+          },
         },
         {
           error: "node:sqlite's error with its errcode and errstr",
           kind: Error,
           act: async (form: Form, path: string) => {
-            await using notifications = await form.make({
+            await using notifications = form.make({
               path,
               clock: createClock(),
             });
+            await notifications.notify('jobs', 'provisions');
             using own = open(path);
             own.exec('DROP TABLE zukhruf_notify_queue');
             await notifications.notify('jobs', 'nowhere');
@@ -650,7 +674,7 @@ describe('NotificationsThread', () => {
           error: 'a RangeError of a limit',
           kind: RangeError,
           act: async (form: Form, path: string) => {
-            await using notifications = await form.make({
+            await using notifications = form.make({
               path,
               clock: createClock(),
             });
@@ -661,7 +685,7 @@ describe('NotificationsThread', () => {
           error: 'a DisposedError after the dispose',
           kind: DisposedError,
           act: async (form: Form, path: string) => {
-            const notifications = await form.make({
+            const notifications = form.make({
               path,
               clock: createClock(),
             });
@@ -675,9 +699,6 @@ describe('NotificationsThread', () => {
           // Arrange: one file for each form.
           await using folder = await new TemporaryFiles().directory('notify-');
 
-          // An act that does not throw leaves its notifications to the stack.
-          await using made = new AsyncDisposableStack();
-
           // Act
           const outcomes: unknown[] = [];
           for (const form of forms) {
@@ -686,11 +707,6 @@ describe('NotificationsThread', () => {
               Promise.try(() => act(form, path)),
               t.signal,
             ).catch((thrown: unknown) => thrown);
-            if (
-              outcome instanceof Notifications ||
-              outcome instanceof NotificationsThread
-            )
-              made.use(outcome);
             outcomes.push(outcome);
           }
 
@@ -709,7 +725,7 @@ describe('NotificationsThread', () => {
       for (const form of forms) {
         const path = join(folder.path, `${form.name}.sqlite`);
         const clock = createClock();
-        await using notifications = await form.make({ path, clock });
+        await using notifications = form.make({ path, clock });
         const heard = hear(notifications);
         await notifications.listen('jobs');
         // The table goes under the listener, which no operation does.
@@ -739,20 +755,16 @@ describe('NotificationsThread', () => {
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
       const threads = watchThreads();
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path,
         clock,
       });
       const heard = hear(notifications);
+      await notifications.listen('jobs');
       const [thread] = threads.workers;
       assert.ok(thread);
       const sent: unknown[] = [];
       thread.on('message', (message: unknown) => sent.push(message));
-      await notifications.listen('jobs');
       using own = open(path);
       own.exec('DROP TABLE zukhruf_notify_queue');
       await clock.tickAsync(1000);
@@ -803,7 +815,7 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
-        await using notifications = await form.make({
+        await using notifications = form.make({
           path,
           clock: createClock(),
         });
@@ -818,7 +830,7 @@ describe('NotificationsThread', () => {
         );
 
         // Assert
-        assert.deepEqual(addressesOf(path, process.pid), []);
+        assert.deepEqual(listenerAddresses(path, process.pid), []);
       }),
     );
 
@@ -826,7 +838,7 @@ describe('NotificationsThread', () => {
       it(`${form.name}: a notify before a listen of the same turn does not come to it`, async (t) => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
-        await using notifications = await form.make({
+        await using notifications = form.make({
           path: join(folder.path, 'app.sqlite'),
           clock: createClock(),
         });
@@ -851,11 +863,7 @@ describe('NotificationsThread', () => {
     // Arrange
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = join(folder.path, 'app.sqlite');
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using notifications = await NotificationsThread.create({
+    await using notifications = new NotificationsThread({
       path,
       clock: globalThis,
     });
@@ -897,11 +905,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const timeouts = watchTimeouts();
       const before = await timeouts.live();
-      {
-        using installing = open(join(folder.path, 'app.sqlite'));
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path: join(folder.path, 'app.sqlite'),
         clock: globalThis,
       });
@@ -935,11 +939,7 @@ describe('NotificationsThread', () => {
           }
         },
       };
-      {
-        using installing = open(join(folder.path, 'app.sqlite'));
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using notifications = await NotificationsThread.create({
+      await using notifications = new NotificationsThread({
         path: join(folder.path, 'app.sqlite'),
         clock,
       });
@@ -955,41 +955,40 @@ describe('NotificationsThread', () => {
     });
 
     describe("that has attach, as pg-boss's TestClock", () => {
-      it('waits in idle() for the first thread while create opens it', async () => {
+      it('attaches nothing at its construction, and from its first call waits in idle() for the first thread that the call opens', async () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-
-        // Act
-        {
-          using installing = open(join(folder.path, 'app.sqlite'));
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        const creating = NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path: join(folder.path, 'app.sqlite'),
           clock,
         });
-        const created = settledFlag(creating);
+        const constructed = clock.targets.size;
+
+        // Act
+        const listening = settledFlag(notifications.listen('jobs'));
         const waited = await clock.idle();
-        const opened = created.settled;
-        await using _notifications = await creating;
+        const listened = listening.settled;
 
         // Assert
-        assert.deepEqual({ waited, opened }, { waited: true, opened: true });
+        assert.deepEqual(
+          { constructed, waited, listened },
+          { constructed: 0, waited: true, listened: true },
+        );
       });
 
       it('waits in idle() for a listen that is out, says it waited, and then says it is quiet', async () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-        {
-          using installing = open(join(folder.path, 'app.sqlite'));
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using notifications = await NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path: join(folder.path, 'app.sqlite'),
           clock,
         });
+
+        // The first call spawns the thread: an unlisten of a channel that it
+        // never listened on changes nothing.
+        await notifications.unlisten('none');
 
         // Act
         const listening = settledFlag(notifications.listen('jobs'));
@@ -1009,11 +1008,7 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
-        {
-          using installing = open(path);
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using notifications = await NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path,
           clock,
         });
@@ -1044,11 +1039,7 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
-        {
-          using installing = open(path);
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using notifications = await NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path,
           clock,
         });
@@ -1081,14 +1072,13 @@ describe('NotificationsThread', () => {
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
         const threads = watchThreads();
-        {
-          using installing = open(join(folder.path, 'app.sqlite'));
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using notifications = await NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path: join(folder.path, 'app.sqlite'),
           clock,
         });
+        // The first call spawns the thread: an unlisten of a channel that it
+        // never listened on changes nothing.
+        await notifications.unlisten('none');
         await threads.workers.at(-1)?.terminate();
         const listening = settledFlag(notifications.listen('jobs'));
 
@@ -1122,14 +1112,13 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-        {
-          using installing = open(join(folder.path, 'app.sqlite'));
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using notifications = await NotificationsThread.create({
+        await using notifications = new NotificationsThread({
           path: join(folder.path, 'app.sqlite'),
           clock,
         });
+        // The first call spawns the thread: an unlisten of a channel that it
+        // never listened on changes nothing.
+        await notifications.unlisten('none');
         const attached = clock.targets.size;
 
         // Act
@@ -1155,8 +1144,7 @@ describe('NotificationsThread', () => {
       await using child = await startHost(
         folder.path,
         `
-          install(join(dir, 'app.sqlite'));
-          const notifications = await NotificationsThread.create({ path: join(dir, 'app.sqlite'), clock: globalThis });
+          const notifications = new NotificationsThread({ path: join(dir, 'app.sqlite'), clock: globalThis });
           const heard = Promise.withResolvers();
           notifications.on('notification', heard.resolve);
           await notifications.listen('jobs');
@@ -1174,7 +1162,7 @@ describe('NotificationsThread', () => {
       assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
-    it('rejects a create that cannot open the file and leaves no thread', async (t) => {
+    it('rejects the first call when it cannot open the file, and leaves no thread', async (t) => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('notify-');
 
@@ -1182,19 +1170,20 @@ describe('NotificationsThread', () => {
       await using child = await startHost(
         folder.path,
         `
-          const created = await outcome(NotificationsThread.create({ path: join(dir, 'missing', 'app.sqlite'), clock: globalThis }));
-          report({ created: created.name });
+          const notifications = new NotificationsThread({ path: join(dir, 'missing', 'app.sqlite'), clock: globalThis });
+          const listened = await outcome(notifications.listen('jobs'));
+          report({ listened: listened.name });
         `,
       );
       const report = await child.report(t.signal);
       const ended = await child.ended(t.signal);
 
       // Assert
-      assert.deepEqual(report, { created: 'MissingError' });
+      assert.deepEqual(report, { listened: 'MissingError' });
       assert.deepEqual(ended, { end: { exitCode: 0 }, stderr: '' });
     });
 
-    it("rejects a create with the thread's own error when the thread cannot start, and exits by itself", async (t) => {
+    it("rejects the first call with the thread's own error when the thread cannot start, and exits by itself", async (t) => {
       // Arrange: a host that --eval started gives its thread --input-type,
       // which Node refuses for a thread of a file.
       await using folder = await new TemporaryFiles().directory('notify-');
@@ -1205,11 +1194,12 @@ describe('NotificationsThread', () => {
           '--eval',
           `
             import { NotificationsThread } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
-            const created = await NotificationsThread.create({ path: ${JSON.stringify(join(folder.path, 'app.sqlite'))}, clock: globalThis }).then(
-              () => 'created',
+            const notifications = new NotificationsThread({ path: ${JSON.stringify(join(folder.path, 'app.sqlite'))}, clock: globalThis });
+            const listened = await notifications.listen('jobs').then(
+              () => 'listened',
               (error) => error.code,
             );
-            process.stdout.write(created);
+            process.stdout.write(listened);
           `,
         ],
         { env: process.env, clock: globalThis },
@@ -1227,10 +1217,13 @@ describe('NotificationsThread', () => {
 
     void it.each(
       [
-        { form: 'Notifications', make: 'new Notifications(options)' },
+        {
+          form: 'Notifications',
+          make: 'new Notifications(new SqliteDatabase(new DatabaseSync(options.path)), options)',
+        },
         {
           form: 'NotificationsThread',
-          make: 'await NotificationsThread.create(options)',
+          make: 'new NotificationsThread(options)',
         },
       ],
       ({ form, make }) =>
@@ -1243,7 +1236,6 @@ describe('NotificationsThread', () => {
             folder.path,
             `
               const options = { path: join(dir, 'app.sqlite'), clock: globalThis };
-              install(options.path);
               const notifications = ${make};
               notifications.on('notification', () => { throw new Error('the listener threw'); });
               await notifications.listen('jobs');

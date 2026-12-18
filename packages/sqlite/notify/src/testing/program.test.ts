@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
-import { open } from '@zukhruf/sqlite-open';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 
 import { Notifications } from '../index.ts';
 import { hear, startProgram } from './program.ts';
@@ -65,14 +66,21 @@ test('a wait for a printed line that its signal ends rejects with the events the
 test('a wait of the test process for notifications that its signal ends rejects with what it heard, by series', async (t) => {
   await using folder = await new TemporaryFiles().directory('notify-');
   const path = `${folder.path}/app.sqlite`;
-  {
-    using installing = open(path);
-    Notifications.install(installing, { rows: 'keep' });
-  }
-  await using listener = new Notifications({ path, clock: globalThis });
+  using listenerConnection = open(path, {
+    journal: new WriteAheadLog({ synchronous: 'full' }),
+  });
+  await using listener = new Notifications(
+    new SqliteDatabase(listenerConnection),
+    { clock: globalThis },
+  );
   const heard = hear(listener);
   await listener.listen('jobs');
-  await using sender = new Notifications({ path, clock: globalThis });
+  using senderConnection = open(path, {
+    journal: new WriteAheadLog({ synchronous: 'full' }),
+  });
+  await using sender = new Notifications(new SqliteDatabase(senderConnection), {
+    clock: globalThis,
+  });
   for (const payload of ['r0-0', 'r0-1', 'r1-0'])
     sender.notify('jobs', payload);
   await heard.count(3, { signal: t.signal });

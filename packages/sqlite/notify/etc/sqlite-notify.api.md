@@ -5,43 +5,18 @@
 ```ts
 
 import { Clock } from '@zukhruf/async';
-import type { DatabaseSync } from 'node:sqlite';
 import { DeniedError } from '@zukhruf/sqlite-open';
 import { EventEmitter } from 'node:events';
 import { MissingError } from '@zukhruf/sqlite-open';
-import type { Rows } from '@zukhruf/schema-drift';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { UnavailableError } from '@zukhruf/sqlite-open';
 import { UnsafeFolderError } from '@zukhruf/pipes';
-
-// @public (undocumented)
-export interface ConnectionOptions {
-    // (undocumented)
-    clock: Clock;
-    // (undocumented)
-    database: DatabaseSync;
-    // (undocumented)
-    maxQueuedNotifications?: number;
-    // (undocumented)
-    path?: never;
-}
 
 export { DeniedError }
 
 // @public
 export class DisposedError extends Error {
     constructor();
-}
-
-// @public (undocumented)
-export interface FileOptions {
-    // (undocumented)
-    clock: Clock;
-    // (undocumented)
-    database?: never;
-    // (undocumented)
-    maxQueuedNotifications?: number;
-    // (undocumented)
-    path: string;
 }
 
 export { MissingError }
@@ -62,17 +37,14 @@ export class Notifications extends EventEmitter<{
     error: [unknown];
 }> implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
-    constructor(options: NotificationsOptions);
-    static install(database: DatabaseSync, options: {
-        readonly rows: Rows;
-    }): void;
+    constructor(database: SqliteDatabase, options: {
+        readonly clock: Clock;
+        readonly maxQueuedNotifications?: number;
+    });
     listen(channel: string): Promise<void>;
     notify(channel: string, payload?: string): void;
     unlisten(channel: string): Promise<void>;
 }
-
-// @public (undocumented)
-export type NotificationsOptions = FileOptions | ConnectionOptions;
 
 // @public
 export class QueueFullError extends Error {

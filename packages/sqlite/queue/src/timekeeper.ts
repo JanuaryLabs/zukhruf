@@ -20,11 +20,11 @@ import type { Activity } from './activity.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
 import type { WorkOptions } from './job-queue.ts';
-import { LockWait } from './lock-wait.ts';
-import { NaiveTimestamp } from './naive-timestamp.ts';
-import { Recurrence } from './recurrence.ts';
-import { Row } from './rows.ts';
-import { SqlValues } from './sql-values.ts';
+import * as LockWait from './lock-wait.ts';
+import * as NaiveTimestamp from './naive-timestamp.ts';
+import * as Recurrence from './recurrence.ts';
+import * as Row from './rows.ts';
+import * as SqlValues from './sql-values.ts';
 import { TimekeeperWarning } from './timekeeper-warning.ts';
 
 // One occurrence the pass files in the send-it queue: the request to send
@@ -144,6 +144,21 @@ type TimekeeperPhase =
       timer: ClaimTimer;
     };
 
+// timekeeper.js:50: how long an occurrence stays due, and the width of the
+// slot its job is filed in.
+const occurrenceWindowSeconds = 60;
+
+// timekeeper.js:52
+const missedPolicies: readonly unknown[] = Object.values(
+  scheduleMissedPolicies,
+);
+
+// timekeeper.js:44 (12.39.0): schedules per cron statement.
+const secondSendChunk = 500;
+
+// timekeeper.js:45 (12.39.0)
+const dayMs = 24 * 60 * 60 * 1000;
+
 // pg-boss's Timekeeper (node_modules/pg-boss/dist/timekeeper.js) without the
 // clock-skew loop (SQLite's clock is the database clock), kind relabels and
 // last_job_id: only schedule() writes a row, so no row is mislabelled, and no
@@ -159,16 +174,9 @@ export class Timekeeper extends EventEmitter<
 > {
   // timekeeper.js:13-15
   static readonly sendIt = '__pgboss__send-it';
-  // timekeeper.js:50: how long an occurrence stays due, and the width of the
-  // slot its job is filed in.
-  static readonly #occurrenceWindowSeconds = 60;
   // timekeeper.js:343: the (queue, key, cron, zone) of each unreadable row
   // already warned about, replaced after each pass by the rows still broken.
   #warnedSchedules = new Set<string>();
-  // timekeeper.js:52
-  static readonly #missedPolicies: readonly unknown[] = Object.values(
-    scheduleMissedPolicies,
-  );
 
   readonly #clock: Clock;
   readonly #activity: Activity;
@@ -177,10 +185,6 @@ export class Timekeeper extends EventEmitter<
   #phase: TimekeeperPhase = { kind: 'stopped' };
   // pg-boss's _timekeeping: the pass in flight.
   readonly #pass = new CurrentOperation<void>();
-  // timekeeper.js:44 (12.39.0): schedules per cron statement.
-  static readonly #secondSendChunk = 500;
-  // timekeeper.js:45 (12.39.0)
-  static readonly #dayMs = 24 * 60 * 60 * 1000;
   // timekeeper.js:344-359 (12.39.0): a won cron claim is held as a lease of
   // one cronMonitorIntervalSeconds, during which this instance evaluates the
   // second-precision schedules its pass read every second, on a grid from
@@ -208,42 +212,6 @@ export class Timekeeper extends EventEmitter<
     this.#activity = activity;
     this.#config = config;
     this.#manager = manager;
-  }
-
-  // timekeeper.js:71-73: the name's underscores escaped, so the first
-  // unescaped underscore pair is the separator.
-  static #occurrenceKey(name: string, key: string): string {
-    return `${name.replaceAll('_', '\\_')}__${key}`;
-  }
-
-  // timekeeper.js:81-84, at the minute width every caller passes (738, 1172)
-  static #throttleSlot(instant: Date): string {
-    const width = Timekeeper.#occurrenceWindowSeconds * 1000;
-    return new Date(Math.floor(instant.getTime() / width) * width)
-      .toISOString()
-      .replace('T', ' ')
-      .slice(0, 19);
-  }
-
-  // timekeeper.js:227-234: SQLite hands timestamps back as the text it
-  // stored.
-  static #toTime(value: string | null): number | null {
-    if (value === null) {
-      return null;
-    }
-    const time = new Date(value).getTime();
-    return Number.isNaN(time) ? null : time;
-  }
-
-  // timekeeper.js:267-272
-  static #missedPolicy(options: unknown): unknown {
-    const missed =
-      typeof options === 'object' && options !== null && 'missed' in options
-        ? options.missed
-        : undefined;
-    return missed !== undefined && Timekeeper.#missedPolicies.includes(missed)
-      ? missed
-      : scheduleMissedPolicies.skip;
   }
 
   // timekeeper.js:391-416. The first pass runs on a real setImmediate, as
@@ -399,7 +367,7 @@ export class Timekeeper extends EventEmitter<
         'trySetCronTime',
         () =>
           this.#activity.query(() =>
-            Timekeeper.#trySetCronTime(
+            trySetCronTime(
               phase.database,
               this.#config.cronMonitorIntervalSeconds,
               now,
@@ -416,10 +384,10 @@ export class Timekeeper extends EventEmitter<
         // lease, which ends an interval after the stamp the claim wrote; the
         // tick is armed whatever the pass did after its sends.
         const schedules = await this.#activity.query(() =>
-          Timekeeper.#getSchedules(phase.database),
+          getSchedules(phase.database),
         );
         this.#leaseUntil =
-          (Timekeeper.#toTime(claimedOn) ?? this.#clock.now()) +
+          (toTime(claimedOn) ?? this.#clock.now()) +
           this.#config.cronMonitorIntervalSeconds * 1000;
         try {
           await this.#cron(priorCronOn, schedules);
@@ -449,34 +417,6 @@ export class Timekeeper extends EventEmitter<
     return remaining + Math.min(1000, interval / 4);
   }
 
-  // trySetCronTime and trySetTimestamp (plans.js:1503-1513, 1538-1545): the
-  // stamp it replaced and its age, whether this pass moved it, and the stamp
-  // it wrote (12.39.0: plans.js:1510-1512, 1543). A stamp never written
-  // counts as a week old.
-  static #trySetCronTime(db: DatabaseSync, seconds: number, now: Date): Claim {
-    return transaction(
-      db,
-      () => {
-        const row = Row.parse(
-          db.prepare('SELECT cron_on FROM pgboss_version').get(),
-          'version',
-        );
-        const priorCronOn = Row.readNullableString(row, 'cron_on');
-        const prior = Timekeeper.#toTime(priorCronOn);
-        const elapsed = prior === null ? null : (now.getTime() - prior) / 1000;
-        const claimed =
-          (now.getTime() - (prior ?? now.getTime() - 604_800_000)) / 1000 >=
-          seconds;
-        const claimedOn = claimed ? SqlValues.asIso(now) : null;
-        if (claimedOn !== null) {
-          db.prepare('UPDATE pgboss_version SET cron_on = ?').run(claimedOn);
-        }
-        return { priorCronOn, elapsed, claimed, claimedOn };
-      },
-      { mode: 'immediate' },
-    );
-  }
-
   // timekeeper.js:655-792 (12.39.0), one instant for the whole pass, over
   // the rows onCron read for the lease.
   async #cron(
@@ -485,9 +425,8 @@ export class Timekeeper extends EventEmitter<
   ): Promise<void> {
     const scheduled: SlottedJob[] = [];
     const databaseTime = this.#clock.now();
-    const windowStart =
-      databaseTime - Timekeeper.#occurrenceWindowSeconds * 1000;
-    const lastPass = Timekeeper.#toTime(priorCronOn);
+    const windowStart = databaseTime - occurrenceWindowSeconds * 1000;
+    const lastPass = toTime(priorCronOn);
     // timekeeper.js:671-676: a gap no pass covered, where `missed` decides
     // what a schedule sent every second owes.
     const gapSince =
@@ -533,7 +472,7 @@ export class Timekeeper extends EventEmitter<
       }
       let due: Date[];
       try {
-        due = Timekeeper.#readOccurrences(cron, kind, timezone, databaseTime);
+        due = readOccurrences(cron, kind, timezone, databaseTime);
       } catch (error) {
         warn(error);
         continue;
@@ -542,24 +481,20 @@ export class Timekeeper extends EventEmitter<
       // read is of the rule that the read above just read, and only
       // schedule() writes a rule, which it refuses when a pass cannot read
       // it (ADR 0003), so no failure is expected here.
-      const missed = Timekeeper.#missedOccurrence(
-        schedule,
-        lastPass,
-        windowStart,
-      );
+      const missed = missedOccurrence(schedule, lastPass, windowStart);
       // timekeeper.js:765-777: a set of slots, so a missed occurrence and a
       // due one in the same minute send one job.
       const slots = new Set<string>();
       if (missed !== null) {
-        slots.add(Timekeeper.#throttleSlot(missed));
+        slots.add(throttleSlot(missed));
       }
       for (const occurrence of due) {
-        slots.add(Timekeeper.#throttleSlot(occurrence));
+        slots.add(throttleSlot(occurrence));
       }
       for (const slot of slots) {
         scheduled.push({
           data: { name, key, data, options, slot },
-          singletonKey: Timekeeper.#occurrenceKey(name, key),
+          singletonKey: occurrenceKey(name, key),
           // The insert casts the slot to a zoneless timestamp
           // (plans.js:2879).
           singletonOn: NaiveTimestamp.fromUtc(new Date(`${slot}Z`)),
@@ -601,7 +536,7 @@ export class Timekeeper extends EventEmitter<
           missed: _missed,
           precision: _precision,
           ...sendOptions
-        } = Timekeeper.#optionsObject(options);
+        } = optionsObject(options);
         const interval = CronExpressionParser.parse(cron, {
           tz: timezone || 'UTC',
           strict: false,
@@ -629,14 +564,6 @@ export class Timekeeper extends EventEmitter<
     return entries;
   }
 
-  // A stored options blob as the object pg-boss destructures (`options ??
-  // {}`); a non-object reads as no options.
-  static #optionsObject(options: unknown): Record<string, unknown> {
-    return typeof options === 'object' && options !== null
-      ? { ...options }
-      : {};
-  }
-
   // timekeeper.js:831-857 (12.39.0): without a gap, every occurrence in the
   // due window after this instance's hint, the statement trimming what the
   // live cursor has passed. After a gap, `skip` sends nothing and moves the
@@ -648,20 +575,13 @@ export class Timekeeper extends EventEmitter<
   ): SecondSend | null {
     const { schedule, interval } = entry;
     const tz = schedule.timezone || 'UTC';
-    const windowStart =
-      databaseTime - Timekeeper.#occurrenceWindowSeconds * 1000;
+    const windowStart = databaseTime - occurrenceWindowSeconds * 1000;
     if (gapSince !== null) {
-      if (
-        Timekeeper.#missedPolicy(schedule.options) ===
-        scheduleMissedPolicies.skip
-      ) {
+      if (missedPolicy(schedule.options) === scheduleMissedPolicies.skip) {
         return { entry, occurrences: [], through: databaseTime };
       }
-      const from = Math.max(
-        gapSince,
-        Timekeeper.#toTime(schedule.createdOn) ?? gapSince,
-      );
-      const latest = Timekeeper.#latestOccurrenceBefore(
+      const from = Math.max(gapSince, toTime(schedule.createdOn) ?? gapSince);
+      const latest = latestOccurrenceBefore(
         schedule.cron,
         scheduleKinds.cron,
         tz,
@@ -694,8 +614,8 @@ export class Timekeeper extends EventEmitter<
   // the same occurrences while they are due. CockroachDB's lost race
   // (timekeeper.js:212-217) has no SQLite form.
   async #sendSeconds(sends: SecondSend[]): Promise<void> {
-    for (let i = 0; i < sends.length; i += Timekeeper.#secondSendChunk) {
-      const chunk = sends.slice(i, i + Timekeeper.#secondSendChunk);
+    for (let i = 0; i < sends.length; i += secondSendChunk) {
+      const chunk = sends.slice(i, i + secondSendChunk);
       try {
         await this.#sendSecondChunk(chunk);
       } catch {
@@ -718,9 +638,13 @@ export class Timekeeper extends EventEmitter<
   // timekeeper.js:886-976 (12.39.0), without last_job_id, which this queue
   // does not keep (see the class comment).
   async #sendSecondChunk(unsorted: SecondSend[]): Promise<void> {
-    const sends = unsorted.toSorted((a, b) =>
-      a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0,
-    );
+    const sends = unsorted.toSorted((a, b) => {
+      if (a.entry.id < b.entry.id) {
+        return -1;
+      }
+
+      return a.entry.id > b.entry.id ? 1 : 0;
+    });
     const rows = await this.#manager.sendScheduled(
       sends.map(({ entry, occurrences, through }) => {
         const { name, key, cron, timezone, storedData, storedOptions } =
@@ -750,7 +674,7 @@ export class Timekeeper extends EventEmitter<
       this.#sendWarned.delete(id);
       // timekeeper.js:941-947: claimed, or already past by a cursor someone
       // else moved: every occurrence up to `through` has been sent.
-      const prev = Timekeeper.#toTime(row.prev);
+      const prev = toTime(row.prev);
       if (row.claimed || (prev !== null && prev >= send.through)) {
         this.#secondCronHint.set(
           id,
@@ -769,7 +693,7 @@ export class Timekeeper extends EventEmitter<
       for (const { schedule } of unmatched) {
         reread.push(
           ...(await this.#activity.query(() =>
-            Timekeeper.#getSchedules(phase.database, schedule),
+            getSchedules(phase.database, schedule),
           )),
         );
       }
@@ -796,143 +720,6 @@ export class Timekeeper extends EventEmitter<
       message,
       data: { queue: name, key, cron, timezone },
     });
-  }
-
-  // getSchedules (plans.js:1713-1735), in name and key order, or the one row
-  // of a name and key (timekeeper.js:1201-1216).
-  static #getSchedules(
-    db: DatabaseSync,
-    only?: { name: string; key: string },
-  ): Schedule[] {
-    const columns = `SELECT queue_name, key, kind, cron, COALESCE(timezone, 'UTC') AS timezone,
-          data, options, created_on
-        FROM pgboss_schedule`;
-    return (
-      only === undefined
-        ? db.prepare(`${columns} ORDER BY queue_name, key`).all()
-        : db
-            .prepare(`${columns} WHERE queue_name = ? AND key = ?`)
-            .all(only.name, only.key)
-    ).map((value) => {
-      const row = Row.parse(value, 'schedule');
-      const data = Row.readNullableString(row, 'data');
-      const options = Row.readNullableString(row, 'options');
-      return {
-        name: Row.readString(row, 'queue_name'),
-        key: Row.readString(row, 'key'),
-        kind: Row.readString(row, 'kind'),
-        cron: Row.readString(row, 'cron'),
-        timezone: Row.readString(row, 'timezone'),
-        data: data === null ? null : JSON.parse(data),
-        options: options === null ? null : JSON.parse(options),
-        storedData: data,
-        storedOptions: options,
-        createdOn: Row.readString(row, 'created_on'),
-      };
-    });
-  }
-
-  // timekeeper.js:1048-1058: under `once`, the latest occurrence in
-  // (max(lastPass, createdOn), windowStart], the gap no pass covered.
-  static #missedOccurrence(
-    schedule: Schedule,
-    lastPass: number | null,
-    windowStart: number,
-  ): Date | null {
-    const { cron, kind, timezone, options, createdOn } = schedule;
-    if (
-      Timekeeper.#missedPolicy(options) === scheduleMissedPolicies.skip ||
-      lastPass === null
-    ) {
-      return null;
-    }
-    const from = Math.max(lastPass, Timekeeper.#toTime(createdOn) ?? lastPass);
-    if (from >= windowStart) {
-      return null;
-    }
-    return Timekeeper.#latestOccurrenceBefore(
-      cron,
-      kind,
-      timezone,
-      new Date(from),
-      new Date(windowStart),
-    );
-  }
-
-  // timekeeper.js:1067-1092 (12.39.0). cron-parser's prev() answers strictly
-  // before its reference, so the reference is a millisecond past `until`.
-  // prev() throws for up to a day after a time the clocks skipped, as
-  // `30 30 0 * * *` has in America/Havana, so that day is read forwards, and
-  // each day before it the same way, as far back as `after`.
-  static #latestOccurrenceBefore(
-    expression: string,
-    kind: string,
-    tz: string,
-    after: Date,
-    until: Date,
-  ): Date | null {
-    if (kind === scheduleKinds.rrule) {
-      return Recurrence.latestOccurrenceBefore(expression, after, until, tz);
-    }
-    for (
-      let reference = until.getTime();
-      reference > after.getTime();
-      reference -= Timekeeper.#dayMs
-    ) {
-      const interval = CronExpressionParser.parse(expression, {
-        tz,
-        strict: false,
-        currentDate: new Date(reference + 1),
-      });
-      try {
-        const occurrence = Recurrence.previousOccurrence(interval, tz);
-        return occurrence.getTime() > after.getTime() ? occurrence : null;
-      } catch {
-        const latest = Recurrence.latestOccurrenceForward(
-          expression,
-          tz,
-          Math.max(after.getTime(), reference - Timekeeper.#dayMs),
-          reference,
-        );
-        if (latest !== null) {
-          return latest;
-        }
-      }
-    }
-    return null;
-  }
-
-  // timekeeper.js:1110-1124: every occurrence in the last minute, a cron
-  // expression's latest only.
-  static #readOccurrences(
-    expression: string,
-    kind: string,
-    tz: string,
-    databaseTime: number,
-  ): Date[] {
-    // dueOccurrences (timekeeper.js:1003): an empty expression, which a row an
-    // earlier release stored can hold, is refused first.
-    Recurrence.assertExpression(expression);
-    const window = new Date(
-      databaseTime - Timekeeper.#occurrenceWindowSeconds * 1000,
-    );
-    if (kind === scheduleKinds.rrule) {
-      return Recurrence.occurrencesInWindow(
-        expression,
-        window,
-        new Date(databaseTime),
-        tz,
-      );
-    }
-    const previous = Recurrence.previousOccurrence(
-      CronExpressionParser.parse(expression, {
-        tz,
-        strict: false,
-        currentDate: new Date(databaseTime + 1),
-      }),
-      tz,
-    );
-    return previous.getTime() > window.getTime() ? [previous] : [];
   }
 
   // timekeeper.js:1129-1136: an error event nobody listens for must not fail
@@ -980,7 +767,7 @@ export class Timekeeper extends EventEmitter<
           missed: _missed,
           precision: _precision,
           ...options
-        } = Timekeeper.#optionsObject(request.options);
+        } = optionsObject(request.options);
         return await this.#manager.send({ ...request, options });
       }),
     );
@@ -990,4 +777,211 @@ export class Timekeeper extends EventEmitter<
       }
     }
   }
+}
+
+// timekeeper.js:71-73: the name's underscores escaped, so the first
+// unescaped underscore pair is the separator.
+function occurrenceKey(name: string, key: string): string {
+  return `${name.replaceAll('_', '\\_')}__${key}`;
+}
+
+// timekeeper.js:81-84, at the minute width every caller passes (738, 1172)
+function throttleSlot(instant: Date): string {
+  const width = occurrenceWindowSeconds * 1000;
+  return new Date(Math.floor(instant.getTime() / width) * width)
+    .toISOString()
+    .replace('T', ' ')
+    .slice(0, 19);
+}
+
+// timekeeper.js:227-234: SQLite hands timestamps back as the text it
+// stored.
+function toTime(value: string | null): number | null {
+  if (value === null) {
+    return null;
+  }
+  const time = new Date(value).getTime();
+  return Number.isNaN(time) ? null : time;
+}
+
+// timekeeper.js:267-272
+function missedPolicy(options: unknown): unknown {
+  const missed =
+    typeof options === 'object' && options !== null && 'missed' in options
+      ? options.missed
+      : undefined;
+  return missed !== undefined && missedPolicies.includes(missed)
+    ? missed
+    : scheduleMissedPolicies.skip;
+}
+
+// trySetCronTime and trySetTimestamp (plans.js:1503-1513, 1538-1545): the
+// stamp it replaced and its age, whether this pass moved it, and the stamp
+// it wrote (12.39.0: plans.js:1510-1512, 1543). A stamp never written
+// counts as a week old, and so does a file with no row yet: the claim
+// inserts the one row (docs/adr/0012).
+function trySetCronTime(db: DatabaseSync, seconds: number, now: Date): Claim {
+  return transaction(
+    db,
+    () => {
+      const row = db.prepare('SELECT cron_on FROM pgboss_version').get();
+      const priorCronOn =
+        row === undefined ? null : Row.readNullableString(row, 'cron_on');
+      const prior = toTime(priorCronOn);
+      const elapsed = prior === null ? null : (now.getTime() - prior) / 1000;
+      const claimed =
+        (now.getTime() - (prior ?? now.getTime() - 604_800_000)) / 1000 >=
+        seconds;
+      const claimedOn = claimed ? SqlValues.asIso(now) : null;
+      if (claimedOn !== null) {
+        db.prepare(
+          `INSERT INTO pgboss_version (singleton, cron_on) VALUES (1, ?)
+          ON CONFLICT (singleton) DO UPDATE SET cron_on = excluded.cron_on`,
+        ).run(claimedOn);
+      }
+      return { priorCronOn, elapsed, claimed, claimedOn };
+    },
+    { mode: 'immediate' },
+  );
+}
+
+// A stored options blob as the object pg-boss destructures (`options ??
+// {}`); a non-object reads as no options.
+function optionsObject(options: unknown): Record<string, unknown> {
+  return typeof options === 'object' && options !== null ? { ...options } : {};
+}
+
+// getSchedules (plans.js:1713-1735), in name and key order, or the one row
+// of a name and key (timekeeper.js:1201-1216).
+function getSchedules(
+  db: DatabaseSync,
+  only?: { name: string; key: string },
+): Schedule[] {
+  const columns = `SELECT queue_name, key, kind, cron, COALESCE(timezone, 'UTC') AS timezone,
+        data, options, created_on
+      FROM pgboss_schedule`;
+  return (
+    only === undefined
+      ? db.prepare(`${columns} ORDER BY queue_name, key`).all()
+      : db
+          .prepare(`${columns} WHERE queue_name = ? AND key = ?`)
+          .all(only.name, only.key)
+  ).map((value) => {
+    const row = Row.parse(value, 'schedule');
+    const data = Row.readNullableString(row, 'data');
+    const options = Row.readNullableString(row, 'options');
+    return {
+      name: Row.readString(row, 'queue_name'),
+      key: Row.readString(row, 'key'),
+      kind: Row.readString(row, 'kind'),
+      cron: Row.readString(row, 'cron'),
+      timezone: Row.readString(row, 'timezone'),
+      data: data === null ? null : JSON.parse(data),
+      options: options === null ? null : JSON.parse(options),
+      storedData: data,
+      storedOptions: options,
+      createdOn: Row.readString(row, 'created_on'),
+    };
+  });
+}
+
+// timekeeper.js:1048-1058: under `once`, the latest occurrence in
+// (max(lastPass, createdOn), windowStart], the gap no pass covered.
+function missedOccurrence(
+  schedule: Schedule,
+  lastPass: number | null,
+  windowStart: number,
+): Date | null {
+  const { cron, kind, timezone, options, createdOn } = schedule;
+  if (
+    missedPolicy(options) === scheduleMissedPolicies.skip ||
+    lastPass === null
+  ) {
+    return null;
+  }
+  const from = Math.max(lastPass, toTime(createdOn) ?? lastPass);
+  if (from >= windowStart) {
+    return null;
+  }
+  return latestOccurrenceBefore(
+    cron,
+    kind,
+    timezone,
+    new Date(from),
+    new Date(windowStart),
+  );
+}
+
+// timekeeper.js:1067-1092 (12.39.0). cron-parser's prev() answers strictly
+// before its reference, so the reference is a millisecond past `until`.
+// prev() throws for up to a day after a time the clocks skipped, as
+// `30 30 0 * * *` has in America/Havana, so that day is read forwards, and
+// each day before it the same way, as far back as `after`.
+function latestOccurrenceBefore(
+  expression: string,
+  kind: string,
+  tz: string,
+  after: Date,
+  until: Date,
+): Date | null {
+  if (kind === scheduleKinds.rrule) {
+    return Recurrence.latestOccurrenceBefore(expression, after, until, tz);
+  }
+  for (
+    let reference = until.getTime();
+    reference > after.getTime();
+    reference -= dayMs
+  ) {
+    const interval = CronExpressionParser.parse(expression, {
+      tz,
+      strict: false,
+      currentDate: new Date(reference + 1),
+    });
+    try {
+      const occurrence = Recurrence.previousOccurrence(interval, tz);
+      return occurrence.getTime() > after.getTime() ? occurrence : null;
+    } catch {
+      const latest = Recurrence.latestOccurrenceForward(
+        expression,
+        tz,
+        Math.max(after.getTime(), reference - dayMs),
+        reference,
+      );
+      if (latest !== null) {
+        return latest;
+      }
+    }
+  }
+  return null;
+}
+
+// timekeeper.js:1110-1124: every occurrence in the last minute, a cron
+// expression's latest only.
+function readOccurrences(
+  expression: string,
+  kind: string,
+  tz: string,
+  databaseTime: number,
+): Date[] {
+  // dueOccurrences (timekeeper.js:1003): an empty expression, which a row an
+  // earlier release stored can hold, is refused first.
+  Recurrence.assertExpression(expression);
+  const window = new Date(databaseTime - occurrenceWindowSeconds * 1000);
+  if (kind === scheduleKinds.rrule) {
+    return Recurrence.occurrencesInWindow(
+      expression,
+      window,
+      new Date(databaseTime),
+      tz,
+    );
+  }
+  const previous = Recurrence.previousOccurrence(
+    CronExpressionParser.parse(expression, {
+      tz,
+      strict: false,
+      currentDate: new Date(databaseTime + 1),
+    }),
+    tz,
+  );
+  return previous.getTime() > window.getTime() ? [previous] : [];
 }

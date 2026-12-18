@@ -6,9 +6,10 @@ import { setImmediate } from 'node:timers/promises';
 import { type Job, TestClock } from 'pg-boss';
 
 import { untilAborted } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { type Notification, Notifications } from '@zukhruf/sqlite-notify';
-import { open } from '@zukhruf/sqlite-open';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
 import {
@@ -20,6 +21,7 @@ import {
 import { DateFollowsClock } from './testing/date-follows-clock.ts';
 import { id } from './testing/job-id.ts';
 import { ofWorker } from './testing/of-worker.ts';
+import { openQueueFile } from './testing/queue-file.ts';
 import type { SqliteJobQueueThread } from './thread/sqlite-job-queue-thread.ts';
 
 // Lets what a tick fired finish: SQLite's fetch waits one event-loop turn.
@@ -37,8 +39,7 @@ const field = (data: unknown, key: string): unknown =>
 describe('SqliteJobQueue', () => {
   it('snapshots queue defaults and returns null for active exclusive duplicates', async () => {
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     await queue.start();
     await queue.createQueue('chat-run', {
       policy: 'exclusive',
@@ -84,15 +85,14 @@ describe('SqliteJobQueue', () => {
     );
 
     assert.equal(replacementJobId, id(3));
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   it('refuses in its types the two sort options that pg-boss deprecated, on fetch and on work, and takes the other options', async () => {
     // typecheck proves the refusals: an @ts-expect-error that has no error
     // fails it.
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     const engines: JobQueue[] = [queue];
     const illegal = engines.flatMap((engine) => [
       // @ts-expect-error pg-boss always fetches in priority order.
@@ -132,13 +132,12 @@ describe('SqliteJobQueue', () => {
       fetched.map((job) => job.id),
       [id(1)],
     );
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   it('frees exclusive slots after cancelling or failing in-flight jobs', async () => {
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     await queue.start();
     await queue.createQueue('chat-run', {
       policy: 'exclusive',
@@ -176,13 +175,12 @@ describe('SqliteJobQueue', () => {
 
     assert.equal(replacementJobId, id(3));
     assert.equal(duplicateJobId, null);
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   it('claims jobs through work and completes them when the handler succeeds', async (t) => {
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     await queue.start();
     await queue.createQueue('chat-run', { retryLimit: 0 });
     const jobId = await queue.send('chat-run', { streamId: 'stream-1' });
@@ -207,7 +205,7 @@ describe('SqliteJobQueue', () => {
     assert.equal(handledJobs[0]?.id, jobId);
     assert.equal(field(handledJobs[0]?.data, 'streamId'), 'stream-1');
     assert.ok(handledJobs[0]?.signal instanceof AbortSignal);
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   // SQLite-only: pg-boss swallows only a policy index refusing a claim and
@@ -215,8 +213,7 @@ describe('SqliteJobQueue', () => {
   // in for a disk failure, which no queue operation can cause on purpose.
   it('reports a claim that fails for a reason other than a policy index', async (t) => {
     const database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
     try {
@@ -238,7 +235,7 @@ describe('SqliteJobQueue', () => {
       assert.match(errors[0] ?? '', /^disk I\/O error \(Queue: jobs, Worker: /);
       assert.equal(job?.state, 'created');
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
       database.close();
     }
   });
@@ -251,9 +248,7 @@ describe('SqliteJobQueue', () => {
   it('keeps the queue cache it held when a refresh fails, so a worker still bursts on its counts', async () => {
     const database = open(':memory:');
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({
-      database,
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
       clock,
       schedule: false,
       supervise: true,
@@ -291,7 +286,7 @@ describe('SqliteJobQueue', () => {
         [1, 2, 3, 4, 5].map((n) => [id(n)]),
       );
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
       database.close();
     }
   });
@@ -302,8 +297,7 @@ describe('SqliteJobQueue', () => {
   // way, as no queue operation can fill or break the disk on purpose.
   it('reports the original error of a claim whose transaction SQLite already rolled back', async (t) => {
     const database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
     try {
@@ -328,7 +322,7 @@ describe('SqliteJobQueue', () => {
       assert.ok(job);
       assert.equal(job.state, 'created');
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
       database.close();
     }
   });
@@ -345,8 +339,10 @@ describe('SqliteJobQueue', () => {
   it('runs a standard queue in send order when sends share a millisecond', async () => {
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database, clock, schedule: false });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
+      clock,
+      schedule: false,
+    });
     try {
       await queue.start();
       await queue.createQueue('jobs');
@@ -365,15 +361,14 @@ describe('SqliteJobQueue', () => {
 
       assert.deepEqual(ran, sent);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
   it('runs a key_strict_fifo key in send order when sends share a millisecond', async () => {
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database, clock });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), { clock });
     try {
       await queue.start();
       await queue.createQueue('fifo', { policy: 'key_strict_fifo' });
@@ -392,7 +387,7 @@ describe('SqliteJobQueue', () => {
 
       assert.deepEqual(ran, sent);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -403,8 +398,10 @@ describe('SqliteJobQueue', () => {
   it('wakes no worker and keeps the base poll when not listening for notify', async () => {
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database, clock, schedule: false });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
+      clock,
+      schedule: false,
+    });
     try {
       await queue.start();
       await queue.createQueue('jobs', { notify: true });
@@ -422,7 +419,7 @@ describe('SqliteJobQueue', () => {
       assert.deepEqual(atSend, []);
       assert.deepEqual(ran, [id(1)]);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -434,11 +431,13 @@ describe('SqliteJobQueue', () => {
   it('wakes workers registered before start once it starts listening', async () => {
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     const database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const producer = new SqliteJobQueue({ database, clock, schedule: false });
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const consumer = new SqliteJobQueue({
-      database,
+    // One SqliteDatabase for the connection, which both queues take.
+    const shared = new SqliteDatabase(database);
+    const producer = new SqliteJobQueue(shared, {
+      clock,
+      schedule: false,
+    });
+    const consumer = new SqliteJobQueue(shared, {
       clock,
       schedule: false,
       useListenNotify: true,
@@ -460,8 +459,8 @@ describe('SqliteJobQueue', () => {
       assert.deepEqual(beforeStart, []);
       assert.deepEqual(ran, [id(1)]);
     } finally {
-      await consumer.stop({ graceful: false, close: false });
-      await producer.stop({ graceful: false, close: false });
+      await consumer.stop({ graceful: false });
+      await producer.stop({ graceful: false });
       database.close();
     }
   });
@@ -480,12 +479,8 @@ describe('SqliteJobQueue', () => {
   it('clears the wip interval of a graceful stop on a file before the clock fires it', async () => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
-    {
-      using installing = open(join(dir.path, 'queue.db'));
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({
-      path: join(dir.path, 'queue.db'),
+    using connection = openQueueFile(join(dir.path, 'queue.db'));
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
       schedule: false,
       supervise: false,
       clock,
@@ -507,7 +502,7 @@ describe('SqliteJobQueue', () => {
       await queue.send('jobs', null, { id: id(1) });
       await clock.tick(2500);
 
-      const stopping = queue.stop({ graceful: true, close: false });
+      const stopping = queue.stop({ graceful: true });
       await clock.tick(3600);
       release.resolve();
       await stopping;
@@ -517,18 +512,14 @@ describe('SqliteJobQueue', () => {
       assert.deepStrictEqual(wip, [['active'], ['stopping']]);
     } finally {
       release.resolve();
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
   it('wakes its own waiting worker when it sends to a notify queue on a file', async (t) => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
-    {
-      using installing = open(join(dir.path, 'queue.db'));
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({
-      path: join(dir.path, 'queue.db'),
+    using connection = openQueueFile(join(dir.path, 'queue.db'));
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
       useListenNotify: true,
     });
     await queue.start();
@@ -565,15 +556,17 @@ describe('SqliteJobQueue', () => {
   it("notifies pg-boss's channel with the queue name when it sends to a notify queue on a file", async (t) => {
     await using dir = await new TemporaryFiles().directory('sqlite-queue-');
     const path = join(dir.path, 'queue.db');
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue(path);
+    using connection = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection));
     await queue.start();
     try {
       await queue.createQueue('jobs', { notify: true });
-      await using listener = new Notifications({ path, clock: globalThis });
+      using other = open(path, {
+        journal: new WriteAheadLog({ synchronous: 'full' }),
+      });
+      await using listener = new Notifications(new SqliteDatabase(other), {
+        clock: globalThis,
+      });
       const errors: unknown[] = [];
       listener.on('error', (error) => errors.push(error));
       const heard = Promise.withResolvers<Notification>();
@@ -595,8 +588,7 @@ describe('SqliteJobQueue', () => {
 
   it('runs up to localConcurrency jobs before earlier jobs finish', async (t) => {
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     await queue.start();
     await queue.createQueue('chat-run', { retryLimit: 0 });
     const firstJobId = await queue.send('chat-run', { streamId: 'stream-1' });
@@ -631,15 +623,14 @@ describe('SqliteJobQueue', () => {
       },
       { signal: t.signal, interval: 5 },
     );
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   it('retries failed worker jobs until retryLimit is exhausted', async (t) => {
     // A retry waits for the next poll, which the test clock fires.
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database, clock });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), { clock });
     await queue.start();
     await queue.createQueue('automation-run', {
       retryLimit: 1,
@@ -674,13 +665,12 @@ describe('SqliteJobQueue', () => {
       name: 'Error',
       message: 'handler failed',
     });
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   it('finds and fails active jobs for startup recovery', async (t) => {
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({ database });
+    const queue = new SqliteJobQueue(new SqliteDatabase(database));
     await queue.start();
     await queue.createQueue('chat-run', {
       policy: 'exclusive',
@@ -737,7 +727,7 @@ describe('SqliteJobQueue', () => {
     });
 
     resolveHandler();
-    await queue.stop({ graceful: true, close: true });
+    await queue.stop({ graceful: true });
   });
 
   // SQLite-only: pg-boss drops an 'error' event that nobody listens for in
@@ -752,9 +742,7 @@ describe('SqliteJobQueue', () => {
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
     await DateFollowsClock.run(clock, async () => {
       using database = open(':memory:');
-      SqliteJobQueue.install(database, { rows: 'keep' });
-      const queue = new SqliteJobQueue({
-        database,
+      const queue = new SqliteJobQueue(new SqliteDatabase(database), {
         clock,
         schedule: true,
         supervise: false,
@@ -791,7 +779,7 @@ describe('SqliteJobQueue', () => {
         );
       } finally {
         process.off('warning', onWarning);
-        await queue.stop({ graceful: false, close: true });
+        await queue.stop({ graceful: false });
       }
     });
   });
@@ -806,9 +794,7 @@ describe('SqliteJobQueue', () => {
     };
     process.on('warning', onWarning);
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({
-      database,
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
       schedule: false,
       supervise: false,
     });
@@ -826,7 +812,7 @@ describe('SqliteJobQueue', () => {
       await queue.deleteQueue('jobs');
 
       // Act
-      await queue.stop({ graceful: false, close: false });
+      await queue.stop({ graceful: false });
       await setImmediate();
 
       // Assert
@@ -849,7 +835,7 @@ describe('SqliteJobQueue', () => {
     } finally {
       release.resolve();
       process.off('warning', onWarning);
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -862,9 +848,7 @@ describe('SqliteJobQueue', () => {
     };
     process.on('warning', onWarning);
     using database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
-    const queue = new SqliteJobQueue({
-      database,
+    const queue = new SqliteJobQueue(new SqliteDatabase(database), {
       schedule: false,
       supervise: false,
     });
@@ -886,7 +870,7 @@ describe('SqliteJobQueue', () => {
       await queue.deleteQueue('jobs');
 
       // Act
-      await queue.stop({ graceful: false, close: false });
+      await queue.stop({ graceful: false });
       await setImmediate();
 
       // Assert
@@ -908,7 +892,7 @@ describe('SqliteJobQueue', () => {
     } finally {
       release.resolve();
       process.off('warning', onWarning);
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 });

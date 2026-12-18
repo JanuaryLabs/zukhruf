@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { PgBoss, TestClock, fromPglite } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -12,7 +13,7 @@ import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { ParityRun, type WipWorker } from './backends.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 // A TestClock that refuses to attach, so start() throws once it has begun.
 class RefusingClock extends TestClock {
@@ -493,12 +494,10 @@ describe('stopped events', () => {
       await pglite.close();
     }
     const database = open(':memory:');
-    SqliteJobQueue.install(database, { rows: 'keep' });
     let sqlite;
     try {
       sqlite = await observe(
-        new SqliteJobQueue({
-          database,
+        new SqliteJobQueue(new SqliteDatabase(database), {
           clock: new RefusingClock(ParityRun.start),
           schedule: false,
           useListenNotify: true,

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue, UnsupportedStartAfterError } from '../index.ts';
 import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { PgBossBackend } from './backends.ts';
-import { Observe } from './observe.ts';
-import { Parity } from './parity.ts';
+import * as Observe from './observe.ts';
+import * as Parity from './parity.ts';
 
 // Each form is sent as its own job; the stored startAfter is read back as
 // milliseconds since the shared clock's origin.
@@ -127,8 +128,9 @@ describe('startAfter', () => {
         });
 
         using database = open(':memory:');
-        SqliteJobQueue.install(database, { rows: 'keep' });
-        const queue = new SqliteJobQueue({ database, schedule: false });
+        const queue = new SqliteJobQueue(new SqliteDatabase(database), {
+          schedule: false,
+        });
         try {
           await queue.start();
           await queue.createQueue('jobs');
@@ -140,7 +142,7 @@ describe('startAfter', () => {
             form,
           );
         } finally {
-          await queue.stop({ graceful: false, close: true });
+          await queue.stop({ graceful: false });
         }
       }),
   );

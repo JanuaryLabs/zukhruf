@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 describe('heartbeats', () => {
   it('refresh a batch and abort only the jobs whose claim a heartbeat finds gone', async () => {

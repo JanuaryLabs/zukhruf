@@ -8,7 +8,7 @@ import {
 import { Future } from '@zukhruf/async';
 
 import type { WorkOptions } from './job-queue.ts';
-import { Timers } from './timers.ts';
+import * as Timers from './timers.ts';
 
 // work()'s options as checkWorkArgs copies them, with the poll intervals it
 // adds in ms (node_modules/pg-boss/dist/attorney.js:368-369, 639-656).

@@ -1,8 +1,10 @@
 // The worker thread of a NotificationsThread: it runs the notifications on
 // the file and serves them to the host over the port to its parent.
+import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import {
   Client,
   ConnectionSupervisor,
@@ -10,6 +12,7 @@ import {
   type RpcMessage,
   Server,
 } from '@zukhruf/rpc';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 
 import { Notifications } from '../notifications.ts';
 import { HostClock } from './host-clock.ts';
@@ -24,9 +27,14 @@ import {
   threadParams,
 } from './protocol.ts';
 
-/** The notifications of the thread: none until the host opens them. */
+/** The notifications of the thread, and the connection that it built for them: none until the host opens them. */
 type Engine =
-  { kind: 'unopened' } | { kind: 'open'; notifications: Notifications };
+  | { kind: 'unopened' }
+  | {
+      kind: 'open';
+      notifications: Notifications;
+      connection: DatabaseSync;
+    };
 
 /** The methods the host calls, on the notifications of this thread. */
 class NotifyThread implements ThreadMethods {
@@ -44,12 +52,23 @@ class NotifyThread implements ThreadMethods {
     this.#clock = new HostClock(host);
   }
 
+  /** Opens the file with synchronous FULL, and builds the notifications over a database of this thread (ADR 0016). */
   open(options: EngineOptions, kind: ClockKind) {
     const host = this.#host;
-    const notifications = new Notifications({
-      ...options,
-      clock: kind === 'remote' ? this.#clock : globalThis,
+    const { path, ...limits } = options;
+    const connection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    let notifications: Notifications;
+    try {
+      notifications = new Notifications(new SqliteDatabase(connection), {
+        ...limits,
+        clock: kind === 'remote' ? this.#clock : globalThis,
+      });
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
     notifications.on('notification', (notification) =>
       host.notify('notification', [notification]),
     );
@@ -58,23 +77,29 @@ class NotifyThread implements ThreadMethods {
     notifications.on('error', (error) =>
       host.notify('error', [errors.encode(error)]),
     );
-    this.#engine = { kind: 'open', notifications };
+    this.#engine = { kind: 'open', notifications, connection };
   }
 
   listen(channel: string) {
-    return this.#notifications().listen(channel);
+    return this.#open().notifications.listen(channel);
   }
 
   unlisten(channel: string) {
-    return this.#notifications().unlisten(channel);
+    return this.#open().notifications.unlisten(channel);
   }
 
   notify(channel: string, payload: string) {
-    this.#notifications().notify(channel, payload);
+    this.#open().notifications.notify(channel, payload);
   }
 
+  /** Disposes the notifications, then closes the connection that the thread built for them. */
   async dispose() {
-    await this.#notifications()[Symbol.asyncDispose]();
+    const engine = this.#open();
+    try {
+      await engine.notifications[Symbol.asyncDispose]();
+    } finally {
+      if (engine.connection.isOpen) engine.connection.close();
+    }
   }
 
   time(now: number) {
@@ -99,11 +124,11 @@ class NotifyThread implements ThreadMethods {
     await this.#link.close();
   }
 
-  #notifications(): Notifications {
+  #open(): Extract<Engine, { kind: 'open' }> {
     if (this.#engine.kind === 'unopened') {
       throw new Error('The notifications thread has no open notifications.');
     }
-    return this.#engine.notifications;
+    return this.#engine;
   }
 }
 

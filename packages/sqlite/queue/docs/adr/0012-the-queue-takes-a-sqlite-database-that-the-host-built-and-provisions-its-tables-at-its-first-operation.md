@@ -40,3 +40,15 @@ Today a host first runs `SqliteJobQueue.install(database, { rows })`, a static t
   - case 3: a file that `Contractor.install` made is unchanged by the provision;
   - case 4: dropping `version` keeps `cron_on`.
 - Tests at the first verb: on `migrate: false`, a file with no tables throws `SchemaDriftError` naming each object; the default makes them; `'keep'` keeps the jobs of a stale job table; a provision held by another process's lock waits and then runs.
+
+## Amendment (2026-12-18, #9371)
+
+The built form differs from point 3 and from the last Consequences bullet in two ways.
+
+- **The plan is `'create'`, not a new `'provision'`.** `src/plan.ts` lists only the names of pg-boss's own plans, and `src/plan.test.ts` checks each name and its lock wait against pg-boss, which is the parity oracle. pg-boss has no plan named `provision`; its `create` plan, which it runs in `locked()`, is the one that makes the tables. So the queue's provision waits as `'create'` does: up to 30 s. ADR 0009's `create` plan returns under its own name.
+- **Not every verb provisions in a `LockWait` of its own.** Each verb provisions at its first statement, through the same getter. What it waits depends on where that statement runs:
+  - `start()` runs the queue's provision first, in `LockWait.run` with plan `'create'`.
+  - `start()` with `useListenNotify` on a file runs its listen in `LockWait.run` with plan `'create'` as well. The first listen provisions the tables of sqlite-notify, so when another process holds the write lock, the listen waits for it. Before this, the listen met the lock on a connection with `busy_timeout` 0 and failed at once. The queue then warned `listen_notify_unavailable` and polled for the rest of its life. `held-write-lock.test.ts` proves the wait for `SqliteJobQueue` and `SqliteJobQueueThread`.
+  - A write verb (`send`, `createQueue`, `fetch`, `complete` and the others) provisions inside the `LockWait` of its own plan, and waits as that plan waits. A send that notifies also makes the tables of sqlite-notify there, in its transaction of the database.
+  - A read verb (`getQueues`, `findJobs`, the cache read of `getQueueStats`) provisions outside any `LockWait`. On a file whose tables do not fit yet, a connection with `busy_timeout` 0 (ADR 0009) makes it fail with `SQLITE_BUSY` at once when another process holds the write lock.
+  - Before `start()` and after `stop()`, no verb waits: a write that meets the lock fails with its `SQLITE_BUSY` (ADR 0009).

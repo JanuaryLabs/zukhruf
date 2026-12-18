@@ -3,21 +3,18 @@ import { dirname } from 'node:path';
 
 import {
   type AttachableClock,
+  Future,
   type WallClock,
   isAttachable,
 } from '@zukhruf/async';
 import { assertLocalDirectory } from '@zukhruf/fs';
 import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
-import { open } from '@zukhruf/sqlite-open';
-import {
-  SqliteJobQueue,
-  type SqliteJobQueueOptions,
-} from '@zukhruf/sqlite-queue';
+import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
 
-import { DeprecatedRevisionError } from './errors.ts';
+import { DeprecatedRevisionError, DisposedError } from './errors.ts';
 import { PoolWarning } from './pool-warning.ts';
-import { type WorkerKind, revisionOf, revisionsPrefix } from './worker-kind.ts';
+import { type WorkerKind, revisionsPrefix } from './worker-kind.ts';
 
 // The least heartbeat that pg-boss accepts (attorney.js:578). A job of a dead
 // owner goes back to the store about 11 s after its last touch (ADR 0017).
@@ -52,46 +49,51 @@ export class StoreFile {
 }
 
 /**
- * The store of one computer: its job queue and its notifications, each in a
- * worker thread of its own with its own connection to the SQLite file, so
- * the commits, fsyncs and busy waits of the file never block the host (ADR
- * 0028). Each pass of the queue's supervisor runs every second, and its
- * monitor in each pass, so a job whose heartbeat ended goes back about a
- * second later (ADR 0017).
+ * Where the store is: unopened before its first start and after a start that
+ * failed, an open that the starts wait for, open, or a disposal, which every
+ * later start finds.
  */
-export class Store implements AsyncDisposable {
+type Phase =
+  | { kind: 'unopened' }
+  | { kind: 'opening'; attempt: Future<void> }
+  | { kind: 'open' }
+  | { kind: 'disposed'; ended: Future<void> };
+
+/**
+ * The store of one computer, as one host of a kind uses it: its job queue and
+ * its notifications, each in a worker thread of its own with its own
+ * connection to the SQLite file, so the commits, fsyncs and busy waits of the
+ * file never block the host (ADR 0028). Each pass of the queue's supervisor
+ * runs every second, and its monitor in each pass, so a job whose heartbeat
+ * ended goes back about a second later (ADR 0017).
+ */
+export class Store<Input, Output> implements AsyncDisposable {
   /** The path of the SQLite file of the store. */
   readonly path: string;
+  /** The queue, which answers its calls once `start` resolved. */
   readonly queue: SqliteJobQueueThread;
-  readonly notifications: NotificationsThread;
-
-  private constructor(
-    file: StoreFile,
-    queue: SqliteJobQueueThread,
-    notifications: NotificationsThread,
-  ) {
-    this.path = file.path;
-    this.queue = queue;
-    this.notifications = notifications;
-  }
+  readonly #notifications: NotificationsThread;
+  readonly #folder: string;
+  readonly #kind: WorkerKind<Input, Output>;
+  readonly #channel: string;
+  #phase: Phase = { kind: 'unopened' };
 
   /**
-   * Opens the store on the file. It first rejects with `NetworkDirectoryError`
-   * when the folder is on a network file system, before the folder or the
-   * file exists (#6197): the locks of the SQLite file and of the election's
-   * claim files do not hold there, and no retry changes that. It installs
-   * the tables of the queue and of the notifications, which keep the rows of
-   * an earlier release. The queue's thread starts with `start`; the thread of
-   * the notifications starts here.
+   * Runs nothing: it builds the thread forms of the queue and of the
+   * notifications, which spawn no thread until their first call. The first
+   * `start` opens the store for the kind, and listens on `channel`.
    */
-  static async open(file: StoreFile, clock: WallClock): Promise<Store> {
-    await assertLocalDirectory(file.folder);
-    await mkdir(file.folder, { recursive: true });
-    {
-      using database = open(file.path);
-      SqliteJobQueue.install(database, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueueThread({
+  constructor(
+    file: StoreFile,
+    clock: WallClock,
+    kind: WorkerKind<Input, Output>,
+    channel: string,
+  ) {
+    this.path = file.path;
+    this.#folder = file.folder;
+    this.#kind = kind;
+    this.#channel = channel;
+    this.queue = new SqliteJobQueueThread({
       path: file.path,
       // With no clock, pg-boss's own when the pool's is globalThis: the
       // thread then keeps its timers itself, and asks the host for none.
@@ -100,22 +102,59 @@ export class Store implements AsyncDisposable {
       monitorIntervalSeconds: 1,
       schedule: false,
     });
-    const notifications = await NotificationsThread.create({
-      path: file.path,
-      clock,
-    });
-    return new Store(file, queue, notifications);
+    this.#notifications = new NotificationsThread({ path: file.path, clock });
   }
 
-  /** Starts the queue, and creates the queue of the kind's revision with the kind's rules. */
-  async start<Input, Output>(kind: WorkerKind<Input, Output>): Promise<void> {
+  /** The events of the notifications. The store listens on its channel at `start`. */
+  get notifications(): Pick<NotificationsThread, 'on'> {
+    return this.#notifications;
+  }
+
+  /**
+   * Opens the store, once. It first rejects with `NetworkDirectoryError` when
+   * the folder is on a network file system, before the folder or the file
+   * exists (#6197): the locks of the SQLite file and of the election's claim
+   * files do not hold there. Then it makes the folder, starts the queue,
+   * whose first call makes or updates its tables, creates the queue of the
+   * kind's revision with the kind's rules, and listens on the channel, whose
+   * first call makes the tables of the notifications. Starts made together
+   * wait for one open. An open that fails rejects each of them, and the next
+   * start opens again.
+   */
+  start(): Promise<void> {
+    const phase = this.#phase;
+    if (phase.kind === 'open') return Promise.resolve();
+    if (phase.kind === 'opening') return phase.attempt.wait();
+    if (phase.kind === 'disposed') return Promise.reject(new DisposedError());
+    const opening: Extract<Phase, { kind: 'opening' }> = {
+      kind: 'opening',
+      attempt: Future.run(() => this.#open()),
+    };
+    this.#phase = opening;
+    // Settles the phase before any start that waits resumes, so a start
+    // that follows a failed one opens again.
+    void opening.attempt.wait().then(
+      () => {
+        if (this.#phase === opening) this.#phase = { kind: 'open' };
+      },
+      () => {
+        if (this.#phase === opening) this.#phase = { kind: 'unopened' };
+      },
+    );
+    return opening.attempt.wait();
+  }
+
+  async #open(): Promise<void> {
+    await assertLocalDirectory(this.#folder);
+    await mkdir(this.#folder, { recursive: true });
     await this.queue.start();
-    await this.queue.createQueue(kind.queue, {
-      policy: kind.policy,
-      retryLimit: kind.retryLimit,
-      expireInSeconds: kind.expireInSeconds,
+    await this.queue.createQueue(this.#kind.queue, {
+      policy: this.#kind.policy,
+      retryLimit: this.#kind.retryLimit,
+      expireInSeconds: this.#kind.expireInSeconds,
       heartbeatSeconds: HEARTBEAT_SECONDS,
     });
+    await this.#notifications.listen(this.#channel);
   }
 
   /**
@@ -123,9 +162,8 @@ export class Store implements AsyncDisposable {
    * newer revision of the kind, which a host of that revision created at its
    * start (ADR 0022). The queues of the kind sort together, after the prefix.
    */
-  async deprecation<Input, Output>(
-    kind: WorkerKind<Input, Output>,
-  ): Promise<DeprecatedRevisionError | undefined> {
+  async deprecation(): Promise<DeprecatedRevisionError | undefined> {
+    const kind = this.#kind;
     const prefix = revisionsPrefix(kind.name);
     let newest = kind.revision;
     let after = prefix;
@@ -135,8 +173,10 @@ export class Store implements AsyncDisposable {
         limit: QUEUES_PAGE,
       });
       const ofKind = page.filter(({ name }) => name.startsWith(prefix));
-      for (const { name } of ofKind)
-        newest = Math.max(newest, revisionOf(kind.name, name) ?? newest);
+      for (const { name } of ofKind) {
+        const digits = name.slice(prefix.length);
+        if (/^\d+$/.test(digits)) newest = Math.max(newest, Number(digits));
+      }
       if (ofKind.length < QUEUES_PAGE) break;
       after = page.at(-1)!.name;
     }
@@ -155,7 +195,7 @@ export class Store implements AsyncDisposable {
    * the backstop finds (ADR 0018): a warning, not a failure of the caller.
    */
   tell(channel: string, payload: string): void {
-    this.notifications.notify(channel, payload).catch((error: unknown) =>
+    this.#notifications.notify(channel, payload).catch((error: unknown) =>
       process.emitWarning(
         new PoolWarning(error, {
           code: 'ZUKHRUF_POOL_NOTIFY_FAILED',
@@ -165,10 +205,25 @@ export class Store implements AsyncDisposable {
     );
   }
 
-  /** Ends both threads. */
+  /** Ends both threads, after the open in flight, if one is. */
   async [Symbol.asyncDispose](): Promise<void> {
+    let phase = this.#phase;
+    if (phase.kind !== 'disposed') {
+      const ending = phase;
+      phase = {
+        kind: 'disposed',
+        ended: Future.run(() => this.#close(ending)),
+      };
+      this.#phase = phase;
+    }
+    await phase.ended.wait();
+  }
+
+  async #close(phase: Exclude<Phase, { kind: 'disposed' }>): Promise<void> {
+    if (phase.kind === 'opening')
+      await Promise.allSettled([phase.attempt.wait()]);
     try {
-      await this.notifications[Symbol.asyncDispose]();
+      await this.#notifications[Symbol.asyncDispose]();
     } finally {
       await this.queue.stop();
     }

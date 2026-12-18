@@ -8,7 +8,7 @@ import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { supervised } from '../testing/supervised.ts';
 import { ParityRun } from './backends.ts';
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 const origin = Date.parse(ParityRun.start);
 

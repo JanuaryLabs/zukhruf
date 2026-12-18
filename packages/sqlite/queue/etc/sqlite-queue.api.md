@@ -7,7 +7,6 @@
 import { Clock } from 'pg-boss';
 import type { CommandResponse } from 'pg-boss';
 import { CompleteOptions } from 'pg-boss';
-import type { DatabaseSync } from 'node:sqlite';
 import { EventEmitter } from 'node:events';
 import type { FetchOptions as FetchOptions_2 } from 'pg-boss';
 import { FindJobsOptions } from 'pg-boss';
@@ -25,10 +24,10 @@ import type { QueueResult } from 'pg-boss';
 import { QueueStats } from 'pg-boss';
 import { QueueStatsOptions } from 'pg-boss';
 import { Request as Request_2 } from 'pg-boss';
-import type { Rows } from '@zukhruf/schema-drift';
 import { ScheduleOptions } from 'pg-boss';
 import { SchedulingOptions } from 'pg-boss';
 import { SendOptions } from 'pg-boss';
+import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { StopOptions } from 'pg-boss';
 import { UpdateQueueOptions } from 'pg-boss';
 import { WorkHandler } from 'pg-boss';
@@ -117,7 +116,7 @@ export type ListedQueue = Omit<QueueResult, 'deadLetter' | 'retryDelayMax' | 'he
 
 // @public (undocumented)
 export class SqliteJobQueue extends EventEmitter<Pick<PgBossEventMap, 'error' | 'warning' | 'wip' | 'stopped'>> implements JobQueue {
-    constructor(options: string | SqliteJobQueueOptions);
+    constructor(database: SqliteDatabase, options?: SqliteJobQueueOptions);
     // (undocumented)
     cancel(name: string, id: string | string[] | JobAttempt | JobAttempt[]): Promise<{
         jobs: string[];
@@ -155,9 +154,6 @@ export class SqliteJobQueue extends EventEmitter<Pick<PgBossEventMap, 'error' | 
     getQueues(names?: string[], options?: ListOptions): Promise<ListedQueue[]>;
     // (undocumented)
     getQueueStats(name: string, options?: QueueStatsOptions): Promise<QueueStats[]>;
-    static install(database: DatabaseSync, options: {
-        readonly rows: Rows;
-    }): void;
     // (undocumented)
     offWork(name: string, options?: OffWorkOptions): Promise<void>;
     // (undocumented)
@@ -188,14 +184,7 @@ export class SqliteJobQueue extends EventEmitter<Pick<PgBossEventMap, 'error' | 
 }
 
 // @public (undocumented)
-export type SqliteJobQueueOptions = SqliteJobQueueSettings & ({
-    path: string;
-} | {
-    database: DatabaseSync;
-});
-
-// @public (undocumented)
-export interface SqliteJobQueueSettings extends Pick<MaintenanceOptions, 'supervise' | 'superviseIntervalSeconds' | 'monitorIntervalSeconds' | 'maintenanceIntervalSeconds' | 'queueCacheIntervalSeconds' | 'warningQueueSize'>, Pick<SchedulingOptions, 'schedule' | 'cronMonitorIntervalSeconds' | 'cronWorkerIntervalSeconds' | 'clockMonitorIntervalSeconds'> {
+export interface SqliteJobQueueOptions extends Pick<MaintenanceOptions, 'supervise' | 'superviseIntervalSeconds' | 'monitorIntervalSeconds' | 'maintenanceIntervalSeconds' | 'queueCacheIntervalSeconds' | 'warningQueueSize'>, Pick<SchedulingOptions, 'schedule' | 'cronMonitorIntervalSeconds' | 'cronWorkerIntervalSeconds' | 'clockMonitorIntervalSeconds'> {
     // (undocumented)
     clock?: Clock;
     // (undocumented)

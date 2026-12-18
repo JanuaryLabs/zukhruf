@@ -4,13 +4,13 @@ import type { Socket } from 'node:net';
 import { Cond, Future, WaitGroup, type WallClock, delay } from '@zukhruf/async';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
 
-import { CallerPresence } from './caller-presence.ts';
+import { type CallerPresence, CallerPresenceFile } from './caller-presence.ts';
 import {
   DisposedError,
-  type Failure,
   JobCancelledError,
   JobFailedError,
   JobNotFoundError,
+  failureFromOutput,
 } from './errors.ts';
 import { PoolWarning } from './pool-warning.ts';
 import { Store, StoreFile } from './store.ts';
@@ -62,11 +62,7 @@ interface Wake {
 export class Pool<Input, Output> implements AsyncDisposable {
   readonly #kind: WorkerKind<Input, Output>;
   readonly #clock: WallClock;
-  // Settles when the store opened, and fails when it cannot: a folder on a
-  // network file system is refused before anything exists in it (#6197).
-  readonly #opened: Future<Store>;
-  // Settles when the store has the kind's queue and the pool listens.
-  readonly #started: Future<Store>;
+  readonly #store: Store<Input, Output>;
   readonly #disposed = new AbortController();
   // Settles when the first disposal ended, so every disposal waits for it.
   readonly #closed = new Future<void>();
@@ -79,14 +75,11 @@ export class Pool<Input, Output> implements AsyncDisposable {
   // the store already, so the disposal waits for each send.
   readonly #runs = new Set<Future<JobHandle<Output>>>();
   // The pipe at which the owner connects to the caller of each run, from the
-  // construction to the disposal, and the connections it took: a closed one
+  // first call to the disposal, and the connections it took: a closed one
   // tells the owner that the caller is gone (ADR 0021). A job of an exclusive
   // kind may be shared, and a caller of a shared job that is gone only leaves
   // it, so a Pool of an exclusive kind serves no pipe.
-  readonly #callerPipe: Future<{
-    server: PipeServer;
-    presence: CallerPresence;
-  }> | null;
+  #callers: Callers;
   readonly #owners = new Set<Socket>();
 
   constructor(options: {
@@ -98,74 +91,40 @@ export class Pool<Input, Output> implements AsyncDisposable {
   }) {
     this.#kind = options.kind;
     this.#clock = options.clock;
-    const file = new StoreFile(options.store);
-    this.#opened = Future.run(() => Store.open(file, options.clock));
-    const { queue } = options.kind;
-    this.#started = Future.run(async () => {
-      const store = await this.#opened.wait();
-      store.queue.on('error', (error) =>
-        process.emitWarning(
-          new PoolWarning(error, { code: 'ZUKHRUF_POOL_QUEUE_ERROR', queue }),
-        ),
-      );
-      store.notifications.on('error', (error) =>
-        process.emitWarning(
-          new PoolWarning(error, {
-            code: 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR',
-            queue,
-          }),
-        ),
-      );
-      const output = outputChannel(options.kind);
-      store.notifications.on('notification', ({ channel, payload }) => {
-        if (channel !== output) return;
-        const wake = this.#wakes.get(payload);
-        if (wake === undefined) return;
-        wake.heard++;
-        wake.cond.broadcast();
-      });
-      await store.start(options.kind);
-      await store.notifications.listen(output);
-      return store;
-    });
-    // The pipe does not keep the program alive. Its presence file is in the
-    // folder of the store, so it waits for the store's check of the folder.
-    this.#callerPipe =
+    this.#callers =
       options.kind.policy === 'standard'
-        ? Future.run(async () => {
-            await this.#opened.wait();
-            const endpoint = new PipeEndpoint(randomUUID(), {
-              prefix: 'zukhruf-pool',
-            });
-            // The presence comes before the address goes into any job, so an
-            // owner whose connect is refused can tell a busy caller from a
-            // gone one (#5424).
-            const presence = await CallerPresence.take(
-              options.store,
-              endpoint.address.path,
-              options.clock,
-            );
-            const server = await endpoint
-              .listen((socket) => {
-                socket.unref();
-                this.#owners.add(socket);
-                socket.on('error', (error) =>
-                  process.emitWarning(
-                    new PoolWarning(error, {
-                      code: 'ZUKHRUF_POOL_OWNER_CONNECTION_ERROR',
-                      queue,
-                    }),
-                  ),
-                );
-                socket.once('close', () => this.#owners.delete(socket));
-              })
-              .catch(async (error: unknown) => {
-                await presence.end();
-                throw error;
-              });
-            return { server: server.unref(), presence };
-          })
-        : null;
+        ? { kind: 'unserved' }
+        : { kind: 'none' };
+    const output = outputChannel(options.kind);
+    // Opens nothing: the first call that reaches the store opens it.
+    const store = new Store(
+      new StoreFile(options.store),
+      options.clock,
+      options.kind,
+      output,
+    );
+    this.#store = store;
+    const { queue } = options.kind;
+    store.queue.on('error', (error) =>
+      process.emitWarning(
+        new PoolWarning(error, { code: 'ZUKHRUF_POOL_QUEUE_ERROR', queue }),
+      ),
+    );
+    store.notifications.on('error', (error) =>
+      process.emitWarning(
+        new PoolWarning(error, {
+          code: 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR',
+          queue,
+        }),
+      ),
+    );
+    store.notifications.on('notification', ({ channel, payload }) => {
+      if (channel !== output) return;
+      const wake = this.#wakes.get(payload);
+      if (wake === undefined) return;
+      wake.heard++;
+      wake.cond.broadcast();
+    });
   }
 
   /**
@@ -184,16 +143,19 @@ export class Pool<Input, Output> implements AsyncDisposable {
    * disposal closes the store only after the call ended, so no call meets a
    * closed store.
    */
-  async #call<T>(call: (store: Store) => Promise<T>): Promise<T> {
+  async #call<T>(
+    call: (store: Store<Input, Output>) => Promise<T>,
+  ): Promise<T> {
     this.#disposed.signal.throwIfAborted();
     using _call = this.#calls.add();
-    const answer = await call(await this.#started.wait());
+    await this.#open();
+    const answer = await call(this.#store);
     this.#disposed.signal.throwIfAborted();
     return answer;
   }
 
   async #send(
-    store: Store,
+    store: Store<Input, Output>,
     envelope: { input: Input; caller?: string },
   ): Promise<JobHandle<Output>> {
     const { input } = envelope;
@@ -261,12 +223,70 @@ export class Pool<Input, Output> implements AsyncDisposable {
   }
 
   async #sendRun(input: Input): Promise<JobHandle<Output>> {
-    const pipe = this.#callerPipe;
+    const pipe = await this.#open();
     const envelope =
       pipe === null
         ? { input }
         : { input, caller: (await pipe.wait()).server.endpoint.address.path };
-    return this.#send(await this.#started.wait(), envelope);
+    return this.#send(this.#store, envelope);
+  }
+
+  /**
+   * Opens the store, and then starts to serve the pipe of a standard kind,
+   * whose presence file is in the folder of the store, so it comes after the
+   * store's check of the folder. Only a run waits for the pipe: a job of any
+   * other call carries no caller (ADR 0026). It resolves with the pipe, or
+   * with null for an exclusive kind.
+   */
+  async #open(): Promise<Future<CallerPipe> | null> {
+    await this.#store.start();
+    // A disposal that came while the store opened serves no pipe.
+    this.#disposed.signal.throwIfAborted();
+    const callers = this.#callers;
+    if (callers.kind === 'none') return null;
+    if (callers.kind === 'served') return callers.pipe;
+    const served: Extract<Callers, { kind: 'served' }> = {
+      kind: 'served',
+      pipe: Future.run(() => this.#serveCallers()),
+    };
+    this.#callers = served;
+    // Unserves a pipe that failed before any run that waits for it resumes,
+    // so the next call serves it again, as the store opens again.
+    void served.pipe.wait().catch(() => {
+      if (this.#callers === served) this.#callers = { kind: 'unserved' };
+    });
+    return served.pipe;
+  }
+
+  // The pipe does not keep the program alive.
+  async #serveCallers(): Promise<CallerPipe> {
+    const { queue } = this.#kind;
+    const endpoint = new PipeEndpoint(randomUUID(), { prefix: 'zukhruf-pool' });
+    // The presence comes before the address goes into any job, so an owner
+    // whose connect is refused can tell a busy caller from a gone one (#5424).
+    const presence = await new CallerPresenceFile(
+      this.#store.path,
+      endpoint.address.path,
+    ).take(this.#clock);
+    const server = await endpoint
+      .listen((socket) => {
+        socket.unref();
+        this.#owners.add(socket);
+        socket.on('error', (error) =>
+          process.emitWarning(
+            new PoolWarning(error, {
+              code: 'ZUKHRUF_POOL_OWNER_CONNECTION_ERROR',
+              queue,
+            }),
+          ),
+        );
+        socket.once('close', () => this.#owners.delete(socket));
+      })
+      .catch(async (error: unknown) => {
+        await presence.end();
+        throw error;
+      });
+    return { server: server.unref(), presence };
   }
 
   /** The job counts of the kind in the store. They lag up to one pass of the store's monitor. */
@@ -286,16 +306,26 @@ export class Pool<Input, Output> implements AsyncDisposable {
     return this.#call((store) => this.#output(store, id, stop));
   }
 
-  async #output(store: Store, id: string, stop: AbortSignal): Promise<Output> {
+  async #output(
+    store: Store<Input, Output>,
+    id: string,
+    stop: AbortSignal,
+  ): Promise<Output> {
     const wake = this.#wake(id);
     try {
       for (;;) {
         const heard = wake.heard;
         const [job] = await store.queue.findJobs(this.#kind.queue, { id });
         if (job === undefined) throw new JobNotFoundError(id);
-        if (job.state === 'completed') return outputOf<Output>(job.output);
+        if (job.state === 'completed') {
+          if (!isCompletion<Output>(job.output))
+            throw new TypeError(
+              'The job completed with no output: no owner ran it.',
+            );
+          return job.output.output;
+        }
         if (job.state === 'failed')
-          throw new JobFailedError(id, failureOf(job.output));
+          throw new JobFailedError(id, failureFromOutput(job.output));
         if (job.state === 'cancelled') throw new JobCancelledError(id);
         // A job that still waits never runs once its revision is deprecated
         // (ADR 0022). Otherwise it tells the owners again, so an owner learns
@@ -311,8 +341,8 @@ export class Pool<Input, Output> implements AsyncDisposable {
     }
   }
 
-  async #refuseDeprecated(store: Store): Promise<void> {
-    const deprecated = await store.deprecation(this.#kind);
+  async #refuseDeprecated(store: Store<Input, Output>): Promise<void> {
+    const deprecated = await store.deprecation();
     if (deprecated !== undefined) throw deprecated;
   }
 
@@ -349,14 +379,17 @@ export class Pool<Input, Output> implements AsyncDisposable {
     return this.#call((store) => this.#drop(store, id));
   }
 
-  async #drop(store: Store, id: string): Promise<void> {
+  async #drop(store: Store<Input, Output>, id: string): Promise<void> {
     if (this.#kind.policy === 'exclusive') return;
     await store.queue.cancel(this.#kind.queue, id);
   }
 
   // The job of the key that the store keeps, the newest that has not
   // settled, or null when it settled after the send met it.
-  async #shared(store: Store, key: string): Promise<string | null> {
+  async #shared(
+    store: Store<Input, Output>,
+    key: string,
+  ): Promise<string | null> {
     const jobs = await store.queue.findJobs(this.#kind.queue, { key });
     const [newest] = jobs
       .filter(
@@ -388,7 +421,6 @@ export class Pool<Input, Output> implements AsyncDisposable {
   }
 
   async #close(runs: readonly Future<JobHandle<Output>>[]): Promise<void> {
-    await Promise.allSettled([this.#started.wait()]);
     try {
       // A run has its job only once its send succeeded, so a run whose send
       // failed has none.
@@ -398,57 +430,48 @@ export class Pool<Input, Output> implements AsyncDisposable {
       ]);
       for (const sent of sends)
         if (sent.status === 'fulfilled')
-          await this.#drop(await this.#started.wait(), sent.value.id);
+          await this.#drop(this.#store, sent.value.id);
     } finally {
       // The owner hears each closed connection as a caller that is gone.
       for (const socket of this.#owners) socket.destroy();
-      const [pipe] = await Promise.allSettled([this.#callerPipe?.wait()]);
-      if (pipe.status === 'fulfilled' && pipe.value !== undefined) {
-        await pipe.value.server.close();
-        await pipe.value.presence.end();
+      const callers = this.#callers;
+      if (callers.kind === 'served') {
+        const [pipe] = await Promise.allSettled([callers.pipe.wait()]);
+        if (pipe.status === 'fulfilled') {
+          await pipe.value.server.close();
+          await pipe.value.presence.end();
+        }
       }
-      const [opened] = await Promise.allSettled([this.#opened.wait()]);
-      if (opened.status === 'fulfilled')
-        await opened.value[Symbol.asyncDispose]();
+      await this.#store[Symbol.asyncDispose]();
     }
   }
 }
+
+/** The pipe of a Pool's runs, and the presence that tells the owners of it. */
+interface CallerPipe {
+  readonly server: PipeServer;
+  readonly presence: CallerPresence;
+}
+
+/**
+ * Whether a Pool serves its pipe: never for an exclusive kind; for a standard
+ * kind, from its first call, and again from the next call after a failure.
+ */
+type Callers =
+  | { kind: 'none' }
+  | { kind: 'unserved' }
+  | { kind: 'served'; pipe: Future<CallerPipe> };
 
 /** The key of an input: the SHA-256 of its JSON (ADR 0014). */
 function sha256(input: unknown): string {
   return hash('sha256', JSON.stringify(input), 'hex');
 }
 
-/** The output that the owner completed the job with (ADR 0012). */
-function outputOf<Output>(output: object | null): Output {
-  if (!isCompletion<Output>(output))
-    throw new TypeError('The job completed with no output: no owner ran it.');
-  return output.output;
-}
-
-// The pool does not check the output itself: a sender and an owner of one
-// revision run the same code (ADR 0014).
+// Whether the job holds the output that the owner completed it with (ADR
+// 0012). The pool does not check the output itself: a sender and an owner of
+// one revision run the same code (ADR 0014).
 function isCompletion<Output>(
   output: object | null,
 ): output is { output: Output } {
   return output !== null && 'output' in output;
-}
-
-/**
- * The failure of a job as data: the name and the message that the owner
- * failed it with, or the message of the store's monitor, which fails a job
- * whose time limit or heartbeat ended (pg-boss plans.js:2376, 2384).
- */
-function failureOf(output: object | null): Failure {
-  if (output !== null && 'name' in output && 'message' in output)
-    return { name: String(output.name), message: String(output.message) };
-  if (
-    output !== null &&
-    'value' in output &&
-    typeof output.value === 'object' &&
-    output.value !== null &&
-    'message' in output.value
-  )
-    return { name: 'Error', message: String(output.value.message) };
-  return { name: 'Error', message: JSON.stringify(output) };
 }

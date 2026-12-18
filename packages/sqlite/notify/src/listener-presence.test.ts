@@ -5,7 +5,7 @@ import { FileLock, Presence, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
-import { ListenerPresence } from './listener-presence.ts';
+import { ListenerPresenceFile } from './listener-presence.ts';
 
 // The presence path takes a random id in `listen`, so no test can hold its
 // lock before the listen takes it; the class takes a known id.
@@ -40,9 +40,11 @@ void test.each(momentaryHolders, ({ name, hold }) =>
     holder.use(hold(path));
     const released = setTimeout(() => holder.dispose(), 100);
     try {
-      const presence = await ListenerPresence.take(database, 'a', globalThis);
+      const presence = await new ListenerPresenceFile(database, 'a').take(
+        globalThis,
+      );
 
-      assert.equal(ListenerPresence.lives(database, 'a'), true);
+      assert.equal(new ListenerPresenceFile(database, 'a').lives(), true);
       await presence.end();
     } finally {
       clearTimeout(released);
@@ -58,9 +60,12 @@ test('a take while an owner holds the presence file fails, naming the file as lo
   using owner = Presence.tryOpen(path);
   assert.ok(owner);
 
-  await assert.rejects(ListenerPresence.take(database, 'a', globalThis), {
-    message: `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one listener only. Another program opened it.`,
-  });
+  await assert.rejects(
+    new ListenerPresenceFile(database, 'a').take(globalThis),
+    {
+      message: `The presence file ${JSON.stringify(path)} is locked already, but it belongs to one listener only. Another program opened it.`,
+    },
+  );
 
   assert.equal(Presence.check(path), 'present');
 });
@@ -75,7 +80,10 @@ test('a take while a check holds the presence file for more than 1 s fails with 
   reader.exec('BEGIN');
   reader.prepare('SELECT count(*) FROM sqlite_schema').get();
 
-  await assert.rejects(ListenerPresence.take(database, 'a', globalThis), {
-    message: `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
-  });
+  await assert.rejects(
+    new ListenerPresenceFile(database, 'a').take(globalThis),
+    {
+      message: `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
+    },
+  );
 });

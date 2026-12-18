@@ -9,6 +9,7 @@ export const plans = [
   'cancelJobs',
   'completeJobs',
   'completeJobsWithOutputs',
+  'create',
   'createQueue',
   'deadLetterJobsByIdWithOutputs',
   'deleteQueue',
@@ -37,6 +38,7 @@ export type Plan = (typeof plans)[number];
 
 export const lockedPlans: ReadonlySet<Plan> = new Set<Plan>([
   'cacheQueueStats',
+  'create',
   'createQueue',
   'deleteQueue',
   'deletion',

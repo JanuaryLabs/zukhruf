@@ -4,12 +4,14 @@ import { describe, it } from 'node:test';
 
 import { TestClock } from 'pg-boss';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from './index.ts';
 import { id } from './testing/job-id.ts';
 import { jobStates } from './testing/job-states.ts';
+import { openQueueFile } from './testing/queue-file.ts';
 
 // Each job's data, as a caller reads it.
 async function jobData(queue: SqliteJobQueue, name: string) {
@@ -23,16 +25,16 @@ async function jobData(queue: SqliteJobQueue, name: string) {
 // are written in that release's SQL; the queues and the job go through the
 // queue.
 async function scheduleTableBeforeKinds(path: string, clock: TestClock) {
-  {
-    using installing = open(path);
-    SqliteJobQueue.install(installing, { rows: 'keep' });
-  }
-  const earlier = new SqliteJobQueue({ path, clock, schedule: false });
+  using connection = openQueueFile(path);
+  const earlier = new SqliteJobQueue(new SqliteDatabase(connection), {
+    clock,
+    schedule: false,
+  });
   await earlier.start();
   await earlier.createQueue('jobs');
   await earlier.createQueue('ticks');
   await earlier.send('jobs', { n: 1 }, { id: id(1) });
-  await earlier.stop({ graceful: false, close: true });
+  await earlier.stop({ graceful: false });
   using database = open(path);
   database.exec(`DROP TABLE pgboss_version;
     DROP TABLE pgboss_schedule;
@@ -60,11 +62,11 @@ describe('a queue file an earlier release made', () => {
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
     await scheduleTableBeforeKinds(path, clock);
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, supervise: false });
+    using connection = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      supervise: false,
+    });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
     try {
@@ -82,7 +84,7 @@ describe('a queue file an earlier release made', () => {
       assert.deepEqual(fired, { from: 'earlier' });
       assert.deepEqual(errors, []);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -160,11 +162,11 @@ describe('a queue file an earlier release made', () => {
           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
           '2026-01-15T00:00:00.000Z')`);
     }
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, schedule: false });
+    using connection = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      schedule: false,
+    });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
     try {
@@ -178,7 +180,7 @@ describe('a queue file an earlier release made', () => {
       assert.deepEqual(ran, [id(1)]);
       assert.deepEqual(errors, []);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -187,11 +189,11 @@ describe('a queue file an earlier release made', () => {
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
     await scheduleTableBeforeKinds(path, clock);
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, supervise: false });
+    using connection = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      supervise: false,
+    });
     try {
       await queue.start();
       await queue.createQueue('reports');
@@ -202,7 +204,7 @@ describe('a queue file an earlier release made', () => {
       const [fired] = await jobData(queue, 'reports');
       assert.deepEqual(fired, { from: 'today' });
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -210,15 +212,15 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:30.000Z');
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const earlier = new SqliteJobQueue({ path, clock, schedule: false });
+    using connection = openQueueFile(path);
+    const earlier = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      schedule: false,
+    });
     await earlier.start();
     await earlier.createQueue('jobs');
     await earlier.send('jobs', { n: 1 }, { id: id(1) });
-    await earlier.stop({ graceful: false, close: true });
+    await earlier.stop({ graceful: false });
     {
       // pgboss_version as the releases before #4369 made it. No public
       // operation makes an older shape, so it is written in that release's
@@ -231,11 +233,11 @@ describe('a queue file an earlier release made', () => {
         );
         INSERT INTO pgboss_version (singleton) VALUES (1)`);
     }
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, supervise: false });
+    using later = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(later), {
+      clock,
+      supervise: false,
+    });
     const errors: string[] = [];
     queue.on('error', (error) => errors.push(error.message));
     try {
@@ -254,7 +256,7 @@ describe('a queue file an earlier release made', () => {
       assert.deepEqual(fired, { from: 'today' });
       assert.deepEqual(errors, []);
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -262,13 +264,13 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-01-01T00:00:00.000Z');
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const earlier = new SqliteJobQueue({ path, clock, schedule: false });
+    using connection = openQueueFile(path);
+    const earlier = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      schedule: false,
+    });
     await earlier.start();
-    await earlier.stop({ graceful: false, close: true });
+    await earlier.stop({ graceful: false });
     {
       // The singleton index as text2sql 98d1eda8 made it. No public
       // operation makes an older shape, so it is written in that release's
@@ -279,11 +281,11 @@ describe('a queue file an earlier release made', () => {
           ON pgboss_job (queue_name, singleton_key)
           WHERE singleton_key IS NOT NULL`);
     }
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, schedule: false });
+    using later = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(later), {
+      clock,
+      schedule: false,
+    });
     const release = Promise.withResolvers<void>();
     try {
       await queue.start();
@@ -305,7 +307,7 @@ describe('a queue file an earlier release made', () => {
       ]);
     } finally {
       release.resolve();
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 
@@ -313,11 +315,11 @@ describe('a queue file an earlier release made', () => {
     await using scratch = await new TemporaryFiles().directory('queue-');
     const path = join(scratch.path, 'queue.sqlite');
     const clock = new TestClock('2026-11-27T00:00:00.000Z');
-    {
-      using installing = open(path);
-      SqliteJobQueue.install(installing, { rows: 'keep' });
-    }
-    const queue = new SqliteJobQueue({ path, clock, supervise: false });
+    using connection = openQueueFile(path);
+    const queue = new SqliteJobQueue(new SqliteDatabase(connection), {
+      clock,
+      supervise: false,
+    });
     try {
       await queue.start();
       {
@@ -341,7 +343,7 @@ describe('a queue file an earlier release made', () => {
         },
       );
     } finally {
-      await queue.stop({ graceful: false, close: true });
+      await queue.stop({ graceful: false });
     }
   });
 });

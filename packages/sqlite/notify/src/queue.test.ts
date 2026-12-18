@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 import { Command, ExitError } from '@zukhruf/process';
@@ -15,7 +16,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Notifications } from './index.ts';
-import { addressesOf, hear, startProgram } from './testing/program.ts';
+import { hear, listenerAddresses, startProgram } from './testing/program.ts';
 
 const numbered = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`);
@@ -52,9 +53,9 @@ async function connectAfterTheSender(address: string): Promise<string> {
   }
 }
 
-// The presence files of the listeners of the file at `path`: the folder
-// beside the database that a release with presences makes (ADR 0011).
-async function presencesOf(path: string): Promise<string[]> {
+// The presence files of the listeners of the file at `path`, in the folder
+// beside the database (ADR 0011).
+async function presencesIn(path: string): Promise<string[]> {
   try {
     return await readdir(`${path}.listeners`);
   } catch (error) {
@@ -92,11 +93,13 @@ describe('the queue holds a row until each listener read it', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const clock = createClock();
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: clock },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     await using sender = await startProgram(path, {
@@ -142,11 +145,13 @@ describe('the queue holds a row until each listener read it', () => {
     await listener.printedOne((p) => p.event === 'listened');
     listener.process.signal('SIGSTOP');
     const clock = createClock();
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock });
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock: clock },
+    );
 
     const payloads = numbered('n', 5);
     for (const payload of payloads) {
@@ -170,8 +175,9 @@ describe('the queue holds a row until each listener read it', () => {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
     const clock = createClock();
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({ database, clock });
+    await using sender = new Notifications(new SqliteDatabase(database), {
+      clock: clock,
+    });
 
     // The first notify trims, and the rest of the second do not.
     transaction(
@@ -192,11 +198,13 @@ describe('the queue holds a row until each listener read it', () => {
     sender.notify('jobs');
     assert.equal(rowsIn(path), 0);
 
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock: createClock() });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: createClock() },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     sender.notify('jobs', 'after the trim');
@@ -210,11 +218,13 @@ describe('the queue holds a row until each listener read it', () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const clock = createClock();
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using listener = new Notifications({ path, clock });
+    using listenerConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using listener = new Notifications(
+      new SqliteDatabase(listenerConnection),
+      { clock: clock },
+    );
     const heard = hear(listener);
     await listener.listen('jobs');
     await using other = await startProgram(path, { signal: t.signal });
@@ -242,20 +252,23 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'quiet' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using busy = new Notifications({ path, clock });
+    using busyConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using busy = new Notifications(new SqliteDatabase(busyConnection), {
+      clock: clock,
+    });
     const heard = hear(busy);
     await busy.listen('busy');
-    await using sender = new Notifications({
-      path,
-      clock,
-      maxQueuedNotifications: 3,
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
     });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock, maxQueuedNotifications: 3 },
+    );
     const errors = hear(sender).errors;
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -267,7 +280,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       sender.notify('busy', payload);
     }
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
+    assert.deepEqual(killed.addresses(), []);
     assert.deepEqual(
       (await heard.count(6, { signal: t.signal })).map((n) => n.payload),
       numbered('n', 6),
@@ -284,13 +297,14 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
     // The clock never moves, so no trim after the first wakes the dead one.
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({ database, clock: createClock() });
+    await using sender = new Notifications(new SqliteDatabase(database), {
+      clock: createClock(),
+    });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'quiet' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -309,10 +323,10 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
         ),
       /roll back/,
     );
-    assert.equal(addressesOf(path, killed.pid).length, 1);
+    assert.equal(killed.addresses().length, 1);
     sender.notify('busy', 'c');
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
+    assert.deepEqual(killed.addresses(), []);
     await sender[Symbol.asyncDispose]();
     await assert.rejects(stat(address), { code: 'ENOENT' });
     assert.deepEqual(errors, []);
@@ -324,13 +338,14 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({ database, clock: createClock() });
+    await using sender = new Notifications(new SqliteDatabase(database), {
+      clock: createClock(),
+    });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -343,7 +358,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
     insertJob('b');
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
+    assert.deepEqual(killed.addresses(), []);
     await sender[Symbol.asyncDispose]();
     await assert.rejects(stat(address), { code: 'ENOENT' });
     assert.deepEqual(errors, []);
@@ -355,13 +370,14 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({ database, clock: createClock() });
+    await using sender = new Notifications(new SqliteDatabase(database), {
+      clock: createClock(),
+    });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -383,10 +399,10 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     // The check of the removal runs on the microtask after the notify.
     await null;
     await null;
-    assert.equal(addressesOf(path, killed.pid).length, 1);
+    assert.equal(killed.addresses().length, 1);
     sender.notify('jobs', 'c');
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
+    assert.deepEqual(killed.addresses(), []);
     await sender[Symbol.asyncDispose]();
     await assert.rejects(stat(address), { code: 'ENOENT' });
     assert.deepEqual(errors, []);
@@ -398,13 +414,14 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     using database = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
-    Notifications.install(database, { rows: 'keep' });
-    await using sender = new Notifications({ database, clock: createClock() });
+    await using sender = new Notifications(new SqliteDatabase(database), {
+      clock: createClock(),
+    });
     const errors = hear(sender).errors;
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -420,10 +437,10 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     } finally {
       database.exec('ROLLBACK');
     }
-    assert.equal(addressesOf(path, killed.pid).length, 1);
+    assert.equal(killed.addresses().length, 1);
     sender.notify('jobs', 'c');
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
+    assert.deepEqual(killed.addresses(), []);
     await sender[Symbol.asyncDispose]();
     await assert.rejects(stat(address), { code: 'ENOENT' });
     assert.deepEqual(errors, []);
@@ -436,14 +453,16 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using hung = await startProgram(path, { signal: t.signal });
     hung.do({ do: 'listen', channel: 'quiet' });
     await hung.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, hung.pid);
+    const [address] = hung.addresses();
     assert.ok(address);
     hung.process.signal('SIGSTOP');
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock });
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock: clock },
+    );
     const errors = hear(sender).errors;
 
     const payloads = numbered('q', 3);
@@ -455,7 +474,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       clock.tick(1000);
     }
     sender.notify('busy', 'b3');
-    assert.equal(addressesOf(path, hung.pid).length, 1);
+    assert.equal(hung.addresses().length, 1);
     hung.process.signal('SIGCONT');
 
     assert.deepEqual(
@@ -480,7 +499,7 @@ describe('a full listen queue', () => {
       await using hung = await startProgram(path, { signal: t.signal });
       hung.do({ do: 'listen', channel: 'jobs' });
       await hung.printedOne((p) => p.event === 'listened');
-      const [address] = addressesOf(path, hung.pid);
+      const [address] = hung.addresses();
       assert.ok(address);
       hung.process.signal('SIGSTOP');
       // The connects that fill the queue of the stopped program, as a flood of
@@ -495,11 +514,13 @@ describe('a full listen queue', () => {
             throw error;
           }
         }
-        {
-          using installing = open(path);
-          Notifications.install(installing, { rows: 'keep' });
-        }
-        await using sender = new Notifications({ path, clock: createClock() });
+        using senderConnection = open(path, {
+          journal: new WriteAheadLog({ synchronous: 'full' }),
+        });
+        await using sender = new Notifications(
+          new SqliteDatabase(senderConnection),
+          { clock: createClock() },
+        );
         hear(sender);
 
         sender.notify('jobs', 'n0');
@@ -507,7 +528,7 @@ describe('a full listen queue', () => {
         sender.notify('jobs', 'n1');
         await sender[Symbol.asyncDispose]();
 
-        assert.equal(addressesOf(path, hung.pid).length, 1);
+        assert.equal(hung.addresses().length, 1);
         assert.ok((await stat(address)).isSocket());
       } finally {
         for (const socket of queued) socket.destroy();
@@ -526,21 +547,23 @@ describe("a listener's presence beside the database", () => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     {
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using listener = new Notifications({ path, clock: createClock() });
+      using listenerConnection = open(path, {
+        journal: new WriteAheadLog({ synchronous: 'full' }),
+      });
+      await using listener = new Notifications(
+        new SqliteDatabase(listenerConnection),
+        { clock: createClock() },
+      );
       await listener.listen('jobs');
-      assert.equal((await presencesOf(path)).length, 1);
+      assert.equal((await presencesIn(path)).length, 1);
       await listener.unlisten('jobs');
-      assert.deepEqual(await presencesOf(path), []);
+      assert.deepEqual(await presencesIn(path), []);
 
       await listener.listen('mail');
-      assert.equal((await presencesOf(path)).length, 1);
+      assert.equal((await presencesIn(path)).length, 1);
     }
 
-    assert.deepEqual(await presencesOf(path), []);
+    assert.deepEqual(await presencesIn(path), []);
   });
 
   test('a listener program takes its presence before its row: while another program holds the write lock, its presence is locked and it has no row yet', async (t) => {
@@ -548,6 +571,10 @@ describe("a listener's presence beside the database", () => {
     const path = `${folder.path}/app.sqlite`;
     await using listener = await startProgram(path, { signal: t.signal });
     await using holder = await startProgram(path, { signal: t.signal });
+    // The holder's first notify makes the tables, so the listen below waits
+    // only for its row.
+    holder.do({ do: 'notify', channel: 'other', payloads: ['tables'] });
+    await holder.printedOne((p) => p.event === 'sent');
     holder.do({ do: 'hold the write lock' });
     await holder.printedOne((p) => p.event === 'locked');
 
@@ -557,7 +584,7 @@ describe("a listener's presence beside the database", () => {
     // before its lock is taken, so the wait is for the lock.
     const presences = await waitFor(
       async () => {
-        const found = await presencesOf(path);
+        const found = await presencesIn(path);
         assert.ok(
           found.some(
             (file) => FileLock.check(`${path}.listeners/${file}`) === 'locked',
@@ -570,10 +597,10 @@ describe("a listener's presence beside the database", () => {
 
     assert.equal(presences.length, 1);
     assert.equal(FileLock.check(`${path}.listeners/${presences[0]}`), 'locked');
-    assert.deepEqual(addressesOf(path, listener.pid), []);
+    assert.deepEqual(listener.addresses(), []);
     holder.do({ do: 'release the write lock' });
     await listener.printedOne((p) => p.event === 'listened');
-    assert.equal(addressesOf(path, listener.pid).length, 1);
+    assert.equal(listener.addresses().length, 1);
   });
 
   test("a killed listener program's presence file goes with its rows", async (t) => {
@@ -582,16 +609,18 @@ describe("a listener's presence beside the database", () => {
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
+    const [address] = killed.addresses();
     assert.ok(address);
-    assert.equal((await presencesOf(path)).length, 1);
+    assert.equal((await presencesIn(path)).length, 1);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock: createClock() });
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock: createClock() },
+    );
     const errors = hear(sender).errors;
 
     sender.notify('jobs', 'n0');
@@ -599,38 +628,8 @@ describe("a listener's presence beside the database", () => {
     sender.notify('jobs', 'n1');
     await sender[Symbol.asyncDispose]();
 
-    assert.deepEqual(addressesOf(path, killed.pid), []);
-    assert.deepEqual(await presencesOf(path), []);
-    assert.deepEqual(errors, []);
-  });
-
-  test('a killed listener program with no presence file, as a release before presences leaves it, counts as dead on a refused connect: its rows and its socket file go', async (t) => {
-    await using folder = await new TemporaryFiles().directory('notify-');
-    const path = `${folder.path}/app.sqlite`;
-    await using killed = await startProgram(path, { signal: t.signal });
-    killed.do({ do: 'listen', channel: 'jobs' });
-    await killed.printedOne((p) => p.event === 'listened');
-    const [address] = addressesOf(path, killed.pid);
-    assert.ok(address);
-    killed.process.signal('SIGKILL');
-    await killed.process.ended;
-    // An older release makes no presence folder: platform setup that no
-    // operation of this release exposes.
-    await rm(`${path}.listeners`, { recursive: true });
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock: createClock() });
-    const errors = hear(sender).errors;
-
-    sender.notify('jobs', 'n0');
-    assert.equal(await connectAfterTheSender(address), 'ECONNREFUSED');
-    sender.notify('jobs', 'n1');
-    await sender[Symbol.asyncDispose]();
-
-    assert.deepEqual(addressesOf(path, killed.pid), []);
-    await assert.rejects(stat(address), { code: 'ENOENT' });
+    assert.deepEqual(killed.addresses(), []);
+    assert.deepEqual(await presencesIn(path), []);
     assert.deepEqual(errors, []);
   });
 
@@ -643,19 +642,21 @@ describe("a listener's presence beside the database", () => {
     replaced.do({ do: 'listen', channel: 'jobs' });
     await gone.printedOne((p) => p.event === 'listened');
     await replaced.printedOne((p) => p.event === 'listened');
-    const [goneAddress] = addressesOf(path, gone.pid);
-    const [replacedAddress] = addressesOf(path, replaced.pid);
+    const [goneAddress] = gone.addresses();
+    const [replacedAddress] = replaced.addresses();
     assert.ok(goneAddress && replacedAddress);
     // What a cleaner of the temporary folder does: platform setup that no
     // operation exposes.
     await rm(goneAddress);
     await rm(replacedAddress);
     await writeFile(replacedAddress, '');
-    {
-      using installing = open(path);
-      Notifications.install(installing, { rows: 'keep' });
-    }
-    await using sender = new Notifications({ path, clock: createClock() });
+    using senderConnection = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+    await using sender = new Notifications(
+      new SqliteDatabase(senderConnection),
+      { clock: createClock() },
+    );
     const errors = hear(sender).errors;
 
     sender.notify('jobs', 'n0');
@@ -667,8 +668,8 @@ describe("a listener's presence beside the database", () => {
     sender.notify('jobs', 'n1');
     await sender[Symbol.asyncDispose]();
 
-    assert.deepEqual(addressesOf(path, gone.pid), []);
-    assert.deepEqual(addressesOf(path, replaced.pid), []);
+    assert.deepEqual(gone.addresses(), []);
+    assert.deepEqual(replaced.addresses(), []);
     assert.deepEqual(errors, []);
   });
 
@@ -682,18 +683,26 @@ describe("a listener's presence beside the database", () => {
     async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
-      {
-        using installing = open(path);
-        Notifications.install(installing, { rows: 'keep' });
-      }
-      await using listener = new Notifications({ path, clock: createClock() });
+      using listenerConnection = open(path, {
+        journal: new WriteAheadLog({ synchronous: 'full' }),
+      });
+      await using listener = new Notifications(
+        new SqliteDatabase(listenerConnection),
+        { clock: createClock() },
+      );
       const heard = hear(listener);
       await listener.listen('jobs');
-      const [address] = addressesOf(path, process.pid);
+      const [address] = listenerAddresses(path, process.pid);
       assert.ok(address);
-      const [presence] = await presencesOf(path);
+      const [presence] = await presencesIn(path);
       assert.ok(presence);
-      await using sender = new Notifications({ path, clock: createClock() });
+      using senderConnection = open(path, {
+        journal: new WriteAheadLog({ synchronous: 'full' }),
+      });
+      await using sender = new Notifications(
+        new SqliteDatabase(senderConnection),
+        { clock: createClock() },
+      );
       const errors = hear(sender).errors;
       // A worker fills the listen queue while this thread waits and so
       // accepts nothing, as a flood of new senders does: platform setup that
@@ -741,7 +750,7 @@ describe("a listener's presence beside the database", () => {
         );
         sender.notify('jobs', 'n1');
 
-        assert.equal(addressesOf(path, process.pid).length, 1);
+        assert.equal(listenerAddresses(path, process.pid).length, 1);
         assert.equal(
           await presenceInAnotherProgram(`${path}.listeners/${presence}`),
           'locked',

@@ -14,7 +14,10 @@ import {
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { integer, text } from './columns.ts';
-import { ListenerPresence } from './listener-presence.ts';
+import {
+  type ListenerPresence,
+  ListenerPresenceFile,
+} from './listener-presence.ts';
 import { HIGHEST_ID } from './schema.ts';
 
 /** One row of the notification queue, as the listener reads it. */
@@ -79,7 +82,7 @@ export class Listening {
   #position: number;
   #seenVersion: number;
 
-  private constructor(
+  constructor(
     id: string,
     database: DatabaseSync,
     server: PipeServer,
@@ -104,60 +107,6 @@ export class Listening {
     this.#seenVersion = this.#readDataVersion();
     inbox.on('wake', () => this.read());
     void this.#runBackstop(this.#ended.signal).catch(options.fail);
-  }
-
-  /**
-   * The registration: opens the listener's own connection, takes its
-   * presence, serves a new socket, and in one BEGIN IMMEDIATE transaction
-   * inserts the listener row with its address and the highest id as its
-   * position, and the channel row. The presence comes first, so a sender
-   * never finds the row of a live listener without it (ADR 0011).
-   */
-  static async register(
-    channel: string,
-    options: ListeningOptions,
-  ): Promise<Listening> {
-    const id = randomBytes(16).toHex();
-    await using registering = new AsyncDisposableStack();
-    // The listener never sets the journal: the sending connection did.
-    const database = registering.adopt(
-      open(options.path, { journal: new UnchangedJournal() }),
-      (opened) => opened.close(),
-    );
-    const presence = registering.adopt(
-      await ListenerPresence.take(options.path, id, options.clock),
-      (taken) => taken.end(),
-    );
-    const endpoint = new PipeEndpoint(id, { prefix: 'zukhruf-sqlite-notify' });
-    const inbox = new Inbox();
-    const server = registering.adopt(
-      await endpoint.listen((socket) => inbox.accept(socket)),
-      (served) => closeSocket(served, inbox),
-    );
-    const highest = transaction(
-      database,
-      () => {
-        const highest = highestId(database);
-        database
-          .prepare(
-            'INSERT INTO zukhruf_notify_listener (id, address, position, process_id) VALUES (?, ?, ?, ?)',
-          )
-          .run(id, endpoint.address.path, highest, process.pid);
-        insertChannel(database, channel, id);
-        return highest;
-      },
-      { mode: 'immediate' },
-    );
-    registering.move();
-    return new Listening(
-      id,
-      database,
-      server,
-      inbox,
-      presence,
-      { channel, highest },
-      options,
-    );
   }
 
   /** A later listen: one BEGIN IMMEDIATE transaction inserts the channel row and reads the highest id. */
@@ -298,6 +247,72 @@ export class Listening {
 
   #readDataVersion(): number {
     return integer(this.#dataVersion.get(), 'data_version');
+  }
+}
+
+/**
+ * A listener that has its listener id and no row yet: a first `listen` makes
+ * one and registers it, which gives the `Listening`.
+ */
+export class UnregisteredListener {
+  /** 16 random bytes in hex: the name of the socket and the key of the row. */
+  readonly id = randomBytes(16).toHex();
+  readonly #options: ListeningOptions;
+
+  constructor(options: ListeningOptions) {
+    this.#options = options;
+  }
+
+  /**
+   * The registration: opens the listener's own connection, takes its
+   * presence, serves a new socket, and in one BEGIN IMMEDIATE transaction
+   * inserts the listener row with its address and the highest id as its
+   * position, and the channel row. The presence comes first, so a sender
+   * never finds the row of a live listener without it (ADR 0011).
+   */
+  async register(channel: string): Promise<Listening> {
+    const { id } = this;
+    const options = this.#options;
+    await using registering = new AsyncDisposableStack();
+    // The listener never sets the journal: the sending connection did.
+    const database = registering.adopt(
+      open(options.path, { journal: new UnchangedJournal() }),
+      (opened) => opened.close(),
+    );
+    const presence = registering.adopt(
+      await new ListenerPresenceFile(options.path, id).take(options.clock),
+      (taken) => taken.end(),
+    );
+    const endpoint = new PipeEndpoint(id, { prefix: 'zukhruf-sqlite-notify' });
+    const inbox = new Inbox();
+    const server = registering.adopt(
+      await endpoint.listen((socket) => inbox.accept(socket)),
+      (served) => closeSocket(served, inbox),
+    );
+    const highest = transaction(
+      database,
+      () => {
+        const highest = highestId(database);
+        database
+          .prepare(
+            'INSERT INTO zukhruf_notify_listener (id, address, position, process_id) VALUES (?, ?, ?, ?)',
+          )
+          .run(id, endpoint.address.path, highest, process.pid);
+        insertChannel(database, channel, id);
+        return highest;
+      },
+      { mode: 'immediate' },
+    );
+    registering.move();
+    return new Listening(
+      id,
+      database,
+      server,
+      inbox,
+      presence,
+      { channel, highest },
+      options,
+    );
   }
 }
 

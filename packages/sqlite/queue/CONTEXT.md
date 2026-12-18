@@ -81,8 +81,12 @@ The queue `__pgboss__send-it`, which the cron pass fills. Its worker sends each 
 _Avoid_: Internal queue, outbox
 
 **Queue file**:
-The SQLite file that keeps the queues, the jobs and the schedules. A file that an earlier release made keeps its rows: `SqliteJobQueue.install` makes it store the declared schema, and `start()` checks it.
-_Avoid_: Database (also the `database` option), store, old file
+The SQLite file that keeps the queues, the jobs and the schedules. One version of the package works on it. The first call of a queue makes it store the declared tables, and a file that an earlier release made keeps its rows.
+_Avoid_: Database (the `SqliteDatabase` that the host builds over its connection to the file), store, old file
+
+**Provision**:
+The first call's step that makes the queue's tables fit, through `database.provision` of `@zukhruf/database` with rows `'keep'`, or only checks them on a database built with `migrate: false`. A later call finds them provisioned (ADR 0012).
+_Avoid_: Install (the static that ADR 0012 removed), migrate, setup
 
 **Write unit**:
 One transaction or one statement of the engine that writes the queue file, and starts with no lock. A `SQLITE_BUSY` at its start means none of it ran, so it can run again (ADR 0009).

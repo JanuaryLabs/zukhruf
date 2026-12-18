@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { Parity } from './parity.ts';
+import * as Parity from './parity.ts';
 
 describe('exclusive policy', () => {
   it('refuses a second job for a key while the first is queued or running, and takes one after cancel', async () => {
