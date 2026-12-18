@@ -26,8 +26,9 @@ steps:
       token: ${{ secrets.NPM_ACCESS_TOKEN }}
 ```
 
-| Input   | Meaning                                                   |
-| ------- | --------------------------------------------------------- |
-| `token` | The npm token that publishes, given as `NODE_AUTH_TOKEN`. |
+| Input      | Meaning                                                                                                                                                                                                                                                               |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `token`    | The npm token that publishes, given as `NODE_AUTH_TOKEN`.                                                                                                                                                                                                             |
+| `projects` | Optional. The release projects to publish, as an Nx project pattern in the `--projects` syntax, such as `*,!tag:release:darwin`. Default: `*`. A job whose runner cannot build some packages publishes the others, and a job on a runner that can publishes the rest. |
 
-`nx.json` must list `release.projects`: the action checks the version of each of them on the registry. Pin `@main`, as with `setup-workspace`.
+`nx.json` must list `release.projects`: the action checks the version of each of them that `projects` selects on the registry. Pin `@main`, as with `setup-workspace`.
