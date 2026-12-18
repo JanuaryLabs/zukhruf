@@ -5,6 +5,15 @@
   "projectType": "library",
   "tags": ["layer:island", "std:base"],
   "targets": {
+    "test": {
+      "inputs": [
+        "...",
+        { "env": "REQUIRE_SHELLS" },
+        {
+          "runtime": "for s in bash zsh dash; do command -v $s >/dev/null && $s -c 'echo $0 ${BASH_VERSION-}${ZSH_VERSION-}' || echo $s missing; done"
+        }
+      ]
+    },
     "grammars": {
       "description": "Writes src/grammars.generated.ts from the owners' sources that scripts/grammars.ts pins.",
       "executor": "nx:run-commands",

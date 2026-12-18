@@ -1,0 +1,93 @@
+name: Set up the shells
+description: Installs bash 5.3, zsh 5.9 and dash, the real shells that the differential test of @zukhruf/shell runs each row in (packages/shell/docs/adr/0015).
+
+runs:
+  using: composite
+  steps:
+    # dash is Ubuntu's /bin/sh, so the image has it; zsh 5.9 is noble's.
+    - name: Install zsh
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends zsh
+
+    # The bash build links the image's glibc and libtinfo, so the key names
+    # the image's release.
+    - name: Name the bash build
+      id: bash
+      shell: bash
+      run: |
+        . /etc/os-release
+        echo "key=bash-5.3.20-$ID-$VERSION_ID-$(uname -m)" >> "$GITHUB_OUTPUT"
+        echo "prefix=$RUNNER_TOOL_CACHE/bash/5.3.20" >> "$GITHUB_OUTPUT"
+
+    - name: Restore bash 5.3
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.bash.outputs.prefix }}
+        key: ${{ steps.bash.outputs.key }}
+
+    # Ubuntu 24.04 ships bash 5.2. GNU's 5.3 tarball and its 20 official
+    # patches build 5.3.20, as nixpkgs and Homebrew build it; each file is
+    # pinned by the SHA-256 that nixpkgs pins too. A miss builds it once, in
+    # about a minute, and the cache keeps it for the next runs.
+    - name: Build bash 5.3
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PREFIX: ${{ steps.bash.outputs.prefix }}
+      run: |
+        src="$RUNNER_TEMP/bash-5.3"
+        mkdir -p "$src"
+        cd "$src" || exit
+        curl --fail --silent --show-error --location --retry 3 --remote-name https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz
+        for nr in $(seq -w 1 20); do
+          curl --fail --silent --show-error --location --retry 3 --remote-name "https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-0$nr"
+        done
+        sha256sum --check --quiet <<'EOF'
+        0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba  bash-5.3.tar.gz
+        1f608434364af86b9b45c8b0ea3fb3b165fb830d27697e6cdfc7ac17dee3287f  bash53-001
+        e385548a00130765ec7938a56fbdca52447ab41fabc95a25f19ade527e282001  bash53-002
+        f245d9c7dc3f5a20d84b53d249334747940936f09dc97e1dcb89fc3ab37d60ed  bash53-003
+        9591d245045529f32f0812f94180b9d9ce9023f5a765c039b852e5dfc99747d0  bash53-004
+        cca1ef52dbbf433bc98e33269b64b2c814028efe2538be1e2c9a377da90bc99d  bash53-005
+        29119addefed8eff91ae37fd51822c31780ee30d4a28376e96002706c995ff10  bash53-006
+        c0976bbfffa1453c7cfdd62058f206a318568ff2d690f5d4fa048793fa3eb299  bash53-007
+        097cd723cbfb8907674ac32214063a3fd85282657ec5b4e544d2c0f719653fb4  bash53-008
+        eee30fe78a4b0cb2fe20e010e00308899cfc613e0774ebb3c8557a1552f24f8c  bash53-009
+        cf76f1cce2ea300c18bff9f002d21f280cc931acd17c28518110b93fe6e72569  bash53-010
+        0298df8f5ea2a31d3be43ed7d269c5b3c7c342dd5b570bea7f64d66dcbbe7531  bash53-011
+        d71379b39bebaedaf123414414e77fb458a0a43b9ad3116594c6df7ca6754573  bash53-012
+        042f9cda967e24bf4211944697441e93d06ff42b4b998629a98a1b249279f200  bash53-013
+        bd4360b401d38507e358783dcad8536a99c6789f0d3a5bd0cfb8c4a34144696c  bash53-014
+        55b79ceee2fc27f6767eed697e939a7eb2fe2a28c01556bd75f18d581014f46e  bash53-015
+        9ea29b266b7d24cb34d0ff3f1c4631e4d527bfe2d1ef15d17cdb924bf31ef767  bash53-016
+        443b927b45c1558ca72052410f8b8f6e5152b617ed707061a2781d4375b0d1c3  bash53-017
+        ae715d76c50341d7d7095e9a8d2eeed1ca9546152c2ac7289206f90cf30ac697  bash53-018
+        a25c581e4d0057dea3833918438a930e2e86ee4c6dc17fe15267b7f04cbc4e3d  bash53-019
+        df217ed3a9122aa2286d9b67bbe348661b6a9db262b580c29150dae55d532896  bash53-020
+        EOF
+        tar -xzf bash-5.3.tar.gz
+        cd bash-5.3 || exit
+        for nr in $(seq -w 1 20); do patch -p0 --silent < "../bash53-0$nr"; done
+        ./configure --quiet
+        make --silent -j"$(nproc)"
+        install -D bash "$PREFIX/bin/bash"
+
+    - name: Keep bash 5.3
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.bash.outputs.prefix }}
+        key: ${{ steps.bash.outputs.key }}
+
+    - name: Put bash 5.3 on PATH
+      shell: bash
+      env:
+        PREFIX: ${{ steps.bash.outputs.prefix }}
+      run: |
+        echo "$PREFIX/bin" >> "$GITHUB_PATH"
+        "$PREFIX/bin/bash" -c 'echo "bash $BASH_VERSION"'
+        zsh -f -c 'echo "zsh $ZSH_VERSION"'
+        command -v dash

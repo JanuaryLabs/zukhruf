@@ -281,6 +281,16 @@ jobs:
           tofu_version: latest
           tofu_wrapper: false
 
+      # The differential test of @zukhruf/shell runs each row in real bash 5.3,
+      # zsh 5.9 and dash (packages/shell/docs/adr/0015), so only a machine that
+      # tests shell installs them, beside the SQL Server image. In ubuntu:24.04
+      # on 4 processors zsh took 6 s, and a miss of the cached bash build 50 to
+      # 55 s; a hit restores a 2.3 MB archive. matrix.projects is a comma list.
+      - name: Set up the shells
+        if: contains(format(',{0},', matrix.projects), ',shell,')
+        background: true
+        uses: $/.github/actions/setup-shells
+
       # The tofu tests of @zukhruf/nx share OpenTofu's plugin cache in
       # os.tmpdir(), which is /tmp on the runner. On a fresh runner it is empty,
       # and a 504 of GitHub's release assets while tofu init downloaded the
@@ -374,7 +384,7 @@ jobs:
           load: true
           tags: ${{ steps.sqlserver-image.outputs.tag }}
 
-      - name: Wait for Zig and OpenTofu
+      - name: Wait for Zig, OpenTofu and the shells
         wait-all:
 
       # A test run leaves the tree as git had it: a file that a test writes and
@@ -394,6 +404,9 @@ jobs:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
           NX_PROFILE: .nx/nx-profile.json
+          # A shell that is missing, or at another version, fails its rows
+          # instead of skipping them, as in mvdan/sh's CI.
+          REQUIRE_SHELLS: '1'
 
       # Only a machine whose tests passed ran each tofu init to its end, and
       # only one that ran the tofu tests has the folder.
