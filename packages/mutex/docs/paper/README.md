@@ -134,37 +134,7 @@ export class SqlServerStore implements LockStore {
 // Unchanged: MysqlStore, MariadbStore, SqliteStore (ADR 0051).
 ```
 
-What ADR 0049 needs from `@zukhruf/sql` and `@zukhruf/database` (a sketch for the @zukhruf/sql and @zukhruf/database reserve item, #9192, which decides the exact shape; Decided, 2 and 3):
-
-```ts
-// @zukhruf/sql/postgres
-/** A queryable that can also lend one connection to one caller. */
-export interface PostgresPool extends PostgresQueryable {
-  reserve(options?: {
-    readonly signal?: AbortSignal;
-  }): Promise<PostgresSession>;
-}
-
-/** One connection of a pool, for its borrower alone until it gives it back. */
-export interface PostgresSession extends PostgresQueryable {
-  /** Aborts when the server or the network ends the connection. */
-  readonly ended: AbortSignal;
-  /** Gives the connection back to its pool: only when it holds nothing. */
-  release(): void;
-  /** Closes the connection: the server then drops its locks and settings. */
-  destroy(): void;
-}
-// NodePostgresQueryable(pool) implements it with pool.connect();
-// PostgresJsQueryable(sql) with sql.reserve().
-
-// @zukhruf/database/postgres
-export class PostgresDatabase {
-  /** A session of the root pool, also when called on a database bound to a transaction. */
-  reserve(options?: {
-    readonly signal?: AbortSignal;
-  }): Promise<PostgresSession>;
-}
-```
+What ADR 0049 needs from `@zukhruf/sql` and `@zukhruf/database` is decided in sql ADR 0019 and database ADR 0004 (#9192; [their paper](../../../sql/docs/paper/README.md)): a `PostgresDataSource` lends a `PostgresConnection` with `reserve({ signal })` (`ended`, `release()`, `destroy()`), and `PostgresDatabase<Q>.reserve` compiles only on a `PostgresDatabase<PostgresDataSource>`. A transaction's work gets a `PostgresDatabaseTransaction`, which has no `reserve` and which no store takes. So the store's database is a `PostgresDatabase<PostgresDataSource>`.
 
 ## What each call does
 
