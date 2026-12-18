@@ -31,6 +31,11 @@ Both rewrite a host's TypeScript with the compiler API and `applyChangesToString
 **`src/migrations/update-0-8-642/move-model-cache-to-database.test.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.test.ts`: the body of the `test.each` 'in a file with …, the new code names the import that cannot clash, and a second run changes nothing' (test).**
 Both write one file, run their migration twice, and check the text after the first run, the alias lines it logs and a second run that logs nothing (#9212). Each runs its own migration in its own workspace (the second declares `@zukhruf/checkpoint` in the root package.json). They go with the code they test when #9154 extracts it.
 
+## The log of a use of a module that a rewrite of its imports cannot follow (migration)
+
+**`src/migrations/update-0-8-659/move-sql-drivers-to-subpaths.ts` → `src/migrations/update-0-8-665/rename-mssql-classes.ts`: `leftmost`, and the walk of `warnUnfollowed`.**
+Both rewrite the named imports of `@zukhruf/sql` entries, and log, with the file, the line and the step by hand, each use whose names a rewrite of the imports cannot know: an `import()` of the entry, a type `import()` of it or of a changed name, a changed name read through a namespace import, an `export *` of it and a string that names it. `leftmost` is the same code. The second walk reads one entry, `@zukhruf/sql/mssql`, where the first reads two port entries through a map, and its messages name the new names and `@zukhruf/sql/sqlserver`. Mirror each fix of the walk in both files and name both in the commit; extract at a third migration that logs the uses of an entry it cannot follow.
+
 ## Copies shared with other packages
 
 **The move of a pin to a new version, in its own style.** `PIN` and the pin loop of `src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts` are copied in `packages/git-hooks/src/newest-release.ts` (`pinsOf`; its ledger, `packages/git-hooks/docs/copied-from-nx.md`, has the entry): an exact, `^` or `~` pin moves to the new version in its own style, and another spec and a peer range stay. Until a third place needs it (#7026), a fix in one copy goes into the other.

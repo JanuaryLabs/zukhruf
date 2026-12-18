@@ -1,6 +1,6 @@
 # One connection for one caller, and a transaction's database of its own type
 
-> **Design, accepted 2026-12-18 (#9192, #8850).** The `@zukhruf/sql` part is built (2026-12-18, #9192 step 2; [sql ADR 0019, Built](../adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md#built)); the `@zukhruf/database` part is not yet. This paper spans [`@zukhruf/sql`](../../README.md) and [`@zukhruf/database`](../../../database/README.md). Its decisions are [sql ADR 0019](../adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md) and [database ADR 0004](../../../database/docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md). Ezz decided both parts in principle on 2026-12-18 (go on the mutex paper, #9184), and accepted the design on 2026-12-18 in session a9043e99 ("Go, as shown"); #8850 joined it the same day. The section [Decided](#decided) has his rulings.
+> **Design, accepted 2026-12-18 (#9192, #8850).** The `@zukhruf/sql` part is built (2026-12-18, #9192 step 2; [sql ADR 0019, Built](../adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md#built)). Amended on 2026-12-18 (#9192 step 2b, Ezz's go "Go: ports + Mssql* classes"): SQL Server has the shape of Postgres, with the ports `SqlServerDataSource`, `SqlServerConnection` and `SqlServerTransaction` on `@zukhruf/sql/sqlserver` and the classes `MssqlDataSource` and `MssqlTransaction` on `@zukhruf/sql/mssql`; the signatures below are the amended ones; the `@zukhruf/database` part is not yet. This paper spans [`@zukhruf/sql`](../../README.md) and [`@zukhruf/database`](../../../database/README.md). Its decisions are [sql ADR 0019](../adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md) and [database ADR 0004](../../../database/docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md). Ezz decided both parts in principle on 2026-12-18 (go on the mutex paper, #9184), and accepted the design on 2026-12-18 in session a9043e99 ("Go, as shown"); #8850 joined it the same day. The section [Decided](#decided) has his rulings.
 
 Two gaps, one paper:
 
@@ -33,9 +33,9 @@ await database.transaction(async (transaction) => {
 ```
 
 ```ts
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
-await using source = new SqlServerDataSource({ connectionString });
+await using source = new MssqlDataSource({ connectionString });
 {
   await using connection = await source.reserve({ signal });
   await connection.batch(`EXECUTE AS USER = N'reader' WITH NO REVERT`);
@@ -139,16 +139,14 @@ What each implementation does underneath:
 | `release()`            | `client.release()`; `client.release(true)` when a statement runs or a transaction is open                                                                                                                                                                                            | `reserved.release()`, which closes a connection that is not idle itself (`pool.js` `release`: `c.status === 'I' ? onready(c) : c.close()`). Built: postgres.js gives back a connection whose statement ends after the release (`pool.js:635-642`), so the adapter counts its running calls and destroys instead                                                                        |
 | `destroy()`            | `client.release(true)`: pg-pool removes it and calls `client.end()`; the running query rejects at once (mutex ADR 0023's probe). Built: a backend that runs a statement reads that end only after it, so a busy one also gets `pg_terminate_backend` from another client of the pool | **postgres.js 4.3.0 has no public destroy.** Abort the connection's running calls (postgres.js sends a CancelRequest on a socket of its own, no pool slot), then `SELECT pg_terminate_backend(pg_backend_pid())` on the connection (again while it rejects with 57014, the cancel's late hit), then `release()`. Probed: 4-5 ms, the backend ends, its lock is gone (Decided, point 7) |
 
-### `@zukhruf/sql/mssql`
-
-`SqlServerConnection` names only the port's types, but it sits beside `SqlServerDataSource`, which gives it ([sql ADR 0020](../adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)).
+### `@zukhruf/sql/sqlserver`
 
 ```ts
-export class SqlServerDataSource
-  implements SqlServerQueryable, AsyncDisposable
-{
-  // query, stream, transaction, [Symbol.asyncDispose]: unchanged
-  /** Takes one connection of the pool for the caller alone; an abort while it waits rejects with the reason. */
+// unchanged: SqlServerQueryable (query, transaction whose work gets a SqlServerQueryable)
+
+/** A pool: runs a statement on any of its connections, and lends one connection to one caller. */
+export interface SqlServerDataSource extends SqlServerQueryable {
+  /** Waits for a connection of the pool and gives it to the caller alone; an abort while it waits rejects with the reason, and withdraws the wait. */
   reserve(options?: {
     readonly signal?: AbortSignal;
   }): Promise<SqlServerConnection>;
@@ -157,7 +155,19 @@ export class SqlServerDataSource
 /** One connection of the pool for its borrower alone: a SET option, a #temp table made by batch, and EXECUTE AS stay until release. */
 export interface SqlServerConnection
   extends SqlServerQueryable, AsyncDisposable {
-  // query runs in sp_executesql, as on the data source; stream and transaction (its work gets a SqlServerTransaction) run on this connection
+  // query runs in sp_executesql, as on the data source; stream and transaction run on this connection
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined>;
+  transaction<T>(
+    work: (transaction: SqlServerTransaction) => Promise<T>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: SqlServerIsolationLevel;
+    },
+  ): Promise<T>;
   /** Sends one ad hoc batch (no parameters, not sp_executesql), and gives the rows of each result set. */
   batch(
     sql: string,
@@ -166,17 +176,53 @@ export interface SqlServerConnection
   /** Aborts, with a SqlServerConnectionClosedError, when the server or the network ends the session. */
   readonly ended: AbortSignal;
   /**
-   * Resets the session (sp_reset_connection, as tedious's reset sends it, which
-   * applies the package's login settings, XACT_ABORT ON, again), then gives the
-   * connection back. A session that the server cannot reset (EXECUTE AS … WITH
-   * NO REVERT) is destroyed, not given back: mssql's pool would lend it again (probed). Once; later calls do nothing.
+   * Resets the session (sp_reset_connection, which applies the login
+   * settings, XACT_ABORT ON, again), then gives the connection back. A
+   * session that the server cannot reset (EXECUTE AS … WITH NO REVERT) is
+   * destroyed, not given back: mssql's pool would lend it again (probed).
+   * Once; later calls do nothing.
    */
   release(): Promise<void>;
-  /** Closes the connection; the pool's socket check drops it. Once; after release, nothing. */
+  /** Closes the connection; the pool drops it. Once; after release, nothing. */
   destroy(): void;
   /** release() */
   [Symbol.asyncDispose](): Promise<void>;
 }
+
+/** The work's view of a transaction of a connection: the port, and a stream on the session of the transaction. An inner transaction joins it. */
+export interface SqlServerTransaction extends SqlServerQueryable {
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined>;
+  transaction<T>(
+    work: (transaction: SqlServerTransaction) => Promise<T>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: SqlServerIsolationLevel;
+    },
+  ): Promise<T>;
+}
+```
+
+### `@zukhruf/sql/mssql`
+
+```ts
+export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
+  // was SqlServerDataSource; query, stream, [Symbol.asyncDispose]: unchanged
+  transaction<T>(
+    work: (transaction: MssqlTransaction) => Promise<T>,
+    options?,
+  ): Promise<T>;
+  /** Takes one connection of the pool for the caller alone; an abort while it waits rejects with the reason. */
+  reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<SqlServerConnection>;
+}
+
+/** Was SqlServerTransaction. A host never makes one: transaction() gives it. */
+export class MssqlTransaction implements SqlServerTransaction {}
 ```
 
 Underneath: the tarn pool of mssql's `ConnectionPool` (`pool.pool`, typed by `@types/mssql`) gives a tedious connection, and an abort withdraws the wait (`PendingOperation.abort`); a pin with mssql's parent contract (`acquire(requester, callback)`, `release()`, `config`, `connected`), as mssql's own `Transaction` implements it (`lib/base/transaction.js` `acquire`), lets today's `send`, `stream` and `OpenTransaction` run unchanged on that one connection. The pin is a subclass of mssql's `ConnectionPool` that never connects, since `@types/mssql` types the parent of a `Request` and a `Transaction` as one. `release()` calls tedious `reset`, then gives the connection back to tarn; it destroys a connection with a call running or a transaction open, or whose reset fails. A call while a transaction of the connection runs is a `TypeError`, as one while a stream is open. This leans on an mssql internal contract (Decided, point 5).

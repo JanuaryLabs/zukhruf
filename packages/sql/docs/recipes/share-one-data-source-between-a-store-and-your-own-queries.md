@@ -1,12 +1,12 @@
 # Recipe: Share one data source between a store and your own queries
 
-**Use case.** A host copies messages into its own SQL Server table, and keeps its progress in the checkpoint store of `@zukhruf/checkpoint`. It also runs its own queries and transactions. Without this package, the host writes an adapter over mssql for the store, sets mssql's time limits, maps `RequestError.number` by hand, and checks `@@TRANCOUNT` before a rollback after `XACT_ABORT`. With it, one `SqlServerDataSource` serves the store and the host's own code.
+**Use case.** A host copies messages into its own SQL Server table, and keeps its progress in the checkpoint store of `@zukhruf/checkpoint`. It also runs its own queries and transactions. Without this package, the host writes an adapter over mssql for the store, sets mssql's time limits, maps `RequestError.number` by hand, and checks `@@TRANCOUNT` before a rollback after `XACT_ABORT`. With it, one `MssqlDataSource` serves the store and the host's own code.
 
-**What you need.** `SqlServerDataSource` of `@zukhruf/sql/mssql`, `SqlServerUniqueConstraintViolationError` of `@zukhruf/sql/sqlserver`, `SqlServerDatabase` of `@zukhruf/database/sqlserver`, `CheckpointStore` and `ConsumerGroup` of `@zukhruf/checkpoint`, and a SQL Server.
+**What you need.** `MssqlDataSource` of `@zukhruf/sql/mssql`, `SqlServerUniqueConstraintViolationError` of `@zukhruf/sql/sqlserver`, `SqlServerDatabase` of `@zukhruf/database/sqlserver`, `CheckpointStore` and `ConsumerGroup` of `@zukhruf/checkpoint`, and a SQL Server.
 
 ## The steps
 
-1. Make one `SqlServerDataSource` with the server, the login and the database. `await using` closes its connections at the end.
+1. Make one `MssqlDataSource` with the server, the login and the database. `await using` closes its connections at the end.
 2. Make the schema. Give the data source as it is to a `SqlServerDatabase` with that schema, and give the database to a `CheckpointStore`. The first claim makes the tables of the store.
 3. Commit a checkpoint with a `write` that inserts a row of the host's own table. The `write` gets the database bound to the transaction of the commit.
 4. Bound a query of your own with `AbortSignal.timeout`.
@@ -35,7 +35,7 @@ import {
   type Format,
 } from '@zukhruf/checkpoint';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServerUniqueConstraintViolationError } from '@zukhruf/sql/sqlserver';
 
 type Position = { readonly above: number };
@@ -48,7 +48,7 @@ const positionFormat: Format<Position> = {
   },
 };
 
-await using dataSource = new SqlServerDataSource({
+await using dataSource = new MssqlDataSource({
   server: 'localhost',
   port: Number(process.env.SQLSERVER_PORT),
   user: 'sa',

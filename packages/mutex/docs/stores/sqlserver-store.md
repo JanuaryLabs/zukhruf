@@ -77,7 +77,7 @@ const mutex = new Mutex(
 );
 ```
 
-`session` is a `SqlServerQueryable` of [`@zukhruf/sql/sqlserver`](../../../sql/README.md), such as the host's `SqlServerDataSource`: `query`, with typed parameters, and `transaction`. It is not the session of the store, which sends only `nvarchar` parameters and has no `transaction`.
+`session` is a `SqlServerQueryable` of [`@zukhruf/sql/sqlserver`](../../../sql/README.md), such as the host's `MssqlDataSource`: `query`, with typed parameters, and `transaction`. It is not the session of the store, which sends only `nvarchar` parameters and has no `transaction`.
 
 ## Why
 

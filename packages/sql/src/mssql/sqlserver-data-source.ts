@@ -3,9 +3,10 @@ import type mssql from 'mssql';
 import { Future, untilAborted } from '@zukhruf/async';
 
 import type {
+  SqlServerConnection,
+  SqlServerDataSource,
   SqlServerIsolationLevel,
   SqlServerParameters,
-  SqlServerQueryable,
   SqlServerRow,
 } from '../sqlserver/sqlserver-queryable.ts';
 import {
@@ -14,12 +15,9 @@ import {
   keepLoginRefusal,
 } from './mssql-error.ts';
 import type { MssqlModule } from './mssql-module.ts';
-import { type SqlServerConnection, reserve } from './sqlserver-connection.ts';
+import { reserve } from './sqlserver-connection.ts';
 import { send, stream } from './sqlserver-statement.ts';
-import {
-  type SqlServerTransaction,
-  transact,
-} from './sqlserver-transaction.ts';
+import { type MssqlTransaction, transact } from './sqlserver-transaction.ts';
 
 /**
  * mssql's config without the keys that the package forces (ADR 0013). The
@@ -84,9 +82,7 @@ type Phase =
 const UNUSED: Phase = { name: 'unused' };
 
 /** One mssql ConnectionPool with the settings that the stores need (ADR 0013). */
-export class SqlServerDataSource
-  implements SqlServerQueryable, AsyncDisposable
-{
+export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
   readonly #connection:
     SqlServerDataSourceOptions | SqlServerConnectionStringOptions;
   #phase: Phase = UNUSED;
@@ -137,7 +133,7 @@ export class SqlServerDataSource
 
   /** Commits when the work resolves and gives the work's value; rolls back when it throws, and rejects with its error. */
   async transaction<T>(
-    work: (transaction: SqlServerTransaction) => Promise<T>,
+    work: (transaction: MssqlTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;

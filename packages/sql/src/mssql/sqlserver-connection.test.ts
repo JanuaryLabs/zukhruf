@@ -11,7 +11,7 @@ import {
   SqlServerConnectionClosedError,
   type SqlServerQueryable,
 } from '../sqlserver/index.ts';
-import { SqlServerDataSource } from './index.ts';
+import { MssqlDataSource } from './index.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
@@ -40,7 +40,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await using connection = await source.reserve();
 
     // Act
@@ -65,7 +65,7 @@ test(
       environment: process.env,
     }).database();
     await using login = await database.login();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 2 },
     });
@@ -102,7 +102,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
@@ -138,7 +138,7 @@ test(
       environment: process.env,
     }).database();
     await using login = await database.login();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
@@ -165,11 +165,11 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
-    await using observer = new SqlServerDataSource(database.config);
+    await using observer = new MssqlDataSource(database.config);
     await using connection = await source.reserve();
     const reserved = await spid(connection);
     const reservedConnection = await connectionId(connection);
@@ -209,7 +209,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
@@ -255,8 +255,8 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
-    await using killer = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
+    await using killer = new MssqlDataSource(database.config);
     await using connection = await source.reserve();
     const ended = once(connection.ended, 'abort', { signal: t.signal });
 
@@ -283,7 +283,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
@@ -318,7 +318,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });

@@ -10,8 +10,8 @@ import {
 import type {
   SqlServerIsolationLevel,
   SqlServerParameters,
-  SqlServerQueryable,
   SqlServerRow,
+  SqlServerTransaction,
 } from '../sqlserver/sqlserver-queryable.ts';
 import type { MssqlModule } from './mssql-module.ts';
 import { send, stream } from './sqlserver-statement.ts';
@@ -259,7 +259,7 @@ export class OpenTransaction {
 export async function transact<T>(
   driver: MssqlModule,
   parent: mssql.ConnectionPool,
-  work: (transaction: SqlServerTransaction) => Promise<T>,
+  work: (transaction: MssqlTransaction) => Promise<T>,
   signal: AbortSignal | undefined,
   level: SqlServerIsolationLevel | undefined,
 ): Promise<T> {
@@ -268,7 +268,7 @@ export async function transact<T>(
   let value: T;
   try {
     value = await untilAborted(
-      work(new SqlServerTransaction(open, signal)),
+      work(new MssqlTransaction(open, signal)),
       signal,
     );
   } catch (error) {
@@ -280,7 +280,7 @@ export async function transact<T>(
 }
 
 /** The work's view of an open transaction. A host never makes one: `transaction()` gives it. */
-export class SqlServerTransaction implements SqlServerQueryable {
+export class MssqlTransaction implements SqlServerTransaction {
   readonly #open: OpenTransaction;
   readonly #signal: AbortSignal | undefined;
 
@@ -316,7 +316,7 @@ export class SqlServerTransaction implements SqlServerQueryable {
    * isolation level, so an inner `isolationLevel` is a TypeError.
    */
   async transaction<T>(
-    work: (transaction: SqlServerTransaction) => Promise<T>,
+    work: (transaction: MssqlTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: SqlServerIsolationLevel;
@@ -327,10 +327,7 @@ export class SqlServerTransaction implements SqlServerQueryable {
         `A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got '${options.isolationLevel}'.`,
       );
     const signal = this.#joined(options?.signal);
-    return untilAborted(
-      work(new SqlServerTransaction(this.#open, signal)),
-      signal,
-    );
+    return untilAborted(work(new MssqlTransaction(this.#open, signal)), signal);
   }
 
   #joined(signal: AbortSignal | undefined): AbortSignal | undefined {

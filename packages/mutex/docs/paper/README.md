@@ -30,9 +30,9 @@ await mutex.acquire('nightly-report', async (lease) => {
 ```ts
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { SqlServerStore } from '@zukhruf/mutex/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
-await using source = new SqlServerDataSource({ connectionString });
+await using source = new MssqlDataSource({ connectionString });
 const database = new SqlServerDatabase(source, { schema: 'dbo' });
 const store = new SqlServerStore(database, {
   heartbeatInterval: 10_000,
@@ -70,7 +70,7 @@ Code: `PostgresStore.install` and `PostgresStore.open` of `src/lock-stores/postg
 Three facts shape the design:
 
 1. **A Postgres key needs a session of its own while it is held or waited for.** A session-level advisory lock ends with its session, and Postgres grants a lock again to a session that already holds it (ADR 0022). A cancel destroys the waiting session (ADR 0023). `@zukhruf/sql`'s `PostgresQueryable` has only `query` and `transaction`, and `PostgresDatabase` gives only that queryable: neither can give a session for the caller alone (`postgres-queryable.ts`, `postgres-database.ts` of their packages).
-2. **A SQL Server key needs no session.** Since ADR 0035 a key is a lease row, and each statement runs on a session that the store closes right after. Every host of the store already hands it a pool: datahub, semantic-layer and mutex's own test subject wrap `SqlServerDataSource.query` in a session whose `on` and `close` do nothing (the `connect` of `WriterLockStore` in datahub `apps/backend/src/server.ts` and in semantic-layer `apps/server/src/warehouse/writer.ts`, `Sessions` of `src/testing/subjects/sqlserver.ts`).
+2. **A SQL Server key needs no session.** Since ADR 0035 a key is a lease row, and each statement runs on a session that the store closes right after. Every host of the store already hands it a pool: datahub, semantic-layer and mutex's own test subject wrap `MssqlDataSource.query` in a session whose `on` and `close` do nothing (the `connect` of `WriterLockStore` in datahub `apps/backend/src/server.ts` and in semantic-layer `apps/server/src/warehouse/writer.ts`, `Sessions` of `src/testing/subjects/sqlserver.ts`).
 3. **A host wraps the store because `open` is async.** datahub and semantic-layer each write a `WriterLockStore` that runs `install` and `open` in a `pMemoize` at the first acquire, so that a warehouse that cannot be reached at start fails an acquire, which the leader selector tries again. deepagents' channel does the same with `pMemoize` (`host` of `packages/eve/src/channel/deepagents-channel.ts`). A constructor that runs no query, and a provision that is not kept when it rejects, remove all three.
 
 ## Signatures

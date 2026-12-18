@@ -11,68 +11,15 @@ import {
   mapDriverError,
 } from '../sqlserver/sqlserver-error.ts';
 import type {
+  SqlServerConnection,
   SqlServerIsolationLevel,
   SqlServerParameters,
-  SqlServerQueryable,
   SqlServerRow,
+  SqlServerTransaction,
 } from '../sqlserver/sqlserver-queryable.ts';
 import type { MssqlModule } from './mssql-module.ts';
 import { batch, send, stream } from './sqlserver-statement.ts';
-import {
-  type SqlServerTransaction,
-  transact,
-} from './sqlserver-transaction.ts';
-
-/**
- * One connection of a data source's pool, for its borrower alone (ADR 0019):
- * a SET option, a #temp table that `batch` made, and EXECUTE AS stay until
- * `release()`. `query` runs in sp_executesql, as on the data source; `stream`,
- * `batch` and `transaction` run on this connection. Its calls run one at a
- * time, in call order. A call after `release()` or `destroy()` rejects with
- * SqlServerConnectionClosedError; a call while a stream of it is open or a
- * transaction of it runs is a TypeError.
- */
-export interface SqlServerConnection
-  extends SqlServerQueryable, AsyncDisposable {
-  /** Gives the rows of the first result set of one statement as the server sends them (ADR 0015). */
-  stream(
-    sql: string,
-    parameters: SqlServerParameters,
-    options?: { readonly signal?: AbortSignal },
-  ): AsyncGenerator<SqlServerRow, void, undefined>;
-  /** Commits when the work resolves and gives the work's value; rolls back when it throws, and rejects with its error. */
-  transaction<T>(
-    work: (transaction: SqlServerTransaction) => Promise<T>,
-    options?: {
-      readonly signal?: AbortSignal;
-      readonly isolationLevel?: SqlServerIsolationLevel;
-    },
-  ): Promise<T>;
-  /** Sends one ad hoc batch (no parameters, not sp_executesql), and gives the rows of each result set. */
-  batch(
-    sql: string,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<readonly (readonly SqlServerRow[])[]>;
-  /**
-   * Aborts, with a SqlServerConnectionClosedError, when the server or the
-   * network ends the session while it is lent; not at `release()` or
-   * `destroy()`.
-   */
-  readonly ended: AbortSignal;
-  /**
-   * Resets the session (sp_reset_connection, as tedious's `reset` sends it,
-   * which applies the package's login settings, XACT_ABORT ON, again), then
-   * gives the connection back. A connection with a call running or a
-   * transaction open, or whose session the server cannot reset (EXECUTE AS …
-   * WITH NO REVERT), is destroyed instead: mssql's pool would lend it again.
-   * Once; later calls do nothing.
-   */
-  release(): Promise<void>;
-  /** Closes the connection; the pool's socket check drops it. Once; after `release()`, nothing. */
-  destroy(): void;
-  /** `release()` */
-  [Symbol.asyncDispose](): Promise<void>;
-}
+import { transact } from './sqlserver-transaction.ts';
 
 /** mssql's pool of tedious connections (tarn). */
 type Slots = mssql.ConnectionPool['pool'];
@@ -108,7 +55,7 @@ export async function reserve(
     }
     throw mapDriverError(error);
   }
-  return new ReservedConnection(
+  return new MssqlConnection(
     driver,
     slots,
     connection,
@@ -180,7 +127,7 @@ const TRANSACTING: Reader = { name: 'transacting' };
  * without the transaction of its connection. Mirror each fix of the line in
  * both classes until a third consumer extracts it.
  */
-class ReservedConnection implements SqlServerConnection {
+class MssqlConnection implements SqlServerConnection {
   readonly #driver: MssqlModule;
   readonly #slots: Slots;
   readonly #connection: mssql.Connection;

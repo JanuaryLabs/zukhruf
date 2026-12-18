@@ -939,9 +939,9 @@ The store takes the database that the host built once, of [`@zukhruf/database`](
 ```ts
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { ModelCacheStore } from '@zukhruf/model-middleware';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
-await using dataSource = new SqlServerDataSource({
+await using dataSource = new MssqlDataSource({
   server: 'localhost',
   database: 'app',
   user: 'app',

@@ -16,7 +16,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 **The line that runs the calls of one tedious connection one at a time, in call order, and holds until mssql ends the request, also after an abort rejected the caller; and the reader state that makes a call while a stream is open a `TypeError`.**
 
-- Places: `src/mssql/sqlserver-transaction.ts` (`OpenTransaction`) and `src/mssql/sqlserver-connection.ts` (`ReservedConnection`).
+- Places: `src/mssql/sqlserver-transaction.ts` (`OpenTransaction`) and `src/mssql/sqlserver-connection.ts` (`MssqlConnection`).
 - Extraction: backlog #9302, at a third place.
 - Same: `#line` (`Lock`), `query` in `#line.run`, `stream` that holds the line until `statement.ended`, and the `STREAMING` reader with its `TypeError`.
 - Differs: the transaction dooms itself after XACT_ABORT rolled it back; the connection has no doom, its transaction holds the line and makes a call meanwhile a `TypeError`, and its `batch` runs in the line too.

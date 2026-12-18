@@ -345,17 +345,17 @@ The fixture's own pools and connections have a connect limit of 10 s, the MariaD
 
 #### SQL Server
 
-A `SqlServer` handle gives `config`, the connection options of its database: `server`, `port`, `user`, `password`, `database` and `options: { encrypt: false, trustServerCertificate: true }`. `new SqlServerDataSource(database.config)` of `@zukhruf/sql` and `new sql.ConnectionPool(database.config)` of `mssql` take it as it is ([ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md)). The test owns each client it builds: declare it after the handle, so `await using` closes it before the handle's disposal drops the database.
+A `SqlServer` handle gives `config`, the connection options of its database: `server`, `port`, `user`, `password`, `database` and `options: { encrypt: false, trustServerCertificate: true }`. `new MssqlDataSource(database.config)` of `@zukhruf/sql` and `new sql.ConnectionPool(database.config)` of `mssql` take it as it is ([ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md)). The test owns each client it builds: declare it after the handle, so `await using` closes it before the handle's disposal drops the database.
 
 ```ts
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 const sqlServer = new SqlServer({ environment: process.env });
 
 test('counts the items', async (t) => {
   await using database = await sqlServer.database();
-  await using source = new SqlServerDataSource({
+  await using source = new MssqlDataSource({
     ...database.config,
     pool: { max: 2 },
   });
@@ -385,7 +385,7 @@ A container that runs says "The container is running." The engine removes a shar
 `database.login()` creates a login of the server for the test, with a user of the same name in the handle's database that has no permission. It gives `user`, `password` and `config`, the database's `config` with the login's user and password. The test grants what it needs over its own connection of `database.config`, with `quoteIdentifier(login.user)` of `@zukhruf/sql`, then connects with `login.config` ([ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md)):
 
 ```ts
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -393,14 +393,14 @@ const sqlServer = new SqlServer({ environment: process.env });
 
 test('a reader reads the items', async (t) => {
   await using database = await sqlServer.database();
-  await using owner = new SqlServerDataSource(database.config);
+  await using owner = new MssqlDataSource(database.config);
   await owner.query('CREATE TABLE dbo.item (id int)', {});
   await using login = await database.login();
   await owner.query(
     `GRANT SELECT ON OBJECT::dbo.item TO ${quoteIdentifier(login.user)}`,
     {},
   );
-  await using reader = new SqlServerDataSource(login.config);
+  await using reader = new MssqlDataSource(login.config);
   t.assert.deepEqual(await reader.query('SELECT id FROM dbo.item', {}), []);
 });
 ```
@@ -955,7 +955,7 @@ interface SqlServerConfig {
   };
 }
 interface SqlServerDatabase extends Database {
-  readonly config: SqlServerConfig; // new SqlServerDataSource(config), new sql.ConnectionPool(config)
+  readonly config: SqlServerConfig; // new MssqlDataSource(config), new sql.ConnectionPool(config)
   login(options?: CancelOptions): Promise<SqlServerLogin>; // a new login and its user, with no permission
 }
 interface SqlServerLogin extends AsyncDisposable {

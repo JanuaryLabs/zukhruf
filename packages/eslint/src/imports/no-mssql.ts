@@ -11,7 +11,7 @@ export default scopedRule(
       'Disallow mssql; @zukhruf/sql is the one SQL Server client over it',
     packages: ['mssql'],
     message:
-      'Reach SQL Server through `SqlServerDataSource` of @zukhruf/sql/mssql. A client written over mssql again owns its own sessions, signals, timeouts and error classes.',
+      'Reach SQL Server through `MssqlDataSource` of @zukhruf/sql/mssql. A client written over mssql again owns its own sessions, signals, timeouts and error classes.',
   }),
   (context) => outsideSql(context) && outsideSqlDependencies(context),
 );

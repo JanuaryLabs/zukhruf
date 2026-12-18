@@ -439,7 +439,7 @@ The score comes from `retrieval_bm25`, a native FTS5 function of this package. `
 
 ## Search SQL Server
 
-`@zukhruf/retrieval/sqlserver` needs SQL Server 2025 or Azure SQL for `VECTOR` and `VECTOR_DISTANCE`, and Full-Text Search for the keyword retriever. The store takes a queryable, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, with named parameters, `@p0` for the key `p0`, as the SQL Server store of `@zukhruf/model-middleware` does. `SqlServerDataSource` gives it, so the package imports no driver.
+`@zukhruf/retrieval/sqlserver` needs SQL Server 2025 or Azure SQL for `VECTOR` and `VECTOR_DISTANCE`, and Full-Text Search for the keyword retriever. The store takes a queryable, `Pick<SqlServerQueryable, 'query'>` of `@zukhruf/sql/sqlserver`, with named parameters, `@p0` for the key `p0`, as the SQL Server store of `@zukhruf/model-middleware` does. `MssqlDataSource` gives it, so the package imports no driver.
 
 ```ts
 import {
@@ -452,9 +452,9 @@ import {
   SqlServerPassageStore,
   SqlServerPassageVectors,
 } from '@zukhruf/retrieval/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
-await using dataSource = new SqlServerDataSource({
+await using dataSource = new MssqlDataSource({
   server: 'localhost',
   database: 'app',
   user: 'app',
@@ -1542,7 +1542,7 @@ On Postgres, pgvector filters after the approximate index scan, so a filtered ca
 
 Every async call of the package takes an optional `signal`, the name of `fetch` and Node ([ADR 0017](./docs/adr/0017-every-async-port-takes-an-optional-abort-signal-and-a-composite-rejects-at-once-when-it-aborts.md)): `retrieve`, `retrieveMany`, `postprocess`, the store's `get` and `neighbours`, and the queryable's `query`. Each built-in passes the signal to every async call it makes: an engine retriever and a store to the queryable, `ContextWindow` to the store, and each composite to its retrievers, postprocessors and model. The AI SDK names it `abortSignal`, and the package maps `signal` onto it at its own model calls. An aborted call rejects with the signal's reason. A composite rejects only when the work it started has settled: a composite that runs its parts at once (`FusionRetriever`, the searches of `MultiQueryRetriever`, the two embedding calls of `EmbeddingRerankRetriever`) when every part has settled ([ADR 0029](./docs/adr/0029-a-fan-out-rejects-only-when-every-search-has-settled.md)), and `RerankRetriever`, `PostprocessingRetriever`, `HydeRetriever`, the model call of `MultiQueryRetriever` and the retriever call of `EmbeddingRerankRetriever` when their one part has settled ([ADR 0030](./docs/adr/0030-a-call-settles-only-after-the-work-it-started-has-settled.md)). So a part that ignores its signal keeps the call pending until it ends; a caller that must not wait wraps its own call in `untilAborted` of `@zukhruf/async`. A [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) makes a retriever, store or queryable of your own stop on the signal. An abort is never a failure in `failures`.
 
-The queryables of `@zukhruf/sql` cancel the query on the server when the signal aborts: `NodePostgresQueryable` with `pg_cancel_backend`, `PostgresJsQueryable` with the cancel request of postgres.js, and `SqlServerDataSource` with mssql's `request.cancel()`. A queryable that you write over your own driver must do the same, and reject with `signal.reason`; the [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) shows both against a real server. SQLite runs a statement synchronously, so its store and retrievers check the signal before the statement, and the embedding retriever after the model call too.
+The queryables of `@zukhruf/sql` cancel the query on the server when the signal aborts: `NodePostgresQueryable` with `pg_cancel_backend`, `PostgresJsQueryable` with the cancel request of postgres.js, and `MssqlDataSource` with mssql's `request.cancel()`. A queryable that you write over your own driver must do the same, and reject with `signal.reason`; the [recipe](./docs/recipes/make-your-own-retriever-store-or-session-stop-when-the-signal-aborts.md) shows both against a real server. SQLite runs a statement synchronously, so its store and retrievers check the signal before the statement, and the embedding retriever after the model call too.
 
 ## Errors
 
@@ -2253,7 +2253,7 @@ class SqlServerPassageStore<
   M extends Metadata = Metadata,
 > implements PassageStore<M> {
   constructor(options: {
-    readonly queryable: Pick<SqlServerQueryable, 'query'>; // SqlServerDataSource
+    readonly queryable: Pick<SqlServerQueryable, 'query'>; // MssqlDataSource
     readonly schema?: string; // the default schema of the user when absent
     readonly passages: string;
     readonly metadata: (columns: Metadata) => M; // the other columns of a row; (columns) => columns keeps them

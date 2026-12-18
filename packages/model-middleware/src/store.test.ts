@@ -10,7 +10,7 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
@@ -113,7 +113,7 @@ const engines = [
       const server = await new SqlServer({
         environment: process.env,
       }).database();
-      const source = new SqlServerDataSource(server.config);
+      const source = new MssqlDataSource(server.config);
       return {
         database: (options) =>
           new SqlServerDatabase(source, { schema: 'app', ...options }),
@@ -389,7 +389,7 @@ const servers = [
       const server = await new SqlServer({
         environment: process.env,
       }).database();
-      const source = new SqlServerDataSource(server.config);
+      const source = new MssqlDataSource(server.config);
       return {
         database: new SqlServerDatabase(source, { schema: 'app' }),
         // A database of the test reads with READ_COMMITTED_SNAPSHOT, which

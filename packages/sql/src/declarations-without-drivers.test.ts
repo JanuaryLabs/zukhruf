@@ -69,18 +69,32 @@ const POSTGRES_JS = ['postgres'];
 
 void test.each(
   [
-    { entry: 'sqlserver', withheld: [...SQL_SERVER, ...PG, ...POSTGRES_JS] },
-    { entry: 'postgres', withheld: [...SQL_SERVER, ...PG, ...POSTGRES_JS] },
-    { entry: 'mssql', withheld: [...PG, ...POSTGRES_JS] },
-    { entry: 'pg', withheld: [...SQL_SERVER, ...POSTGRES_JS] },
-    { entry: 'postgres-js', withheld: [...SQL_SERVER, ...PG] },
+    {
+      entry: 'sqlserver',
+      withheld: [...SQL_SERVER, ...PG, ...POSTGRES_JS],
+      ports: [
+        'SqlServerQueryable',
+        'SqlServerDataSource',
+        'SqlServerConnection',
+        'SqlServerTransaction',
+      ],
+    },
+    {
+      entry: 'postgres',
+      withheld: [...SQL_SERVER, ...PG, ...POSTGRES_JS],
+      ports: ['PostgresQueryable', 'PostgresDataSource', 'PostgresConnection'],
+    },
+    { entry: 'mssql', withheld: [...PG, ...POSTGRES_JS], ports: [] },
+    { entry: 'pg', withheld: [...SQL_SERVER, ...POSTGRES_JS], ports: [] },
+    { entry: 'postgres-js', withheld: [...SQL_SERVER, ...PG], ports: [] },
   ],
-  ({ entry, withheld }) =>
-    test(`the declarations of ./${entry} type-check without skipLibCheck in a host that installs none of ${withheld.join(', ')} (#9214)`, async () => {
-      // Arrange: every export of the entry, so each declaration it reaches loads.
+  ({ entry, withheld, ports }) =>
+    test(`the declarations of ./${entry} type-check without skipLibCheck in a host that installs none of ${withheld.join(', ')}${ports.length === 0 ? '' : `, and it exports ${ports.join(', ')}`} (#9214, #9192)`, async () => {
+      // Arrange: every export of the entry, so each declaration it reaches
+      // loads, and each port by its name.
       await using project = await host(
         withheld,
-        `import * as entry from '@zukhruf/sql/${entry}';\nexport type Entry = typeof entry;\n`,
+        `import * as entry from '@zukhruf/sql/${entry}';\nexport type Entry = typeof entry;\nexport type Ports = [${ports.map((port) => `entry.${port}`).join(', ')}];\n`,
       );
 
       // Act
