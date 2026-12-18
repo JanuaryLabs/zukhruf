@@ -115,10 +115,10 @@ function operands(args: readonly string[], variant: ShellVariant): Status {
 }
 
 // Whether `-t` may test standard output where it stands alone: zsh reads a lone `-t` as
-// `-t 1` unless posix_builtins is set (Src/cond.c; probed: `[ -t ]` fails with no
-// terminal, and passes after `emulate sh`); bash, dash and mksh R59c read it as a word.
+// `-t 1` unless posix_builtins, which the walk does not follow, is set (Src/cond.c);
+// bash, dash and mksh R59c read it as a word.
 const ttyDefault = (options: ShellOptions): boolean =>
-  options.variant === 'zsh' && options.posixBuiltins !== true;
+  options.variant === 'zsh';
 
 /**
  * The status of `test` or `[` with `args`, the words after its name, each null where the
@@ -144,10 +144,11 @@ export interface ConditionalWord {
   readonly literal: boolean;
 }
 
-// Whether = == and != of `[[ ]]` may match with case ignored: under bash's nocasematch,
-// which a quoted right side does not escape (see options.ts). sh has no `[[ ]]`.
-const caseless = (options: ShellOptions): boolean =>
-  options.variant === 'bash' && options.nocasematch !== false;
+// Whether = == and != of `[[ ]]` may match with case ignored: in bash, where shopt
+// nocasematch, which the walk does not follow and a quoted right side does not escape
+// (bash(1) shopt; probed: `shopt -s nocasematch; [[ A == "a" ]]` passes), may hold. sh
+// has no `[[ ]]`.
+const caseless = (options: ShellOptions): boolean => options.variant === 'bash';
 
 /**
  * The status of the expression of `[[ ]]` (bash 5.3, zsh 5.9.1, mksh R59c) in a shell

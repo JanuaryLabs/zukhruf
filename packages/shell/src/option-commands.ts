@@ -1,6 +1,6 @@
 // The commands that set shell options, each read with its real argument grammar through
-// getopt.ts (ADR 0011): bash's set (set.def) and shopt (shopt.def), dash's set, zsh's set,
-// setopt, unsetopt and emulate (Src/builtin.c bin_set, bin_setopt, bin_emulate), and the
+// getopt.ts (ADR 0011): bash's set (set.def) and shopt (shopt.def), dash's set, zsh's set
+// and emulate (Src/builtin.c bin_set, bin_emulate), and the
 // flags a shell starts with (bash shell.c parse_shell_options, zsh Src/init.c
 // parseopts). Each takes the words of the command, its name first, each null where the
 // walk does not know it, and gives the options after it.
@@ -12,7 +12,6 @@ import {
 } from './getopt.ts';
 import {
   type ShellOptions,
-  ZSH_DEFAULTS,
   type ZshOptions,
   forgetNamed,
   forgetOptions,
@@ -273,55 +272,9 @@ function zshOption(
   return name === 'lists' ? options : setNamed(options, name, on);
 }
 
-// zsh's setopt and unsetopt (bin_setopt): the letters of `-` and `+` clusters (unsetopt
-// turns each the other way), `-o NAME` as in set, then every word after the options is
-// a name (probed: `setopt chaselinks -w` calls -w no option). With -m each name is a
-// pattern, which may match any option. A letter zsh does not take is passed over with a
-// warning, which the walk reads as any option changing.
-const ZSH_SETOPT: Grammar = {
-  short: `${ZSH_LETTERS.replace('m', '')}o:m`,
-  long: [],
-  permute: false,
-  plus: true,
-};
-
-export function setoptCommand(
-  options: ZshOptions,
-  words: Words,
-  setopt: boolean,
-): ShellOptions {
-  const flags = read(ZSH_SETOPT, words);
-  if (flags === 'unknown' || flags.kind === 'unknown-option')
-    return forgetOptions(options);
-  let changed: ShellOptions = options;
-  let patterns = false;
-  for (const option of flags.options) {
-    if (option.name === '-m') patterns = true;
-    else
-      changed = zshOption(
-        changed,
-        option,
-        (option.sign === '-') === setopt,
-        words,
-      );
-  }
-  for (const name of words.slice(flags.at))
-    changed = patterns
-      ? forgetOptions(changed)
-      : setNamed(changed, name, setopt);
-  return changed;
-}
-
-// zsh's emulate (bin_emulate): -l, -L and -R before the mode; with -l it only lists. The
-// mode sh, ksh, csh or zsh turns off each option held here, as none is on by default in
-// any emulation (the <C> <K> <S> <Z> defaults of zshoptions(1); probed with and without
-// -R), but sh and ksh turn sh_option_letters on, ksh and -L turn local_options on, and zsh
-// turns equals on (<Z>; probed: `emulate csh; echo =ls` prints =ls); sh and ksh turn
-// sh_word_split on, and every mode but zsh glob_subst (<K> <S>, <C> <K> <S>).
-// After the mode come options as setopt takes them, and -c, whose command runs in the
-// mode, after which every option is what it was before the emulate (zshbuiltins(1)
-// `emulate`; probed: `emulate zsh -c 'setopt chaselinks'` leaves chase_links off). A flag
-// zsh does not take changes nothing.
+// zsh's emulate (bin_emulate): -l, -L and -R before the mode, then options as setopt
+// takes them, and -c, whose command runs in the mode, after which every option is what it
+// was before the emulate (zshbuiltins(1) `emulate`).
 const EMULATE_FLAGS: Grammar = { short: 'lLR', long: [], permute: false };
 const EMULATE_OPTIONS: Grammar = {
   short: `${ZSH_LETTERS.replace('c', '')}o:c:`,
@@ -380,71 +333,41 @@ function laterCommands(options: ZshOptions, words: Words): Emulated {
     : { kind: 'may-run', options: forgotten, texts: [first, ...more] };
 }
 
+// The walk does not follow the options an emulate sets: after it, and in its -c command,
+// each is unknown. A letter the table of the live sh_option_letters refuses is "bad
+// option", which runs no -c command.
 export function emulateCommand(options: ZshOptions, words: Words): Emulated {
-  const sets = (after: ShellOptions): Emulated => ({
-    kind: 'sets',
-    options: after,
-  });
+  const sets: Emulated = { kind: 'sets', options: forgetOptions(options) };
   const flags = read(EMULATE_FLAGS, words);
   if (flags === 'unknown') return laterCommands(options, words);
-  if (flags.kind === 'unknown-option') return sets(options);
+  if (flags.kind === 'unknown-option') return sets;
   const mode = words[flags.at];
-  const has = (flag: string) => flags.options.some(({ name }) => name === flag);
-  if (mode === undefined || has('-l')) return sets(options);
+  if (mode === undefined || flags.options.some(({ name }) => name === '-l'))
+    return sets;
   if (mode === null) return laterCommands(options, words);
   const after = words.slice(flags.at);
   const rest = read(EMULATE_OPTIONS, after);
   if (rest === 'unknown') return laterCommands(options, words);
-  if (rest.kind === 'unknown-option') return sets(forgetOptions(options));
-  if (rest.at < after.length) return sets(forgetOptions(options));
+  if (rest.kind === 'unknown-option' || rest.at < after.length) return sets;
   const live = options.shOptionLetters;
-  let emulated: ZshOptions = {
-    ...ZSH_DEFAULTS,
-    localOptions: has('-L') || mode === 'ksh',
-    shOptionLetters: mode === 'sh' || mode === 'ksh',
-    posixBuiltins: mode === 'sh' || mode === 'ksh',
-    equals: mode === 'zsh',
-    shWordSplit: mode === 'sh' || mode === 'ksh',
-    globSubst: mode !== 'zsh',
-    // Without -R emulate changes only the options of portability, not rcs; with -R it
-    // resets the rest too, which the walk has not probed for rcs.
-    rcs: has('-R') ? null : options.rcs,
-  };
-  // zsh takes any mode, by its first letter after an `r` (probed: `emulate bash` is sh,
-  // `emulate foo` zsh); the walk reads the four names, and with any other the options
-  // are unknown, while -c runs its command.
-  const named = ['sh', 'ksh', 'csh', 'zsh'].includes(mode);
   let unknown = false;
   for (const option of rest.options) {
-    if (option.name === '-c') continue;
-    const on = option.sign === '-';
-    if (option.name === '-o') {
-      const changed = zshOption(emulated, option, on, after);
-      if (changed.variant === 'zsh') emulated = changed;
-      continue;
-    }
+    if (option.name === '-c' || option.name === '-o') continue;
     const letter = option.name.slice(1);
     const zsh = EMULATE_ZSH_LETTERS.includes(letter);
     const ksh = EMULATE_KSH_LETTERS.includes(letter);
     const takes = live === null ? (zsh === ksh ? zsh : null) : live ? ksh : zsh;
-    if (takes === false) return sets(options);
+    if (takes === false) return sets;
     if (takes === null) unknown = true;
-    const changed = setLetter(
-      { ...emulated, shOptionLetters: live },
-      letter,
-      on,
-    );
-    if (changed.variant === 'zsh')
-      emulated = { ...changed, shOptionLetters: emulated.shOptionLetters };
   }
   const command = rest.options.find(({ name }) => name === '-c');
-  if (command !== undefined)
-    return {
-      kind: 'runs',
-      options: unknown || !named ? forgetOptions(emulated) : emulated,
-      text: unknown ? null : command.value,
-    };
-  return sets(unknown || !named ? forgetOptions(options) : emulated);
+  return command === undefined
+    ? sets
+    : {
+        kind: 'runs',
+        options: sets.options,
+        text: unknown ? null : command.value,
+      };
 }
 
 // What a shell's own words before its script say: whether -c runs a string, whether -s

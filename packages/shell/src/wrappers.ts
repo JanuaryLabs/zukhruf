@@ -1041,8 +1041,7 @@ export type EnvironmentEdit =
 // options name (null for one the walk does not know), each option with its value and what
 // it does to the environment; for npm, the index of its command in the words as npm
 // orders them (its options after the command move in front of it, and the `--` it drops
-// too); env's -S string with the words before it (`options`, as written) and the index
-// after it; the script of a runner's -c option; for a runner in shell mode, the index of
+// too); env's -S string, which the walk does not read; the script of a runner's -c option; for a runner in shell mode, the index of
 // the words it joins into a script; the shell npm starts with no command, which reads its
 // script from stdin; or an option its synopsis does not have, after which the walk cannot
 // tell an option's value from the command.
@@ -1062,12 +1061,7 @@ export type Unwrapped =
       readonly edits: readonly EnvironmentEdit[];
     }
   | { readonly kind: 'stdin'; readonly folders: readonly (string | null)[] }
-  | {
-      readonly kind: 'split';
-      readonly options: readonly string[];
-      readonly string: string | null;
-      readonly at: number;
-    }
+  | { readonly kind: 'split' }
   | {
       readonly kind: 'call';
       readonly script: string | null;
@@ -1088,11 +1082,10 @@ export function unwrap(
   wrapper: Exclude<Wrapper, NpmRunner>,
   words: readonly Lexeme[],
   from: number,
-  source: (i: number) => string,
 ): Unwrapped | null {
   return wrapper.kind === 'subcommands'
-    ? unwrapSubcommand(wrapper, words, from, source).next
-    : commandOptions(wrapper, words, from, source);
+    ? unwrapSubcommand(wrapper, words, from).next
+    : commandOptions(wrapper, words, from);
 }
 
 // The words after npx's or `npm exec`'s options from `from` on, read with npm's parser, as
@@ -1184,7 +1177,6 @@ function meant(
   wrapper: CommandWrapper | SubcommandWrapper,
   words: readonly Token[],
   from: number,
-  source: (i: number) => string,
 ): Meant {
   let at = from;
   if (wrapper.kind === 'command' && wrapper.legacy !== undefined)
@@ -1234,17 +1226,7 @@ function meant(
         folders.push(option.value);
         break;
       case 'split':
-        return {
-          kind: 'split',
-          options: [
-            ...Array.from({ length: option.at - from }, (_, i) =>
-              source(from + i),
-            ),
-            ...(option.cluster ? [`-${option.cluster}`] : []),
-          ],
-          string: option.value,
-          at: option.next,
-        };
+        return { kind: 'split' };
       case 'call':
         call = { script: option.value };
         break;
@@ -1318,9 +1300,8 @@ export function unwrapSubcommand(
   wrapper: SubcommandWrapper,
   words: readonly Lexeme[],
   from: number,
-  source: (i: number) => string,
 ): Subcommand {
-  const before = meant(wrapper, words, from, source);
+  const before = meant(wrapper, words, from);
   const ends = (next: Unwrapped | null): Subcommand => ({
     subcommand: null,
     script: false,
@@ -1363,11 +1344,11 @@ export function unwrapSubcommand(
     return {
       subcommand: name,
       script: false,
-      next: joined(unwrap(then, words, before.at + 1, source)),
+      next: joined(unwrap(then, words, before.at + 1)),
     };
   const scripts = wrapper.scripts.get(name);
   if (scripts !== undefined) {
-    const after = unwrap(scripts, words, before.at + 1, source);
+    const after = unwrap(scripts, words, before.at + 1);
     return {
       subcommand: name,
       script: after?.kind === 'next',
@@ -1381,7 +1362,7 @@ export function unwrapSubcommand(
     /[\\/]/.test(name) &&
     !/^@[^/]+\/[^/]+$/.test(name)
   ) {
-    const again = unwrapSubcommand(wrapper, words, before.at + 1, source);
+    const again = unwrapSubcommand(wrapper, words, before.at + 1);
     const after = again.next;
     if (
       after === null ||
@@ -1430,9 +1411,8 @@ function commandOptions(
   wrapper: CommandWrapper,
   words: readonly Lexeme[],
   from: number,
-  source: (i: number) => string,
 ): Unwrapped | null {
-  const options = meant(wrapper, words, from, source);
+  const options = meant(wrapper, words, from);
   if (options.kind === 'alone') return null;
   if (options.kind !== 'options') return options;
   let j = options.at;
@@ -1481,7 +1461,6 @@ function commandOptions(
         { ...wrapper, operands: NONE, edits: NO_EDITS },
         words,
         at,
-        source,
       );
       if (after === null || after.kind === 'unknown-option') return after;
       if (after.kind === 'next' && options.call !== null)
@@ -1933,11 +1912,10 @@ export type DockerStart =
   | { readonly kind: 'unknown-option'; readonly option: string };
 
 export function dockerCommand(words: readonly Token[]): DockerStart | null {
-  const written = (at: number) => words[at]!.written;
   const compose = baseName(words[0]?.written ?? '') === 'docker-compose';
   let i = 1;
   if (!compose) {
-    const global = meant(DOCKER_GLOBAL, words, 1, written);
+    const global = meant(DOCKER_GLOBAL, words, 1);
     if (global.kind === 'unknown-option') return global;
     if (global.kind !== 'options') return null;
     i = global.at;

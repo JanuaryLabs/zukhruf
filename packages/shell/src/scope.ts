@@ -526,7 +526,7 @@ const samePositional = (a: Positional, b: Positional): boolean =>
 
 // The positional parameters where two paths meet: as many as both give, each the value
 // both give it or unknown, or unknown in number where the paths give two numbers.
-export const joinPositional = (a: Positional, b: Positional): Positional =>
+const joinPositional = (a: Positional, b: Positional): Positional =>
   a === null || b === null || a.length !== b.length
     ? null
     : samePositional(a, b)

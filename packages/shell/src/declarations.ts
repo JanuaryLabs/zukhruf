@@ -125,7 +125,7 @@ export function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
     return scope;
   }
   if (declares(walker, cmd, scope, /^-\w*g/) && scope.locals.length > 0)
-    globally(scope, declNames(cmd, written), written === null, () =>
+    globally(scope, declNames(cmd, written), () =>
       declareVariables(walker, cmd, scope, written),
     );
   else declareVariables(walker, cmd, scope, written);

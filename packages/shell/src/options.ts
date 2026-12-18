@@ -18,9 +18,7 @@ export type OptionState = boolean | null;
 // `sourcepath` (shopt sourcepath, on as bash starts) makes `.` and `source` look a name
 // without a `/` up in PATH, where off they read it from the folder; dash and bash in POSIX
 // mode always look it up in PATH (probed: `shopt -u sourcepath; set -o posix; . x.sh`
-// finds no x.sh of the folder); `nocasematch` (shopt nocasematch) makes the = == and !=
-// of `[[ ]]` and the patterns of `case` match with case ignored, a quoted right side too
-// (bash(1) shopt; probed: `shopt -s nocasematch; [[ A == "a" ]]` passes); `privileged`
+// finds no x.sh of the folder); `privileged`
 // (set -p) makes a starting shell skip BASH_ENV and ENV and ignore BASHOPTS, and with -p
 // SHELLOPTS too (see flagged).
 export interface BashOptions {
@@ -32,25 +30,16 @@ export interface BashOptions {
   readonly cdableVars: OptionState;
   readonly lastpipe: OptionState;
   readonly sourcepath: OptionState;
-  readonly nocasematch: OptionState;
   readonly privileged: OptionState;
 }
 
 // zsh 5.9.1: all_export, err_exit, chase_links (cd goes by the links), chase_dots (a `..`
-// goes by the links), cdable_vars, magic_equal_subst (a `~` after the `=` of a word shaped as an
-// assignment expands), local_options (a function's return gives back the options it
+// goes by the links), cdable_vars, local_options (a function's return gives back the options it
 // was called with, Src/exec.c doshfunc) and sh_option_letters (the letters of `set` and
 // setopt are ksh's, where -T is traps_async and -w is no option; zshoptions(1) SINGLE
 // LETTER OPTIONS), rcs, which a zsh starting up reads after /etc/zshenv: unset, it runs no
-// other startup file (zsh(1) STARTUP/SHUTDOWN FILES; -f and --no-rcs unset it),
-// posix_builtins, which sh and ksh emulation set, under which a `.` that reads no file ends
-// the shell and keeps its own assignments, and path_dirs (-Q), under which `.` searches
-// PATH for a name with a `/` too (probed: `emulate sh; . ./missing`, `setopt pathdirs`;
-// no emulation sets path_dirs), and equals, on as zsh starts and off in any emulation but
-// zsh's, under which a word that starts with an unquoted `=` is the path of the command it
-// names (zshexpn(1) `=` expansion; probed: `print -r -- =ls` prints
-// /run/current-system/sw/bin/ls, and `=ls` after `emulate sh`, `emulate csh` or `setopt
-// no_equals`). sh_word_split splits an unquoted parameter's value on IFS, and glob_subst
+// other startup file (zsh(1) STARTUP/SHUTDOWN FILES; -f and --no-rcs unset it).
+// sh_word_split splits an unquoted parameter's value on IFS, and glob_subst
 // matches it as a pattern (zshoptions(1); both off as zsh starts, on in sh and ksh
 // emulation, and glob_subst in csh's; probed: `P='a b'; setopt shwordsplit; printf
 // '<%s>' $P` prints <a><b>). privileged (-p) makes a starting zsh skip its files in
@@ -62,13 +51,9 @@ export interface ZshOptions {
   readonly chaseLinks: OptionState;
   readonly chaseDots: OptionState;
   readonly cdableVars: OptionState;
-  readonly magicEqualSubst: OptionState;
   readonly localOptions: OptionState;
   readonly shOptionLetters: OptionState;
   readonly rcs: OptionState;
-  readonly posixBuiltins: OptionState;
-  readonly pathDirs: OptionState;
-  readonly equals: OptionState;
   readonly shWordSplit: OptionState;
   readonly globSubst: OptionState;
   readonly privileged: OptionState;
@@ -114,7 +99,6 @@ const BASH_FIELDS: readonly BashField[] = [
   'cdableVars',
   'lastpipe',
   'sourcepath',
-  'nocasematch',
   'privileged',
 ];
 const ZSH_FIELDS: readonly ZshField[] = [
@@ -123,13 +107,9 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'chaseLinks',
   'chaseDots',
   'cdableVars',
-  'magicEqualSubst',
   'localOptions',
   'shOptionLetters',
   'rcs',
-  'posixBuiltins',
-  'pathDirs',
-  'equals',
   'shWordSplit',
   'globSubst',
   'privileged',
@@ -200,22 +180,18 @@ export const joinOptions = (a: ShellOptions, b: ShellOptions): ShellOptions =>
 export const forgetOptions = (options: ShellOptions): ShellOptions =>
   zip(options, options, () => null);
 
-// Each option as a shell starts with no option given: off, but zsh's rcs and equals and
+// Each option as a shell starts with no option given: off, but zsh's rcs and
 // bash's sourcepath, which are on.
-export const ZSH_DEFAULTS: ZshOptions = {
+const ZSH_DEFAULTS: ZshOptions = {
   variant: 'zsh',
   allexport: false,
   errexit: false,
   chaseLinks: false,
   chaseDots: false,
   cdableVars: false,
-  magicEqualSubst: false,
   localOptions: false,
   shOptionLetters: false,
   rcs: true,
-  posixBuiltins: false,
-  pathDirs: false,
-  equals: true,
   shWordSplit: false,
   globSubst: false,
   privileged: false,
@@ -234,7 +210,6 @@ function defaults(variant: ShellVariant): ShellOptions {
     cdableVars: false,
     lastpipe: false,
     sourcepath: true,
-    nocasematch: false,
     privileged: false,
   };
 }
@@ -283,7 +258,6 @@ export function startOptions(
     posix,
     cdableVars: turns(bashopts('cdable_vars')),
     lastpipe: turns(bashopts('lastpipe')),
-    nocasematch: turns(bashopts('nocasematch')),
     privileged: turns(shellopts('privileged')),
   };
 }
@@ -330,7 +304,6 @@ export function flagged(
     posix: keep('posix'),
     cdableVars: keep('cdableVars'),
     lastpipe: keep('lastpipe'),
-    nocasematch: keep('nocasematch'),
     sourcepath:
       options.sourcepath === start.sourcepath ? start.sourcepath : null,
   };
@@ -346,7 +319,7 @@ const given = (
     : value.kind === 'unknown' || value.kind === 'maybe-unset';
 
 // The option a `set` letter names in each variant: bash's -a and -P, zsh's -a, -w
-// (chase_links), -T (cdable_vars), -f (no_rcs, so -f turns rcs off) and -Q (path_dirs),
+// (chase_links), -T (cdable_vars), and -f (no_rcs, so -f turns rcs off),
 // mksh's -a (bash 5.3 set.def, zsh 5.9.1 Src/options.c optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
 // option held here (zshoptions(1) SINGLE LETTER OPTIONS, sh/ksh emulation set).
 const LETTERS: Readonly<
@@ -361,7 +334,6 @@ const LETTERS: Readonly<
     w: 'chaseLinks',
     T: 'cdableVars',
     f: 'rcs',
-    Q: 'pathDirs',
     y: 'shWordSplit',
     p: 'privileged',
   },
@@ -405,7 +377,6 @@ const BASH_SHOPT: Readonly<Record<string, Field>> = {
   cdable_vars: 'cdableVars',
   lastpipe: 'lastpipe',
   sourcepath: 'sourcepath',
-  nocasematch: 'nocasematch',
 };
 // zsh's names of the options held here, each folded as optlookup folds it, with the one
 // alias of OPTION ALIASES in zshoptions(1) that names one of them: physical is
@@ -418,12 +389,8 @@ const ZSH_NAMES: Readonly<Record<string, Field>> = {
   shoptionletters: 'shOptionLetters',
   chasedots: 'chaseDots',
   cdablevars: 'cdableVars',
-  magicequalsubst: 'magicEqualSubst',
   localoptions: 'localOptions',
   rcs: 'rcs',
-  posixbuiltins: 'posixBuiltins',
-  pathdirs: 'pathDirs',
-  equals: 'equals',
   shwordsplit: 'shWordSplit',
   globsubst: 'globSubst',
   privileged: 'privileged',
@@ -495,7 +462,6 @@ export function forgetNamed(
         cdableVars: null,
         lastpipe: null,
         sourcepath: null,
-        nocasematch: null,
       }
     : {
         ...options,
@@ -518,7 +484,6 @@ export function restored(saved: ShellOptions, now: ShellOptions): ShellOptions {
       cdableVars: now.cdableVars,
       lastpipe: now.lastpipe,
       sourcepath: now.sourcepath,
-      nocasematch: now.nocasematch,
     };
   return saved;
 }

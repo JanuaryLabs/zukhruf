@@ -25,11 +25,11 @@ The language that a text is parsed in: `bash`, `posix`, `mksh` or `zsh`. mvdan/s
 _Avoid_: Dialect (agent-plugin's word for the agent's shell), language, sh, ksh
 
 **Script**:
-A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`, `su USER -c x`, `flock FILE -c x`, `script -c x`), or a text that a shell reads again in place (`eval`, `trap`'s action, an alias, an array in the program's place, `env -S`).
+A text that one shell runs from its start: the line itself, or a text that a command gives to a shell (`bash -c 'x'`, a heredoc on `sh`, the command of `ssh host x`, `su USER -c x`, `flock FILE -c x`, `script -c x`), or a text that a shell reads again in place (`eval`, `trap`'s action, an alias, an array in the program's place).
 _Avoid_: Subscript, nested command
 
 **Depth**:
-How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, `trap`'s action, an alias, an array in the program's place and `env -S` keep the depth, because the same shell reads them.
+How many shells stand around a script: 0 for the line, 1 for the script of a `bash -c` in it, and so on. `eval`, `trap`'s action, an alias and an array in the program's place keep the depth, because the same shell reads them.
 _Avoid_: Level, nesting
 
 ### The commands
@@ -117,7 +117,7 @@ The scope where paths meet: a fact they give one value keeps it, and one they gi
 _Avoid_: Merge, union (a union keeps both values, the join keeps neither)
 
 **Shell options** (of the scope):
-The options the walk reads, as one value whose fields are those of the shell's variant (bash and sh, zsh, mksh), each on, off or unknown: allexport, errexit, the physical path of cd (zsh's chase_links and chase_dots), cdable_vars, bash's POSIX mode, lastpipe, sourcepath, nocasematch and privileged, zsh's privileged, magic_equal_subst, equals, local_options, sh_option_letters, rcs, posix_builtins and path_dirs. The value is the one place the shell's variant lives. One reader fills it from every source, from the start environment's SHELLOPTS to a function's `local -`, and reads each command that sets options with that command's own argument grammar (ADR 0011). bash's POSIX mode follows POSIXLY_CORRECT wherever the variable changes, and SHELLOPTS and BASHOPTS are mirrors of the live options, whose text the walk does not know.
+The options the walk reads, as one value whose fields are those of the shell's variant (bash and sh, zsh, mksh), each on, off or unknown: allexport, errexit, the physical path of cd (zsh's chase_links and chase_dots), cdable_vars, bash's POSIX mode, lastpipe, sourcepath and privileged, zsh's privileged, local_options, sh_option_letters and rcs. The value is the one place the shell's variant lives. One reader fills it from every source, from the start environment's SHELLOPTS to a function's `local -`, and reads each command that sets options with that command's own argument grammar (ADR 0011). bash's POSIX mode follows POSIXLY_CORRECT wherever the variable changes, and SHELLOPTS and BASHOPTS are mirrors of the live options, whose text the walk does not know.
 _Avoid_: Flags, settings
 
 **Maintained variable**:

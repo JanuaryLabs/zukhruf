@@ -79,7 +79,7 @@ const lineNumber = (source: Buffer, offset: number): number =>
   source.subarray(0, offset).toString().split('\n').length;
 
 // The moment a definition runs in `walker`: the last line of the statement being read in
-// its text and in each text around it that eval, an alias or env -S read.
+// its text and in each text around it that eval or an alias read.
 export function readyNow(walker: Walker): Ready {
   const ready = new Map<Script, number>();
   for (let at: Walker | null = walker; at !== null; at = at.outer)
@@ -134,7 +134,7 @@ export interface Walker {
   readonly interactive: boolean | null;
   readonly source: Buffer;
   readonly depth: number;
-  // How many scripts that eval, an alias or env -S make stand around this one, and the
+  // How many scripts that eval or an alias make stand around this one, and the
   // walker of the one around it (null for a line or a nested shell's script).
   readonly rereads: number;
   readonly outer: Walker | null;
