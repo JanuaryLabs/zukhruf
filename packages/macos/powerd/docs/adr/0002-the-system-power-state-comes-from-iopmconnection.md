@@ -1,8 +1,8 @@
 # The system power state comes from IOPMConnection
 
-Status: Proposed 2026-12-18 (context-compiler #9177).
+Status: Accepted 2026-12-18 (context-compiler #9177).
 
-Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from xnu, IOKitUser and powerd source and probes on macOS 27.2.1; the maintainer rules on the use of a private interface.
+Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from xnu, IOKitUser and powerd source and probes on macOS 27.2.1; the maintainer chose the private interface over the public one ("Use IOPMConnection", 2026-12-18).
 
 context-compiler's background watch starts passes during dark wakes. The Mac sleeps again seconds later, the pass freezes with its database session open, and the next attempt records it failed: 162 such passes in 7 days, 94 of them within 60 seconds of a `DarkWake` line of `pmset -g log` (#9177). A program needs three facts to avoid this: whether the system is in a dark wake now, a notice when that changes, and a notice before each sleep, also a sleep from a dark wake, with time to stop its work.
 
@@ -26,7 +26,7 @@ The helper reads the system power state from IOPMConnection. It declares the fun
 
 ## Consequences
 
-- Apple promises nothing about a private interface. The darwin job of CI runs the helper on each new image of `macos-latest`, so a change of IOPMConnection fails a test there first (root ADR 0005), as for the private `responsibility_get_pid_responsible_for_pid` of tcc ([tcc ADR 0004](../../../tcc/docs/adr/0004-the-client-comes-from-macos-through-node-ffi.md)).
+- Apple promises nothing about a private interface. The darwin job of CI runs the helper on each new image of its runner (`xcode-27`, macOS 27, [ADR 0005](./0005-the-helper-is-built-on-a-mac-outside-build-and-a-macos-job-publishes-the-package.md)), so a change of IOPMConnection fails a test there first (root ADR 0005), as for the private `responsibility_get_pid_responsible_for_pid` of tcc ([tcc ADR 0004](../../../tcc/docs/adr/0004-the-client-comes-from-macos-through-node-ffi.md)).
 - The App Store refuses private interfaces. The helper is for programs distributed outside it, with a Developer ID.
 - Power source and thermal state come from public interfaces: `IOPSCreateLimitedPowerNotification` with `IOPSGetProvidingPowerSourceType`, and `ProcessInfo.thermalState` with `thermalStateDidChangeNotification`, read once before the helper subscribes, as `NSProcessInfo.h` asks.
 
@@ -34,4 +34,6 @@ The helper reads the system power state from IOPMConnection. It declares the fun
 
 - Probe on a Mac mini, macOS 27.2.1, 2026-12-18, ad hoc signed, no entitlement: `IOPMConnectionCreate` returned 0, `IOPMConnectionGetSystemCapabilities` returned 0x1f, `IOPMGetCapabilitiesDescription` gave "FullWake:cpu disk net aud vid"; the registry property `System Capabilities` of `IOPMrootDomain` was 15.
 - The SDK headers of macOS 27 declare no IOPMConnection symbol, and `IOKit.tbd` exports `_IOPMConnectionCreate`, `_IOPMConnectionSetNotification`, `_IOPMConnectionAcknowledgeEvent`, `_IOPMConnectionSetDispatchQueue`, `_IOPMGetCapabilitiesDescription` and `_IOPMIsADarkWake` (grep on the Mac mini, 2026-12-18).
-- To be added at the code step: the helper's lines beside `pmset -g log` across a real sleep, a dark wake and a full wake of the Mac mini.
+- The live run 1 (2026-12-18, Mac mini, macOS 27.2.1, a recorder that acknowledged each will-sleep after 3 s): the helper wrote `fullWake`, then `darkWake` at 15:19:26, then `willSleep` from `darkWake` at 15:19:31.821 beside pmset's `Sleep … Entering Sleep state` at 15:19:31; powerd logged `PM Client Acks … [zukhruf-power-events is slow(3024 ms)]`; then `fullWake` at 15:21:54 beside `Wake from Deep Idle` at 15:21:55.
+- The live run 3, through the package itself (`PowerHelper` and `PowerMonitor` of this build in a scratch consumer, the recipe program of docs/recipes/stop-work-before-the-system-sleeps.md): `fullWake -> darkWake`, `willSleep from darkWake`, the 2 s cleanup, powerd's `zukhruf-power-events is slow(2046 ms)`, then `sleep -> darkWake` at 12:51:38.289Z and `darkWake -> fullWake` 0.46 s later, beside pmset's `Wake from Deep Idle` at 15:51:38. A dark wake after a sleep is thus reported, the case of #9177.
+- What no run showed: a maintenance dark wake from sleep that sleeps again with no full wake. Run 2 slept 1504 s on AC with no dark wake. The helper maps each event with one function (`system(capabilities)` of `src/helper/main.swift`), whatever the direction, and runs 1 and 3 proved that function for full to dark, dark to sleep, sleep to dark and dark to full.

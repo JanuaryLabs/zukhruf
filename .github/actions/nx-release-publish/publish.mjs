@@ -22,17 +22,20 @@
 // refuses a part of a fixed release group; --excludeTaskDependencies keeps the
 // order among the given projects and drops the others.
 //
-// Run it from the workspace root as `node --input-type=module - < publish.mjs`:
+// Run it from the workspace root as
+// `node --input-type=module - [--projects=<pattern>] < publish.mjs`:
 // nx resolves from the workspace's node_modules.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config.js';
 import { readNxJson } from 'nx/src/config/nx-json.js';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils.js';
 import { createProjectGraphAsync } from 'nx/src/project-graph/project-graph.js';
+import { findMatchingProjects } from 'nx/src/utils/find-matching-projects.js';
 
 const pollEvery = 15_000;
 const waitAtMost = 10 * 60_000;
@@ -50,8 +53,18 @@ if (error) throw new Error(`The release config is invalid: ${error.code}`);
 const npmConfig = JSON.parse(
   execFileSync('npm', ['config', 'list', '--json'], { encoding: 'utf8' }),
 );
+// --projects picks a part of the release, for a runner that builds only that
+// part (powerd ADR 0005). It is an option, not an environment variable: a
+// caller's PROJECTS (CI's test shards set one) must not pick the release.
+const {
+  values: { projects = '*' },
+} = parseArgs({ options: { projects: { type: 'string' } } });
+const selected = new Set(
+  findMatchingProjects(projects.split(','), graph.nodes),
+);
 const releases = Object.values(nxReleaseConfig.groups)
   .flatMap((group) => group.projects)
+  .filter((project) => selected.has(project))
   .map((project) => {
     const { name, version } = JSON.parse(
       readFileSync(

@@ -1,3 +1,5 @@
+import { quantileMethodNames } from '@zukhruf/statistics';
+
 import { isJsonObject } from '../json/is-json-object.ts';
 import { ALPHA } from '../scoring/paired-comparison.ts';
 import {
@@ -16,6 +18,7 @@ import {
   successStatus,
   superiorityAlpha,
 } from '../scoring/risk-aware-decision.ts';
+import type { ComparisonTest, MarginalInterval } from './comparison-result.ts';
 import type { DecisionResult } from './decision-result.ts';
 
 /**
@@ -34,7 +37,9 @@ export class JsonDecision {
    * such as `$.measures[0].status`, and so is a value that contradicts the
    * rule: a rule with no success measure and no guardrail or with a measure
    * named twice, a margin that is not one finite number above 0, a relative
-   * margin of a measure whose baseline mean is not above 0, a paired count
+   * margin of a measure whose baseline mean is not above 0, a test with no
+   * marginal interval or a percentile one (written before the interval was
+   * BCa: decide the runs again), a paired count
    * that is not a whole number of 0 or more or fewer than its ties, a
    * difference that is not change − baseline, two bounds that one
    * distribution cannot give, measures that are not the rule's in its order, a bound on the side that its direction
@@ -178,11 +183,46 @@ function array<T>(value: unknown, at: string, each: Read<T>): T[] {
   return value.map((item: unknown, index) => each(item, `${at}[${index}]`));
 }
 
-function readTest(value: unknown): DecisionResult['test'] {
+// A key that a file written before the format carried it lacks: a
+// SyntaxError that says to decide the runs again.
+function written(value: unknown, at: string, carried: string): unknown {
+  if (value === undefined)
+    throw new SyntaxError(
+      `${at} of the decision JSON is missing: the file was written before ${carried}; decide the runs again`,
+    );
+  return value;
+}
+
+function readTest(value: unknown): ComparisonTest {
   const test = object(value, '$.test');
   return {
     resamples: number(test.resamples, '$.test.resamples'),
     seed: number(test.seed, '$.test.seed'),
+    interval: marginalInterval(test.interval, '$.test.interval'),
+  };
+}
+
+// The marginal interval that the decision's bounds are cut from: the BCa
+// method at a level above 0 and below 1, its quantiles read by a method of
+// numpy.quantile. A percentile interval is a file written before the marginal
+// interval was BCa (ADR 0023): a SyntaxError that says to decide the runs
+// again.
+function marginalInterval(value: unknown, at: string): MarginalInterval {
+  const read = object(
+    written(value, at, 'a decision named its marginal interval'),
+    at,
+  );
+  if (read.method === 'percentile')
+    throw new SyntaxError(
+      `${at}.method of the decision JSON is "percentile": the file was written before the marginal interval was BCa; decide the runs again`,
+    );
+  const level = number(read.level, `${at}.level`);
+  if (!(level > 0 && level < 1))
+    throw refused(`${at}.level`, 'a level above 0 and below 1', level);
+  return {
+    method: oneOf(read.method, `${at}.method`, ['bca']),
+    level,
+    quantile: oneOf(read.quantile, `${at}.quantile`, quantileMethodNames),
   };
 }
 

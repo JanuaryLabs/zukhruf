@@ -11,6 +11,11 @@ export { Unweighted } from './agreement/unweighted.ts';
 export { BootstrapInterval } from './bootstrap/bootstrap-interval.ts';
 export { IidBootstrap } from './bootstrap/iid-bootstrap.ts';
 export { kendallTauB } from './correlation/kendall-tau-b.ts';
+export {
+  BcaConfidenceInterval,
+  type BcaEstimate,
+  BcaInterval,
+} from './interval/bca-interval.ts';
 export { ConfidenceInterval } from './interval/confidence-interval.ts';
 export type { ConfidenceIntervalMethod } from './interval/confidence-interval-method.ts';
 export { DifferenceInterval } from './interval/difference-interval.ts';

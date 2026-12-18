@@ -102,6 +102,20 @@ void test.each(poolErrors, (error) =>
 );
 
 void test.each(poolErrors, (error) =>
+  test(`an error of another version whose prototype carries the key @zukhruf/pool/${error.name} is an instance of the ${error.name} of this copy`, () => {
+    class OtherVersion extends Error {}
+    Object.defineProperty(
+      OtherVersion.prototype,
+      Symbol.for(`@zukhruf/pool/${error.name}`),
+      { value: true },
+    );
+
+    assert.equal(error.name, error.constructor.name);
+    assert.ok(new OtherVersion() instanceof error.constructor);
+  }),
+);
+
+void test.each(poolErrors, (error) =>
   test(`a ${error.name} is an instance of no other error class of the pool`, () => {
     const others = poolErrors
       .map(({ constructor }) => constructor)

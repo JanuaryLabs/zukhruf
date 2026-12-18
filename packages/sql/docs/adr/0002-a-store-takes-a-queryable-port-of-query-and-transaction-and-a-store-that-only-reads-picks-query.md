@@ -1,5 +1,7 @@
 # A store takes a queryable port of query and transaction, and a store that only reads picks query
 
+Amended on 2026-12-18 (#9192) by [ADR 0019](./0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md): the port stays `query` and `transaction`, and a store that runs statements still takes it. A data source that can lend one connection implements more: `PostgresDataSource` (the port and `reserve`) and `SqlServerDataSource.reserve`. The connection it lends implements the port too, with `ended`, `release` and `destroy`, and `batch` on SQL Server, so the note below that there is no connection type no longer holds.
+
 Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): a data source and a transaction implement `SqlServerQueryable`. There is no connection type.
 
 Status: Accepted 2026-12-10 (backlog #6882).

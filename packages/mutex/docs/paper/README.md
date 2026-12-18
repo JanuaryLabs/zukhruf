@@ -10,7 +10,7 @@ import pg from 'pg';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { Mutex } from '@zukhruf/mutex';
 import { PostgresStore } from '@zukhruf/mutex/postgres';
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString, keepAlive: true });
 const database = new PostgresDatabase(new NodePostgresQueryable(pool), {
@@ -30,7 +30,7 @@ await mutex.acquire('nightly-report', async (lease) => {
 ```ts
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { SqlServerStore } from '@zukhruf/mutex/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using source = new SqlServerDataSource({ connectionString });
 const database = new SqlServerDatabase(source, { schema: 'dbo' });
@@ -43,7 +43,7 @@ const store = new SqlServerStore(database, {
 ## Decisions
 
 - [ADR 0048](../adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md): a database lock store takes a database that the host built, and provisions its objects at its first operation.
-- [ADR 0049](../adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md): a Postgres lock store takes the session of each key from its database. It needs a `reserve()` that `@zukhruf/sql` and `@zukhruf/database` do not have yet, which the @zukhruf/sql and @zukhruf/database reserve item builds first (#9192).
+- [ADR 0049](../adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md): a Postgres lock store takes the session of each key from its database. It needs `PostgresDatabase.reserve()`: `@zukhruf/sql` has `reserve()` since 7288ebfb, and `@zukhruf/database` gets it in the next step of #9192.
 - [ADR 0050](../adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md): a SQL Server lock store runs each statement on the queryable of its database. Its session port goes, as #8196 asks.
 - [ADR 0051](../adr/0051-mysqlstore-mariadbstore-and-sqlitestore-stay-outside-zukhruf-database.md): `MysqlStore`, `MariadbStore` and `SqliteStore` stay outside `@zukhruf/database`.
 - [ADR 0052](../adr/0052-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md): hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest.
@@ -134,37 +134,7 @@ export class SqlServerStore implements LockStore {
 // Unchanged: MysqlStore, MariadbStore, SqliteStore (ADR 0051).
 ```
 
-What ADR 0049 needs from `@zukhruf/sql` and `@zukhruf/database` (a sketch for the @zukhruf/sql and @zukhruf/database reserve item, #9192, which decides the exact shape; Decided, 2 and 3):
-
-```ts
-// @zukhruf/sql/postgres
-/** A queryable that can also lend one connection to one caller. */
-export interface PostgresPool extends PostgresQueryable {
-  reserve(options?: {
-    readonly signal?: AbortSignal;
-  }): Promise<PostgresSession>;
-}
-
-/** One connection of a pool, for its borrower alone until it gives it back. */
-export interface PostgresSession extends PostgresQueryable {
-  /** Aborts when the server or the network ends the connection. */
-  readonly ended: AbortSignal;
-  /** Gives the connection back to its pool: only when it holds nothing. */
-  release(): void;
-  /** Closes the connection: the server then drops its locks and settings. */
-  destroy(): void;
-}
-// NodePostgresQueryable(pool) implements it with pool.connect();
-// PostgresJsQueryable(sql) with sql.reserve().
-
-// @zukhruf/database/postgres
-export class PostgresDatabase {
-  /** A session of the root pool, also when called on a database bound to a transaction. */
-  reserve(options?: {
-    readonly signal?: AbortSignal;
-  }): Promise<PostgresSession>;
-}
-```
+What ADR 0049 needs from `@zukhruf/sql` and `@zukhruf/database` is decided in sql ADR 0019 and database ADR 0004 (#9192; [their paper](../../../sql/docs/paper/README.md)): a `PostgresDataSource` lends a `PostgresConnection` with `reserve({ signal })` (`ended`, `release()`, `destroy()`), and `PostgresDatabase<Q>.reserve` compiles only on a `PostgresDatabase<PostgresDataSource>`. A transaction's work gets a `PostgresDatabaseTransaction`, which has no `reserve` and which no store takes. So the store's database is a `PostgresDatabase<PostgresDataSource>`.
 
 ## What each call does
 
@@ -205,7 +175,7 @@ The role of the app needs, at the first verb, what `install` needed at deploy (`
 | Site                                                                                                                                                                                                                                                | Before                                                                                                               | After                                                                                                                                                                      |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `installAt`, `storeOn` of `src/testing/subjects/postgres.ts`                                                                                                                                                                                        | `PostgresStore.install(new NodePostgresQueryable(pool))`; `PostgresStore.open({ connect: () => pool.connect(), … })` | The install goes; `new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'public' }), { heartbeatInterval, clock })`. By hand.                 |
-| `sessionControl.silentlyReconnecting` of `postgres.ts`                                                                                                                                                                                              | Hands `open` a `PostgresSession` that reconnects by itself                                                           | A `PostgresPool` of the test whose `reserve` gives that session. By hand.                                                                                                  |
+| `sessionControl.silentlyReconnecting` of `postgres.ts`                                                                                                                                                                                              | Hands `open` a `PostgresSession` that reconnects by itself                                                           | A `PostgresDataSource` of the test whose `reserve` gives that `PostgresConnection`. By hand.                                                                               |
 | `poolControl.pooled` of `postgres.ts`                                                                                                                                                                                                               | `max: size` pool; `connect` from it                                                                                  | The same pool under the database. `isHeld` no longer takes a slot of its own, so the pool tests count one fewer.                                                           |
 | `Sessions`, `installOn` of `src/testing/subjects/sqlserver.ts`                                                                                                                                                                                      | A `SqlServerSession` over `SqlServerDataSource.query` with no-op `on` and `close`; `SqlServerStore.install(source)`  | `new SqlServerStore(new SqlServerDatabase(source, { schema: 'dbo' }), …)`; the session wrapper goes; the closed phase becomes a data source that refuses (#6760). By hand. |
 | `src/lock-stores/{postgres,sqlserver}/*.test.ts`                                                                                                                                                                                                    | The `install`/`open` tests of ADR 0043                                                                               | The same claims at the first verb: "the first acquire on a database built with `migrate: false` where nothing was made throws `SchemaDriftError` …".                       |
@@ -245,13 +215,13 @@ The role of the app needs, at the first verb, what `install` needed at deploy (`
 
 `move-mutex-database-stores-to-database`, a migration of `@zukhruf/nx` (ADR 0052). It reads each `.ts`, `.mts` and `.tsx` file that imports `@zukhruf/mutex/postgres` or `@zukhruf/mutex/sqlserver`, with the TypeScript compiler API, and rewrites with `applyChangesToString`.
 
-| Form in the host's code                                                                                                                                                                                           | Rewritten to                                                                                                                                                          | Imports it adds                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| The statement `await PostgresStore.install(…);` or `await SqlServerStore.install(…);`                                                                                                                             | Removed                                                                                                                                                               | —                                                                                                          |
-| `PostgresStore.open({ connect: () => P.connect(), schema: S, heartbeatInterval: H, clock: C })`, with or without `await` and `signal`                                                                             | `new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(P), { schema: S }), { heartbeatInterval: H, clock: C })`; no `schema`: `'public'`; the `await` goes | `PostgresDatabase` from `@zukhruf/database/postgres`; `NodePostgresQueryable` from `@zukhruf/sql/postgres` |
-| `SqlServerStore.open({ connect: async () => ({ query: async (t, p) => [...(await D.query(t, p))], on: () => undefined, close: () => undefined }), schema: S, heartbeatInterval: H, leaseDuration: L, clock: C })` | `new SqlServerStore(new SqlServerDatabase(D, { schema: S }), { heartbeatInterval: H, leaseDuration: L, clock: C })`; no `schema`: `'dbo'`; the `await` goes           | `SqlServerDatabase` from `@zukhruf/database/sqlserver`                                                     |
-| A name that the file already binds (datahub's `SqlServerDatabase`)                                                                                                                                                | The import is aliased (`SqlServerDatabase as ZukhrufSqlServerDatabase`)                                                                                               | —                                                                                                          |
-| An import of `PostgresStore` or `SqlServerStore` that is left with no use                                                                                                                                         | Removed                                                                                                                                                               | —                                                                                                          |
+| Form in the host's code                                                                                                                                                                                           | Rewritten to                                                                                                                                                          | Imports it adds                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The statement `await PostgresStore.install(…);` or `await SqlServerStore.install(…);`                                                                                                                             | Removed                                                                                                                                                               | —                                                                                                    |
+| `PostgresStore.open({ connect: () => P.connect(), schema: S, heartbeatInterval: H, clock: C })`, with or without `await` and `signal`                                                                             | `new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(P), { schema: S }), { heartbeatInterval: H, clock: C })`; no `schema`: `'public'`; the `await` goes | `PostgresDatabase` from `@zukhruf/database/postgres`; `NodePostgresQueryable` from `@zukhruf/sql/pg` |
+| `SqlServerStore.open({ connect: async () => ({ query: async (t, p) => [...(await D.query(t, p))], on: () => undefined, close: () => undefined }), schema: S, heartbeatInterval: H, leaseDuration: L, clock: C })` | `new SqlServerStore(new SqlServerDatabase(D, { schema: S }), { heartbeatInterval: H, leaseDuration: L, clock: C })`; no `schema`: `'dbo'`; the `await` goes           | `SqlServerDatabase` from `@zukhruf/database/sqlserver`                                               |
+| A name that the file already binds (datahub's `SqlServerDatabase`)                                                                                                                                                | The import is aliased (`SqlServerDatabase as ZukhrufSqlServerDatabase`)                                                                                               | —                                                                                                    |
+| An import of `PostgresStore` or `SqlServerStore` that is left with no use                                                                                                                                         | Removed                                                                                                                                                               | —                                                                                                    |
 
 It logs, with the file and the line, and does not change:
 

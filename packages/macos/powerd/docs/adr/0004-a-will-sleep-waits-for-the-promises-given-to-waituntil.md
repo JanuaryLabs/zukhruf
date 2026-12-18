@@ -1,6 +1,6 @@
 # A will-sleep waits for the promises given to waitUntil
 
-Status: Proposed 2026-12-18 (context-compiler #9177).
+Status: Accepted 2026-12-18 (context-compiler #9177).
 
 Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from the leaders' interfaces for work before a suspend.
 
@@ -32,4 +32,6 @@ The package keeps no timer: powerd ends the wait at its own limit, and a late ac
 
 ## Confirmation
 
-- To be added at the code step: a test with `FakePowerHelper` where the acknowledgement comes after the last of two promises settles, and not before; and the real helper's acknowledgement beside the `Sleep` line of `pmset -g log`.
+- `src/power-monitor.test.ts`, "a will-sleep is acknowledged only when every promise given to waitUntil has settled": the fake reports the acknowledgement only after the second promise rejects.
+- powerd waits for the acknowledgement: it logged `zukhruf-power-events is slow(3024 ms)` and `slow(3088 ms)` for a 3 s delay, and `slow(2046 ms)` for the recipe's 2 s cleanup promise (Mac mini, macOS 27.2.1, 2026-12-18).
+- The bound is powerd's: with a promise that never settles, powerd logged `zukhruf-power-events timed out(28004 ms)` and slept 28 s after the will-sleep (15:53:06 to 15:53:34), with no timer in the package.

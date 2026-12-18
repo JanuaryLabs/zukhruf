@@ -1,5 +1,4 @@
 export { quoteIdentifier } from './quote-identifier.ts';
-export { SqlServerDataSource } from './sqlserver-data-source.ts';
 export {
   SqlServerAuthenticationFailedError,
   SqlServerColumnNotFoundError,
@@ -23,12 +22,9 @@ export {
   mapDriverError,
 } from './sqlserver-error.ts';
 export type {
-  SqlServerConnectionStringOptions,
-  SqlServerDataSourceOptions,
   SqlServerIsolationLevel,
   SqlServerParameter,
   SqlServerParameters,
   SqlServerQueryable,
   SqlServerRow,
 } from './sqlserver-queryable.ts';
-export { SqlServerTransaction } from './sqlserver-transaction.ts';

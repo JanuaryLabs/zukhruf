@@ -187,7 +187,7 @@ export interface UnsetValue {
 export interface UnwalkedScript {
     readonly by: ProgramCommand;
     readonly kind: 'unwalked';
-    readonly reason: 'depth' | 'unknown-text' | 'unknown-option' | 'npm-environment';
+    readonly reason: 'depth' | 'unknown-text' | 'unknown-option' | 'npm-environment' | 'unread-shell';
 }
 
 // @public

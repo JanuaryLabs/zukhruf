@@ -45,7 +45,8 @@ type Tildes = 'none' | 'colons' | 'equals' | 'unknown';
 // also a for item or a redirection's target), except in POSIX mode (see options.ts). sh
 // may be dash, which never does so, or bash, which does once POSIX mode is off: there such
 // a word is unknown unless POSIX mode holds. zsh 5.9.1 expands after a `:` of a value and
-// of an element, and in any other word only under magic_equal_subst. mksh was not probed.
+// of an element, and in any other word under magic_equal_subst, which the walk does not
+// follow: there such a word is unknown. mksh was not probed.
 // A subscript the walk does not read (an expansion in it, an `=` in it) is unknown.
 // Checked against each shell (see shell-line.test.ts).
 const ASSIGNMENT_SHAPE = /^[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?=/;
@@ -61,8 +62,7 @@ function tildes(
   if (variant === 'mksh' || role === 'any') return 'unknown';
   if (role === 'assignment') return 'colons';
   if (role === 'element') return variant === 'zsh' ? 'colons' : 'none';
-  if (variant === 'zsh')
-    return options.magicEqualSubst === false ? 'none' : 'unknown';
+  if (variant === 'zsh') return 'unknown';
   // mvdan/sh splits a subscript off the name (`a`, `[1]=~/x`): the shape is read over the
   // word's leading literals, and one that runs past the first is unknown (literalValue
   // reads the first literal's `=`).
@@ -129,10 +129,12 @@ function literalValue(
 }
 
 // Whether zsh may expand an `=` of an unquoted literal into the path of the command the
-// rest names, a PATH search the walk cannot do, or fail on a name no command has (see
-// options.ts equals): at the start of a word, and after a `:` or `=` where a `~` there
-// expands or may (probed: `a==ls` and `b=x:=ls` hold the path, `print -r -- ==` fails
-// with "= not found"). An `=` alone stays as it is.
+// rest names, a PATH search the walk cannot do, or fail on a name no command has, under
+// the option equals, on as zsh starts, which the walk does not follow (zshexpn(1) `=`
+// expansion): at the start of a word, and after a `:` or `=` where a `~` there expands
+// or may (probed: `print -r -- =ls` prints /run/current-system/sw/bin/ls, `a==ls` and
+// `b=x:=ls` hold the path, `print -r -- ==` fails with "= not found"). An `=` alone
+// stays as it is.
 function equalsExpands(
   raw: string,
   i: number,
@@ -140,7 +142,7 @@ function equalsExpands(
   tildes: Tildes,
   options: ShellOptions,
 ): boolean {
-  if (options.variant !== 'zsh' || options.equals === false) return false;
+  if (options.variant !== 'zsh') return false;
   for (const { index } of raw.matchAll(/=/g)) {
     const named = index + 1 < raw.length || !last;
     if (!named) continue;

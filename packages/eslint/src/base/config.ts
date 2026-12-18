@@ -12,9 +12,13 @@ import noPhaseFlag from '../class-state/no-phase-flag.ts';
 import noCapturedAssignment from '../closure-state/no-captured-assignment.ts';
 import { type Concept, enable } from '../concept.ts';
 import noNodeEnv from '../environment/no-node-env.ts';
+import noForeignErrorScope from '../errors/no-foreign-error-scope.ts';
+import noLeafErrorSubclass from '../errors/no-leaf-error-subclass.ts';
 import noSilentCatch from '../errors/no-silent-catch.ts';
 import noUnhandledReadlineError from '../errors/no-unhandled-readline-error.ts';
+import oneErrorScope from '../errors/one-error-scope.ts';
 import requireWarningCode from '../errors/require-warning-code.ts';
+import uniqueErrorName from '../errors/unique-error-name.ts';
 import {
   BUILD_OUTPUT,
   COMMONJS,
@@ -73,6 +77,10 @@ const rules = {
   'no-silent-catch': noSilentCatch,
   'no-unhandled-readline-error': noUnhandledReadlineError,
   'require-warning-code': requireWarningCode,
+  'no-leaf-error-subclass': noLeafErrorSubclass,
+  'one-error-scope': oneErrorScope,
+  'no-foreign-error-scope': noForeignErrorScope,
+  'unique-error-name': uniqueErrorName,
   'require-shadcn-config': requireShadcnConfig,
   'no-allow-default-project': noAllowDefaultProject,
   'no-mssql': noMssql,
@@ -269,6 +277,23 @@ export const base: Concept = {
         name: 'zukhruf/base/errors',
         files: SOURCE,
         rules: { 'zukhruf/no-silent-catch': 'error' },
+      },
+      {
+        // A package brands its errors with one ErrorScope of @zukhruf/errors
+        // that names it, each with a name of its own, and only an abstract
+        // family has subclasses; the compiler checks one call at a time and
+        // sees none of it. The rules read types. A test of @zukhruf/errors
+        // builds the scopes, names and subclasses they refuse, so tests are not
+        // checked (ADR 0023).
+        name: 'zukhruf/base/error-scope',
+        files: TYPESCRIPT,
+        ignores: [...TESTS, ...TEST_SUPPORT, ...FIXTURES],
+        rules: {
+          'zukhruf/no-leaf-error-subclass': 'error',
+          'zukhruf/one-error-scope': 'error',
+          'zukhruf/no-foreign-error-scope': 'error',
+          'zukhruf/unique-error-name': 'error',
+        },
       },
       {
         // A file that uses the kit needs the kit rules, and nothing else

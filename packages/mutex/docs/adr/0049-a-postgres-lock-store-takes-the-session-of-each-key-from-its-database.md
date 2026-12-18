@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-18 (backlog #9184).
 
+Amended on 2026-12-18 by sql ADR 0019 and database ADR 0004 (#9192), which decide the types that point 4 left open: the port is `PostgresDataSource`, which lends a `PostgresConnection`; `reserve` compiles only on a `PostgresDatabase<PostgresDataSource>`, so the store takes that type; and a transaction's work gets a `PostgresDatabaseTransaction`, which has no `reserve`, so a store is never built over a transaction.
+
 Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as proposed"), and ruled that `@zukhruf/sql` and `@zukhruf/database` add a `reserve()` first; the researcher of that session drafted the design. Root ADR 0016, Consequences: "`@zukhruf/mutex` keeps its session ports for the locks that a session owns; it takes a session from the database for them." The paper is [docs/paper/README.md](../paper/README.md).
 
 `PostgresStore` holds a session-level advisory lock (`pg_advisory_lock`) for each key, on a session of its own ([ADR 0022](./0022-a-database-lock-store-takes-its-session-from-the-caller.md)): the lock ends with its session, Postgres grants a lock again to a session that already holds it, and a session runs one query at a time. A cancel destroys the waiting session ([ADR 0023](./0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md)). The store gets each session from the host's `connect()`, typed by its own `PostgresSession` (a pg `PoolClient` fits), and listens to its `error` and `end`.

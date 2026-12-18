@@ -8,6 +8,32 @@
 export function addReduceat(values: ArrayLike<number>, starts: readonly number[]): number[];
 
 // @public (undocumented)
+export class BcaConfidenceInterval extends ConfidenceInterval {
+    constructor(cut: (alpha: number) => ConfidenceInterval, alpha: number);
+    // (undocumented)
+    atAlpha(alpha: number): ConfidenceInterval;
+}
+
+// @public (undocumented)
+export type BcaEstimate = {
+    readonly distribution: readonly number[];
+    readonly observed: number;
+    readonly jackknife: readonly number[];
+};
+
+// @public (undocumented)
+export class BcaInterval {
+    constructor(input: {
+        readonly alpha: number;
+        readonly method: QuantileMethod;
+    });
+    // (undocumented)
+    get level(): number;
+    // (undocumented)
+    of(input: BcaEstimate): BcaConfidenceInterval | undefined;
+}
+
+// @public (undocumented)
 export class BootstrapInterval extends ConfidenceInterval {
     constructor(low: number, high: number, input: {
         readonly resamples: number;

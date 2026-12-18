@@ -1,5 +1,7 @@
 # A project that needs macOS runs its targets on a macOS runner
 
+Superseded in part on 2026-12-18 (context-compiler #9177) for the runner. The darwin job runs on `xcode-27`, macOS 27 with Xcode 27, in place of `macos-latest`, which is macOS 26, because the native macOS code of the tagged projects targets the newest macOS only, and the Swift helper of `@zukhruf/powerd` builds for macOS 27 ([powerd ADR 0005](../../packages/macos/powerd/docs/adr/0005-the-helper-is-built-on-a-mac-outside-build-and-a-macos-job-publishes-the-package.md)).
+
 CI is one job on `ubuntu-latest` (`.github/workflows/ci.yml`, job `ci`). It runs `npx nx affected -t lint typecheck test test-network build` for each project that a change can break. CI ran on macOS and Windows runners before, and stopped when no test needed them ([testing ADR 0015](../../packages/testing/docs/adr/0015-a-test-that-needs-docker-requires-it.md)).
 
 `@zukhruf/launchd` drives launchd, which exists only on macOS. Its tests cannot run on Linux. Our rules for tests decide what CI must do:

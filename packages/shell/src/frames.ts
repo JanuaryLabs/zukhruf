@@ -10,35 +10,19 @@ import {
 } from './variable-writes.ts';
 import { UNSET, type Variable } from './variables.ts';
 
-// `declare -g` in a function writes the global variable of each name: where a call being
-// walked hides it, the outermost such call's record of what it hid (bash 5.3), and the
-// variable the scope sees stays the local one. A name the walk does not know may be any
-// that a call hides, and one that `local "$n"` may have hidden may be the local one.
+// `declare -g` in a function writes the global variable of each name, which the walk does
+// not follow through the calls being walked: each name it writes, and each a call hides,
+// is unknown.
 export function globally(
   scope: Scope,
   names: readonly string[],
-  unnamed: boolean,
   clause: () => void,
 ): void {
-  if (unnamed)
-    for (const frame of scope.locals)
-      for (const name of frame.hidden.keys()) frame.hidden.set(name, null);
-  const moved = names.flatMap((name) => {
-    const frame = scope.locals.find((call) => call.hidden.has(name));
-    if (frame === undefined) return [];
-    const local = scope.variables.get(name);
-    reveal(scope, name, frame.hidden.get(name)!);
-    return [{ name, frame, local }];
-  });
+  for (const frame of scope.locals)
+    for (const name of frame.hidden.keys()) frame.hidden.set(name, null);
   clause();
-  for (const { name, frame, local } of moved) {
-    frame.hidden.set(name, scope.variables.get(name));
-    reveal(scope, name, local);
-  }
-  if (scope.locals.some((frame) => frame.unnamed !== null))
-    for (const name of names)
-      if (!moved.some((global) => global.name === name))
-        scope.variables.update(name, (variable) => withText(variable, null));
+  for (const name of names)
+    scope.variables.update(name, (variable) => withText(variable, null));
 }
 
 // What `local` hides of `name` in the call of `frame`: what it holds now, or, once a

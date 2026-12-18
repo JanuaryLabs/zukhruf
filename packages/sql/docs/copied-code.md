@@ -1,0 +1,23 @@
+# Code copied in this package
+
+The Rule of Three counts places, not packages. Code that a second place needs is copied, and it is extracted only when a third place needs it. While copies exist, a fix in one copy goes into each copy, and the commit names each file.
+
+## The states of a lent Postgres connection
+
+**The lent, ended and busy states of a connection that `reserve()` lends: a call after `release()` or `destroy()` rejects with the reason of the abort that they make, `ended` aborts only for an end that the borrower did not ask for, and a `release()` with a statement running or a transaction open destroys ([ADR 0019](./adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)).**
+
+- Places: `src/pg/node-postgres-queryable.ts` (`NodePostgresConnection`) and `src/postgres-js/postgres-js-queryable.ts` (`PostgresJsConnection`).
+- Extraction: backlog #9302, at a third place.
+- Same: the controllers `#ended` and `#returned`, the signal `#lent` that joins them, the check of `#lent` before a call, the race of each call with `#lent`, and the order of `release()`: nothing after a release or destroy, destroy when busy, then give back.
+- Differs: how each learns of the end and how it ends a connection. pg emits `end` and `error` on its client, counts its running statements in `Borrowed`, and destroys through pg-pool and `pg_terminate_backend` from another client. postgres.js 4.3.0 has no event for one connection, so `ended` aborts at the first call that finds it closed; it counts its running calls itself and destroys by a cancel and `pg_terminate_backend(pg_backend_pid())`.
+- Rule: mirror every fix of the states in both classes and name both files in the commit. Extract at a third Postgres connection.
+
+## The line of the calls on one SQL Server connection
+
+**The line that runs the calls of one tedious connection one at a time, in call order, and holds until mssql ends the request, also after an abort rejected the caller; and the reader state that makes a call while a stream is open a `TypeError`.**
+
+- Places: `src/mssql/sqlserver-transaction.ts` (`OpenTransaction`) and `src/mssql/sqlserver-connection.ts` (`ReservedConnection`).
+- Extraction: backlog #9302, at a third place.
+- Same: `#line` (`Lock`), `query` in `#line.run`, `stream` that holds the line until `statement.ended`, and the `STREAMING` reader with its `TypeError`.
+- Differs: the transaction dooms itself after XACT_ABORT rolled it back; the connection has no doom, its transaction holds the line and makes a call meanwhile a `TypeError`, and its `batch` runs in the line too.
+- Rule: mirror every fix of the line in both classes and name both files in the commit. Extract at a third place that runs calls one at a time on one SQL Server connection.

@@ -1,5 +1,7 @@
 # The sqlserver entry loads mssql at the first connection, not at import
 
+Superseded in part on 2026-12-18 (#9214) by [ADR 0020](./0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md): `SqlServerDataSource` and `SqlServerTransaction` are in `./mssql`, which loads mssql at the first call of a data source as this ADR decides, and no declaration of `./sqlserver` names mssql's types any more.
+
 Status: Accepted 2026-12-17 (backlog #9096).
 
 Decision-makers: the main session of #9096, on 2026-12-17: "the `./sqlserver` entry imports NO driver at load; `mssql` is loaded with a dynamic `import('mssql')` on the first connection of a `SqlServerDataSource`", with the public API kept as it is.

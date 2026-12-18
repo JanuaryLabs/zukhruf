@@ -140,7 +140,7 @@ import { setTimeout } from 'node:timers/promises';
 import pg from 'pg';
 
 import { PostgresPassageStore } from '@zukhruf/retrieval/postgres';
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
 
@@ -212,7 +212,7 @@ SQLSERVER_HOST=localhost SQLSERVER_PORT=1433 SQLSERVER_USER=sa 'SQLSERVER_PASSWO
 import { setTimeout } from 'node:timers/promises';
 
 import { SqlServerPassageStore } from '@zukhruf/retrieval/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 const required = (name: string): string => {
   const value = process.env[name];

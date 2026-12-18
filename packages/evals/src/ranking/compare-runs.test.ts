@@ -95,8 +95,8 @@ test('compareRuns passes the primary measure of a change that is better on it, a
       regressions: 0,
       ties: 0,
       difference: {
-        low: 0.24,
-        high: 0.2902500000000001,
+        low: 0.23478178095104874,
+        high: 0.29,
         observed: 0.26999999999999996,
       },
       p: 0.009950248756218905,
@@ -277,7 +277,7 @@ test("compareRuns echoes the declaration, names its marginal interval and gives 
       ...declared,
       test: {
         ...declared.test,
-        interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+        interval: { method: 'bca', level: 0.95, quantile: 'linear' },
       },
     },
   );
@@ -397,7 +397,7 @@ test("compareRuns echoes an all-pairs declaration, names its marginal interval a
       ...declared,
       test: {
         ...declared.test,
-        interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+        interval: { method: 'bca', level: 0.95, quantile: 'linear' },
       },
     },
   );

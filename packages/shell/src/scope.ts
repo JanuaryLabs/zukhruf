@@ -2,8 +2,8 @@ import type { Stmt } from 'sh-syntax';
 
 import {
   MAINTAINED,
+  type Maintained,
   type MaintainedVariables,
-  type StartRule,
 } from './maintained.ts';
 import {
   type ShellOptions,
@@ -183,12 +183,14 @@ const givenVariable = (given: EnvironmentValue): Variable =>
   );
 
 // The variable one shell starts with for a name, as `rule` says (undefined or `given`: the
-// shell keeps what its environment gives, as any variable; see StartRule), from what its
-// environment gives (undefined: nothing) and the shell's own value. One the shell sets and
-// no export took is exported only through the rest (see Exported). `exported` is not here:
-// startExports gives those names, so startScope never asks for them.
+// shell keeps what its environment gives, as any variable; see StartRule; `unknown`: the
+// shell sets its own value, which it may export where its environment gave one, see
+// Untracked in maintained.ts), from what its environment gives (undefined: nothing) and
+// the shell's own value. One the shell sets and no export took is exported only through
+// the rest (see Exported). `exported` is not here: startExports gives those names, so
+// startScope never asks for them.
 function startVariable(
-  rule: Exclude<StartRule, 'exported'> | undefined,
+  rule: Exclude<Maintained['start'], 'exported'> | undefined,
   given: EnvironmentValue | undefined,
   own: Setting,
 ): Variable {
@@ -204,14 +206,8 @@ function startVariable(
             'some',
           )
         : givenVariable(given);
-    case 'own':
-      return plainVariable(own, givenExport(given));
-    case 'dynamic':
+    case 'unknown':
       return plainVariable(own, given === undefined ? undefined : 'some');
-    case 'dropped':
-      return plainVariable(own, undefined);
-    case 'unset':
-      return UNSET;
   }
 }
 
@@ -357,7 +353,7 @@ export function startScope(
     ),
   );
   // A variable the environment may not hold is set and exported on the paths that hold it,
-  // and one each shell sets as it starts is what its StartRule makes of the given one, in
+  // and one each shell sets as it starts is what its row makes of the given one, in
   // sh the join of what dash and bash make of it.
   const variables = new Variables(
     [
@@ -530,7 +526,7 @@ const samePositional = (a: Positional, b: Positional): boolean =>
 
 // The positional parameters where two paths meet: as many as both give, each the value
 // both give it or unknown, or unknown in number where the paths give two numbers.
-export const joinPositional = (a: Positional, b: Positional): Positional =>
+const joinPositional = (a: Positional, b: Positional): Positional =>
   a === null || b === null || a.length !== b.length
     ? null
     : samePositional(a, b)

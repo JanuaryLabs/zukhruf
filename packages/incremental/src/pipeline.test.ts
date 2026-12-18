@@ -32,7 +32,6 @@ function pipeline(stages: readonly Stage[], lock = 'incremental.lock.json') {
   return new Pipeline({
     root: import.meta.dirname,
     lock,
-    conditions: [],
     stages,
   });
 }

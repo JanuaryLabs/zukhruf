@@ -4,6 +4,8 @@ Superseded in part on 2026-12-12 (#8008) for the runtime. The runtime is no long
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-18 (#9200): the resolver's export conditions are those of the running process, not an option of `Pipeline`. A host had to repeat the `--conditions` it was started with, and a host that passed none resolved a workspace package to its build while Node ran its source. Node gives the conditions only to a resolve hook, so the package registers a sync hook with `module.registerHooks` (Stability 1.2 since Node 25.4.0 and 24.13.1) for one `import.meta.resolve('node:path')`, reads `context.conditions` and removes it. On Node 26.14.0, `node -C @capricious/source` gives `node`, `import`, `module-sync`, `node-addons`, `@capricious/source`; `--no-addons` drops `node-addons`; `NODE_OPTIONS=--conditions=foo` adds `foo`. The list holds Node's own conditions, so the resolver no longer appends `node`, `import` and `module-sync`, and it now has `node-addons` when Node has it. The `conditions` option is removed with no replacement.
+
 Changed 2026-12-15 (capricious #8280): a package is fingerprinted by its installed bytes, not by its version, and the lock is format 2 ([ADR 0011](./0011-a-package-is-fingerprinted-by-its-installed-bytes.md)).
 
 Changed 2026-12-10 (step B of #7756): the resolver is `oxc-resolver` 11.25.0, and the imports are read with `oxc-parser` 0.162.0. The probe compared each resolver with Node's own `import.meta.resolve(specifier, parent)` (`--experimental-import-meta-resolve`, the same conditions) for every import of a closure:

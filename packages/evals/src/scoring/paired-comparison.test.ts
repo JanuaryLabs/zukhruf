@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import {
+  BcaInterval,
   IidBootstrap,
   Linear,
   PairedPermutation,
-  PercentileInterval,
   mean,
   std,
 } from '@zukhruf/statistics';
@@ -35,11 +35,7 @@ const scorecard = scorer.score(
 const paired = new PairedComparison({
   nResamples: 10,
   stream: () => () => 0,
-  interval: new PercentileInterval({
-    low: 0.025,
-    high: 0.975,
-    method: new Linear(),
-  }),
+  interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
 });
 
 test('an experiment refuses a second epoch of a test with another weight, because the weight belongs to the case', () => {
@@ -285,11 +281,7 @@ test("a tested verdict's effect size standardizes its own ratio-of-sums differen
   const comparison = new PairedComparison({
     nResamples: 999,
     stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 
   const verdict = comparison.verdict(
@@ -460,7 +452,7 @@ test('a bootstrap resample where an experiment has no whole is left out, and the
   const comparison = new PairedComparison({
     nResamples: 4,
     stream: () => () => draws.shift() ?? Number.NaN,
-    interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 
   const verdict = comparison.verdict(
@@ -472,6 +464,13 @@ test('a bootstrap resample where an experiment has no whole is left out, and the
     },
   );
 
+  // The observed difference is 0.5 − 0.5 = 0, and leaving out t1, t2 and t3
+  // in turn gives 0, −1 and +1.
+  const expected = new BcaInterval({ alpha: 0.05, method: new Linear() }).of({
+    distribution: [1, -1, 1],
+    observed: 0,
+    jackknife: [0, -1, 1],
+  });
   assert.ok(verdict.result !== 'untested');
   assert.deepEqual(
     {
@@ -480,7 +479,7 @@ test('a bootstrap resample where an experiment has no whole is left out, and the
       low: verdict.difference.low,
       high: verdict.difference.high,
     },
-    { resamples: 3, nResamples: 4, low: -1, high: 1 },
+    { resamples: 3, nResamples: 4, low: expected?.low, high: expected?.high },
   );
 });
 
@@ -498,7 +497,7 @@ test('a paired comparison where no bootstrap resample gives both experiments a w
     nResamples: 2,
     // Each resample is [t1, t1].
     stream: () => () => 0,
-    interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 
   const verdict = comparison.verdict(
@@ -538,7 +537,7 @@ test('a paired comparison where no resample of the permutation test gives both e
   const comparison = new PairedComparison({
     nResamples: 3,
     stream: () => () => draws.shift() ?? Number.NaN,
-    interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 
   const verdict = comparison.verdict(
@@ -579,7 +578,7 @@ test('a paired comparison on one test is untested and draws nothing, since a per
     stream: () => () => {
       throw new Error('A comparison on one test draws nothing');
     },
-    interval: new PercentileInterval({ low: 0, high: 1, method: new Linear() }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 
   const verdict = comparison.verdict(
@@ -647,11 +646,7 @@ const seededExperiments = () => {
 const quotient = (ratios: readonly Ratio[]) =>
   RatioOfSums.of(ratios).ratio.quotient ?? Number.NaN;
 
-const percentile = new PercentileInterval({
-  low: 0.025,
-  high: 0.975,
-  method: new Linear(),
-});
+const bca = new BcaInterval({ alpha: 0.05, method: new Linear() });
 
 test("a verdict's p is the p of PairedPermutation on the units of the two experiments, drawn from the generator after the bootstrap's draws", () => {
   const { baseline, change, experiments } = seededExperiments();
@@ -659,7 +654,7 @@ test("a verdict's p is the p of PairedPermutation on the units of the two experi
   const comparison = new PairedComparison({
     nResamples: 500,
     stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-    interval: percentile,
+    interval: bca,
   });
   const replay = defaultRng(5);
   for (let draw = 0; draw < 500 * 30; draw += 1) replay.integers(0, 30, 1);
@@ -681,7 +676,7 @@ test("a verdict's smallestP is the smallestP of PairedPermutation: with every sw
   const comparison = new PairedComparison({
     nResamples: 8,
     stream: () => () => 0,
-    interval: percentile,
+    interval: bca,
   });
   const experiment = (values: readonly number[]) => {
     const built = new Experiment();
@@ -720,7 +715,7 @@ test('a verdict asks stream for the stream of the ids of its two experiments and
       const generator = defaultRng(5);
       return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
     },
-    interval: percentile,
+    interval: bca,
   });
   const [baseline, change] = experiments;
 
@@ -745,25 +740,30 @@ test('a verdict asks stream for the stream of the ids of its two experiments and
   );
 });
 
-test("a verdict's interval is the percentile interval of IidBootstrap on the pairs of units, drawn first", () => {
+test("a verdict's interval is the BCa interval of IidBootstrap's distribution on the pairs of units, drawn first, with the observed difference and the jackknife that leaves out each pair in turn", () => {
   const { baseline, change, experiments } = seededExperiments();
   const generator = defaultRng(5);
   const comparison = new PairedComparison({
     nResamples: 500,
     stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
-    interval: percentile,
+    interval: bca,
   });
   const replay = defaultRng(5);
-  const interval = new IidBootstrap({
+  const pairs = baseline.map(
+    (before, at) => [before, change[at] ?? before] as const,
+  );
+  const difference = (drawn: readonly (readonly [Ratio, Ratio])[]) =>
+    quotient(drawn.map(([, after]) => after)) -
+    quotient(drawn.map(([before]) => before));
+  const distribution = new IidBootstrap({
     nResamples: 500,
     randomIndex: (n) => replay.integers(0, n, 1)[0] ?? Number.NaN,
-  }).interval(
-    baseline.map((before, at) => [before, change[at] ?? before] as const),
-    (pairs) =>
-      quotient(pairs.map(([, after]) => after)) -
-      quotient(pairs.map(([before]) => before)),
-    percentile,
-  );
+  }).distribution(pairs, difference);
+  const interval = bca.of({
+    distribution,
+    observed: difference(pairs),
+    jackknife: pairs.map((_, at) => difference(pairs.toSpliced(at, 1))),
+  });
 
   const verdict = comparison.verdict(...experiments, 'ndcg', {
     higherIsBetter: true,
@@ -777,9 +777,9 @@ test("a verdict's interval is the percentile interval of IidBootstrap on the pai
       resamples: verdict.resamples,
     },
     {
-      low: interval.low,
-      high: interval.high,
-      resamples: interval.resamples,
+      low: interval?.low,
+      high: interval?.high,
+      resamples: distribution.length,
     },
   );
 });
@@ -799,7 +799,7 @@ test('the p of a drawn permutation test is never 0: with no resample as extreme 
   const comparison = new PairedComparison({
     nResamples: 99,
     stream: () => () => 1,
-    interval: percentile,
+    interval: bca,
   });
 
   const verdict = comparison.verdict(
@@ -863,7 +863,7 @@ void test.each(
       const comparison = new PairedComparison({
         nResamples: 1999,
         stream: () => twoScripts(50, extreme),
-        interval: percentile,
+        interval: bca,
       });
 
       const verdict = comparison.verdict(
@@ -888,3 +888,65 @@ void test.each(
       );
     }),
 );
+
+test('a constant-rate win over tests of varied wholes is better: its ratios of sums differ only by floating-point noise, which is no spread of the distribution or the jackknife', () => {
+  const recall = (part: number, whole: number) => ({
+    ratios: new Map([['recall', new Ratio(part, whole)]]),
+  });
+  const wholes = Array.from(defaultRng(7).integers(1, 20, 100), Number);
+  const baseline = new Experiment();
+  const change = new Experiment();
+  for (const [at, whole] of wholes.entries()) {
+    baseline.add(`t${at}`, recall(0.5 * whole, whole), 1);
+    change.add(`t${at}`, recall(0.7 * whole, whole), 1);
+  }
+  const comparison = new PairedComparison({
+    nResamples: 2000,
+    stream: () => {
+      const rng = defaultRng(1);
+      return (n) => Number(rng.integers(0, n, 1)[0]);
+    },
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
+  });
+
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter: true },
+  );
+
+  assert.equal(verdict.result, 'better');
+  assert.equal(verdict.improvements, 100);
+  assert.equal(verdict.difference.low, verdict.difference.high);
+});
+
+test('two tests where one holds the only whole of the baseline are tested and inconclusive: the jackknife keeps one value, whose acceleration is 0', () => {
+  const recall = (part: number, whole: number) => ({
+    ratios: new Map([['recall', new Ratio(part, whole)]]),
+  });
+  const baseline = new Experiment();
+  const change = new Experiment();
+  baseline.add('t1', recall(1, 1), 1);
+  change.add('t1', recall(1, 2), 1);
+  baseline.add('t2', recall(0, 0), 1);
+  change.add('t2', recall(0, 1), 1);
+  const comparison = new PairedComparison({
+    nResamples: 50,
+    stream: () => {
+      const rng = defaultRng(1);
+      return (n) => Number(rng.integers(0, n, 1)[0]);
+    },
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
+  });
+
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter: true },
+  );
+
+  assert.equal(verdict.result, 'inconclusive');
+  assert.ok(verdict.difference.low < verdict.difference.high);
+});

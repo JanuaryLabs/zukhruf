@@ -952,6 +952,15 @@ test('logging.ts writes only the facts of the app: the level, the request id, th
   );
 });
 
+test('logging.ts declares no variable of Hono: @zukhruf/evlog/hono types log and requestId beside requestLogging()', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
+  assert.doesNotMatch(logging, /declare module|ContextVariableMap|evlog\/hono/);
+});
+
 test('env.ts declares no NODE_ENV, and a backend alone serves no UI', async () => {
   const tree = generatorTree();
 

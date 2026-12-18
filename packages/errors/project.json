@@ -1,0 +1,14 @@
+{
+  "name": "errors",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/errors/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": 0
+      }
+    }
+  }
+}

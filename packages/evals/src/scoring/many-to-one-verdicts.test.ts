@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   type AdjustedVerdict,
@@ -119,11 +119,7 @@ const scripted = (resamples: number, ...extreme: number[]) => {
       swapped += 1;
       return resample < count ? 0 : 1;
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
   return { comparison, counter };
 };
@@ -225,11 +221,7 @@ test('a change that is worse on its primary score, on 200 noisy tests, gets no c
     comparison: new PairedComparison({
       nResamples: 2000,
       stream: () => (n) => draws.integers(0, n, 1)[0] ?? Number.NaN,
-      interval: new PercentileInterval({
-        low: 0.025,
-        high: 0.975,
-        method: new Linear(),
-      }),
+      interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
     }),
   }).verdicts({
     baseline: { id: 'baseline', experiment: baseline },
@@ -1028,7 +1020,7 @@ test('the types refuse an open gate that is not better, a closed gate with a bet
     const bounded: AdjustedVerdict<'better'> = {
       ...open.primary,
       // @ts-expect-error A better score has a half-line from 0, not two bounds.
-      simultaneous: { bounds: 'both', level: 0.95, low: 0.1, high: 0.2 },
+      simultaneous: { bounds: 'both', alpha: 0.05, low: 0.1, high: 0.2 },
     };
     const halfLine: AdjustedVerdict<'inconclusive'> = {
       ...inconclusive,
@@ -1083,11 +1075,7 @@ const apart = (
         return resample < permutation ? 0 : 1;
       };
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
 };
 
@@ -1106,7 +1094,7 @@ test('one change and one score: its local level is 0.05, so its simultaneous int
     { result: primary.result, simultaneous: primary.simultaneous },
     {
       result: 'inconclusive',
-      simultaneous: { bounds: 'both', level: 0.95, low, high },
+      simultaneous: { bounds: 'both', alpha: 0.05, low, high },
     },
   );
   assert.deepEqual([low, high], [-1, 0.5]);
@@ -1201,9 +1189,12 @@ test('two changes that are not rejected each hold half of 0.05 at the end, so th
   const verdicts = new ManyToOneVerdicts({
     primary: higher('primary'),
     secondaries: [],
+    // 5 of the 81 bootstrap resamples are [a, a], which give −1: the BCa
+    // levels of the marginal interval leave them out, and those of the cut at
+    // 0.025 take them in.
     comparison: apart(
-      { bootstrap: 2, permutation: 40 },
-      { bootstrap: 2, permutation: 40 },
+      { bootstrap: 5, permutation: 40 },
+      { bootstrap: 5, permutation: 40 },
     ),
   }).verdicts({ baseline, changes });
 
@@ -1223,7 +1214,7 @@ test('two changes that are not rejected each hold half of 0.05 at the end, so th
     Array.from({ length: 2 }, () => ({
       result: 'inconclusive',
       marginal: [0.5, 0.5],
-      simultaneous: { bounds: 'both', level: 0.975, low: -1, high: 0.5 },
+      simultaneous: { bounds: 'both', alpha: 0.025, low: -1, high: 0.5 },
     })),
   );
 });
@@ -1251,7 +1242,7 @@ test('a rejected score that leaves the graph before the others has local level 0
     [
       ['worse', { bounds: 'high', high: 0 }],
       // A score that falls draws +1 from [a, a] and −0.5 from [a, b].
-      ['inconclusive', { bounds: 'both', level: 0.95, low: -0.5, high: 1 }],
+      ['inconclusive', { bounds: 'both', alpha: 0.05, low: -0.5, high: 1 }],
     ],
   );
 });
@@ -1284,7 +1275,7 @@ test('a secondary score behind a closed gate never gets weight: its simultaneous
     },
     {
       gate: 'closed',
-      primary: { bounds: 'both', level: 0.95, low: 0, high: 0 },
+      primary: { bounds: 'both', alpha: 0.05, low: 0, high: 0 },
       secondaries: [['inconclusive', { bounds: 'none' }]],
     },
   );

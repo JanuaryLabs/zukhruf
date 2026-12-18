@@ -3,12 +3,11 @@
 A store keeps the rows of one concept in a database: a model cache, a checkpoint, a lock lease. The host builds one `Database` for each database, and gives it to each store. The database owns the tables of every store in it: it applies them (or only checks them) once, under one lock, with one policy for the whole database. A store is one class for each concept, and it never names an engine.
 
 ```ts
-import { DatabaseSync } from 'node:sqlite';
-
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { ModelCacheStore } from '@zukhruf/model-middleware';
+import { open } from '@zukhruf/sqlite-open';
 
-const database = new SqliteDatabase(new DatabaseSync('cache.db'));
+const database = new SqliteDatabase(open('cache.db'));
 const cache = new ModelCacheStore(database, { table: 'model_cache' });
 await cache.get(['a']); // the first operation applies the table, then reads
 ```
@@ -21,8 +20,9 @@ Build one database for each database, where the host builds its connection. The 
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import { open } from '@zukhruf/sqlite-open';
 
-new SqliteDatabase(new DatabaseSync(path));
+new SqliteDatabase(open(path));
 new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'app' });
 new SqlServerDatabase(new SqlServerDataSource(login), { schema: 'dbo' });
 ```
@@ -186,6 +186,7 @@ The database throws no error class of its own. A drift is `SchemaDriftError` of 
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-each-engine-is-a-class-on-its-own-subpath-and-takes-the-connection-that-the-host-built.md): each engine is a class on its own subpath, and takes the connection that the host built.
-- [ADR 0002](./docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md): a database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks.
-- [ADR 0003](./docs/adr/0003-a-transaction-gives-its-work-a-database-bound-to-it-and-a-store-joins-it-with-in.md): a transaction gives its work a database bound to it, and a store joins it with `in`.
+- [ADR 0001](./docs/adr/0001-each-engine-is-a-class-on-its-own-subpath-and-takes-the-connection-that-the-host-built.md): each engine is a class on its own subpath, and takes the connection that the host built (amended by ADR 0004).
+- [ADR 0002](./docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md): a database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks (superseded in part by ADR 0004).
+- [ADR 0003](./docs/adr/0003-a-transaction-gives-its-work-a-database-bound-to-it-and-a-store-joins-it-with-in.md): a transaction gives its work a database bound to it, and a store joins it with `in` (superseded in part by ADR 0004).
+- [ADR 0004](./docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): a database over a data source reserves a connection, and a transaction gives its work a database of its own type (accepted, not built yet: [the paper](../sql/docs/paper/README.md), which spans `@zukhruf/sql` and this package).

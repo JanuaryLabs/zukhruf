@@ -62,6 +62,13 @@ The rule that gives a confidence interval from a bootstrap distribution, such as
 **Percentile interval**:
 The confidence interval that two quantiles of the bootstrap distribution give, both read with one quantile method. Its level is the high quantile minus the low one.
 
+**BCa interval**:
+The bias-corrected and accelerated confidence interval (Efron 1987), the default method of `scipy.stats.bootstrap`: two quantiles of the bootstrap distribution at levels moved by the bias, read from the share of the distribution below the observed statistic, and by the acceleration, read from the jackknife. It reads a **BCa estimate**: the distribution, the observed statistic and the jackknife. A distribution with no spread (numpy.allclose) gives its one value at both ends; a jackknife with no spread has no acceleration, which gives the bias-corrected interval; only an observed statistic beyond every resample leaves it with no interval (ADR 0010).
+_Avoid_: bias-corrected interval (the BC interval has no acceleration)
+
+**Jackknife**:
+The statistic of the data with one item left out, for each item in order. A paired bootstrap leaves out one pair at a time.
+
 **Difference interval**:
 The confidence interval of (change − baseline). It lies above 0 when the change is better on every likely resample, and below 0 when it is worse. `DifferenceInterval` also holds the observed difference: the difference that the data gives. The verdict that a caller reads from it stays with the caller.
 

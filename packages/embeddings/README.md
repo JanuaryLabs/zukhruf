@@ -9,23 +9,22 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 This project is an experiment. It uses `node:sqlite` and an embedding model of the [AI SDK](https://ai-sdk.dev). The package does not start a model or a server. Give it a model that is ready.
 
 ```sh
-npm install @zukhruf/embeddings @zukhruf/database ai @ai-sdk/openai-compatible
+npm install @zukhruf/embeddings @zukhruf/database @zukhruf/sqlite-open ai @ai-sdk/openai-compatible
 ```
 
 ```ts
-import { DatabaseSync } from 'node:sqlite';
-
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed } from 'ai';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
+import { open } from '@zukhruf/sqlite-open';
 
 const local = createOpenAICompatible({
   name: 'llama.cpp',
   baseURL: 'http://127.0.0.1:8080/v1',
 });
-using connection = new DatabaseSync('embeddings.sqlite');
+using connection = open('embeddings.sqlite');
 const collection = new Collection(new SqliteDatabase(connection), {
   model: local.embeddingModel('embeddinggemma'),
 });
@@ -77,11 +76,10 @@ A collection keeps two tables: `embedding_document` with an index of its publish
 Another program can write the vectors into its own table. A `VectorSearch` searches that table with the same rules as a collection. The table or view must have the columns `id` (text) and `vector`. Each `vector` must be a unit vector, as a BLOB of float32 values, little-endian, as `toSql` of `@zukhruf/vectors/sqlite` writes it ([ADR 0005](./docs/adr/0005-a-vector-search-reads-a-vector-table-of-unit-vectors.md)). Each call except a query without a date range also reads the column `published_at` (milliseconds since the Unix epoch). Thus a table of documents with no publish date supports a query without a date range ([ADR 0007](./docs/adr/0007-a-query-without-a-date-range-compares-every-document.md)).
 
 ```ts
-import { DatabaseSync } from 'node:sqlite';
-
 import { VectorSearch } from '@zukhruf/embeddings';
+import { open } from '@zukhruf/sqlite-open';
 
-using database = new DatabaseSync('listings.sqlite');
+using database = open('listings.sqlite');
 const search = new VectorSearch({ database, table: 'listing_vectors' });
 
 search.nearest('listing-42', { k: 10, withinDays: 30 });

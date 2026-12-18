@@ -10,6 +10,7 @@ import {
   simultaneousNotation,
 } from '../index.ts';
 import {
+  cannotReject,
   difference,
   fixed,
   kept,
@@ -33,7 +34,8 @@ const pairs = (size: number) => (size === 1 ? 'pair' : 'pairs');
 // the runs it is better than beyond chance; as PyTerrier's experiment with a
 // correction, a table gives each pair's difference, p and Holm-adjusted p,
 // with the pair's marginal interval and its simultaneous interval in the Holm
-// graph (ADR 0019).
+// graph (ADR 0019). Below the tables, a note names each pair whose test
+// cannot reject it at its local level, as "unicode61 against bm25".
 // The claim names each run that is better than another, the family when it
 // holds more than one pair, and counts the pairs with no difference and the
 // untested pairs (report ADR 0002).
@@ -149,6 +151,14 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
           'verdict',
         ],
         rows.map(pairRow),
+      ),
+      ...rows.flatMap(({ entry, first, second }) =>
+        'adjusted' in entry
+          ? cannotReject(
+              `${second.info.label} against ${first.info.label}`,
+              entry,
+            )
+          : [],
       ),
     ];
   }

@@ -7,19 +7,19 @@ import { type SimultaneousInterval, simultaneousNotation } from '../index.ts';
 void test.each(
   [
     {
-      interval: { bounds: 'both', level: 0.975, low: 0.001, high: 0.049 },
+      interval: { bounds: 'both', alpha: 0.025, low: 0.001, high: 0.049 },
       notation: '[+0.001, +0.049] at 97.5%',
     },
     {
-      interval: { bounds: 'both', level: 0.95 - 0.05, low: -0.25, high: 0 },
+      interval: { bounds: 'both', alpha: 0.05 + 0.05, low: -0.25, high: 0 },
       notation: '[-0.250, 0.000] at 90%',
     },
     {
-      interval: { bounds: 'both', level: 1 - 0.05 / 128, low: -0.1, high: 0.1 },
+      interval: { bounds: 'both', alpha: 0.05 / 128, low: -0.1, high: 0.1 },
       notation: '[-0.100, +0.100] at 99.96%',
     },
     {
-      interval: { bounds: 'both', level: 0.99995, low: -0.1, high: 0.1 },
+      interval: { bounds: 'both', alpha: 0.00005, low: -0.1, high: 0.1 },
       notation: '[-0.100, +0.100] at 99.995%',
     },
     { interval: { bounds: 'none' }, notation: '(−∞, ∞)' },

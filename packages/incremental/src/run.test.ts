@@ -89,7 +89,7 @@ function report(root: string, run: Work): Stage {
 }
 
 function pipelineOf(root: string, stages: readonly Stage[]): Pipeline {
-  return new Pipeline({ root, lock: lockName, conditions: [], stages });
+  return new Pipeline({ root, lock: lockName, stages });
 }
 
 // The events a run gave before it ended, and the error it ended with.
@@ -1024,7 +1024,6 @@ function holderSource(root: string): string {
     const pipeline = new Pipeline({
       root: ${JSON.stringify(root)},
       lock: ${JSON.stringify(lockName)},
-      conditions: [],
       stages: [{
         name: 'hold',
         trigger: 'automatic',

@@ -24,7 +24,7 @@ import {
   type Weighted,
 } from '@zukhruf/evals';
 import { AllPairs, MarkdownRenderer, Page } from '@zukhruf/evals/report';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 // A run of nDCG@10 on 12 queries: one sample per query, its score as
 // Ratio(value, 1), so the run's total is the mean over the queries.
@@ -77,11 +77,7 @@ const verdicts = new AllPairsVerdicts({
   comparison: new PairedComparison({
     nResamples: 2000,
     stream,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   }),
 }).verdicts([identified(logs[0]), identified(logs[1]), identified(logs[2])]);
 
@@ -127,5 +123,6 @@ Output:
 - **The page names each run by its label**, the `info.label` of its log, as `Verdicts` does.
 - **One section is one score.** `AllPairsVerdicts` has one score; a page that compares the runs on a second score adds a second `AllPairsVerdicts` and a second `AllPairs`.
 - **An untested pair is in the table with no difference and no p**, and leaves the family: the claim counts it as untested.
+- **A pair whose test cannot reject it gets a note below the tables.** When a pair's smallest possible p is above its local level, as with too few queries or resamples, its "no difference" says nothing, and a note led by the pair says so; here each pair's smallest p is 2 / 2001, so no note shows.
 - **Each pair draws from its own stream.** `PairedComparison` asks `stream` once for each pair, by the ids of its two runs and the score's name, so a fourth run or a second score moves no pair's verdict (#8224).
 - **With a baseline, use many-to-one.** When one run is the baseline and the others are changes, `ManyToOneVerdicts` and `Verdicts` test k pairs, not k(k − 1)/2 ([recipe](compare-many-changes-with-one-control.md)).

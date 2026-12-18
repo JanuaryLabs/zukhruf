@@ -57,7 +57,6 @@ export class Pipeline {
   readonly #graph: StageGraph;
   readonly #root: string;
   readonly #lock: RelativePath;
-  readonly #conditions: readonly string[];
   readonly #ordered: readonly Ordered[];
   readonly #names: readonly string[];
 
@@ -67,8 +66,6 @@ export class Pipeline {
     readonly root: string;
     /** The lock file; its file lock is `<lock>.lock`. */
     readonly lock: RelativePath;
-    /** The export conditions the process runs with. */
-    readonly conditions: readonly string[];
     readonly stages: readonly Stage[];
   }) {
     const problems: string[] = [];
@@ -87,7 +84,6 @@ export class Pipeline {
     this.#graph = graphOf(checked, order);
     this.#root = resolve(options.root);
     this.#lock = normalized(options.lock);
-    this.#conditions = options.conditions;
     this.#names = options.stages.map((stage) => stage.name);
     this.#ordered = orderedOf(checked, successors, order);
   }
@@ -101,7 +97,7 @@ export class Pipeline {
   async plan(selection: Selection = {}): Promise<Plan> {
     const roles = this.#roles(selection.targets);
     const lock = await readLock(join(this.#root, this.#lock), this.#lock);
-    const reader = new CodeReader(this.#conditions);
+    const reader = new CodeReader();
     const runs = new Set<number>();
     const steps: PlanStep[] = [];
     for (const [position, ordered] of this.#ordered.entries()) {
@@ -199,7 +195,7 @@ export class Pipeline {
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
     const lock = await readLock(lockPath, this.#lock);
-    const reader = new CodeReader(this.#conditions);
+    const reader = new CodeReader();
     const entries = await this.#entries(lock, reader);
     // A lock of format 1 is written in this format before any stage runs.
     if (lock.kind === 'versioned') await writeLock(lockPath, entries);

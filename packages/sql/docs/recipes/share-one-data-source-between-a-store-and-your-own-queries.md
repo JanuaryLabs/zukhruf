@@ -2,7 +2,7 @@
 
 **Use case.** A host copies messages into its own SQL Server table, and keeps its progress in the checkpoint store of `@zukhruf/checkpoint`. It also runs its own queries and transactions. Without this package, the host writes an adapter over mssql for the store, sets mssql's time limits, maps `RequestError.number` by hand, and checks `@@TRANCOUNT` before a rollback after `XACT_ABORT`. With it, one `SqlServerDataSource` serves the store and the host's own code.
 
-**What you need.** `SqlServerDataSource` and `SqlServerUniqueConstraintViolationError` of `@zukhruf/sql/sqlserver`, `SqlServerDatabase` of `@zukhruf/database/sqlserver`, `CheckpointStore` and `ConsumerGroup` of `@zukhruf/checkpoint`, and a SQL Server.
+**What you need.** `SqlServerDataSource` of `@zukhruf/sql/mssql`, `SqlServerUniqueConstraintViolationError` of `@zukhruf/sql/sqlserver`, `SqlServerDatabase` of `@zukhruf/database/sqlserver`, `CheckpointStore` and `ConsumerGroup` of `@zukhruf/checkpoint`, and a SQL Server.
 
 ## The steps
 
@@ -35,10 +35,8 @@ import {
   type Format,
 } from '@zukhruf/checkpoint';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import {
-  SqlServerDataSource,
-  SqlServerUniqueConstraintViolationError,
-} from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { SqlServerUniqueConstraintViolationError } from '@zukhruf/sql/sqlserver';
 
 type Position = { readonly above: number };
 const positionFormat: Format<Position> = {

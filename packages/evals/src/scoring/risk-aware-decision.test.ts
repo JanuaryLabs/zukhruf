@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 import {
   type DecisionRule,
@@ -42,11 +42,7 @@ test('RiskAwareDecision decides one change against its baseline experiment, each
       const generator = defaultRng(31957);
       return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   });
   const rule = {
     success: ['recall'],

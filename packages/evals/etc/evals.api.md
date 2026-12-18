@@ -4,11 +4,11 @@
 
 ```ts
 
+import { BcaInterval } from '@zukhruf/statistics';
 import { BootstrapInterval } from '@zukhruf/statistics';
 import { ConfidenceInterval } from '@zukhruf/statistics';
 import { ConfidenceIntervalMethod } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
-import { PercentileInterval } from '@zukhruf/statistics';
 
 // Warning: (ae-forgotten-export) The symbol "Decided" needs to be exported by the entry point index.d.ts
 //
@@ -472,7 +472,7 @@ export class PairedComparison {
     constructor(input: {
         readonly nResamples: number;
         readonly stream: (compared: Compared) => (n: number) => number;
-        readonly interval: PercentileInterval;
+        readonly interval: BcaInterval;
     });
     // (undocumented)
     draw(baseline: IdentifiedExperiment, change: IdentifiedExperiment, name: string, input: {
@@ -801,7 +801,7 @@ export class Totals {
 // @public (undocumented)
 export type TwoSidedInterval = {
     readonly bounds: 'both';
-    readonly level: number;
+    readonly alpha: number;
     readonly low: number;
     readonly high: number;
 } | {

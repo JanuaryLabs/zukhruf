@@ -36,7 +36,7 @@ const mutex = new Mutex(
 );
 ```
 
-`session` is a `PostgresQueryable` of [`@zukhruf/sql/postgres`](../../../sql/README.md), such as a `NodePostgresQueryable` or `PostgresJsQueryable` over the host's driver: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
+`session` is a `PostgresQueryable` of [`@zukhruf/sql/postgres`](../../../sql/README.md), such as a `NodePostgresQueryable` of `@zukhruf/sql/pg`, or a `PostgresJsQueryable` (over a pool) or `PostgresJsReservedQueryable` (over a reserved connection) of `@zukhruf/sql/postgres-js`: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
 
 ## Why
 

@@ -348,7 +348,7 @@ The fixture's own pools and connections have a connect limit of 10 s, the MariaD
 A `SqlServer` handle gives `config`, the connection options of its database: `server`, `port`, `user`, `password`, `database` and `options: { encrypt: false, trustServerCertificate: true }`. `new SqlServerDataSource(database.config)` of `@zukhruf/sql` and `new sql.ConnectionPool(database.config)` of `mssql` take it as it is ([ADR 0052](./docs/adr/0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md)). The test owns each client it builds: declare it after the handle, so `await using` closes it before the handle's disposal drops the database.
 
 ```ts
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 const sqlServer = new SqlServer({ environment: process.env });
@@ -385,7 +385,8 @@ A container that runs says "The container is running." The engine removes a shar
 `database.login()` creates a login of the server for the test, with a user of the same name in the handle's database that has no permission. It gives `user`, `password` and `config`, the database's `config` with the login's user and password. The test grants what it needs over its own connection of `database.config`, with `quoteIdentifier(login.user)` of `@zukhruf/sql`, then connects with `login.config` ([ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md)):
 
 ```ts
-import { SqlServerDataSource, quoteIdentifier } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 const sqlServer = new SqlServer({ environment: process.env });

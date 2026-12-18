@@ -1,5 +1,7 @@
 # One package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath
 
+Superseded in part on 2026-12-18 (#9214) by [ADR 0020](./0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md) for where the clients live: the engine subpaths `./sqlserver` and `./postgres` give the ports, and each client over a driver has a subpath named after its driver, `./mssql`, `./pg` and `./postgres-js`.
+
 Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the dependency is `mssql`, not `tedious` and `tarn`. zukhruf's `eslint.config.mjs` turns `no-mssql` off for this package, and `no-tedious` holds everywhere.
 
 Amended on 2026-12-10 (1a04b038): `no-tedious` is off in zukhruf's `eslint.config.mjs` for two test files that drive tedious itself: this package's `src/sqlserver/sqlserver-data-source.test.ts`, which proves that `mapDriverError` reads tedious's own errors, and mutex's `src/testing/subjects/sqlserver.ts`, its lease session over a tedious `Connection`. The package's code still imports no tedious.

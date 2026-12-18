@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import {
-  NodePostgresQueryable,
-  type PostgresQueryable,
-} from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
+import type { PostgresQueryable } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 
 import {
@@ -281,7 +279,7 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
   await inSmallHeap(largeCommit, 24, {
     DATABASE: '@zukhruf/database/postgres',
     PG: import.meta.resolve('pg'),
-    SQL: '@zukhruf/sql/postgres',
+    SQL: '@zukhruf/sql/pg',
     CONNECTION: database.connectionString,
     KEYS: String(keys),
     SIZE: String(size),
@@ -355,7 +353,7 @@ test('a scan of a map state larger than the heap reads every value in a heap of 
   await inSmallHeap(largeScan, 48, {
     DATABASE: '@zukhruf/database/postgres',
     PG: import.meta.resolve('pg'),
-    SQL: '@zukhruf/sql/postgres',
+    SQL: '@zukhruf/sql/pg',
     CONNECTION: database.connectionString,
     KEYS: String(keys),
     SIZE: String(size),

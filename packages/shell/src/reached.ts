@@ -79,7 +79,7 @@ export interface Script {
   readonly text: string;
   /** The language the script was parsed in. */
   readonly variant: ShellVariant;
-  /** 0 for the line; +1 for each shell that a command starts. eval, trap's action, alias, an array in the program's place and env -S keep the depth. */
+  /** 0 for the line; +1 for each shell that a command starts. eval, trap's action, alias and an array in the program's place keep the depth. */
   readonly depth: number;
   /** Where the script starts to run. */
   readonly place: Place;
@@ -333,9 +333,17 @@ export interface UnwalkedScript {
    * `NPM_CONFIG_*`, with `_` or `-`: script-shell, node-options, editor),
    * or `call` with no command; or pnpm exec, whose environment may set node-options
    * (`pnpm_config_node_options` or `PNPM_CONFIG_NODE_OPTIONS`) (ADR 0006).
+   * `unread-shell`: a shell whose language the walk does not read (csh, tcsh, pwsh, nu…)
+   * starts with words after its name, which may give it a script (`-c` text, a script
+   * file), or with a script fed to its stdin; the walk does not read its options either,
+   * so any word after its name counts (ADR 0003).
    */
   readonly reason:
-    'depth' | 'unknown-text' | 'unknown-option' | 'npm-environment';
+    | 'depth'
+    | 'unknown-text'
+    | 'unknown-option'
+    | 'npm-environment'
+    | 'unread-shell';
   /** The command that would run the script (eval, bash -c, ssh…). */
   readonly by: ProgramCommand;
 }

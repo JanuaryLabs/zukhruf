@@ -13,6 +13,7 @@ import { isErrno } from '@zukhruf/fs';
 
 import { fileFingerprint, posixPath } from './fingerprint.ts';
 import { isRecord } from './guards.ts';
+import { processConditions } from './process-conditions.ts';
 import type { RelativePath } from './stage.ts';
 import type { Reason } from './status.ts';
 
@@ -54,12 +55,12 @@ export class CodeReader {
   // package overlap.
   readonly #packages = new Map<string, string>();
 
-  // The resolver resolves as Node's ESM loader does: the process's
-  // conditions with Node's own, a relative specifier with its extension, and
+  // The resolver resolves as Node's ESM loader does in this process: the
+  // conditions of its imports, a relative specifier with its extension, and
   // the legacy main of a package without exports, which looks up index files.
-  constructor(conditions: readonly string[]) {
+  constructor() {
     this.resolver = new ResolverFactory({
-      conditionNames: [...conditions, 'node', 'import', 'module-sync'],
+      conditionNames: [...processConditions()],
       mainFields: ['main'],
       extensions: ['.js', '.json', '.node'],
       fullySpecified: true,

@@ -1,7 +1,8 @@
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
-import { SqlServerDataSource, type SqlServerRow } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import type { SqlServerRow } from '@zukhruf/sql/sqlserver';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 

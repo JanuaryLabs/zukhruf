@@ -2,7 +2,7 @@
 
 Each host wrote the mssql code behind the driver-free ports of the zukhruf stores: 11 adapters, 12 pools, 9 timeout settings, 7 error classifiers and 5 cancel paths in 4 repos. A fix reached some copies only, such as the rule that a rollback after `XACT_ABORT` checks `@@TRANCOUNT` first. This package owns the ports and the client, so no host writes one.
 
-`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg, its error classes and `quoteIdentifier`. `./sqlite` gives SQLite's `quoteIdentifier` and imports nothing ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The name follows Go's `database/sql`.
+`./sqlserver` gives the port that the stores call, a class per SQL Server error kind and `quoteIdentifier`. `./mssql` gives a SQL Server client built on mssql: a data source and a transaction, each implementing that port. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call and the error classes ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, its error classes and `quoteIdentifier`; `./postgres-js` and `./pg` give adapters of the port over the host's postgres.js or pg. `./sqlite` gives SQLite's `quoteIdentifier` and imports nothing ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The name follows Go's `database/sql`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -12,14 +12,14 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/sql mssql
 ```
 
-The package installs no driver. `./sqlserver` runs on the host's mssql, and `./postgres` on its postgres.js or pg. `./sqlite` needs none.
+The package installs no driver. `./mssql` runs on the host's mssql, `./postgres-js` on its postgres.js and `./pg` on its pg. `./sqlserver`, `./postgres` and `./sqlite` need none, and their declarations name no driver type, so a host type-checks them with no driver installed ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)).
 
 This program makes a data source and gives it to a database of [`@zukhruf/database`](../database/README.md), and the checkpoint store takes the database. The database takes the port, `SqlServerQueryable`, and the data source implements it. The options are mssql's config. `await using` closes every connection at the end of the block.
 
 ```ts title="checkpoints.ts"
 import { CheckpointStore } from '@zukhruf/checkpoint';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using dataSource = new SqlServerDataSource({
   server: 'localhost',
@@ -116,7 +116,7 @@ await dataSource.transaction(
 
 A `#temp` table does not stay between two calls, in a transaction too: each call is its own `sp_executesql`.
 
-Decided: the package exposes no `batch`. A `#temp` table lives inside one `query` call, in a transaction too: each call is its own `sp_executesql` (probed 2026-12-10 on SQL Server 2025 CU11: a `#temp` table made by `query` is gone at the next call of the same transaction; one made by `batch` outlives the commit and reaches the next borrower, since mssql resets nothing). One statement text can create, fill and read a `#temp` table. Work that stages rows across calls stages them in a real table of its own schema, which also survives a KILL; elt #7707 moves its stage there (elt migration item).
+Decided: the data source and its transactions expose no `batch`. A `#temp` table lives inside one `query` call, in a transaction too: each call is its own `sp_executesql` (probed 2026-12-10 on SQL Server 2025 CU11: a `#temp` table made by `query` is gone at the next call of the same transaction; one made by `batch` outlives the commit and reaches the next borrower, since mssql resets nothing). One statement text can create, fill and read a `#temp` table. Work that stages rows across calls stages them in a real table of its own schema, which also survives a KILL; elt #7707 moves its stage there (elt migration item). Only a connection that `reserve()` lends gets `batch`, since its release resets the session, and a session the server cannot reset ends there ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md); see [Lend one connection](#lend-one-connection)).
 
 ## Stream rows
 
@@ -213,14 +213,14 @@ database.exec(`CREATE TABLE ${quoteIdentifier('a"b')} (v)`);
 
 ## Use the Postgres ports
 
-`./postgres` gives `PostgresQueryable`, the same port for Postgres, and two adapters over the host's own driver. The host installs `postgres` or `pg` ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).
+`./postgres` gives `PostgresQueryable`, the same port for Postgres. `./postgres-js` and `./pg` each give an adapter over the host's own driver. The host installs `postgres` or `pg` ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).
 
 ```ts
 import postgres from 'postgres';
 
 import { CheckpointStore } from '@zukhruf/checkpoint';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
-import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
+import { PostgresJsQueryable } from '@zukhruf/sql/postgres-js';
 
 const sql = postgres(process.env.DATABASE_URL ?? '');
 const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
@@ -229,13 +229,13 @@ const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
 const store = new CheckpointStore(database);
 ```
 
-With pg, use `new NodePostgresQueryable(pool)` over the host's `Pool`. `postgres`, `pg` and `@types/pg` are optional peers: the host installs the driver it uses, and the adapter imports only its types, so the package and the host share one copy of the driver.
+With pg, use `new NodePostgresQueryable(pool)` of `@zukhruf/sql/pg` over the host's `Pool`. `postgres`, `pg` and `@types/pg` are optional peers: the host installs the driver it uses, and the adapter imports only its types, so the package and the host share one copy of the driver.
 
-`PostgresJsQueryable` also takes a connection that the host reserved with `sql.reserve()`. Every call and every transaction then runs on that connection, so each sees its TEMP tables, its settings and its session locks. The host reserves the connection and releases it ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)).
+`PostgresJsReservedQueryable` of `@zukhruf/sql/postgres-js` takes a connection that the host reserved with `sql.reserve()`. Every call and every transaction runs on that connection, so each sees its TEMP tables, its settings and its session locks. The host reserves the connection and releases it ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)). It lends no connection: `reserve()` is on `PostgresJsQueryable`, over the pool ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)).
 
 ```ts
 await using reserved = await sql.reserve();
-const queryable = new PostgresJsQueryable(reserved);
+const queryable = new PostgresJsReservedQueryable(reserved);
 await queryable.query('CREATE TEMP TABLE staged (id int)', []);
 await queryable.transaction(async (transaction) => {
   await transaction.query('INSERT INTO staged (id) VALUES ($1)', [1]);
@@ -274,79 +274,117 @@ A call whose signal already aborted rejects with its reason and sends nothing. I
 
 An error that Postgres sent is a `PostgresError`, or one of its kinds, with `sqlState` and `isTransient`. A connection that the network ended under a call is `PostgresConnectionClosedError`: pg's `ECONNRESET`, as Prisma's pg adapter maps it, and postgres.js's `CONNECTION_CLOSED`. So is a call after the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when `sql.end({ timeout })` ran out. And so is a call of `NodePostgresQueryable` after the host called `pool.end()`, with pg-pool's error as its cause.
 
+## Lend one connection
+
+Some work needs one session between calls: a session advisory lock, a `SET`, a TEMP table, or SQL Server's `EXECUTE AS … WITH NO REVERT`. `reserve()` takes one connection of the pool and lends it to the caller alone, until it releases or destroys it ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). `PostgresJsQueryable` and `NodePostgresQueryable` implement `PostgresDataSource`, the port with `reserve`; `SqlServerDataSource` has it too. `await using` releases the connection:
+
+```ts
+{
+  await using connection = await dataSource.reserve({ signal });
+  await connection.query('SELECT pg_advisory_lock($1::bigint)', [lock]);
+  // …
+  await connection.query('SELECT pg_advisory_unlock($1::bigint)', [lock]);
+} // released: back to the pool as it is
+```
+
+- An abort while `reserve` waits for a connection rejects with `signal.reason`; a connection that comes later goes back to the pool.
+- Each call and each transaction of the connection runs on its session. A call after `release()` or `destroy()` rejects with `PostgresConnectionClosedError` or `SqlServerConnectionClosedError`. A second `release()` or `destroy()` does nothing.
+- `ended` aborts, with that error, when the server or the network ends the connection while it is lent. pg tells it at once. postgres.js 4.3.0 gives no event for one connection, so on `PostgresJsQueryable` `ended` aborts at the first call that finds the connection closed.
+- `destroy()` ends the connection, also while a statement runs, and the server drops its locks and settings. pg removes the client from its pool, and a backend that runs a statement is ended with `pg_terminate_backend` from another client of the pool. postgres.js has no destroy: the connection's running calls get a cancel, and the connection ends its own backend with `pg_terminate_backend(pg_backend_pid())`, which a role may run on its own backend.
+- On Postgres, `release()` gives the connection back as it is, as pg, postgres.js and pgxpool do: a session that still holds a lock or a setting is the borrower's to undo first, or to `destroy()`. A connection with a statement running or a transaction open is destroyed instead.
+- On SQL Server, `release()` resets the session first (sp_reset_connection, as tedious's `reset` sends it, which applies the package's login settings, `XACT_ABORT ON`, again), as SqlClient resets each pooled connection. A connection with a call running or a transaction open, or whose session the server cannot reset, as after `EXECUTE AS … WITH NO REVERT`, is destroyed: mssql's pool would lend it again.
+
+A SQL Server connection has `batch(sql)`: one ad hoc batch, with no parameters and not in `sp_executesql`, so a `SET` option, a `#temp` table and `EXECUTE AS` stay on the session until `release()`. It gives the rows of each result set. `query` still runs in `sp_executesql`; `query`, `stream` and `transaction` see the session. The calls run one at a time, in call order. A call while a stream of the connection is open, or while a transaction of the connection runs, is a `TypeError`: run it on the transaction, as SqlClient refuses a command without the transaction of its connection.
+
+```ts
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+
+{
+  await using connection = await dataSource.reserve({ signal });
+  await connection.batch(`EXECUTE AS USER = N'reader' WITH NO REVERT`);
+  await connection.batch('SET SHOWPLAN_XML ON');
+  const [plans] = await connection.batch(sql);
+} // the reset fails after NO REVERT, so the connection ends
+```
+
+The SQL Server connection runs the package's statement and transaction code over mssql's internal parent contract (`acquire`, `release`, `config`, `connected`), as mssql's own `Transaction` does. Its tests run on the mssql that the peer range installs.
+
+`PostgresJsReservedQueryable`, over a connection that the host reserved itself, lends none, and a reserved connection lends none either.
+
 ## Errors
 
-| Error                                                                       | When                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SqlServerUniqueConstraintViolationError`                                   | A duplicate key: 2601, 2627, 1505.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `SqlServerForeignKeyConstraintViolationError`                               | A foreign key refuses the change: 547.                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `SqlServerNullConstraintViolationError`                                     | A `NULL` in a `NOT NULL` column: 515.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `SqlServerTableDoesNotExistError`                                           | The table or view is not there: 208.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `SqlServerColumnNotFoundError`                                              | The column is not there: 207.                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `SqlServerTransactionWriteConflictError`                                    | The server chose this transaction as the deadlock victim: 1205.                                                                                                                                                                                                                                                                                                                                                                                      |
-| `SqlServerTransactionAlreadyClosedError`                                    | A commit or a rollback with no open transaction: 3902, 3903, 3971.                                                                                                                                                                                                                                                                                                                                                                                   |
-| `SqlServerAuthenticationFailedError`                                        | The server refused the login: 18456, or the reason of 18470 (the login is disabled), 18486 (locked out), 18487 (its password expired) or 18488 (its password must change).                                                                                                                                                                                                                                                                           |
-| `SqlServerDatabaseDoesNotExistError`                                        | The database cannot be opened: 4060.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `SqlServerDatabaseAlreadyExistsError`                                       | `CREATE DATABASE` of a name that exists: 1801.                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `SqlServerTooManyConnectionsError`                                          | The server has no free connection: 5828.                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `SqlServerLengthMismatchError`                                              | A value is too long for its column: 2628.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `SqlServerInconsistentColumnDataError`                                      | A value cannot convert to `uniqueidentifier`: 8169.                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `SqlServerValueOutOfRangeError`                                             | A value is out of range for its type, such as an arithmetic overflow: Prisma's 57 numbers, from 108 to 9839 ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).                                                                                                                                                                                                             |
-| `SqlServerLockTimeoutError`                                                 | The lock timeout of the session passed: 1222.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262, or 300, which SQL Server 2022 and later send before 297 for a server permission such as `VIEW SERVER PERFORMANCE STATE`.                                                                                                                                                                                                                                                                                 |
-| `SqlServerError`                                                            | Any other number that SQL Server sent. The base class of the kinds above. When the server sends several errors for one statement, the first gives the class and the number, as SqlClient's `SqlException.Number` does; `cause` is mssql's error of the last one, and its `precedingErrors` holds the earlier ones. A host's own adapter over tedious or mssql gets the same classes from `mapDriverError(error)`.                                    |
-| `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's or tedious's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again.                                                                                                                                                                               |
-| `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                                                                                                                                                                                                  |
-| `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters on SQL Server, longer than 63 bytes in UTF-8 on Postgres, or holding a NUL on SQLite.                                                                                                                                                                                                                                                                                                        |
-| `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`. A COMMIT that Postgres answers with ROLLBACK, in a transaction over a reserved connection, gives `PostgresError` 25P02. A host's own adapter over pg or postgres.js gets the same classes from `mapDriverError(error)`. |
-| `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`. Or the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when the timeout of `sql.end` ran out. Or the host ended pg's pool: pg-pool's "Cannot use a pool after calling end on the pool", which carries no code, so `NodePostgresQueryable` maps it by its pool's state.                |
+| Error                                                                       | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SqlServerUniqueConstraintViolationError`                                   | A duplicate key: 2601, 2627, 1505.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `SqlServerForeignKeyConstraintViolationError`                               | A foreign key refuses the change: 547.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `SqlServerNullConstraintViolationError`                                     | A `NULL` in a `NOT NULL` column: 515.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `SqlServerTableDoesNotExistError`                                           | The table or view is not there: 208.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `SqlServerColumnNotFoundError`                                              | The column is not there: 207.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `SqlServerTransactionWriteConflictError`                                    | The server chose this transaction as the deadlock victim: 1205.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `SqlServerTransactionAlreadyClosedError`                                    | A commit or a rollback with no open transaction: 3902, 3903, 3971.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `SqlServerAuthenticationFailedError`                                        | The server refused the login: 18456, or the reason of 18470 (the login is disabled), 18486 (locked out), 18487 (its password expired) or 18488 (its password must change).                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `SqlServerDatabaseDoesNotExistError`                                        | The database cannot be opened: 4060.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `SqlServerDatabaseAlreadyExistsError`                                       | `CREATE DATABASE` of a name that exists: 1801.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `SqlServerTooManyConnectionsError`                                          | The server has no free connection: 5828.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `SqlServerLengthMismatchError`                                              | A value is too long for its column: 2628.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `SqlServerInconsistentColumnDataError`                                      | A value cannot convert to `uniqueidentifier`: 8169.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `SqlServerValueOutOfRangeError`                                             | A value is out of range for its type, such as an arithmetic overflow: Prisma's 57 numbers, from 108 to 9839 ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).                                                                                                                                                                                                                                                                                                                                     |
+| `SqlServerLockTimeoutError`                                                 | The lock timeout of the session passed: 1222.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `SqlServerPermissionDeniedError`                                            | The login has no permission: 229, 230, 262, or 300, which SQL Server 2022 and later send before 297 for a server permission such as `VIEW SERVER PERFORMANCE STATE`.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `SqlServerError`                                                            | Any other number that SQL Server sent. The base class of the kinds above. When the server sends several errors for one statement, the first gives the class and the number, as SqlClient's `SqlException.Number` does; `cause` is mssql's error of the last one, and its `precedingErrors` holds the earlier ones. A host's own adapter over tedious or mssql gets the same classes from `mapDriverError(error)`.                                                                                                                                                            |
+| `SqlServerConnectionClosedError`                                            | The server or the network ended the session: mssql's or tedious's `ESOCKET`, `ECONNCLOSED`, `ECONNRESET` or `EINVALIDSTATE`, or the server's 596, "the session is in the kill state". Which one comes depends on when a KILL lands. The package does not borrow again. Also a call of a reserved connection after `release()` or `destroy()`, and `ended.reason` of one whose session the server or the network ended.                                                                                                                                                       |
+| `SqlServerDatabaseNotReachableError`                                        | A connect reached no server: mssql's `ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, or `ELOGIN` with no server number (Prisma kind `DatabaseNotReachable`).                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `TypeError`                                                                 | A call of a reserved SQL Server connection while a stream of it is open or a transaction of it runs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `signal.reason`                                                             | The caller's signal aborted the call.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `RangeError`                                                                | `quoteIdentifier` got a name longer than 128 characters on SQL Server, longer than 63 bytes in UTF-8 on Postgres, or holding a NUL on SQLite.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `PostgresError` and its kinds (`PostgresUniqueConstraintViolationError`, …) | An error that Postgres sent, by SQLSTATE ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). A SQLSTATE with no kind gives `PostgresError`. A COMMIT that Postgres answers with ROLLBACK, in a transaction over a reserved connection, gives `PostgresError` 25P02. A host's own adapter over pg or postgres.js gets the same classes from `mapDriverError(error)`.                                                                                                                         |
+| `PostgresConnectionClosedError`                                             | The network ended the connection under a call: pg's `ECONNRESET` (Prisma kind `ConnectionClosed`), or postgres.js's `CONNECTION_CLOSED`. Or the host ended postgres.js: `CONNECTION_ENDED`, or `CONNECTION_DESTROYED` when the timeout of `sql.end` ran out. Or the host ended pg's pool: pg-pool's "Cannot use a pool after calling end on the pool", which carries no code, so `NodePostgresQueryable` maps it by its pool's state. Also a call of a reserved connection after `release()` or `destroy()`, and `ended.reason` of one that the server or the network ended. |
 
 A login that the server refuses carries its number, 18456, or 18470, 18486, 18487 or 18488 when the server names the reason, and gives `SqlServerAuthenticationFailedError`: at the first connect, and at each new connection that a later call needs, as after the login was disabled. A connect that reaches no server (`ETIMEOUT`, `EINSTLOOKUP`, `ESOCKET` before the login, `ELOGIN` with no server number) gives `SqlServerDatabaseNotReachableError` (Prisma kind `DatabaseNotReachable`), a class of its own that extends `Error`, as `SqlServerConnectionClosedError` does: the server sent no number.
 
 ## What the package does not do
 
 - **It does not retry.** The caller decides. SqlClient ships its retry off, and EF Core's execution strategy is above the driver ([ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md)).
-- **It does not pin a connection.** On SQL Server, work that needs one session runs in `transaction()` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). On Postgres, the host can reserve one and give it to `PostgresJsQueryable` ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)).
-- **It does not reset a session.** mssql has no reset. Each statement runs inside `sp_executesql`, and the package has no `batch` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)).
+- **It does not reset a Postgres session.** `release()` gives a Postgres connection back as it is; the borrower that changed the session destroys it ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). Only a reserved SQL Server connection resets at release, and only it has `batch`: the data source and its transactions run each statement inside `sp_executesql` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)).
 - **It does not make savepoints.** No consumer rolls back part of a transaction, and under `XACT_ABORT ON` a SQL error dooms the whole transaction ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)).
 - **It does not take a typed value.** mssql's type for each JavaScript type applies. A typed value waits for a consumer that asks first.
 - **It does not do Always Encrypted.** tedious, the driver under mssql, does not support it.
 - **It does not read CDC.** CDC is plain T-SQL over `cdc.fn_cdc_get_*`, which `query` runs.
 - **It does not build queries and is not an ORM.** A store writes its SQL.
-- **It does not bulk copy, take table-valued parameters or give more than one result set yet.** Each waits for a consumer that asks first. `stream` gives the first result set, as `query` does ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)).
+- **It does not bulk copy or take table-valued parameters yet, and `query` gives one result set.** Each waits for a consumer that asks first. `stream` gives the first result set, as `query` does, and only `batch` of a reserved SQL Server connection gives each result set ([ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md)).
 - **It does not set a request time limit.** The caller's signal bounds the work ([ADR 0008](./docs/adr/0008-every-call-and-every-borrow-takes-a-signal-and-no-request-has-a-time-limit.md)).
 
 ## Who uses it
 
-| Consumer                    | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Record                                                                                                                                                           |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@zukhruf/checkpoint`       | Its one `CheckpointStore` takes a `SqlServerDatabase` or `PostgresDatabase` of `@zukhruf/database`, which take these ports (root ADR 0016); its SQL Server driver quotes names with `quoteIdentifier` (#9096).                                                                                                                                                                                                                                                                                                 |
-| `@zukhruf/schema-drift`     | Takes the ports in place of its own session types; reads with `Pick<SqlServerQueryable, 'query'>`; knows a missing ledger by `SqlServerTableDoesNotExistError` and `PostgresTableDoesNotExistError`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                                                                                      | #6882; [schema-drift ADR 0015](../schema-drift/docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md) |
-| `@zukhruf/retrieval`        | Takes `Pick<SqlServerQueryable, 'query'>` and `Pick<PostgresQueryable, 'query'>`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                                                                                                                                                                                                         | #6882                                                                                                                                                            |
-| `@zukhruf/model-middleware` | Takes `Pick<SqlServerQueryable, 'query'>`; quotes names with `quoteIdentifier` (#9096).                                                                                                                                                                                                                                                                                                                                                                                                                        | #6882                                                                                                                                                            |
-| `@zukhruf/database`         | Takes `PostgresQueryable` and `SqlServerQueryable` (and their isolation levels) and runs each database's `transaction(work)` through the queryable's `transaction`.                                                                                                                                                                                                                                                                                                                                            |
-| `@zukhruf/vectors`          | Its tests use `SqlServerDataSource` in place of mssql; it takes no port.                                                                                                                                                                                                                                                                                                                                                                                                                                       | #6882                                                                                                                                                            |
-| `@zukhruf/mutex`            | Quotes names with `quoteIdentifier`; its Postgres store reads through `PostgresQueryable`. Its lease port stays its own, and its check over it throws `mapDriverError(error)` of each engine.                                                                                                                                                                                                                                                                                                                  | mutex ADR 0035                                                                                                                                                   |
-| elt                         | `new SqlServerDataSource(…)` in place of the SDK's mssql pools, and `transaction()` in place of its pinned session; `stream` for its reads of whole tables and of `CHANGETABLE`; `PostgresJsQueryable` for its destination, over the load's reserved connection for its checkpoints. A load stages in a real table of its own schema in place of a `#temp` table (#7707). Quotes Postgres names with `quoteIdentifier` of `./postgres` (#8660); its four hosts of `./sqlserver` list mssql themselves (#8654). | elt #7707, #7665, #5434, #7827, #7826 (elt 54c74a9e), #8660, #8654 (elt d1c0323f)                                                                                |
-| deepagents                  | `new SqlServerDataSource(…)` in place of `sqlServerSession(pool)`; `NodePostgresQueryable` for its pg store.                                                                                                                                                                                                                                                                                                                                                                                                   | deepagents #7061, #5074                                                                                                                                          |
-| datahub                     | `new SqlServerDataSource(…)` in place of its 3 mssql pool sites.                                                                                                                                                                                                                                                                                                                                                                                                                                               | datahub #2320                                                                                                                                                    |
-| text2sql                    | `new SqlServerDataSource(…)` in place of its pool manager.                                                                                                                                                                                                                                                                                                                                                                                                                                                     | text2sql #134, #552                                                                                                                                              |
+| Consumer                    | How                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Record                                                                                                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@zukhruf/checkpoint`       | Its one `CheckpointStore` takes a `SqlServerDatabase` or `PostgresDatabase` of `@zukhruf/database`, which take these ports (root ADR 0016); its SQL Server driver quotes names with `quoteIdentifier` (#9096).                                                                                                                                                                                                                                                                                                                                                          |
+| `@zukhruf/schema-drift`     | Takes the ports in place of its own session types; reads with `Pick<SqlServerQueryable, 'query'>`; knows a missing ledger by `SqlServerTableDoesNotExistError` and `PostgresTableDoesNotExistError`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                                                                                                                                               | #6882; [schema-drift ADR 0015](../schema-drift/docs/adr/0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md) |
+| `@zukhruf/retrieval`        | Takes `Pick<SqlServerQueryable, 'query'>` and `Pick<PostgresQueryable, 'query'>`; quotes names with `quoteIdentifier`.                                                                                                                                                                                                                                                                                                                                                                                                                                                  | #6882                                                                                                                                                            |
+| `@zukhruf/model-middleware` | Takes `Pick<SqlServerQueryable, 'query'>`; quotes names with `quoteIdentifier` (#9096).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | #6882                                                                                                                                                            |
+| `@zukhruf/database`         | Takes `PostgresQueryable` and `SqlServerQueryable` (and their isolation levels) and runs each database's `transaction(work)` through the queryable's `transaction`.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `@zukhruf/vectors`          | Its tests use `SqlServerDataSource` in place of mssql; it takes no port.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | #6882                                                                                                                                                            |
+| `@zukhruf/mutex`            | Quotes names with `quoteIdentifier`; its Postgres store reads through `PostgresQueryable`. Its lease port stays its own, and its check over it throws `mapDriverError(error)` of each engine.                                                                                                                                                                                                                                                                                                                                                                           | mutex ADR 0035                                                                                                                                                   |
+| elt                         | `new SqlServerDataSource(…)` in place of the SDK's mssql pools, and `transaction()` in place of its pinned session; `stream` for its reads of whole tables and of `CHANGETABLE`; `PostgresJsQueryable` for its destination, and over the load's reserved connection for its checkpoints, which becomes `PostgresJsReservedQueryable` (#9192). A load stages in a real table of its own schema in place of a `#temp` table (#7707). Quotes Postgres names with `quoteIdentifier` of `./postgres` (#8660); its four hosts of `./sqlserver` list mssql themselves (#8654). | elt #7707, #7665, #5434, #7827, #7826 (elt 54c74a9e), #8660, #8654 (elt d1c0323f)                                                                                |
+| deepagents                  | `new SqlServerDataSource(…)` in place of `sqlServerSession(pool)`; `NodePostgresQueryable` for its pg store.                                                                                                                                                                                                                                                                                                                                                                                                                                                            | deepagents #7061, #5074                                                                                                                                          |
+| datahub                     | `new SqlServerDataSource(…)` in place of its 3 mssql pool sites.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | datahub #2320                                                                                                                                                    |
+| text2sql                    | `new SqlServerDataSource(…)` in place of its pool manager.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | text2sql #134, #552                                                                                                                                              |
 
 The changes that callers see:
 
-| #   | Before                                                                  | After                                                                                                                                                    |
-| --- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'` | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores                                                                      |
-| 2   | A hand-written `sqlServerSession(pool)` over mssql                      | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is                                                            |
-| 3   | Parameters `Record<string, unknown>`                                    | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)                                                             |
-| 4   | `transaction(work)` gives `Promise<void>`                               | `transaction<T>(work, { signal, isolationLevel })` gives the work's value; the work gets a `SqlServerQueryable`, and a stub returns `work(x)` (ADR 0017) |
-| 5   | `Object(error).number`, `mssql.RequestError`                            | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`                                                                     |
-| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                 | No limit: pass `AbortSignal.timeout(ms)`                                                                                                                 |
-| 7   | `XACT_ABORT` as the server default                                      | Every session runs `XACT_ABORT ON`                                                                                                                       |
-| 8   | mssql's `SELECT 1` on each borrow                                       | mssql's socket check on each borrow                                                                                                                      |
-| 9   | An mssql pool of one connection as a pinned session                     | `transaction()`                                                                                                                                          |
-| 10  | A `Date` parameter as `DateTime`                                        | A `Date` parameter as `DateTime2(7)`                                                                                                                     |
+| #   | Before                                                                                                                                               | After                                                                                                                                                                                                                                |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'`                                                                              | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores                                                                                                                                                  |
+| 2   | A hand-written `sqlServerSession(pool)` over mssql                                                                                                   | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is                                                                                                                                        |
+| 3   | Parameters `Record<string, unknown>`                                                                                                                 | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)                                                                                                                                         |
+| 4   | `transaction(work)` gives `Promise<void>`                                                                                                            | `transaction<T>(work, { signal, isolationLevel })` gives the work's value; the work gets a `SqlServerQueryable`, and a stub returns `work(x)` (ADR 0017)                                                                             |
+| 5   | `Object(error).number`, `mssql.RequestError`                                                                                                         | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`                                                                                                                                                 |
+| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                                                                                              | No limit: pass `AbortSignal.timeout(ms)`                                                                                                                                                                                             |
+| 7   | `XACT_ABORT` as the server default                                                                                                                   | Every session runs `XACT_ABORT ON`                                                                                                                                                                                                   |
+| 8   | mssql's `SELECT 1` on each borrow                                                                                                                    | mssql's socket check on each borrow                                                                                                                                                                                                  |
+| 9   | An mssql pool of one connection as a pinned session                                                                                                  | `transaction()`                                                                                                                                                                                                                      |
+| 10  | A `Date` parameter as `DateTime`                                                                                                                     | A `Date` parameter as `DateTime2(7)`                                                                                                                                                                                                 |
+| 11  | `SqlServerDataSource`, `SqlServerTransaction` of `@zukhruf/sql/sqlserver`; `NodePostgresQueryable`, `PostgresJsQueryable` of `@zukhruf/sql/postgres` | Of `@zukhruf/sql/mssql`, `@zukhruf/sql/pg` and `@zukhruf/sql/postgres-js` ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)); an `@zukhruf/nx` migration moves the imports |
 
 ## The same concepts in other systems
 
@@ -389,7 +427,7 @@ A host passes the forced settings to no one: `SqlServerDataSourceOptions` has no
 ## API
 
 ```ts
-// @zukhruf/sql/sqlserver
+// @zukhruf/sql/mssql
 import type * as mssql from 'mssql';
 
 export type SqlServerDataSourceOptions = Omit<
@@ -412,6 +450,50 @@ type SqlServerPoolOptions = Omit<
   mssql.PoolOpts<mssql.Connection>,
   'acquireTimeoutMillis'
 >; // the caller's signal ends a wait for a connection
+
+export class SqlServerDataSource
+  implements SqlServerQueryable, AsyncDisposable
+{
+  constructor(
+    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
+  ); // does not log in
+  query: SqlServerQueryable['query'];
+  transaction: SqlServerQueryable['transaction'];
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined>; // the first result set; an early leave or an abort cancels
+  reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<SqlServerConnection>; // one connection for the caller alone
+  [Symbol.asyncDispose](): Promise<void>; // pool.close()
+}
+
+export interface SqlServerConnection
+  extends SqlServerQueryable, AsyncDisposable {
+  query: SqlServerQueryable['query']; // in sp_executesql, on this session
+  stream: SqlServerDataSource['stream']; // on this session
+  transaction: SqlServerDataSource['transaction']; // on this session
+  batch(
+    sql: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly (readonly SqlServerRow[])[]>; // an ad hoc batch: SET, #temp and EXECUTE AS stay until release; the rows of each result set
+  readonly ended: AbortSignal; // SqlServerConnectionClosedError when the server or the network ends the session
+  release(): Promise<void>; // resets the session, then gives it back; destroys it when a call runs, a transaction is open or the reset fails
+  destroy(): void; // closes the connection
+  [Symbol.asyncDispose](): Promise<void>; // release()
+}
+
+export class SqlServerTransaction implements SqlServerQueryable {
+  query: SqlServerQueryable['query'];
+  transaction: SqlServerQueryable['transaction']; // joins this transaction
+  stream: SqlServerDataSource['stream']; // on the session of the transaction; an early leave rolls the transaction back
+}
+```
+
+```ts
+// @zukhruf/sql/sqlserver
 
 export type SqlServerParameter =
   string | number | bigint | boolean | Date | Buffer | null; // a bigint outside the int range binds as BIGINT
@@ -438,28 +520,6 @@ export interface SqlServerQueryable {
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
   ): Promise<T>; // the value of the work, once the transaction commits
-}
-
-export class SqlServerDataSource
-  implements SqlServerQueryable, AsyncDisposable
-{
-  constructor(
-    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
-  ); // does not log in
-  query: SqlServerQueryable['query'];
-  transaction: SqlServerQueryable['transaction'];
-  stream(
-    sql: string,
-    parameters: SqlServerParameters,
-    options?: { readonly signal?: AbortSignal },
-  ): AsyncGenerator<SqlServerRow, void, undefined>; // the first result set; an early leave or an abort cancels
-  [Symbol.asyncDispose](): Promise<void>; // pool.close()
-}
-
-export class SqlServerTransaction implements SqlServerQueryable {
-  query: SqlServerQueryable['query'];
-  transaction: SqlServerQueryable['transaction']; // joins this transaction
-  stream: SqlServerDataSource['stream']; // on the session of the transaction; an early leave rolls the transaction back
 }
 
 export class SqlServerError extends Error {
@@ -493,6 +553,7 @@ export class SqlServerConnectionClosedError extends Error {
 }
 
 export class SqlServerDatabaseNotReachableError extends Error {
+  constructor(message: string, options: Required<ErrorOptions>);
   readonly cause: unknown; // mssql's ETIMEOUT, EINSTLOOKUP, ESOCKET before the login, ELOGIN with no number
 }
 
@@ -532,16 +593,17 @@ export interface PostgresQueryable {
   ): Promise<T>; // the value of the work, once the transaction commits; an inner transaction joins the outer one
 }
 
-export class PostgresJsQueryable implements PostgresQueryable {
-  constructor(sql: import('postgres').Sql | import('postgres').ReservedSql); // over a reserved connection, every call and transaction runs on it
-  query: PostgresQueryable['query'];
-  transaction: PostgresQueryable['transaction'];
+export interface PostgresDataSource extends PostgresQueryable {
+  reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<PostgresConnection>; // one connection for the caller alone
 }
 
-export class NodePostgresQueryable implements PostgresQueryable {
-  constructor(pool: import('pg').Pool);
-  query: PostgresQueryable['query'];
-  transaction: PostgresQueryable['transaction'];
+export interface PostgresConnection extends PostgresQueryable, AsyncDisposable {
+  readonly ended: AbortSignal; // PostgresConnectionClosedError when the server or the network ends the connection
+  release(): void; // back to the pool as it is; destroys it when a statement runs or a transaction is open
+  destroy(): void; // ends the connection and its backend, also while a statement runs
+  [Symbol.asyncDispose](): Promise<void>; // release()
 }
 
 export class PostgresError extends Error {
@@ -576,6 +638,36 @@ export function quoteIdentifier(name: string): string; // RangeError over 63 byt
 ```
 
 ```ts
+// @zukhruf/sql/postgres-js
+import type postgres from 'postgres';
+
+export class PostgresJsQueryable implements PostgresDataSource {
+  constructor(sql: postgres.Sql);
+  query: PostgresQueryable['query'];
+  transaction: PostgresQueryable['transaction'];
+  reserve: PostgresDataSource['reserve']; // sql.reserve()
+}
+
+export class PostgresJsReservedQueryable implements PostgresQueryable {
+  constructor(sql: postgres.ReservedSql); // every call and transaction runs on it; the host releases it
+  query: PostgresQueryable['query'];
+  transaction: PostgresQueryable['transaction'];
+}
+```
+
+```ts
+// @zukhruf/sql/pg
+import type pg from 'pg';
+
+export class NodePostgresQueryable implements PostgresDataSource {
+  constructor(pool: pg.Pool);
+  query: PostgresQueryable['query'];
+  transaction: PostgresQueryable['transaction'];
+  reserve: PostgresDataSource['reserve']; // pool.connect()
+}
+```
+
+```ts
 // @zukhruf/sql/sqlite
 export function quoteIdentifier(name: string): string; // RangeError for a name that holds a NUL
 ```
@@ -588,8 +680,8 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md): one package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath (superseded in part by ADR 0013).
-- [ADR 0002](./docs/adr/0002-a-store-takes-a-queryable-port-of-query-and-transaction-and-a-store-that-only-reads-picks-query.md): a store takes a queryable port of query and transaction, and a store that only reads picks query (superseded in part by ADR 0013).
+- [ADR 0001](./docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md): one package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath (superseded in part by ADR 0013 and ADR 0020).
+- [ADR 0002](./docs/adr/0002-a-store-takes-a-queryable-port-of-query-and-transaction-and-a-store-that-only-reads-picks-query.md): a store takes a queryable port of query and transaction, and a store that only reads picks query (superseded in part by ADR 0013, amended by ADR 0019).
 - [ADR 0003](./docs/adr/0003-a-data-source-pools-tedious-connections-over-tarn-and-pins-one-with-connect.md): a data source pools tedious connections over tarn, and pins one with connect (superseded in part by ADR 0013).
 - [ADR 0004](./docs/adr/0004-a-connection-goes-back-to-the-data-source-reset-and-no-query-validates-a-borrow.md): a connection goes back to the data source reset, and no query validates a borrow (superseded in part by ADR 0013).
 - [ADR 0005](./docs/adr/0005-a-connection-is-one-session-and-when-the-server-ends-it-the-next-call-rejects-and-it-never-logs-in-again.md): a connection is one session, and when the server ends it, the next call rejects and it never logs in again (superseded by ADR 0013).
@@ -599,13 +691,15 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 - [ADR 0009](./docs/adr/0009-parameters-are-named-and-take-their-sql-server-type-from-their-javascript-type-or-from-a-typed-value.md): parameters are named, and take their SQL Server type from their JavaScript type or from a typed value (superseded in part by ADR 0013).
 - [ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md): a SQL Server error is a class per kind, under one base class that carries the server number (superseded in part by ADR 0013).
 - [ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md): quoteIdentifier doubles each closing bracket, as QUOTENAME does, and refuses a name over 128 characters.
-- [ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md): the Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg.
-- [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the SQL Server client is built on mssql, and the package owns only what mssql lacks.
-- [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared.
+- [ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md): the Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg (amended by ADR 0019, superseded in part by ADR 0020).
+- [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the SQL Server client is built on mssql, and the package owns only what mssql lacks (superseded in part by ADR 0017 and ADR 0019).
+- [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared (superseded in part by ADR 0019).
 - [ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md): a stream gives the rows of the first result set as the server sends them, and a data source takes a connection string.
 - [ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md): the sqlite subpath gives quoteIdentifier, which refuses a NUL, and mssql becomes an optional peer as pg and postgres are.
 - [ADR 0017](./docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md): a transaction gives the value of its work once it commits
-- [ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md): the sqlserver entry loads mssql at the first connection, not at import.
+- [ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md): the sqlserver entry loads mssql at the first connection, not at import (superseded in part by ADR 0020).
+- [ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md): a data source lends one connection with reserve, which the borrower releases or destroys ([the paper](./docs/paper/README.md)).
+- [ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md): each driver has its own subpath, and the engine subpaths name no driver type.
 
 ## Layers
 
@@ -619,13 +713,13 @@ hosts (elt, deepagents, datahub, text2sql)
   │       │
   │       └──> @zukhruf/sql/sqlite: quoteIdentifier (imports nothing)
   │
-  ├──> @zukhruf/sql/sqlserver: SqlServerDataSource
+  ├──> @zukhruf/sql/mssql: SqlServerDataSource
   │       │
   │       └──> the host's mssql (optional peer, over tedious and tarn)
   │
-  └──> @zukhruf/sql/postgres: PostgresJsQueryable, NodePostgresQueryable
+  └──> @zukhruf/sql/postgres-js, @zukhruf/sql/pg: PostgresJsQueryable, NodePostgresQueryable
           │
           └──> the host's postgres or pg (optional peers, types only)
 ```
 
-A store imports the port types, `quoteIdentifier` and the error classes, and these load no driver: on SQL Server, mssql (an optional peer of this package that the host installs) loads at the first connection of a data source ([ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md)). A host builds the data source and passes it to the store. Only this package imports mssql, and the SQL Server fixture of `@zukhruf/testing` (`packages/testing/src/databases`), which cannot import this package without an nx build cycle. The `no-mssql` rule of `@zukhruf/eslint` warns on an import of mssql in a host, and the `no-tedious` rule warns on tedious everywhere but two test files that drive tedious itself (this package's `sqlserver-data-source.test.ts` and mutex's tedious lease subject); both are warnings in `zukhruf/base` until the hosts move onto `@zukhruf/sql`, and then they become errors ([eslint ADR 0019](../eslint/docs/adr/0019-no-mssql-and-no-tedious-are-warnings-until-the-hosts-move-onto-zukhruf-sql.md)). The published declarations name mssql's config type, so `@types/mssql` is an optional peer too; both are devDependencies for the tests ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)).
+A store imports the port types, `quoteIdentifier` and the error classes, and these load no driver: on SQL Server, mssql (an optional peer of this package that the host installs) loads at the first connection of a data source ([ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md)). A host builds the data source and passes it to the store. Only this package imports mssql, and the SQL Server fixture of `@zukhruf/testing` (`packages/testing/src/databases`), which cannot import this package without an nx build cycle. The `no-mssql` rule of `@zukhruf/eslint` warns on an import of mssql in a host, and the `no-tedious` rule warns on tedious everywhere but two test files that drive tedious itself (this package's `sqlserver-data-source.test.ts` and mutex's tedious lease subject); both are warnings in `zukhruf/base` until the hosts move onto `@zukhruf/sql`, and then they become errors ([eslint ADR 0019](../eslint/docs/adr/0019-no-mssql-and-no-tedious-are-warnings-until-the-hosts-move-onto-zukhruf-sql.md)). The declarations of `./mssql` name mssql's config type, so `@types/mssql` is an optional peer too, which only a host that imports `./mssql` needs ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)); both are devDependencies for the tests ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)).

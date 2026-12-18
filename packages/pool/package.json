@@ -43,6 +43,7 @@
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/election": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/sqlite-notify": "^0.8.70",

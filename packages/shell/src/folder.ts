@@ -1,11 +1,12 @@
 // What cd, pushd and popd do to this shell's folder, PWD and OLDPWD: POSIX.1-2024 `cd`
 // (XCU, DESCRIPTION steps 1 to 10) and each variant's own rules, from bash 5.3's
-// builtins/cd.def and pushd.def, and zsh 5.9.1's Src/builtin.c (bin_cd, cd_get_dest,
+// builtins/cd.def, and zsh 5.9.1's Src/builtin.c (bin_cd, cd_get_dest,
 // cd_do_chdir). sh may be bash in POSIX mode or dash 0.5.13 (src/cd.c), so a builtin of
 // the 'posix' variant gives the join of the two: where bash fails and dash moves, the
 // builtin moves, as a move already holds the path where it fails. Each was checked against
 // the shells (see shell-line.test.ts). What only the file system can tell (where a CDPATH
-// entry leads, a symlink under -P, the stack of pushd) leaves the folder unknown.
+// entry leads, a symlink under -P) leaves the folder unknown, and so do pushd and popd,
+// which go where their stack, which the walk does not hold, says.
 import { isAbsolute, resolve } from 'node:path/posix';
 
 import {
@@ -18,7 +19,7 @@ import {
 import type { Variables } from './variables.ts';
 
 // `stays`: the builtin leaves the folder, PWD and OLDPWD as they are, whether it fails or
-// not (`cd ""` in bash, `pushd -n`). `moves`: it fails and stays, or it goes to `folder`
+// not (`cd ""` in bash). `moves`: it fails and stays, or it goes to `folder`
 // and sets PWD to `pwd` and OLDPWD to `oldpwd`, each null where the walk does not know it.
 export type FolderChange =
   | { readonly kind: 'stays' }
@@ -64,7 +65,8 @@ function oldFolder(shell: FolderShell): string | null {
   return set?.paths === 'all' ? set.text : null;
 }
 
-const unknownMove = (shell: FolderShell): FolderChange => ({
+// pushd and popd, and a cd the walk cannot follow.
+export const unknownMove = (shell: FolderShell): FolderChange => ({
   kind: 'moves',
   folder: null,
   pwd: null,
@@ -221,38 +223,4 @@ function to(
     pwd: links !== false || !named ? null : text,
     oldpwd: oldFolder(shell),
   };
-}
-
-// bash's pushd: -n keeps the folder; +N and -N turn the stack, and no operand swaps its
-// top two, which the walk does not hold; a directory is a cd to it. Its options end at
-// `--` or at the first word that is no option. zsh's pushd reads cd's options and
-// operands, and with none goes where the stack or HOME says.
-export function pushd(shell: FolderShell, words: Words): FolderChange {
-  const { variant } = shell.options;
-  if (variant === 'zsh') {
-    const read = cdOptions(shell, words);
-    return typeof read !== 'string' && read.operands.length === 1
-      ? cd(shell, words)
-      : unknownMove(shell);
-  }
-  if (variant === 'mksh' || words.includes(null)) return unknownMove(shell);
-  const end = words.findIndex((word) => word === '--' || !/^-./.test(word!));
-  const flags = end === -1 ? words : words.slice(0, end);
-  if (flags.includes('-n')) return STAYS;
-  const operands =
-    end === -1 ? [] : words.slice(words[end] === '--' ? end + 1 : end);
-  const [operand] = operands;
-  return operands.length === 1 &&
-    typeof operand === 'string' &&
-    (words[end] === '--' || !/^[+-]/.test(operand))
-    ? cd(shell, ['--', operand])
-    : unknownMove(shell);
-}
-
-// popd goes to the folder the stack holds next, which the walk does not know, or fails
-// on an empty stack; bash's -n keeps the folder.
-export function popd(shell: FolderShell, words: Words): FolderChange {
-  return isBashOptions(shell.options) && words.includes('-n')
-    ? STAYS
-    : unknownMove(shell);
 }

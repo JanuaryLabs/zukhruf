@@ -81,7 +81,6 @@ export class Pipeline {
     constructor(options: {
         readonly root: string;
         readonly lock: RelativePath;
-        readonly conditions: readonly string[];
         readonly stages: readonly Stage[];
     });
     graph(): StageGraph;

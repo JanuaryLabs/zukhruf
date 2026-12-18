@@ -4,10 +4,8 @@ import { addAbortListener } from 'node:events';
 import type pg from 'pg';
 
 import { test } from '@zukhruf/parameterized-test';
-import {
-  NodePostgresQueryable,
-  type PostgresQueryable,
-} from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
+import type { PostgresQueryable } from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 

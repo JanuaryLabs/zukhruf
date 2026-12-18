@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import {
-  SqlServerDataSource,
-  type SqlServerQueryable,
-} from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
@@ -269,7 +267,7 @@ test('a commit of a map state larger than the heap commits in a heap of 48 MB, a
 
   await inSmallHeap(largeCommit, 48, {
     DATABASE: '@zukhruf/database/sqlserver',
-    SQL: '@zukhruf/sql/sqlserver',
+    SQL: '@zukhruf/sql/mssql',
     OPTIONS: JSON.stringify(database.options),
     KEYS: String(keys),
     SIZE: String(size),
@@ -330,7 +328,7 @@ test('a scan of a map state larger than the heap reads every value in a heap of 
 
   await inSmallHeap(largeScan, 48, {
     DATABASE: '@zukhruf/database/sqlserver',
-    SQL: '@zukhruf/sql/sqlserver',
+    SQL: '@zukhruf/sql/mssql',
     OPTIONS: JSON.stringify(database.options),
     KEYS: String(keys),
     SIZE: String(size),

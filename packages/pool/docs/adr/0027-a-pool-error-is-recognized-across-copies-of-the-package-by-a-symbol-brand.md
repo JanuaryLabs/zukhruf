@@ -1,6 +1,6 @@
 # A pool error is recognized across copies of the package by a symbol brand
 
-Status: Accepted 2026-11-27 (backlog #6148).
+Status: Accepted 2026-11-27 (backlog #6148). Superseded in its mechanism 2026-12-18 (#9238) by @zukhruf/errors ADRs 0001-0005: the pool's local `brand(errorClass, name)` is gone; one module-private `new ErrorScope('@zukhruf/pool')` in `src/errors.ts` (which `src/pool-warning.ts` imports) brands each class in its static block, and each class declares `override readonly name`. The key of each class stays `Symbol.for('@zukhruf/pool/<Name>')` on its prototype, so a pool from before the change and one after recognize each other's errors, and the Confirmation's rows still hold. The class list of the Decision misses `WorkerUnavailableError`, branded since ee9fd708 (ADR 0029); all 7 classes move.
 
 Decision-makers: the zukhruf session mutex-91 decided from the evidence and Temporal's design, with Ezz's go on the AskUserQuestion "Go on Temporal's symbol-based instanceof for @zukhruf/pool's errors" ("Go").
 

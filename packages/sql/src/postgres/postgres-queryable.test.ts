@@ -15,8 +15,12 @@ import {
   postgresPool,
 } from '@zukhruf/testing/postgres';
 
+import { NodePostgresQueryable } from '../pg/index.ts';
 import {
-  NodePostgresQueryable,
+  PostgresJsQueryable,
+  PostgresJsReservedQueryable,
+} from '../postgres-js/index.ts';
+import {
   PostgresAuthenticationFailedError,
   PostgresColumnNotFoundError,
   PostgresConnectionClosedError,
@@ -26,7 +30,6 @@ import {
   PostgresError,
   PostgresForeignKeyConstraintViolationError,
   PostgresInvalidInputValueError,
-  PostgresJsQueryable,
   PostgresLengthMismatchError,
   PostgresNullConstraintViolationError,
   type PostgresQueryable,
@@ -1169,7 +1172,7 @@ test('PostgresJsQueryable runs a statement again on a warm connection as the sta
   assert.deepEqual(wire.parses(), cold);
 });
 
-void suite('PostgresJsQueryable over a reserved connection', () => {
+void suite('PostgresJsReservedQueryable over a reserved connection', () => {
   test('its calls and its transactions, a nested one too, see the TEMP table that the connection made', async () => {
     // Arrange: a pool of 2, so a call on another connection would not see the table.
     await using database = await new Postgres({
@@ -1177,7 +1180,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 2);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TEMP TABLE staged (id int)', []);
     const insert = 'INSERT INTO staged (id) VALUES ($1)';
 
@@ -1215,7 +1218,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
       1,
     );
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int)', []);
     const insert = 'INSERT INTO messages (id) VALUES ($1)';
     await queryable.query(insert, [0]);
@@ -1248,7 +1251,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     const levels: unknown[] = [];
 
     // Act
@@ -1271,7 +1274,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int)', []);
     const reason = new Error('the caller left');
     const outcomes: unknown[] = [];
@@ -1302,7 +1305,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int)', []);
 
     // Act
@@ -1330,7 +1333,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int)', []);
     const failure = new Error('the work failed');
 
@@ -1355,7 +1358,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int PRIMARY KEY)', []);
     const insert = 'INSERT INTO messages (id) VALUES ($1)';
 
@@ -1381,7 +1384,7 @@ void suite('PostgresJsQueryable over a reserved connection', () => {
     }).database();
     await using sql = postgresJs(database, database, 1);
     await using reserved = await sql.reserve();
-    const queryable = new PostgresJsQueryable(reserved);
+    const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int)', []);
 
     // Act: a call of the queryable itself runs on the same connection, in the transaction, and fails it.

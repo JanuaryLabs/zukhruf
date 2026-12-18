@@ -159,6 +159,9 @@
       "path": "./packages/macos/tcc"
     },
     {
+      "path": "./packages/macos/powerd"
+    },
+    {
       "path": "./packages/vectors"
     },
     {
@@ -205,6 +208,9 @@
     },
     {
       "path": "./packages/evlog"
+    },
+    {
+      "path": "./packages/errors"
     }
   ]
 }

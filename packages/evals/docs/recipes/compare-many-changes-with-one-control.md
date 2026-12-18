@@ -22,7 +22,7 @@ import {
   PairedComparison,
   Ratio,
 } from '@zukhruf/evals';
-import { Linear, PercentileInterval } from '@zukhruf/statistics';
+import { BcaInterval, Linear } from '@zukhruf/statistics';
 
 // The nDCG@10 of bm25 on 12 tests. Its RR@10 is 0.1 above it.
 const bm25 = [0.4, 0.6, 0.3, 0.5, 0.7, 0.2, 0.45, 0.55, 0.35, 0.65, 0.25, 0.5];
@@ -61,11 +61,7 @@ const verdicts = new ManyToOneVerdicts({
   comparison: new PairedComparison({
     nResamples: 2000,
     stream,
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
   }),
 }).verdicts({
   baseline: { id: 'bm25', experiment: experiment(0, 0) },

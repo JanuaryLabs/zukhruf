@@ -15,6 +15,9 @@
       "path": "../election/tsconfig.lib.json"
     },
     {
+      "path": "../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../fs/tsconfig.lib.json"
     },
     {

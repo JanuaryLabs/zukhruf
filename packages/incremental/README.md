@@ -57,7 +57,6 @@ const stages: Stage[] = [
 const pipeline = new Pipeline({
   root: import.meta.dirname,
   lock: 'incremental.lock.json',
-  conditions: [],
   stages,
 });
 
@@ -182,7 +181,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 
 ## How the package knows the code of a stage
 
-- **Own code by content.** The package resolves the static imports of each entry module, with the given export conditions, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
+- **Own code by content.** The package resolves the static imports of each entry module, with the export conditions of the running process, as the process resolves them. A module whose real path has no `node_modules` segment is own code, and its sha256 is in the lock. A workspace package behind a symlink is own code too, because its version does not change when its source does.
 - **Packages by their installed bytes.** A module under `node_modules` is a package: its name and version come from its `package.json`, and the walk of the source stops there. The package then walks the installed tree from that package, through each `dependencies` and `peerDependencies` entry resolved from its folder (one that is not installed is left out), and records every package it reaches by the hash of its installed bytes, so a change of a nested package is seen, and a release that bumps a version but ships the same files is not ([ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md)). Gradle hashes the jars of a runtime classpath in the same way.
 - **The hash of a package** is the sha256 of the JSON list of its files, sorted by their POSIX path in the package's folder, each as `[path, "sha256:…"]`. Every file counts, also data, a native addon or a README, since a package can read any of them. A file of up to 64 MiB is read whole, a larger one streamed. A `node_modules` folder inside the package is left out: each package in it that the code reaches is recorded under its own name. A symbolic link is recorded by its text, `link:<target>`, and not followed. The `package.json` is hashed as canonical JSON (RFC 8785) without `version`, `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies`: a release rewrites them, and their ranges do not decide what runs. The installed tree does: each installed dependency and peer dependency is hashed on its own, a development dependency never runs, and an optional dependency is not walked (see "Not the runtime"). Each package is hashed once in a plan or a run, for every stage that reaches it. The version stays in each `package` reason for people.
 - **Not the runtime.** Node's version, the platform and the architecture are left out, so a lock committed on one machine is valid on another. A stage that depends on them puts them in its definition (see "Declare a stage", [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)). Two limits follow from hashing installed bytes. The `optionalDependencies` are not walked: they are mostly native bindings named for a platform (`@oxc-parser/binding-linux-x64-gnu`), which would give a lock a key for each machine, so a change of an optional native binding is not seen. And bytes that a package writes into its own folder count: an install script that builds or downloads a platform binary, or a model cache such as the `.cache` folder of `@huggingface/transformers`, makes the stages that reach the package stale on another machine, or after their own run. No current host reaches such a package.
@@ -191,7 +190,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 - **Several installed copies of one package** are one key with the hashes sorted and joined by `, `, such as `"semver": "sha256:…, sha256:…"`, so the lock keeps one key per name; a reason joins their versions in the same way, such as `6.3.1, 7.7.2`.
 - **A module outside the root**, such as a workspace package beside it, has a path with `..` from the root, such as `../../packages/retrieval/src/index.ts`.
 
-The package resolves with `oxc-resolver`, and reads the imports of a module with `oxc-parser` ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md), "Changed"). It gives the resolver the host's conditions and Node's own (`node`, `import`, `module-sync`), a relative specifier needs its extension, and the legacy `main` of a package with no `exports` looks up index files, as Node's ESM loader does. An `import type` or `export type` is erased by Node, so it is not followed. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
+The package resolves with `oxc-resolver`, and reads the imports of a module with `oxc-parser` ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md), "Changed"). It gives the resolver the conditions that the process resolves an `import` with, which Node gives only to a resolve hook: the package registers a sync hook with `module.registerHooks` for one `import.meta.resolve('node:path')`, reads `context.conditions` (Node's own `node`, `import`, `module-sync` and `node-addons`, then each `--conditions` of the flags and of `NODE_OPTIONS`) and removes the hook. A relative specifier needs its extension, and the legacy `main` of a package with no `exports` looks up index files, as Node's ESM loader does. An `import type` or `export type` is erased by Node, so it is not followed. Node cannot resolve another module's imports in-process: `import.meta.resolve(specifier, parent)` ignores `parent` without a flag.
 
 ## Errors
 
@@ -453,7 +452,6 @@ class Pipeline {
   constructor(options: {
     readonly root: string; // the folder that every path is relative to
     readonly lock: RelativePath; // the lock file; its file lock is `<lock>.lock`
-    readonly conditions: readonly string[]; // the export conditions the process runs with
     readonly stages: readonly Stage[];
   });
 

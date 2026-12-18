@@ -1,6 +1,6 @@
 # @zukhruf/powerd
 
-> **Design for review.** This folder is the API on paper, with no code and no `package.json`. It was written on 2026-12-18 for context-compiler #9177, from two research records of 2026-12-18 (the leaders' mechanisms in xnu, IOKitUser, powerd, Electron and Chromium; and the npm survey) and from probes on a Mac mini with macOS 27.2.1. Each question left is in [Open for review](#open-for-review).
+> **Built and proven on a Mac.** The design was ruled on by Ezz on 2026-12-18 (name, IOPMConnection, the release job of ADR 0005). Each fact of this page is proven by the tests in `src/` or by the live runs on a Mac mini with macOS 27.2.1 that the ADRs cite. The `release-darwin` job of the Release workflow builds the helper on a Mac and publishes the package, because the Linux release cannot build it.
 
 Tell a Node.js program the power state of macOS, and tell it when the state changes. macOS keeps the state in **powerd**, its power daemon: whether the system is in a **full wake** (the display is on, and a user can be there), in a **dark wake** (the CPU runs for a few seconds of maintenance, with the display off, and the system sleeps again), or about to **sleep**; which **power source** feeds the Mac (AC, battery or a UPS); and the **thermal state**. A program that does work in the background needs these facts: work that starts in a dark wake freezes when the system sleeps again seconds later, and work that is in flight at a sleep must finish or stop first.
 
@@ -112,11 +112,13 @@ await acknowledged; // resolves when the package acknowledged the sleep
 
 ## Errors
 
-| Error             | When                                                                                                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HelperExitError` | The helper ended: before its first state (`start()` rejects), or later (the monitor emits `error`). It carries the exit code or signal and the last lines of stderr. |
+| Error             | When                                                                                                                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HelperExitError` | The helper ended: before its first state (`start()` rejects), or later (the monitor emits `error`). `end` holds its exit code or its signal, and `stderr` the last lines of its stderr. |
 
-An error of the start itself, such as `ENOENT` for a wrong path or a system that is not macOS, rejects `start()` as Node gives it.
+A helper that cannot start, such as a wrong path or a system that is not macOS, rejects `start()` with the `StartError` of `@zukhruf/process`, whose `cause` is the error of the file, such as `ENOENT`.
+
+A listener that throws is reported as a throwing listener of any emitter is: as an uncaught exception. The monitor keeps reading, and a `willSleep` is still acknowledged when its promises settle.
 
 ## What the package does not do
 
@@ -138,10 +140,10 @@ An error of the start itself, such as `ENOENT` for a wrong path or a system that
 
 ## Who uses it
 
-| Consumer                                      | How                                                                                                | Record                  |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------- |
-| context-compiler's background watch           | Starts no pass in a dark wake, stops its passes on `willSleep`, resumes on a change to `fullWake`. | context-compiler #9177  |
-| agent-plugin's automations (`automations.ts`) | Reads `state.source` in place of `pmset -g batt` (`#onBattery`).                                   | to file in agent-plugin |
+| Consumer                                      | How                                                                                                | Record                 |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------- |
+| context-compiler's background watch           | Starts no pass in a dark wake, stops its passes on `willSleep`, resumes on a change to `fullWake`. | context-compiler #9177 |
+| agent-plugin's automations (`automations.ts`) | Reads `state.source` in place of `pmset -g batt` (`#onBattery`).                                   | agent-plugin #9206     |
 
 ## The same concepts in other systems
 
@@ -215,8 +217,8 @@ export declare class PowerMonitor
 }
 
 export declare class HelperExitError extends Error {
-  readonly code: number | null;
-  readonly signal: NodeJS.Signals | null;
+  /** { exitCode } or { signal }: End of @zukhruf/process. */
+  readonly end: End;
   readonly stderr: string;
 }
 ```
@@ -230,6 +232,7 @@ export declare class FakePowerHelper implements AsyncDisposable {
   change(state: PowerState): Promise<void>; // the helper writes a change
   sleep(): Promise<void>; // writes willSleep; resolves on the acknowledgement
   exit(code: number, stderr?: string): Promise<void>;
+  exited(): Promise<void>; // resolves when the running stand-in has ended
   [Symbol.asyncDispose](): Promise<void>;
 }
 ```
@@ -244,14 +247,11 @@ export declare class FakePowerHelper implements AsyncDisposable {
 | `change`                             | The helper wrote a new state: an IOPMConnection event, a power source notification (`IOPSCreateLimitedPowerNotification`) or `thermalStateDidChangeNotification`.                                                           |
 | `await power[Symbol.asyncDispose]()` | Closes the helper's input. The helper ends its IOPMConnection and exits.                                                                                                                                                    |
 
-## Open for review
-
-1. **The name `@zukhruf/powerd`.** ADR 0013 names the macOS packages after Apple subsystems; IOPMConnection, the power sources and the thermal warnings of `pmset -g therm` are served by powerd. The other candidate is `@zukhruf/power-management`, the name of Apple's open-source project that builds powerd and `pmset` ([ADR 0001](./docs/adr/0001-the-package-is-named-after-powerd-and-uses-apples-words.md)).
-2. **IOPMConnection is Apple SPI.** It is in the SDK's `IOKit.tbd` but declared only in the private `IOPMLibPrivate.h`. The public API cannot see a dark wake that sleeps again ([ADR 0002](./docs/adr/0002-the-system-power-state-comes-from-iopmconnection.md)). tcc ADR 0004 is the precedent for a private symbol guarded by the darwin CI job.
-3. **The release builds the helper on a Mac** ([ADR 0005](./docs/adr/0005-the-helper-is-built-on-a-mac-outside-build-and-a-macos-job-publishes-the-package.md), proposed). This changes `release.yml`.
-4. **The live proof sleeps the Mac mini** for about 10 minutes (`pmset sleepnow`, then `sudo pmset relative wake`), so its model server stops for that time.
-
 ## Documentation
+
+**Recipes**
+
+- [Stop work before the system sleeps](./docs/recipes/stop-work-before-the-system-sleeps.md)
 
 **Decisions**
 
@@ -264,4 +264,6 @@ export declare class FakePowerHelper implements AsyncDisposable {
 
 ## Development
 
-The helper is Swift in `src/helper/`. Its `helper` target runs `swiftc` and works only on macOS; `build` compiles the TypeScript and runs on any system. `test` depends on `helper`, so the tests run on the darwin job of CI ([root ADR 0005](../../../docs/adr/0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)).
+The helper is Swift in `src/helper/`. Its `helper` target runs `xcrun swiftc` for arm64 and macOS 27, writes `dist/helper/zukhruf-power-events`, and works only on macOS; `build` compiles the TypeScript and runs on any system. `test` depends on `helper`, so the tests run on the darwin job of CI, on the `xcode-27` runner ([root ADR 0005](../../../docs/adr/0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)). The project's tag `release:darwin` makes the `release-darwin` job of the Release workflow publish it ([ADR 0005](./docs/adr/0005-the-helper-is-built-on-a-mac-outside-build-and-a-macos-job-publishes-the-package.md)).
+
+On Linux, the tests that drive `FakePowerHelper` run with `npx nx run powerd:test --excludeTaskDependencies -- src/power-monitor.test.ts src/exports.test.ts` (build powerd first); `src/helper.test.ts` needs the helper and a Mac.

@@ -1,5 +1,7 @@
 # PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared
 
+Superseded in part on 2026-12-18 (#9192) by [ADR 0019](./0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md) for the constructor: `PostgresJsQueryable` takes the pool `Sql` only and lends a connection with `reserve`, and a connection that the host reserved goes to `PostgresJsReservedQueryable`, which runs the path below over a `ReservedSql` and lends none. The option "a second class over `ReservedSql`", rejected below, is taken: the two classes now differ in what they can do. The BEGIN and COMMIT of a transaction over a reserved connection, the prepared statements and the rest stand, and the connection that `reserve` gives runs the same path.
+
 Status: Accepted 2026-12-11 (elt #7827).
 
 Decision-makers: Ezz, on 2026-12-11. He ruled "gaps first" on elt #7827: the package fills the two gaps that kept elt's Postgres destination on its own adapters. The shape below follows the leaders' source.

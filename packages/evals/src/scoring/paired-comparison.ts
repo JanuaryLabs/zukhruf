@@ -1,9 +1,9 @@
 import {
+  type BcaInterval,
   type ConfidenceInterval,
   DifferenceInterval,
   IidBootstrap,
   PairedPermutation,
-  type PercentileInterval,
   std,
 } from '@zukhruf/statistics';
 
@@ -33,7 +33,7 @@ type Counts = {
 
 export type TestedVerdict = Counts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
-  // change − baseline: its observed value and its marginal bootstrap
+  // change − baseline: its observed value and its marginal BCa bootstrap
   // interval, at the level of the comparison's interval (95% in compareRuns),
   // with no correction for the other verdicts of a family.
   readonly difference: DifferenceInterval;
@@ -42,7 +42,8 @@ export type TestedVerdict = Counts & {
   readonly p: number;
   // The smallest p that test could give for these tests, whatever their
   // differences (PairedPermutation's smallestP), at most p. When it is above
-  // a hypothesis's level the test cannot reject it: a host says so.
+  // a hypothesis's local level the test cannot reject it: the Verdicts table
+  // of the report says so.
   readonly smallestP: number;
   // The bootstrap resamples that the interval comes from: those where both
   // experiments have a value, of the nResamples drawn.
@@ -72,9 +73,9 @@ export type UntestedVerdict = Counts & { readonly result: 'untested' };
 
 // A verdict as PairedComparison.draw gives it to a family (ManyToOneVerdicts,
 // AllPairsVerdicts). A tested one can cut its bootstrap distribution again at
-// another alpha, with the quantile method of the comparison's interval, for
-// the simultaneous interval of its hypothesis (ADR 0019). The distribution
-// stays in memory: the verdict, which a family returns and JsonVerdicts
+// another alpha, with the bias, the acceleration and the quantile method of
+// its BCa interval, for the simultaneous interval of its hypothesis (ADR 0019,
+// ADR 0023). The distribution stays in memory: the verdict, which a family returns and JsonVerdicts
 // writes, never holds it.
 export type Drawn =
   | {
@@ -258,7 +259,10 @@ const joinedTests = (
 // Two experiments on the same tests, compared on a name (ADR 0004, ADR 0014).
 // The statistic is the ratio of sums of the name over the change minus the same
 // over the baseline. Its interval is the paired bootstrap's (Koehn 2004): each
-// resample draws as many tests as there are, with replacement. Its p is the
+// resample draws as many tests as there are, with replacement, and the
+// interval is the BCa interval of the comparison (BcaInterval of
+// @zukhruf/statistics, scipy.stats.bootstrap's default method; ADR 0023),
+// whose jackknife leaves out one test at a time. Its p is the
 // paired permutation test's (PairedPermutation of @zukhruf/statistics, scipy's
 // permutation_test with permutation_type='samples'): each resample swaps the
 // baseline and the change of each test, or keeps them. The result is decide(p,
@@ -266,10 +270,17 @@ const joinedTests = (
 // lies on (#6367). A resample of either kind where an experiment has no whole
 // has no difference and is left out (#6267).
 //
-// A verdict is untested in four cases: the experiments have fewer than two
+// A verdict is untested in five cases: the experiments have fewer than two
 // tests (a permutation test needs two pairs, as scipy's does), the bootstrap
 // kept no resample, either experiment has no whole on all the tests, so the
-// observed difference has no value, or the permutation test kept no resample.
+// observed difference has no value, the permutation test kept no resample, or
+// the BCa interval has no value: the observed difference lies beyond every
+// resample (ADR 0023). The jackknife leaves out one test at a time; a
+// test whose leaving out leaves an experiment with no whole has no jackknife
+// difference and is left out of the jackknife, as a bootstrap resample with
+// no difference is left out of the distribution (#6267). A jackknife with no
+// spread or fewer than two values gives the bias-corrected interval
+// (statistics ADR 0010).
 // Fewer than two tests ask for no stream and draw nothing.
 //
 // Each verdict draws from its own stream: the caller's stream gives one for the
@@ -280,7 +291,7 @@ const joinedTests = (
 // leaves untested draws nothing for the permutation test.
 export class PairedComparison {
   readonly #stream: (compared: Compared) => (n: number) => number;
-  readonly #interval: PercentileInterval;
+  readonly #interval: BcaInterval;
   readonly #nResamples: number;
 
   constructor({
@@ -290,7 +301,7 @@ export class PairedComparison {
   }: {
     readonly nResamples: number;
     readonly stream: (compared: Compared) => (n: number) => number;
-    readonly interval: PercentileInterval;
+    readonly interval: BcaInterval;
   }) {
     this.#stream = stream;
     this.#interval = interval;
@@ -307,8 +318,8 @@ export class PairedComparison {
   }
 
   // The verdict, and for a tested one the cut of its bootstrap distribution
-  // at any alpha: the percentile interval of the comparison's quantile method
-  // at alpha / 2 and 1 − alpha / 2 (PercentileInterval#atAlpha).
+  // at any alpha above 0: its BCa interval at alpha
+  // (BcaConfidenceInterval#atAlpha).
   draw(
     baseline: IdentifiedExperiment,
     change: IdentifiedExperiment,
@@ -355,7 +366,11 @@ export class PairedComparison {
       differenceOf,
     );
     if (permutation === undefined) return untested;
-    const interval = this.#interval.of(distribution);
+    const jackknife = pairs
+      .map((_, at) => pairDifference(pairs.toSpliced(at, 1)))
+      .filter((value) => value !== undefined);
+    const interval = this.#interval.of({ distribution, observed, jackknife });
+    if (interval === undefined) return untested;
     return {
       verdict: {
         ...counts,
@@ -372,7 +387,7 @@ export class PairedComparison {
         means,
         effectSize: pairedEffectSize(pairs, means),
       },
-      cut: (alpha) => this.#interval.atAlpha(alpha).of(distribution),
+      cut: (alpha) => interval.atAlpha(alpha),
     };
   }
 }

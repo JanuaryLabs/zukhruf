@@ -1,7 +1,11 @@
 import type { Score } from '../scoring/many-to-one-verdicts.ts';
 import { RiskAwareDecision } from '../scoring/risk-aware-decision.ts';
 import type { DecisionResult, DeclaredDecision } from './decision-result.ts';
-import { runExperiments, seededComparison } from './paired-runs.ts';
+import {
+  marginalInterval,
+  runExperiments,
+  seededComparison,
+} from './paired-runs.ts';
 import type { RunScores } from './run-scores.ts';
 
 /**
@@ -47,7 +51,7 @@ export function decideRuns(
   return {
     name,
     evaluation,
-    test,
+    test: { ...test, interval: marginalInterval },
     ...decision.decide({
       baseline: experiment(baseline),
       change: experiment(change),

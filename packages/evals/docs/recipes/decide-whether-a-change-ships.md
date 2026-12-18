@@ -7,7 +7,7 @@
 ## The steps
 
 1. Write the rule before you score the held-out split: the `success` measures, the `guardrails` with their margins, `{ absolute }` in the measure's units or `{ relative }` as a share of the baseline's mean, and the `secondaries`. The type refuses a rule with no success measure and no guardrail.
-2. Call `decideRuns(declared, scores, measures)`. The declaration names the baseline run, the change run, the rule, and the `test`: the resamples and the seed.
+2. Call `decideRuns(declared, scores, measures)`. The declaration names the baseline run, the change run, the rule, and the `test`: the resamples and the seed. The record's `test` adds the interval every bound is cut from, `{ method: 'bca', level, quantile }`.
 3. Write the result with `new JsonDecision().stringify(result)`, and read it back with `parse(text)`.
 
 ## The program
@@ -96,17 +96,17 @@ Output:
 
 ```text
 dense against bm25: ship
-  success nDCG@10: won, difference 0.2500, superiority {"level":0.95,"threshold":0,"low":0.21666666666666667}
+  success nDCG@10: won, difference 0.2500, superiority {"level":0.95,"threshold":0,"low":0.20833333333333331}
   guardrail latency: safe, difference 0.3333, non-inferiority {"level":0.95,"threshold":5.4375,"high":1.4166666666666714}
-  secondary RR: reported, difference 0.2250, interval {"level":0.95,"low":0.10833333333333339,"high":0.33749999999999997}
+  secondary RR: reported, difference 0.2250, interval {"level":0.95,"low":0.1083333333333333,"high":0.33749999999999997}
 true
 ```
 
 ## What the output shows
 
-- **nDCG@10 won.** Its superiority test is one-sided at 1 − 0.05 / 1, one success measure: the 5% quantile of the bootstrap differences, 0.2167, lies above 0. With two success measures each would be tested at 1 − 0.025 (Bonferroni).
-- **The latency is safe.** Lower is better, so its non-inferiority test reads the 95% quantile of change − baseline, 1.42 ms, against +5% of the baseline's mean of 108.75 ms, 5.44 ms. It is below, and the change is not worse beyond chance either, so the guardrail holds.
-- **RR is reported, and does not decide.** It carries its difference and its two-sided 95% interval.
+- **nDCG@10 won.** Its superiority test is one-sided at 1 − 0.05 / 1, one success measure: the one-sided BCa lower bound at 95% of the bootstrap differences, 0.2083, lies above 0 ([ADR 0023](../adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)). With two success measures each would be tested at 1 − 0.025 (Bonferroni).
+- **The latency is safe.** Lower is better, so its non-inferiority test reads the one-sided BCa upper bound at 95% of change − baseline, 1.42 ms, against +5% of the baseline's mean of 108.75 ms, 5.44 ms. It is below, and the change is not worse beyond chance either, so the guardrail holds.
+- **RR is reported, and does not decide.** It carries its difference and its two-sided 95% BCa interval.
 - **The decision is `ship`**: a success measure won, every guardrail is safe and no success measure lost ([ADR 0020](../adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
 
 ## Things to know
@@ -116,4 +116,4 @@ true
 - **The direction is the scorer's, not the rule's.** A guardrail of a lower-is-better measure tests change − baseline against +margin, one of a higher-is-better measure against −margin, as Spotify's confidence reads `non_inferiority_margins=(margin, 'decrease')` and `(margin, 'increase')`.
 - **A measure that `PairedComparison` cannot test is `untested`**, such as a split of one query: it neither wins nor is safe, so an untested guardrail gives `dont-ship`.
 - **Each measure draws from its own generator**, the one `compareRuns` gives it: NumPy's `default_rng` of the SHA-256 of the JSON `[seed, baseline, change, measure]`. A decision and a comparison of the same runs and seed draw the same bootstrap distribution for a measure, but test it differently: the comparison's verdict follows a two-sided permutation p.
-- **The file is self-contained.** It holds the rule, and for each measure its means, its bounds with their levels and thresholds, and its status. `parse` refuses a file whose status or decision its bounds do not give, with a `SyntaxError` that names the JSON path.
+- **The file is self-contained.** It holds the rule, the test with its interval `{ method: 'bca', level, quantile }`, and for each measure its means, its bounds with their levels and thresholds, and its status. `parse` refuses a file whose status or decision its bounds do not give, with a `SyntaxError` that names the JSON path, and a file whose interval is missing or `'percentile'`, written before every bound was a BCa cut, with one that says to decide the runs again.

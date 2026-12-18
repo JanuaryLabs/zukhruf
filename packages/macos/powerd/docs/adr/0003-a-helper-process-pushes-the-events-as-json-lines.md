@@ -1,6 +1,6 @@
 # A helper process pushes the events as JSON lines
 
-Status: Proposed 2026-12-18 (context-compiler #9177).
+Status: Accepted 2026-12-18 (context-compiler #9177).
 
 Decision-makers: the zukhruf session of 2026-12-18 (powerd paper), from probes of `node:ffi`, `zig cc` and `swiftc`, and elt's helpers.
 
@@ -44,4 +44,5 @@ An app that bundles the helper copies it to `Contents/Helpers` and signs it with
 ## Confirmation
 
 - `node:ffi` on Node 26.14.0 has `registerCallback`; the Node docs give the same-thread rule (2026-12-18).
+- The helper built with `xcrun swiftc -O -target arm64-apple-macos27` (Xcode 27.1, Swift 6.4) is signed ad hoc by the linker (`flags=0x20002(adhoc,linker-signed)`), writes its state line and exits 0 when its input closes. `PowerHelper` of this build, installed in a scratch consumer on the Mac mini with the published `@zukhruf/process`, `@zukhruf/async` and `zod`, read `{ system: 'fullWake', source: 'ac', thermal: 'nominal' }` (2026-12-18).
 - A C probe with `IORegisterForSystemPower`, `IOPSNotificationCreateRunLoopSource` and the registry property `System Capabilities` built with `clang` on the Mac mini (Xcode 27.1, Swift 6.4) and printed `start caps=15` and `power-source AC Power`; `zig cc` 0.17.1 on Linux could not find IOKit (2026-12-18).

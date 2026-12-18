@@ -1,6 +1,6 @@
 // The environment a command starts with, from the variables of the scope and of each
 // function call being walked (ADR 0010).
-import { MAINTAINED } from './maintained.ts';
+import { MAINTAINED, tracked } from './maintained.ts';
 import { isBashOptions } from './options.ts';
 import type { Environment, EnvironmentValue, Place } from './reached.ts';
 import { type Scope, exportedFunction } from './scope.ts';
@@ -169,7 +169,7 @@ export function passMaintained(
   const names = new Set(
     shells.flatMap((rows) =>
       [...rows].flatMap(([name, row]) =>
-        row.passed === 'scope' ? [] : [name],
+        row.start === 'unknown' || row.passed === 'scope' ? [] : [name],
       ),
     ),
   );
@@ -177,7 +177,9 @@ export function passMaintained(
     const scoped = variables.get(name);
     const value = shells
       .map((rows): EnvironmentValue | undefined => {
-        switch (rows.get(name)?.passed ?? 'scope') {
+        const row = tracked(rows, name);
+        if (row === undefined) return scoped;
+        switch (row.passed) {
           case 'scope':
             return scoped;
           case 'program':

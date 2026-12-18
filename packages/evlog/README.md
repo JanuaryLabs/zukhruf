@@ -66,6 +66,8 @@ The `@zukhruf/nx` node-app generator writes these two files. The app owns them a
 
 The app registers `contextStorage()` of `hono/context-storage` before `requestLogging()`. Each Hono part of this package reads the request with `getContext()` or `tryGetContext()`, and takes no `Context` parameter.
 
+`requestLogging()` types the variables it sets, as Hono's own middlewares do: `c.var.log` is evlog's logger and `c.var.requestId` is a string, so an app writes no `declare module 'hono'` block for them.
+
 `wideEventRoute()` gives the route of the current wide event. An OpenTelemetry HTTP middleware uses it to name the server span, so the span and the logs group by the same route:
 
 ```ts
@@ -253,7 +255,7 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 | `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
 | Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                | meddit #9017                      |
 | text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
-| semantic-layer server                                         | Better Stack and Sentry `RemoteSink`s                                                                | semantic-layer #9018              |
+| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`; Sentry waits on #9226 | semantic-layer #9018              |
 | virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
 | factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
 | agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                       | agent-plugin #9019                |
@@ -334,6 +336,12 @@ export function withWideEvent<T>(
 
 // @zukhruf/evlog/hono: hono is an optional peer; the app registers hono/context-storage
 export function requestLogging(config: EvlogConfig): MiddlewareHandler;
+declare module 'hono' {
+  // the variables requestLogging() sets; an app writes no block of its own
+  interface ContextVariableMap extends RequestIdVariables {
+    log: EvlogVariables['Variables']['log'];
+  }
+}
 export function wideEventRoute(): string | undefined;
 export function clientLogs(options: {
   config: EvlogConfig;

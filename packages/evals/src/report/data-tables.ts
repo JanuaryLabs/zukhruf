@@ -3,6 +3,8 @@ import {
   type Ends,
   type Experiment,
   type Mark,
+  Note,
+  type SimultaneousInterval,
   type TestedVerdict,
   type Tone,
   count,
@@ -68,6 +70,31 @@ export const verdictCells: Readonly<
   inconclusive: { text: 'no difference', tone: 'neutral' },
   untested: { text: 'untested', tone: 'neutral' },
 };
+
+// The note of a tested verdict that its graph does not reject, whose
+// permutation test could not give a p at or below its local level alpha
+// whatever the data: its smallestP is above alpha (ADR 0019), so its "no
+// difference" says nothing. Verdicts and AllPairs give it below their table,
+// led by the label of the row. A local level of 0, as a score behind a closed
+// gate has, is the graph's, which no number of queries changes, so it is not
+// named.
+export const cannotReject = (
+  label: string,
+  {
+    verdict: { smallestP },
+    simultaneous,
+  }: {
+    readonly verdict: TestedVerdict;
+    readonly simultaneous: SimultaneousInterval;
+  },
+): Note[] =>
+  simultaneous.bounds === 'both' && smallestP > simultaneous.alpha
+    ? [
+        new Note(
+          `${label}: this test cannot give a p below ${smallestP.toFixed(4)}, above its local level ${simultaneous.alpha.toFixed(4)}, so it cannot reject: it needs more queries, or more resamples when its p is drawn`,
+        ),
+      ]
+    : [];
 
 // The paired difference of a verdict with its marginal interval, such as
 // +0.024 [+0.004, +0.046].
