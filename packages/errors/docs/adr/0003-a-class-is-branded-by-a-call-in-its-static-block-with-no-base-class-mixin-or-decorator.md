@@ -1,6 +1,6 @@
 # A class is branded by a call in its static block, with no base class, mixin or decorator
 
-Status: Proposed 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18; the paper is for his review before any code.
+Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper); Ezz approved `brand` called in a `static {}` block ("Approve (Recommended)").
 
@@ -41,4 +41,4 @@ Each class calls `errors.brand(this, '<name>')` in its own `static {}` block. Th
 
 - Survey probe `sketch.ts` (2026-12-18): a call in a `static {}` block runs under Node type stripping and passes TypeScript 7.0.2 with `erasableSyntaxOnly`, `verbatimModuleSyntax` and `noImplicitOverride`.
 - Probe `tsprobe/scope.ts` (main session): `static { errors.brand(this, 'DisposedError'); }` compiles, exit 0.
-- At the code step: requirements 8 and 10 of the [README](../../README.md#requirements), a branded class that `extends RangeError` among the test rows.
+- Requirements 8 and 10 of the [README](../../README.md#requirements), a branded class that `extends RangeError` among the test rows.

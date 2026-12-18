@@ -1,6 +1,6 @@
 # An error is recognized across copies by a Symbol.for key on its prototype
 
-Status: Proposed 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18; the paper is for his review before any code.
+Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper), from the survey of 2026-12-18 and the probes of the main session; Ezz approved the API ("Approve (Recommended)").
 
@@ -44,4 +44,4 @@ This supersedes the pool-local `brand` of [pool ADR 0027](../../../pool/docs/adr
 ## Confirmation
 
 - Probe `brandprobe/run.ts` (main session, 2026-12-18, Node 26): `proto cross-copy true`, `proto rebuilt w/o ctor true`, `own rebuilt w/o ctor false`.
-- At the code step: requirements 1, 2, 4, 6 and 12 of the [README](../../README.md#requirements) are rows of the package's tests, and pool ADR 0027's 11 mutations are run against them.
+- Requirements 1, 2, 4, 6 and 12 of the [README](../../README.md#requirements) are rows of the package's tests, and pool ADR 0027's 11 mutations are run against them.

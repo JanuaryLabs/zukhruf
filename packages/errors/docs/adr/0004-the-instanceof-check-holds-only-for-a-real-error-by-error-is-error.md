@@ -1,6 +1,6 @@
 # The instanceof check holds only for a real error, by Error.isError
 
-Status: Proposed 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18; the paper is for his review before any code.
+Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper), from the survey of 2026-12-18; Ezz approved the API.
 
@@ -29,4 +29,4 @@ The `Symbol.hasInstance` of a branded class answers `Error.isError(value) && val
 
 - Probe `brandprobe/run.ts` (main session, 2026-12-18): `Object.create rejected true`, `plain same name rejected true`, `proto rebuilt w/o ctor true`.
 - Survey probe (`vm.runInNewContext`): a class with the same `Symbol.for` key in another realm is recognized; `instanceof Error` is false there, and `Error.isError` is true.
-- At the code step: requirements 3, 5, 7 and 12 of the [README](../../README.md#requirements) are test rows, with a mutation that drops the `Error.isError` gate.
+- Requirements 3, 5, 7 and 12 of the [README](../../README.md#requirements) are test rows, with a mutation that drops the `Error.isError` gate.

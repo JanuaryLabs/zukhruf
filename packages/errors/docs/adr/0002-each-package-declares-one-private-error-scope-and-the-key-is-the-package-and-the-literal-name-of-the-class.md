@@ -1,6 +1,6 @@
 # Each package declares one private error scope, and the key is the package and the literal name of the class
 
-Status: Proposed 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18; the paper is for his review before any code.
+Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper); Ezz approved the typed scope ("I like it") and asked where the errors are declared: in each package, by its own scope; he approved the leaf typing and the scope's refusal of a second brand of one name on 2026-12-18.
 
@@ -62,7 +62,7 @@ The scope keeps each name it branded, and a second brand of one name throws its 
 - Each leaf of a package that brands has one literal `name`. A union of its leaves is a discriminated union, and a `switch (error.name)` is exhaustive.
 - A base class with subclasses cannot be branded as a leaf: its `name` is a union. It is an abstract family ([ADR 0005](./0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)).
 - Two classes of one package with one name fail at load, by the scope's `TypeError`, not at compile time.
-- The compiler cannot check that the scope string equals the `name` of the package's `package.json`. A rule of `@zukhruf/eslint` can; it is later work.
+- The compiler cannot check that the scope string equals the `name` of the package's `package.json`, or that a package declares one scope. Two rules of `@zukhruf/eslint` check them, shipped with the first release (Ezz, 2026-12-18; [eslint ADR 0023](../../../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md)): `zukhruf/no-foreign-error-scope` reports a scope whose package is not the nearest `package.json` name, and `zukhruf/one-error-scope` reports a second scope of a package. The second counts the files of one TypeScript program, so a scope in a file of another tsconfig of the package is not counted.
 - Pool ADR 0027 gets a status note for this change when the pool moves onto the package.
 
 ## Confirmation
@@ -71,4 +71,4 @@ The scope keeps each name it branded, and a second brand of one name throws its 
 - Probe `tsprobe/mutated.ts`, the same file without its `@ts-expect-error` lines: three TS2345, `'"DisposedError"' is not assignable to parameter of type '"JobFailedError"'`, `'typeof Loose' is not assignable to parameter of type 'never'`, and ``'"pool"' is not assignable to parameter of type '`@${string}/${string}`'``.
 - Probe `tsprobe/leaf-checks.ts` (main session, TypeScript 7.0.2), the three mistakes against the `OneLiteral` signature: the same three TS2345.
 - Probe `tsprobe/dup-run.ts` (2026-12-18, Node 26.14.0): two classes with the name `SameError` in one scope, and one class branded twice, each throw `TypeError: @zukhruf/probe already branded the key @zukhruf/probe/SameError`.
-- At the code step: the three mistakes are `@ts-expect-error` lines of the package's type tests, and requirements 17 and 18 of the [README](../../README.md#requirements) are test rows.
+- The three mistakes are `@ts-expect-error` lines of the package's type tests, and requirements 17 and 18 of the [README](../../README.md#requirements) are test rows.

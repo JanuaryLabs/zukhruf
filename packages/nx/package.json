@@ -96,6 +96,7 @@
       "@zukhruf/docker",
       "@zukhruf/election",
       "@zukhruf/embeddings",
+      "@zukhruf/errors",
       "@zukhruf/eslint",
       "@zukhruf/evals",
       "@zukhruf/event-detection",

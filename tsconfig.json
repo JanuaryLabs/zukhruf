@@ -208,6 +208,9 @@
     },
     {
       "path": "./packages/evlog"
+    },
+    {
+      "path": "./packages/errors"
     }
   ]
 }

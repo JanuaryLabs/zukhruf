@@ -1,6 +1,6 @@
 # A class with subclasses is an abstract family, and only a leaf is thrown
 
-Status: Proposed 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18; the paper is for his review before any code.
+Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper); Ezz approved "non-leaf error classes are abstract families (`brandFamily`), only leaves are thrown (`brand`)" ("Approve (Recommended)").
 
@@ -110,11 +110,11 @@ A subclass of a leaf cannot take a name of its own either: the leaf's `name` is 
 - A case that a package threw as the base itself gets its own leaf, such as `EngineRequestError`. This does not add a class with its parent's handling (memory `nuanced-error-classes`): the leaf takes the place of the thrown base, and the family is what a broad `catch` tests.
 - Pool, capricious cli and deepagents text2sql have only leaves, so nothing changes for them. Docker throws `DockerError` (`container-process.ts`, `containers.ts`, `multiplexed-stream.ts`) and `DockerEngineError` (`engine-client.ts`, `progress.ts`, `build-progress.ts`) directly today; each becomes a family with a new leaf when docker moves onto the package (#6274, parked).
 - The compiler sees one statement at a time, so it cannot see two leaves of one package that declare the same literal in two modules. The scope refuses that at load ([ADR 0002](./0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md)).
-- TypeScript has no `final`, so the compiler does not stop a class that `extends` a leaf and keeps the leaf's name without a brand. Such a class is an instance of the leaf, and its own `instanceof` is the prototype chain (ADR 0001); the README lists it under Open for review.
+- TypeScript has no `final`, so the compiler does not stop a class that `extends` a leaf and keeps the leaf's name without a brand. Such a class is an instance of the leaf, and its own `instanceof` is the prototype chain (ADR 0001). `zukhruf/no-leaf-error-subclass` of `@zukhruf/eslint` reports it ([eslint ADR 0023](../../../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md)), except for a leaf that only a `.d.ts` declares, such as one of a package installed from npm.
 
 ## Confirmation
 
 - Probe `tsprobe/tree2.ts` (main session, TypeScript 7.0.2): exit 0, with the exhaustive `switch` over a `DockerError` under `noImplicitReturns`.
 - Probe `tsprobe/tree2-mutated.ts`, the same file without its `@ts-expect-error` lines: TS2511, TS2345 three times and TS2416, as in the table.
 - Probe `tsprobe/tree2-run.ts` (Node 26.14.0): `true true true | not ConnFailed: true` and `EngineRequest is not NotFound: true`.
-- At the code step: requirements 13 to 16 of the [README](../../README.md#requirements) are rows of the package's tests and `@ts-expect-error` lines of its type tests.
+- Requirements 13 to 16 of the [README](../../README.md#requirements) are rows of the package's tests and `@ts-expect-error` lines of its type tests.
