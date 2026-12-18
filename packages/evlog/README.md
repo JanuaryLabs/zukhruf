@@ -336,6 +336,12 @@ export function withWideEvent<T>(
 
 // @zukhruf/evlog/hono: hono is an optional peer; the app registers hono/context-storage
 export function requestLogging(config: EvlogConfig): MiddlewareHandler;
+declare module 'hono' {
+  // the variables requestLogging() sets; an app writes no block of its own
+  interface ContextVariableMap extends RequestIdVariables {
+    log: EvlogVariables['Variables']['log'];
+  }
+}
 export function wideEventRoute(): string | undefined;
 export function clientLogs(options: {
   config: EvlogConfig;
