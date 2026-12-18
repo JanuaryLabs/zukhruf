@@ -335,12 +335,12 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
 
 // Warnings were encountered during analysis:
 //
-// src/report/all-pairs.ts:51:21 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
+// src/report/all-pairs.ts:53:21 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
 // src/report/build.ts:25:36 - (ae-forgotten-export) The symbol "Call" needs to be exported by the entry point index.d.ts
 // src/report/cutoffs.ts:52:7 - (ae-forgotten-export) The symbol "Bootstrap" needs to be exported by the entry point index.d.ts
 // src/report/summary.ts:34:50 - (ae-forgotten-export) The symbol "SliceKey" needs to be exported by the entry point index.d.ts
 // src/report/summary.ts:45:3 - (ae-forgotten-export) The symbol "Sample" needs to be exported by the entry point index.d.ts
-// src/report/verdicts.ts:100:21 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
+// src/report/verdicts.ts:102:21 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

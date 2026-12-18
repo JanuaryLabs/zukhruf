@@ -413,19 +413,27 @@ function interval(value: unknown, at: string) {
 }
 
 // The interval of an inconclusive score: two bounds, low at most high, at a
-// level above 0 and below 1, or none.
+// local level alpha above 0 and below 1, or none. A file whose interval has a
+// level in place of alpha was written before #9202: compare the runs again.
 function twoSided(value: unknown, at: string): TwoSidedInterval {
   const read = interval(value, at);
   const bounds = oneOf(read.bounds, `${at}.bounds`, ['both', 'none']);
   if (bounds === 'none') return { bounds };
-  const level = number(read.level, `${at}.level`);
-  if (!(level > 0 && level < 1))
-    throw refused(`${at}.level`, 'a level above 0 and below 1', level);
+  const alpha = number(
+    written(
+      read.alpha,
+      `${at}.alpha`,
+      'an inconclusive interval carried its local level alpha',
+    ),
+    `${at}.alpha`,
+  );
+  if (!(alpha > 0 && alpha < 1))
+    throw refused(`${at}.alpha`, 'a level above 0 and below 1', alpha);
   const low = number(read.low, `${at}.low`);
   const high = number(read.high, `${at}.high`);
   if (!(low <= high))
     throw refused(`${at}.high`, `a number at least low (${low})`, high);
-  return { bounds, level, low, high };
+  return { bounds, alpha, low, high };
 }
 
 // The interval of a better or worse score: a half-line from 0.

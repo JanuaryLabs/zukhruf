@@ -801,7 +801,7 @@ export class Totals {
 // @public (undocumented)
 export type TwoSidedInterval = {
     readonly bounds: 'both';
-    readonly level: number;
+    readonly alpha: number;
     readonly low: number;
     readonly high: number;
 } | {

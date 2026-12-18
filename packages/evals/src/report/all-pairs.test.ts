@@ -6,6 +6,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 
 import {
   AllPairsVerdicts,
+  Note,
   PairedComparison,
   Ratio,
   RunLog,
@@ -80,14 +81,23 @@ const sectionOf = (
   return new AllPairs(logs, { verdicts });
 };
 
+// The texts of the two tables; a note below them is read by notesOf.
 const tablesOf = (section: AllPairs<string, Weighted>) =>
-  section.primitives.map((primitive) => {
-    assert.ok(primitive instanceof Table);
-    return [
-      primitive.columns,
-      ...primitive.rows.map((cells) => cells.map(({ text }) => text)),
-    ];
-  });
+  section.primitives.flatMap((primitive) =>
+    primitive instanceof Table
+      ? [
+          [
+            primitive.columns,
+            ...primitive.rows.map((cells) => cells.map(({ text }) => text)),
+          ],
+        ]
+      : [],
+  );
+
+const notesOf = (section: AllPairs<string, Weighted>) =>
+  section.primitives.flatMap((primitive) =>
+    primitive instanceof Note ? [primitive.text] : [],
+  );
 
 test('a table gives the total of each run and the runs it is better than, and a table gives each pair with its difference, p, Holm-adjusted p and verdict', () => {
   const section = sectionOf([
@@ -570,7 +580,52 @@ test('the section renders as HTML and Markdown with its claim, its two tables an
             'no difference',
           ],
         ],
+        'paragraph',
       ],
+    },
+  );
+});
+
+test('a pair that the graph does not reject and whose test cannot reject it at its local level has a note below the tables, and one whose test can has none', () => {
+  // bm25 and unicode61 have the same parts, so every swap pattern gives a
+  // difference of 0 and the smallest p is 1. porter has the parts of bm25 the
+  // other way round, so the 2^8 patterns give a smallest p of 2 / 256, below
+  // the local level of 0.05 / 3 of each pair that no pair's rejection raises.
+  const logWith = (label: string, parts: readonly [number, number]) =>
+    new RunLog(
+      { id: label, label, createdAt: new Date(0) },
+      (['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const).map((testId, at) =>
+        sample(testId, { ndcg: new Ratio(parts[at % 2] ?? 0, 4) }),
+      ),
+    );
+  const section = sectionOf([
+    logWith('bm25', [1, 2]),
+    logWith('unicode61', [1, 2]),
+    logWith('porter', [2, 1]),
+  ]);
+
+  const { html, blocks } = render(section);
+
+  assert.deepEqual(
+    {
+      verdicts: tablesOf(section)[1]
+        ?.slice(1)
+        .map((row) => [row[0], row[1], row.at(-1)]),
+      notes: notesOf(section),
+      markdown: blocks.slice(2),
+      html: notesOf(section).map((note) => html.includes(note)),
+    },
+    {
+      verdicts: [
+        ['unicode61', 'bm25', 'no difference'],
+        ['porter', 'bm25', 'no difference'],
+        ['porter', 'unicode61', 'no difference'],
+      ],
+      notes: [
+        'unicode61 against bm25: this test cannot give a p below 1.0000, above its local level 0.0167, so it cannot reject: it needs more queries, or more resamples when its p is drawn',
+      ],
+      markdown: ['paragraph'],
+      html: [true],
     },
   );
 });

@@ -42,7 +42,8 @@ export type TestedVerdict = Counts & {
   readonly p: number;
   // The smallest p that test could give for these tests, whatever their
   // differences (PairedPermutation's smallestP), at most p. When it is above
-  // a hypothesis's level the test cannot reject it: a host says so.
+  // a hypothesis's local level the test cannot reject it: the Verdicts table
+  // of the report says so.
   readonly smallestP: number;
   // The bootstrap resamples that the interval comes from: those where both
   // experiments have a value, of the nResamples drawn.

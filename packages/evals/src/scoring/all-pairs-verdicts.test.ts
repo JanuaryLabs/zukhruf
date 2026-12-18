@@ -131,9 +131,9 @@ test('the pair that the Holm graph rejects leaves it with local level 0, so its 
       'adjusted' in verdict ? [verdict.result, verdict.simultaneous] : [],
     ),
     [
-      ['inconclusive', { bounds: 'both', level: 0.975, ...cutAt(0, 0.025) }],
+      ['inconclusive', { bounds: 'both', alpha: 0.025, ...cutAt(0, 0.025) }],
       ['better', { bounds: 'low', low: 0 }],
-      ['inconclusive', { bounds: 'both', level: 0.975, ...cutAt(2, 0.025) }],
+      ['inconclusive', { bounds: 'both', alpha: 0.025, ...cutAt(2, 0.025) }],
     ],
   );
   assert.notDeepEqual(cutAt(0, 0.025), cutAt(0, 0.05));

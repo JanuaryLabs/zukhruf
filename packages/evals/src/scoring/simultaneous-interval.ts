@@ -16,11 +16,12 @@ export type SimultaneousInterval = TwoSidedInterval | HalfLineInterval;
 
 // A hypothesis that the graph does not reject.
 export type TwoSidedInterval =
-  // The percentile interval at the local level α_j > 0: level is 1 − α_j,
-  // such as 0.975 for α_j = 0.025.
+  // The percentile interval at the local level α_j > 0 of the hypothesis in
+  // the graph, alpha, such as 0.025: its confidence level is 1 − alpha
+  // (97.5%). A test whose smallestP is above alpha cannot reject it.
   | {
       readonly bounds: 'both';
-      readonly level: number;
+      readonly alpha: number;
       readonly low: number;
       readonly high: number;
     }
@@ -38,7 +39,7 @@ export type HalfLineInterval =
 
 // The interval of a hypothesis that the graph does not reject, from its local
 // level α_j in the graph (GraphicalBonferroni#test's levels): the bootstrap
-// distribution cut at α_j / 2 and 1 − α_j / 2 (cut), with level 1 − α_j. At
+// distribution cut at α_j / 2 and 1 − α_j / 2 (cut), with alpha α_j. At
 // α_j = 0 the cut would be the whole real line, so it has no bound.
 export const twoSidedInterval = (
   alpha: number,
@@ -46,7 +47,7 @@ export const twoSidedInterval = (
 ): TwoSidedInterval => {
   if (alpha === 0) return { bounds: 'none' };
   const { low, high } = cut(alpha);
-  return { bounds: 'both', level: 1 - alpha, low, high };
+  return { bounds: 'both', alpha, low, high };
 };
 
 // The interval of a hypothesis that the graph rejects, as simConfint's branch

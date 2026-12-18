@@ -14,6 +14,7 @@ import {
 } from '../index.ts';
 import { signed } from '../presentation/number-formats.ts';
 import {
+  cannotReject,
   difference,
   fixed,
   kept,
@@ -89,7 +90,8 @@ const claimOf = (verdicts: ChangeVerdicts, labels: Labels): string => {
 // simultaneous interval, which agrees with the verdict of the family, where
 // the marginal one may not (ADR 0019). Each row shows both intervals. An
 // untested score, as Summary shows a bar it could not test, has a row with no
-// difference and no p.
+// difference and no p. Below the table, a note names each score whose test
+// cannot reject it at its local level.
 export class Verdicts<Answer, C extends Weighted> implements Section {
   readonly id = 'verdicts';
   readonly claim: string;
@@ -150,6 +152,9 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
           'verdict',
         ],
         [row(verdicts.primary), ...verdicts.secondaries.map(row)],
+      ),
+      ...[verdicts.primary, ...verdicts.secondaries].flatMap((entry) =>
+        'adjusted' in entry ? cannotReject(entry.verdict.name, entry) : [],
       ),
     ];
   }

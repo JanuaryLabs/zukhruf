@@ -7,6 +7,7 @@ import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import {
   type AdjustedVerdict,
   ManyToOneVerdicts,
+  Note,
   PairedComparison,
   Ratio,
   RunLog,
@@ -610,6 +611,55 @@ test('verdicts render as HTML and Markdown with their claim and with no NaN', ()
     },
   );
 });
+
+void test.each(
+  [
+    {
+      name: 'a test of 9 resamples, whose smallest p is 0.2, is named below the table',
+      nResamples: 9,
+      notes: [
+        'values_f1: this test cannot give a p below 0.2000, above its local level 0.0500, so it cannot reject: it needs more queries, or more resamples when its p is drawn',
+      ],
+    },
+    {
+      name: 'a test of 999 resamples, whose smallest p is 0.002, is not',
+      nResamples: 999,
+      notes: [],
+    },
+  ],
+  ({ name, nResamples, notes }) =>
+    test(`an inconclusive score whose test cannot reject it at its local level: ${name}`, () => {
+      const generator = defaultRng(3);
+      const section = verdictsSection(pairOf({ values_f1: 'rises' }), {
+        primary: higher('values_f1'),
+        secondaries: [],
+        comparison: new PairedComparison({
+          nResamples,
+          stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+          interval: percentile,
+        }),
+      });
+
+      const { html, blocks } = render(section);
+
+      assert.deepEqual(
+        {
+          verdict: table(section).rows[0]?.at(-1)?.text,
+          notes: section.primitives.flatMap((primitive) =>
+            primitive instanceof Note ? [primitive.text] : [],
+          ),
+          markdown: blocks.slice(1),
+          html: notes.map((note) => html.includes(note)),
+        },
+        {
+          verdict: 'no difference',
+          notes,
+          markdown: notes.map(() => 'paragraph'),
+          html: notes.map(() => true),
+        },
+      );
+    }),
+);
 
 test('a difference from fewer resamples than the bootstrap drew says how many it kept', () => {
   const pair = new RunPair(

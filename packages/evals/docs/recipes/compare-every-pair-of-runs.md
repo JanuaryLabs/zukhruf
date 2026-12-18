@@ -127,5 +127,6 @@ Output:
 - **The page names each run by its label**, the `info.label` of its log, as `Verdicts` does.
 - **One section is one score.** `AllPairsVerdicts` has one score; a page that compares the runs on a second score adds a second `AllPairsVerdicts` and a second `AllPairs`.
 - **An untested pair is in the table with no difference and no p**, and leaves the family: the claim counts it as untested.
+- **A pair whose test cannot reject it gets a note below the tables.** When a pair's smallest possible p is above its local level, as with too few queries or resamples, its "no difference" says nothing, and a note led by the pair says so; here each pair's smallest p is 2 / 2001, so no note shows.
 - **Each pair draws from its own stream.** `PairedComparison` asks `stream` once for each pair, by the ids of its two runs and the score's name, so a fourth run or a second score moves no pair's verdict (#8224).
 - **With a baseline, use many-to-one.** When one run is the baseline and the others are changes, `ManyToOneVerdicts` and `Verdicts` test k pairs, not k(k − 1)/2 ([recipe](compare-many-changes-with-one-control.md)).

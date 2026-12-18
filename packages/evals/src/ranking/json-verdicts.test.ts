@@ -103,7 +103,7 @@ const allPairs: AllPairsResult = {
           result: 'inconclusive',
           simultaneous: {
             bounds: 'both',
-            level: 0.9833333333333333,
+            alpha: 0.05 / 3,
             low: -0.01,
             high: 0.22,
           },
@@ -408,7 +408,7 @@ void test.each(
       refusal: 'an inconclusive pair whose interval has no high',
       text: onePair({
         result: 'inconclusive',
-        simultaneous: { bounds: 'both', level: 0.95, low: 0 },
+        simultaneous: { bounds: 'both', alpha: 0.05, low: 0 },
       }),
       message:
         '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number, not undefined',
@@ -427,7 +427,7 @@ void test.each(
         'a better pair with two bounds, which only an inconclusive pair has',
       text: onePair({
         result: 'better',
-        simultaneous: { bounds: 'both', level: 0.95, low: 0.01, high: 0.2 },
+        simultaneous: { bounds: 'both', alpha: 0.05, low: 0.01, high: 0.2 },
       }),
       message:
         '$.families[0].pairs[0].simultaneous.bounds of the verdicts JSON is one of "low", "high", not "both"',
@@ -446,19 +446,29 @@ void test.each(
       refusal: 'an inconclusive pair whose low is above its high',
       text: onePair({
         result: 'inconclusive',
-        simultaneous: { bounds: 'both', level: 0.95, low: 0.2, high: 0.1 },
+        simultaneous: { bounds: 'both', alpha: 0.05, low: 0.2, high: 0.1 },
       }),
       message:
         '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number at least low (0.2), not 0.1',
     },
-    ...[0, 1, 1.5].map((level) => ({
-      refusal: `an inconclusive pair at the level ${level}`,
+    ...[0, 1, 1.5].map((alpha) => ({
+      refusal: `an inconclusive pair at the local level ${alpha}`,
       text: onePair({
         result: 'inconclusive',
-        simultaneous: { bounds: 'both', level, low: -0.1, high: 0.1 },
+        simultaneous: { bounds: 'both', alpha, low: -0.1, high: 0.1 },
       }),
-      message: `$.families[0].pairs[0].simultaneous.level of the verdicts JSON is a level above 0 and below 1, not ${level}`,
+      message: `$.families[0].pairs[0].simultaneous.alpha of the verdicts JSON is a level above 0 and below 1, not ${alpha}`,
     })),
+    {
+      refusal:
+        'an inconclusive pair whose interval has a level in place of alpha, as a file written before intervals carried alpha',
+      text: onePair({
+        result: 'inconclusive',
+        simultaneous: { bounds: 'both', level: 0.975, low: -0.1, high: 0.1 },
+      }),
+      message:
+        '$.families[0].pairs[0].simultaneous.alpha of the verdicts JSON is missing: the file was written before an inconclusive interval carried its local level alpha; compare the runs again',
+    },
     {
       refusal:
         'a tested verdict with no means, as a file written before verdicts had them',
