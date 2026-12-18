@@ -58,7 +58,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 19. [A failed token mint answers the request, and an exhausted epoch ends the term](./adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)
 20. [Each family of lock stores has its own import path](./adr/0020-each-store-family-has-its-own-import-path.md)
 21. [A lock store can reach every machine that reaches one server](./adr/0021-a-lock-store-can-reach-every-machine-that-reaches-one-server.md)
-22. [A database lock store takes its session from the caller](./adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md) (superseded in part by ADR 0043)
+22. [A database lock store takes its session from the caller](./adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md) (superseded in part by ADRs 0043, 0049 and 0050)
 23. [A Postgres waiter is cancelled by closing its session](./adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md)
 24. [A SQL Server holder check reads the lock view](./adr/0024-a-sql-server-holder-check-reads-the-lock-view.md) (superseded by ADR 0035)
 25. [A MySQL-family lock belongs to one database](./adr/0025-a-mysql-family-lock-belongs-to-one-database.md)
@@ -79,11 +79,20 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 40. [A weighted acquire takes its permits at the head of the line](./adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)
 41. [A semaphore takes only a mutex over a lock store that grants in first-come order](./adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md)
 42. [A SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal](./adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md) (superseded in part by ADR 0044)
-43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)
+43. [A database lock store checks its objects when it opens, and the host installs them](./adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md) (superseded in part by ADR 0048)
 44. [A SQL Server holder tries a failed renewal again until its lease can end](./adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md)
 45. [A first-come lock store counts the callers that wait behind the holder of a key](./adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md)
 46. [The socket of a directory is a plain pipe named by a hash of the folder](./adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md)
-47. [A SQL Server session may log in at its first statement, and the lease then ends on the holder first](./adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md)
+47. [A SQL Server session may log in at its first statement, and the lease then ends on the holder first](./adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md) (amended by ADR 0050)
+48. [A database lock store takes a database that the host built, and provisions its objects at its first operation](./adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md)
+49. [A Postgres lock store takes the session of each key from its database](./adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md)
+50. [A SQL Server lock store runs each statement on the queryable of its database](./adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md)
+51. [MysqlStore, MariadbStore and SqliteStore stay outside @zukhruf/database](./adr/0051-mysqlstore-mariadbstore-and-sqlitestore-stay-outside-zukhruf-database.md)
+52. [Hosts move with a migration of @zukhruf/nx that rewrites each call it can prove, and logs the rest](./adr/0052-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)
+
+## API papers
+
+- [The database lock stores over @zukhruf/database](./paper/README.md): the API that ADRs 0048 to 0052 accept, with each caller's before and after (#9184).
 
 ## Copied code
 

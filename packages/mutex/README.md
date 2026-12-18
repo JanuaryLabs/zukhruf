@@ -494,7 +494,7 @@ class LockServerWarning extends Error {
 - [ADR 0019](./docs/adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md): a failed token mint answers the request, and an exhausted epoch ends the term.
 - [ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md): each family of lock stores has its own import path.
 - [ADR 0021](./docs/adr/0021-a-lock-store-can-reach-every-machine-that-reaches-one-server.md): a lock store can reach every machine that reaches one server.
-- [ADR 0022](./docs/adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md): a database lock store takes its session from the caller (superseded in part by ADR 0043).
+- [ADR 0022](./docs/adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md): a database lock store takes its session from the caller (superseded in part by ADRs 0043, 0049 and 0050).
 - [ADR 0023](./docs/adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md): a Postgres waiter is cancelled by closing its session.
 - [ADR 0024](./docs/adr/0024-a-sql-server-holder-check-reads-the-lock-view.md): a SQL Server holder check reads the lock view (superseded by ADR 0035).
 - [ADR 0025](./docs/adr/0025-a-mysql-family-lock-belongs-to-one-database.md): a MySQL-family lock belongs to one database.
@@ -514,11 +514,11 @@ class LockServerWarning extends Error {
 - [ADR 0040](./docs/adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md): a weighted acquire takes its permits at the head of the line.
 - [ADR 0041](./docs/adr/0041-a-semaphore-takes-only-a-mutex-over-a-lock-store-that-grants-in-first-come-order.md): a semaphore takes only a mutex over a lock store that grants in first-come order.
 - [ADR 0042](./docs/adr/0042-a-sql-server-holder-stops-when-its-lease-can-end-not-two-heartbeat-intervals-after-its-last-renewal.md): a SQL Server holder stops when its lease can end, not two heartbeat intervals after its last renewal (superseded in part by ADR 0044).
-- [ADR 0043](./docs/adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md): a database lock store checks its objects when it opens, and the host installs them.
+- [ADR 0043](./docs/adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md): a database lock store checks its objects when it opens, and the host installs them (superseded in part by ADR 0048).
 - [ADR 0044](./docs/adr/0044-a-sql-server-holder-tries-a-failed-renewal-again-until-its-lease-can-end.md): a SQL Server holder tries a failed renewal again until its lease can end.
 - [ADR 0045](./docs/adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md): a first-come lock store counts the callers that wait behind the holder of a key.
 - [ADR 0046](./docs/adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md): the socket of a directory is a plain pipe named by a hash of the folder.
-- [ADR 0047](./docs/adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md): a SQL Server session may log in at its first statement, and the lease then ends on the holder first.
+- [ADR 0047](./docs/adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md): a SQL Server session may log in at its first statement, and the lease then ends on the holder first (amended by ADR 0050).
 - [ADR 0048](./docs/adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md): a database lock store takes a database that the host built, and provisions its objects at its first operation (accepted, not built yet: [the paper](./docs/paper/README.md)).
 - [ADR 0049](./docs/adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md): a Postgres lock store takes the session of each key from its database (accepted, not built yet).
 - [ADR 0050](./docs/adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md): a SQL Server lock store runs each statement on the queryable of its database (accepted, not built yet).
