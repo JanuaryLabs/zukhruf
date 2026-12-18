@@ -101,7 +101,7 @@ Output:
 ```text
 dense against bm25: gate open
   nDCG@10: better, difference 0.2625, p 0.0078, adjusted p 0.0078, simultaneous {"bounds":"low","low":0}
-  RR: inconclusive, difference 0.2250, p 0.0625, adjusted p 0.0625, simultaneous {"bounds":"both","level":0.95,"low":0.09375,"high":0.35625}
+  RR: inconclusive, difference 0.2250, p 0.0625, adjusted p 0.0625, simultaneous {"bounds":"both","alpha":0.05,"low":0.09375,"high":0.35083030413877836}
 true
 ```
 
@@ -109,7 +109,7 @@ true
 
 - **`dense` is better on nDCG@10 beyond chance, so the gate opens.** It improves all 8 queries; with 8 queries there are 256 ways to swap the two runs' scores of each query, so the permutation test takes every one, and p is 2 / 256 = 0.0078 ([ADR 0014](../adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
 - **RR is tested behind the gate and stays inconclusive.** It ties on 3 of the 8 queries, and its p of 0.0625 is above 0.05. With one change, the secondary measures are Holm at 0.05 behind the primary one ([ADR 0013](../adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md)).
-- **Each tested measure has a simultaneous interval** ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). nDCG@10 passes, so it has the half-line [0, ∞). RR does not pass, and it holds all of 0.05 once nDCG@10 has left the graph, so its interval is the bootstrap's at 95%. That interval excludes 0 while p is 0.0625: the interval is a bootstrap and the verdict follows the permutation test's p ([ADR 0014](../adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
+- **Each tested measure has a simultaneous interval** ([ADR 0019](../adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)). nDCG@10 passes, so it has the half-line [0, ∞). RR does not pass, and it holds all of 0.05 once nDCG@10 has left the graph, so its interval is the two-sided BCa interval at 95%, with `alpha` 0.05. That interval excludes 0 while p is 0.0625: the interval is a bootstrap and the verdict follows the permutation test's p ([ADR 0014](../adr/0014-a-verdicts-p-comes-from-the-paired-permutation-test.md)).
 - **The verdicts text reads back to the same bytes.** It holds no time and no hash, so the same scores and seed give the same file.
 
 ## Things to know
