@@ -1,5 +1,6 @@
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { constants } from 'node:fs';
+import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { basename, delimiter, join } from 'node:path';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Command, StartError } from '@zukhruf/process';
@@ -66,8 +67,123 @@ export interface Ran {
   readonly variables: ReadonlyMap<string, string | null>;
 }
 
+/**
+ * The wrappers a row may run for real, each with the owner whose build the walk's grammar
+ * reads. What they start stays a stub. sudo, su, ssh, doas and chroot never run for real: their
+ * oracle is the walk's grammar against the owner's source (ADR 0015).
+ */
+export const REAL_OWNERS = {
+  timeout: 'GNU coreutils',
+  gtimeout: 'GNU coreutils',
+  nohup: 'GNU coreutils',
+  nice: 'GNU coreutils',
+  stdbuf: 'GNU coreutils',
+  setsid: 'util-linux',
+  xargs: 'GNU findutils',
+  find: 'GNU findutils',
+  watch: 'procps-ng',
+  time: 'GNU Time',
+  npm: 'npm 12',
+  npx: 'npm 12',
+} as const;
+export type RealProgram = keyof typeof REAL_OWNERS;
+type Owner = (typeof REAL_OWNERS)[RealProgram];
+
+/** The wrappers of a row that run for real, each with the owner the walk's grammar reads. */
+export type RealPrograms = {
+  readonly [P in RealProgram]?: (typeof REAL_OWNERS)[P];
+};
+
+// The first line `--version` prints in each owner's build.
+const VERSION_LINE: Readonly<Record<Owner, RegExp>> = {
+  'GNU coreutils': /\(GNU coreutils\)/,
+  'GNU findutils': /\(GNU findutils\)/,
+  'util-linux': /from util-linux /,
+  'procps-ng': /from procps-ng /,
+  'GNU Time': /\(GNU Time\)/,
+  'npm 12': /^12\./,
+};
+
+/** How a shim starts a real program: the file and the words before the shell's. */
+interface RealStart {
+  readonly name: RealProgram;
+  readonly file: string;
+  readonly argv: readonly string[];
+}
+/** The real programs of a row, found on this machine at the owner the walk reads. */
+interface FoundPrograms {
+  readonly kind: 'found';
+  readonly programs: readonly RealStart[];
+}
+/** A real program of a row that this machine lacks, or has from another owner, and why. */
+interface MissingProgram {
+  readonly kind: 'missing';
+  readonly reason: string;
+}
+
+const ALL_STUBS: FoundPrograms = { kind: 'found', programs: [] };
+
+/**
+ * Finds each program of `real` on the PATH of this process, from the owner the row names:
+ * the first line of its `--version` names that owner (npm's gives its version, 12). A program
+ * not installed, or from another owner, makes the row's programs missing with the reason.
+ */
+export async function findPrograms(
+  real: RealPrograms,
+  signal: AbortSignal,
+): Promise<FoundPrograms | MissingProgram> {
+  const programs: RealStart[] = [];
+  for (const [name, owner] of Object.entries(real)) {
+    if (owner === undefined || !isRealProgram(name)) continue;
+    const path = await onPath(name);
+    if (path === undefined)
+      return { kind: 'missing', reason: `${name} is not installed` };
+    // npm turns on Node's compile cache, which would write under this process's TMPDIR.
+    const run = await output(
+      path,
+      ['--version'],
+      { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' },
+      signal,
+      process.cwd(),
+    );
+    const [version = ''] = run.stdout.split('\n');
+    if (!VERSION_LINE[owner].test(version))
+      return {
+        kind: 'missing',
+        reason: `the walk reads ${name} of ${owner}, this machine has ${JSON.stringify(version)}`,
+      };
+    // npm's bin is a script whose shebang finds node on PATH, which holds only the stubs.
+    programs.push(
+      owner === 'npm 12'
+        ? { name, file: process.execPath, argv: ['node', path] }
+        : { name, file: path, argv: [name] },
+    );
+  }
+  return { kind: 'found', programs };
+}
+
+function isRealProgram(name: string): name is RealProgram {
+  return Object.hasOwn(REAL_OWNERS, name);
+}
+
+// The first file named `name` on the PATH of this process that it may run, as execvp finds
+// it: a shell's `command -v` gives a keyword (time) or a builtin instead.
+async function onPath(name: string): Promise<string | undefined> {
+  for (const folder of (process.env['PATH'] ?? '').split(delimiter)) {
+    const file = join(folder, name);
+    try {
+      await access(file, constants.X_OK);
+      return file;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].some((code) => isErrno(error, code)))
+        throw error;
+    }
+  }
+  return undefined;
+}
+
 // The folder tree of each run, under the temporary root, as the walk sees it from `/`.
-const TREE = ['start', 'home/me', 'bin', 'a/b', 'a/x', 'a/y', 'b/c'];
+const TREE = ['start', 'home/me', 'bin', 'tmp', 'a/b', 'a/x', 'a/y', 'b/c'];
 // The programs that run for real: a nested shell, and env.
 const SHELLS = new Set(['bash', 'zsh', 'dash', 'sh', 'env']);
 
@@ -130,6 +246,7 @@ export function walkStart(start: OracleStart): Start {
       variables: new Map<string, EnvironmentValue>([
         ['HOME', { kind: 'set', value: '/home/me' }],
         ['PATH', { kind: 'set', value: '/bin' }],
+        ['TMPDIR', { kind: 'set', value: '/tmp' }],
         ...Object.entries(start.environment ?? {}).map(
           ([name, value]): [string, EnvironmentValue] => [
             name,
@@ -146,13 +263,16 @@ export function walkStart(start: OracleStart): Start {
  * Runs `line` in `shell` in a temporary tree, with a stub on PATH for each word of the line
  * that can name a program, and gives each program the shell started, in order. A stub records
  * its name, words, folder and the row's variables, and runs nothing; a nested bash, zsh, dash
- * or sh is the real one, with the same PATH. The paths under the tree read as from `/`.
+ * or sh and env are the real ones, with the same PATH. Each program of `real` records its start
+ * as a stub does, then runs for real, so the programs it starts are stubs; real npm runs
+ * offline in a project in `/start`. The paths under the tree read as from `/`.
  */
 export async function runIn(
   shell: FoundShell,
   line: string,
   start: OracleStart,
   signal: AbortSignal,
+  real: FoundPrograms = ALL_STUBS,
 ): Promise<readonly Ran[]> {
   await using tree = await new TemporaryFiles().directory('shell-oracle-');
   const root = tree.path;
@@ -164,13 +284,29 @@ export async function runIn(
     await mkdir(join(root, folder), { recursive: true });
   await symlink(join(root, 'a/b'), join(root, 'l2'));
   const variables = start.variables ?? [];
-  for (const name of new Set(line.match(/[A-Za-z_][\w.+-]*/g) ?? []))
-    if (!SHELLS.has(name))
-      await writeFile(
-        join(root, 'bin', name),
-        stub(log, name, variables, start.failing?.includes(name) ? 1 : 0),
-        { mode: 0o755 },
-      );
+  const stubs = [
+    ...new Set(line.match(/[A-Za-z_][\w.+-]*/g) ?? []).difference(SHELLS),
+  ];
+  for (const name of stubs)
+    await writeFile(
+      join(root, 'bin', name),
+      stub(log, name, variables, {
+        kind: 'exit',
+        status: start.failing?.includes(name) ? 1 : 0,
+      }),
+      { mode: 0o755 },
+    );
+  for (const program of real.programs)
+    await writeFile(
+      join(root, 'bin', program.name),
+      stub(log, program.name, variables, {
+        kind: program.name === 'watch' ? 'watch' : 'exec',
+        start: program,
+      }),
+      { mode: 0o755 },
+    );
+  if (real.programs.some(({ name }) => name === 'npm' || name === 'npx'))
+    await npmProject(root, stubs);
   // A nested zsh reads no startup file, as the line's own, so none can change its PATH.
   if (shell.name === 'zsh')
     await writeFile(
@@ -189,6 +325,9 @@ export async function runIn(
     {
       PATH: join(root, 'bin'),
       HOME: join(root, 'home/me'),
+      // npm turns on Node's compile cache, which writes under TMPDIR, as bash does a
+      // here-document too long for a pipe.
+      TMPDIR: join(root, 'tmp'),
       ...start.environment,
     },
     signal,
@@ -257,12 +396,66 @@ function isRecord(value: unknown): value is StubRecord {
   );
 }
 
-// A Node script that appends one JSON line per start to `log` and exits with `status`.
+/**
+ * What a stub does after it records its start: exit with a status; start the real program
+ * in its place (execve), with the same words, folder and environment. Real watch is started
+ * the same way with TERM=dumb, since ncurses refuses to start it with no TERM; it ends by
+ * itself after its first run, because its stdin is at EOF (procps-ng 4.0.6: getchar fails,
+ * probed in #9189 step 2a).
+ */
+type AfterRecord =
+  | { readonly kind: 'exit'; readonly status: number }
+  | { readonly kind: 'exec' | 'watch'; readonly start: RealStart };
+
+function afterRecord(after: AfterRecord): string {
+  switch (after.kind) {
+    case 'exit':
+      return `process.exitCode = ${after.status};`;
+    case 'exec':
+      return `process.execve(${JSON.stringify(after.start.file)}, [...${JSON.stringify(after.start.argv)}, ...process.argv.slice(2)], process.env);`;
+    case 'watch':
+      return `process.execve(${JSON.stringify(after.start.file)}, [...${JSON.stringify(after.start.argv)}, ...process.argv.slice(2)], { ...process.env, TERM: 'dumb' });`;
+  }
+}
+
+/**
+ * A project in `/start` for real npm: its package.json, a local bin for each stub, which npm
+ * exec runs without the registry, and a user config that keeps npm offline, with its cache in
+ * the tree and a registry no request reaches.
+ */
+async function npmProject(root: string, stubs: readonly string[]) {
+  await writeFile(
+    join(root, 'start/package.json'),
+    '{ "name": "start", "version": "1.0.0", "private": true }\n',
+  );
+  await mkdir(join(root, 'start/node_modules/.bin'), { recursive: true });
+  for (const name of stubs)
+    if (name !== 'npm' && name !== 'npx')
+      await symlink(
+        join(root, 'bin', name),
+        join(root, 'start/node_modules/.bin', name),
+      );
+  await writeFile(
+    join(root, 'home/me/.npmrc'),
+    [
+      'offline=true',
+      `cache=${join(root, 'npm-cache')}`,
+      'registry=http://127.0.0.1:9/',
+      'update-notifier=false',
+      'audit=false',
+      'fund=false',
+      'logs-max=0',
+      '',
+    ].join('\n'),
+  );
+}
+
+// A Node script that appends one JSON line per start to `log`, then does `after`.
 function stub(
   log: string,
   name: string,
   variables: readonly string[],
-  status: number,
+  after: AfterRecord,
 ): string {
   return `#!${process.execPath}
 'use strict';
@@ -280,7 +473,7 @@ appendFileSync(${JSON.stringify(log)}, JSON.stringify({
   cwd: pwd,
   variables: ${JSON.stringify(variables)}.map((name) => process.env[name] ?? null),
 }) + '\\n');
-process.exitCode = ${status};
+${afterRecord(after)}
 `;
 }
 

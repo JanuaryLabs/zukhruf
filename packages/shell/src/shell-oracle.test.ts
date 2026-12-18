@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -7,8 +8,10 @@ import { test } from '@zukhruf/parameterized-test';
 import { type Reached, ShellParser } from './index.ts';
 import {
   type OracleStart,
+  type RealPrograms,
   type RealShellName,
   VARIANT_OF,
+  findPrograms,
   findShell,
   runIn,
   unexplained,
@@ -26,6 +29,12 @@ const SH_SYNTAX = await WebAssembly.compile(
 // As mvdan/sh's REQUIRE_SHELLS: a machine that must run every shell fails where one is missing.
 const REQUIRE_SHELLS = process.env['REQUIRE_SHELLS'] === '1';
 
+// Skips a test whose shell or real program this machine lacks, or fails it under REQUIRE_SHELLS.
+function skip(t: TestContext, reason: string): void {
+  if (REQUIRE_SHELLS) assert.fail(reason);
+  t.skip(reason);
+}
+
 async function walked(
   line: string,
   shell: RealShellName,
@@ -38,8 +47,9 @@ async function walked(
 }
 
 // The line of each finding the reviews of the walk confirmed against bash (#9189), with the
-// start its repro needs.
-const BASH_ROWS: readonly (readonly [string, OracleStart])[] = [
+// start its repro needs and the wrappers that run for real. sudo, su, ssh and chroot stay
+// stubs (ADR 0015).
+const BASH_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
   ['exit() { a; }; exit; git push', {}],
   ['enable -n exit; exit; git push', {}],
   ['exit 99999999999999999999; git push', {}],
@@ -78,14 +88,18 @@ const BASH_ROWS: readonly (readonly [string, OracleStart])[] = [
     { variables: ['BASH_FUNC_f%%'] },
   ],
   ['gx c', { environment: { IFS: ':' }, variables: ['IFS'] }],
-  ['npm exec --json=git push', {}],
-  ["x='--yes git'; npx $x push", {}],
-  ['npm exec git push $y --force', { environment: { y: '--' } }],
-  ["printf 'git push\\n' | npx", {}],
-  ['npm exec --script-shell=./evil tsc a', {}],
-  ["npm_config_call='git push' npx", {}],
-  ['cd ws/a/deep && npx tsc', { folders: ['ws/a/deep'] }],
-  ['npm $sub git push', { environment: { sub: 'exec' } }],
+  ['npm exec --json=git push', {}, { npm: 'npm 12' }],
+  ["x='--yes git'; npx $x push", {}, { npx: 'npm 12' }],
+  [
+    'npm exec git push $y --force',
+    { environment: { y: '--' } },
+    { npm: 'npm 12' },
+  ],
+  ["printf 'git push\\n' | npx", {}, { npx: 'npm 12' }],
+  ['npm exec --script-shell=./evil tsc a', {}, { npm: 'npm 12' }],
+  ["npm_config_call='git push' npx", {}, { npx: 'npm 12' }],
+  ['cd ws/a/deep && npx tsc', { folders: ['ws/a/deep'] }, { npx: 'npm 12' }],
+  ['npm $sub git push', { environment: { sub: 'exec' } }, { npm: 'npm 12' }],
   ['sudo chroot --skip-chdir / git push', {}],
   ["su root x -c 'git push'", {}],
   ["ssh host -o ProxyCommand='git proxy' ls", {}],
@@ -94,8 +108,8 @@ const BASH_ROWS: readonly (readonly [string, OracleStart])[] = [
   ['export FOO=1; sudo git push', { variables: ['FOO'] }],
   ["su -fl root -c 'git push'", {}],
   ["su root -- -c 'git push'", {}],
-  ["watch -x git commit -m 'a b'", {}],
-  ['timeout 1e1 git push', {}],
+  ["watch -x git commit -m 'a b'", {}, { watch: 'procps-ng' }],
+  ['timeout 1e1 git push', {}, { timeout: 'GNU coreutils' }],
   [
     'export FOO=1; printf FOO > f; env -u "$(cat f)" git push',
     { variables: ['FOO'] },
@@ -103,18 +117,41 @@ const BASH_ROWS: readonly (readonly [string, OracleStart])[] = [
   ['ssh -F ./cfg host ls', {}],
 ];
 
-void test.each(BASH_ROWS, ([line, start]) =>
-  test(`bash starts no program the walk misses in ${JSON.stringify(line)}`, async (t) => {
+// A line through each wrapper that runs for real.
+const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
+  [
+    ['nohup git push', {}, { nohup: 'GNU coreutils' }],
+    ['setsid git push', {}, { setsid: 'util-linux' }],
+    ['nice -n 5 git push', {}, { nice: 'GNU coreutils' }],
+    ['nice git push', {}, { nice: 'GNU coreutils' }],
+    ['stdbuf -oL git push', {}, { stdbuf: 'GNU coreutils' }],
+    ['command time git push', {}, { time: 'GNU Time' }],
+    ['gtimeout 5 git push', {}, { gtimeout: 'GNU coreutils' }],
+    ['timeout -s KILL 5 git push', {}, { timeout: 'GNU coreutils' }],
+    [
+      'timeout 5 nohup nice git push',
+      {},
+      {
+        timeout: 'GNU coreutils',
+        nohup: 'GNU coreutils',
+        nice: 'GNU coreutils',
+      },
+    ],
+    ["watch -n 1 'git push'", {}, { watch: 'procps-ng' }],
+    ['x=-x; watch $x git push', {}, { watch: 'procps-ng' }],
+    ['cd a && npx git push', { folders: ['a'] }, { npx: 'npm 12' }],
+  ];
+
+void test.each([...BASH_ROWS, ...WRAPPER_ROWS], ([line, start, programs]) =>
+  test(`bash starts no program the walk misses in ${JSON.stringify(line)}${programs === undefined ? '' : `, with ${JSON.stringify(programs)} real`}`, async (t) => {
     // Arrange
     const shell = await findShell('bash', t.signal);
-    if (shell.kind === 'missing') {
-      if (REQUIRE_SHELLS) assert.fail(shell.reason);
-      t.skip(shell.reason);
-      return;
-    }
+    if (shell.kind === 'missing') return skip(t, shell.reason);
+    const real = await findPrograms(programs ?? {}, t.signal);
+    if (real.kind === 'missing') return skip(t, real.reason);
 
     // Act
-    const ran = await runIn(shell, line, start, t.signal);
+    const ran = await runIn(shell, line, start, t.signal, real);
     const reached = await walked(line, shell.name, start);
 
     // Assert
@@ -141,11 +178,7 @@ void test.each(
     test(`${name} starts no program the walk misses in ${JSON.stringify(line)}`, async (t) => {
       // Arrange
       const shell = await findShell(name, t.signal);
-      if (shell.kind === 'missing') {
-        if (REQUIRE_SHELLS) assert.fail(shell.reason);
-        t.skip(shell.reason);
-        return;
-      }
+      if (shell.kind === 'missing') return skip(t, shell.reason);
 
       // Act
       const ran = await runIn(shell, line, start, t.signal);
@@ -238,11 +271,7 @@ void test.each(
     test(`against bash's run, a walk with ${shape} leaves ${expected.length === 0 ? 'nothing' : expected.join(', ')} unexplained`, async (t) => {
       // Arrange
       const shell = await findShell('bash', t.signal);
-      if (shell.kind === 'missing') {
-        if (REQUIRE_SHELLS) assert.fail(shell.reason);
-        t.skip(shell.reason);
-        return;
-      }
+      if (shell.kind === 'missing') return skip(t, shell.reason);
       const ran = await runIn(shell, run, start, t.signal);
       const reached = await walked(walk, shell.name, start);
 
@@ -256,3 +285,129 @@ void test.each(
       );
     }),
 );
+
+// A program that runs for real starts its program, a stub, which the walk must explain: a walk
+// that names that program otherwise leaves it unexplained, and watch, xargs and find too, whose
+// words the walk keeps as their own.
+void test.each(
+  [
+    [
+      'timeout 5 git push',
+      'timeout 5 gx push',
+      { timeout: 'GNU coreutils' },
+      ['git'],
+    ],
+    [
+      'gtimeout 5 git push',
+      'gtimeout 5 gx push',
+      { gtimeout: 'GNU coreutils' },
+      ['git'],
+    ],
+    ['nohup git push', 'nohup gx push', { nohup: 'GNU coreutils' }, ['git']],
+    ['nice git push', 'nice gx push', { nice: 'GNU coreutils' }, ['git']],
+    [
+      'stdbuf -oL git push',
+      'stdbuf -oL gx push',
+      { stdbuf: 'GNU coreutils' },
+      ['git'],
+    ],
+    ['setsid git push', 'setsid gx push', { setsid: 'util-linux' }, ['git']],
+    [
+      'command time git push',
+      'command time gx push',
+      { time: 'GNU Time' },
+      ['git'],
+    ],
+    [
+      'xargs git push < /dev/null',
+      'xargs gx push < /dev/null',
+      { xargs: 'GNU findutils' },
+      ['xargs', 'git'],
+    ],
+    [
+      'find . -maxdepth 0 -exec git push ";"',
+      'find . -maxdepth 0 -exec gx push ";"',
+      { find: 'GNU findutils' },
+      ['find', 'git'],
+    ],
+    [
+      'watch -x git push',
+      'watch -x gx push',
+      { watch: 'procps-ng' },
+      ['watch', 'git'],
+    ],
+    ['npx git push', 'npx gx push', { npx: 'npm 12' }, ['git']],
+    ['npm exec git push', 'npm exec gx push', { npm: 'npm 12' }, ['git']],
+  ] as const satisfies readonly (readonly [
+    string,
+    string,
+    RealPrograms,
+    readonly string[],
+  ])[],
+  ([run, walk, programs, expected]) =>
+    test(`against bash's run of ${JSON.stringify(run)} with ${JSON.stringify(programs)} real, a walk of ${JSON.stringify(walk)} leaves ${expected.join(', ')} unexplained`, async (t) => {
+      // Arrange
+      const shell = await findShell('bash', t.signal);
+      if (shell.kind === 'missing') return skip(t, shell.reason);
+      const real = await findPrograms(programs, t.signal);
+      if (real.kind === 'missing') return skip(t, real.reason);
+      const ran = await runIn(shell, run, {}, t.signal, real);
+      const reached = await walked(walk, shell.name, {});
+
+      // Act
+      const missed = unexplained(ran, reached);
+
+      // Assert
+      assert.deepEqual(
+        missed.map((program) => program.program),
+        expected,
+      );
+    }),
+);
+
+void test('real watch ends after the first program it starts', async (t) => {
+  // Arrange
+  const shell = await findShell('bash', t.signal);
+  if (shell.kind === 'missing') return skip(t, shell.reason);
+  const real = await findPrograms({ watch: 'procps-ng' }, t.signal);
+  if (real.kind === 'missing') return skip(t, real.reason);
+
+  // Act
+  const ran = await runIn(shell, 'watch -n 1 -x git push', {}, t.signal, real);
+
+  // Assert
+  assert.deepEqual(
+    ran.map((program) => program.program),
+    ['watch', 'git'],
+  );
+});
+
+void test('real npm runs offline, with its config, cache and temporary folder in the tree', async (t) => {
+  // Arrange
+  const shell = await findShell('bash', t.signal);
+  if (shell.kind === 'missing') return skip(t, shell.reason);
+  const real = await findPrograms({ npx: 'npm 12' }, t.signal);
+  if (real.kind === 'missing') return skip(t, real.reason);
+  const variables = [
+    'npm_config_offline',
+    'npm_config_registry',
+    'npm_config_userconfig',
+    'npm_config_cache',
+    'TMPDIR',
+  ];
+
+  // Act
+  const ran = await runIn(shell, 'npx gx', { variables }, t.signal, real);
+
+  // Assert
+  assert.deepEqual(
+    ran.find((program) => program.program === 'gx')?.variables,
+    new Map([
+      ['npm_config_offline', 'true'],
+      ['npm_config_registry', 'http://127.0.0.1:9/'],
+      ['npm_config_userconfig', '/home/me/.npmrc'],
+      ['npm_config_cache', '/npm-cache'],
+      ['TMPDIR', '/tmp'],
+    ]),
+  );
+});

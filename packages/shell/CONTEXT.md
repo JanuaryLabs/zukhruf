@@ -105,7 +105,7 @@ _Avoid_: Filtered (shell-lex's word, which says why a guard cares)
 ### How it walks
 
 **Oracle** (of a differential row):
-Real bash, zsh and dash, which give the expected facts of a row of `shell-oracle.test.ts`: each program the shell started from PATH, with its words, its folder and the variables the row names (`src/testing/real-shells.ts`, ADR 0015). A row gives only its line and its start; the test fails where the shell started a program that no command of the walk explains, and a fact the walk does not know passes against any value.
+Real bash, zsh and dash, which give the expected facts of a row of `shell-oracle.test.ts`: each program the shell started from PATH, with its words, its folder and the variables the row names (`src/testing/real-shells.ts`, ADR 0015). A row gives only its line and its start; the test fails where the shell started a program that no command of the walk explains, and a fact the walk does not know passes against any value. A row may name wrappers that run for real (timeout, nohup, watch, npm and others, each from the owner the walk's grammar reads), so what they start is seen too; sudo, su, ssh, doas and chroot never run for real.
 _Avoid_: Golden file, expected value (the row holds none), pair harness (the scratch tool it replaces)
 
 **Path**:
