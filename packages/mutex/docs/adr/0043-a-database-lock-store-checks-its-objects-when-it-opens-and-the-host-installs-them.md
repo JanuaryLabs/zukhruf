@@ -1,5 +1,7 @@
 # A database lock store checks its objects when it opens, and the host installs them
 
+Superseded in part on 2026-12-18 (#9184): its points 2 and 3, a static `open` that checks and a static `install` that the host runs, and their Consequences. A store takes a database of `@zukhruf/database` and provisions its objects at its first operation, with rows `keep` ([ADR 0048](./0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md)). The fixed names of point 1 stand.
+
 Status: Accepted 2026-12-02 (backlog #6875).
 
 Decision-makers: Ezz, with the session ab798a6e. Ezz ruled on 2026-12-01 (memory `package-declares-host-applies-schema`, elt #2625): a package declares its fixed objects, the host applies the declaration when it chooses, and the package's open only checks and throws a named error. On 2026-12-02 he answered the open question of #6875: "yes to both", for a static `open({ schema })` with fixed object names, and for the `SELECT` grant of the app role on the ledger of schema-drift. The session ab798a6e chose the error class, the `install` with rows `'keep'` only, the removal of the SQL Server batch wrapper, and the session adapters, from the survey `~/.claude/scratch/r2/6875-survey`. The build of #6875 chose the tests below.

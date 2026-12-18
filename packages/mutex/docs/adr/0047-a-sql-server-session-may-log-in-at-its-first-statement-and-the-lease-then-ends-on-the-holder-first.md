@@ -1,5 +1,7 @@
 # A SQL Server session may log in at its first statement, and the lease then ends on the holder first
 
+Amended on 2026-12-18 (#9184): the store runs each statement on the queryable of its database ([ADR 0050](./0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md)), so "the moment the store has the session" below reads "the moment the store calls `query`". The safety argument stands.
+
 Status: Accepted 2026-12-15 (backlog #8447).
 
 Decision-makers: Ezz, on 2026-12-15. To the question "After the open() probe failed: drop open() and relax ADR 0035?" he answered "Drop open(), relax." The safety argument below is the evidence.
