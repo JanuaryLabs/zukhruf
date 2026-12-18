@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
+Changed 2026-12-18 (#9200): the constructor no longer takes the export conditions; the package reads those of the running process ([ADR 0005](./0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md), "Changed").
+
 Decision-makers: the zukhruf session of #7756, from the leaders below.
 
 A list of stages can be wrong: a name used twice, two stages that write one path, an output inside another output, a path outside the root, a cycle. Free functions such as `plan(stages)` and `run(stages)` would take any list, and each call would check it again. A wrong list would then be a value that the program can hold.

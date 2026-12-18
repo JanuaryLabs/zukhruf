@@ -15,6 +15,7 @@ import canonicalize from 'canonicalize';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { NodeCommand } from '@zukhruf/process';
 
 import {
   type Input,
@@ -203,7 +204,6 @@ function pipeline(root: string, stages: readonly Stage[]): Pipeline {
   return new Pipeline({
     root,
     lock: 'incremental.lock.json',
-    conditions: [],
     stages,
   });
 }
@@ -1149,3 +1149,72 @@ test('a plan reads as one line for each step, and as JSON', async () => {
     ],
   });
 });
+
+// A stage whose code imports a workspace package, linked into node_modules,
+// that exports its source under a custom condition and its build otherwise.
+const workspace: Readonly<Record<string, string>> = {
+  'code/stage.ts': "import { lib } from 'lib';\nexport const value = lib;\n",
+  'packages/lib/package.json': JSON.stringify({
+    name: 'lib',
+    version: '1.0.0',
+    type: 'module',
+    exports: {
+      '.': { 'lib-source': './src/index.ts', default: './dist/index.js' },
+    },
+  }),
+  'packages/lib/src/index.ts': 'export const lib: number = 1;\n',
+  'packages/lib/dist/index.js': 'export const lib = 1;\n',
+  'out/result.txt': 'out',
+};
+
+// Runs the stage once in a process of its own, with the given Node.js flags.
+function runIn(root: string, nodeOptions: readonly string[]): NodeCommand {
+  return new NodeCommand(
+    `
+    import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+    await new Pipeline({
+      root: ${JSON.stringify(root)},
+      lock: 'incremental.lock.json',
+      stages: [{
+        name: 'rank',
+        trigger: 'automatic',
+        inputs: [],
+        outputs: ['out'],
+        definition: null,
+        code: [new URL(${JSON.stringify(pathToFileURL(join(root, 'code/stage.ts')).href)})],
+        run: async () => {},
+      }],
+    }).run().toArray();
+  `,
+    { name: 'conditions', nodeOptions, env: process.env, clock: globalThis },
+  );
+}
+
+void test.each(
+  [
+    { flags: ['-C', 'lib-source'], module: 'packages/lib/src/index.ts' },
+    { flags: [], module: 'packages/lib/dist/index.js' },
+  ],
+  ({ flags, module }) =>
+    test(`a run of a process with flags [${flags.join(' ')}] records the module that its conditions resolve, ${module}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files: workspace,
+      });
+      await mkdir(join(root.path, 'node_modules'));
+      await symlink('../packages/lib', join(root.path, 'node_modules/lib'));
+
+      // Act
+      const completed = await runIn(root.path, flags).run();
+
+      // Assert
+      assert.equal(completed.exitCode, 0, completed.output);
+      const lock = JSON.parse(
+        await readFile(join(root.path, 'incremental.lock.json'), 'utf8'),
+      );
+      assert.deepEqual(Object.keys(lock.stages.rank.modules), [
+        'code/stage.ts',
+        module,
+      ]);
+    }),
+);
