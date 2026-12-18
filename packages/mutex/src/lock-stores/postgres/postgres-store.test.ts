@@ -242,6 +242,90 @@ test('each key that a store holds holds its lock on a connection of its own, whi
   );
 });
 
+test('on a pool of max 2, a held key and a second caller of that key that waits in this process leave one client free, so isHeld answers at once', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  // A borrow that finds no free client rejects, so a store that takes a
+  // second client fails the test instead of waiting forever.
+  const pool = database.pool({ max: 2, connectionTimeoutMillis: 5_000 });
+  const store = storeOver(pool, { schema: 'public' });
+  const key = uniqueKey();
+  const held = await store.acquire(key);
+  const waiting = store.acquire(key);
+  try {
+    // Act
+    const answer = await store.isHeld(key);
+
+    // Assert
+    assert.equal(answer, true);
+    assert.equal(
+      pool.waitingCount,
+      0,
+      'No caller may wait for a client of the pool',
+    );
+  } finally {
+    await held[Symbol.asyncDispose]();
+    await (await waiting)[Symbol.asyncDispose]();
+  }
+});
+
+test('on a pool of max 2, two held keys take both clients, so isHeld waits for a client until a key is released and then answers', async (t) => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ max: 2 });
+  const store = storeOver(pool, { schema: 'public' });
+  const key = uniqueKey();
+  await using _held = await store.acquire(key);
+  const other = await store.acquire(uniqueKey());
+  const checking = store.isHeld(key);
+  await waitFor(
+    () =>
+      assert.equal(
+        pool.waitingCount,
+        1,
+        'isHeld must wait for a client of the pool',
+      ),
+    { interval: 10, signal: t.signal },
+  );
+
+  // Act
+  await other[Symbol.asyncDispose]();
+
+  // Assert
+  assert.equal(await checking, true);
+});
+
+test('on a pool of max 1, a held key leaves no client, so isHeld waits with no error until the key is released and then answers false', async (t) => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ max: 1 });
+  const store = storeOver(pool, { schema: 'public' });
+  const key = uniqueKey();
+  const held = await store.acquire(key);
+  const checking = store.isHeld(key);
+  await waitFor(
+    () =>
+      assert.equal(
+        pool.waitingCount,
+        1,
+        'isHeld must wait for a client of the pool',
+      ),
+    { interval: 10, signal: t.signal },
+  );
+
+  // Act
+  await held[Symbol.asyncDispose]();
+
+  // Assert
+  assert.equal(await checking, false);
+});
+
 test('a cancelled acquire that waits on the server ends its connection, so the server no longer lists the waiting backend', async (t) => {
   // Arrange: another store holds the key, and the waiter's connection waits for it on the server.
   await using database = await new Postgres({
