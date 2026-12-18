@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { errorsPackage, errorsTsconfig } from '../testing/errors-package.ts';
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
+import { errorsWorkspace } from '../testing/errors-package.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
 // Each mistake once: a scope of another package, a second scope, a subclass
@@ -32,11 +31,8 @@ const mistakes = [
 describe('error-scope', () => {
   test('base reports the scope, leaf and name mistakes in shipped code, and not in tests or test helpers', async () => {
     // Arrange
-    await using workspace = await fixtureWorkspace({
-      ...errorsPackage,
+    await using workspace = await errorsWorkspace('.', {
       'nx.json': '{}',
-      'package.json': JSON.stringify({ name: '@x/pool', type: 'module' }),
-      'tsconfig.json': errorsTsconfig,
       'eslint.config.mjs': fixtureConfig(
         `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
       ),

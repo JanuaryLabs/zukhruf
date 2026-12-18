@@ -1,29 +1,17 @@
 import { test } from 'node:test';
 
-import { errorsPackage, errorsTsconfig } from '../testing/errors-package.ts';
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
+import { errorsWorkspace } from '../testing/errors-package.ts';
 import { typedRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-foreign-error-scope.ts';
 
 const imported = `import { ErrorScope } from '@zukhruf/errors';`;
 
-async function workspace(files: Record<string, string> = {}) {
-  return fixtureWorkspace({
-    ...errorsPackage,
-    'tsconfig.json': errorsTsconfig,
-    'packages/pool/package.json': JSON.stringify({
-      name: '@x/pool',
-      type: 'module',
-    }),
-    // On disk, so the tsconfig holds the case.
-    'packages/pool/src/errors.ts': 'export {};\n',
-    ...files,
-  });
-}
+// On disk, so the tsconfig holds the case.
+const caseFile = { 'packages/pool/src/errors.ts': 'export {};\n' };
 
 test('a scope that names another package is reported, also through a renamed import', async () => {
   // Arrange
-  await using fixture = await workspace();
+  await using fixture = await errorsWorkspace('packages/pool', caseFile);
   const filename = fixture.path('packages/pool/src/errors.ts');
   const otherPackage = [
     {
@@ -57,7 +45,7 @@ test('a scope that names another package is reported, also through a renamed imp
 
 test('a scope whose package is not a string literal is reported', async () => {
   // Arrange
-  await using fixture = await workspace();
+  await using fixture = await errorsWorkspace('packages/pool', caseFile);
   const filename = fixture.path('packages/pool/src/errors.ts');
   const notLiteral = [{ messageId: 'notLiteral', data: { name: '@x/pool' } }];
 
@@ -81,7 +69,8 @@ test('a scope whose package is not a string literal is reported', async () => {
 
 test('a scope in a file that no named package.json holds is reported', async () => {
   // Arrange
-  await using fixture = await workspace({
+  await using fixture = await errorsWorkspace('packages/pool', {
+    ...caseFile,
     'scripts/package.json': JSON.stringify({ type: 'module' }),
     'scripts/errors.ts': 'export {};\n',
   });
@@ -101,7 +90,8 @@ test('a scope in a file that no named package.json holds is reported', async () 
 
 test('a scope that names its package passes, also under a package.json with no name, and a class of another package named ErrorScope is not checked', async () => {
   // Arrange
-  await using fixture = await workspace({
+  await using fixture = await errorsWorkspace('packages/pool', {
+    ...caseFile,
     'packages/pool/src/esm/package.json': JSON.stringify({ type: 'module' }),
     'packages/pool/src/esm/errors.ts': 'export {};\n',
   });
