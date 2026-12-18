@@ -16,6 +16,14 @@ export class PostgresColumnNotFoundError extends PostgresError {
 }
 
 // @public
+export interface PostgresConnection extends PostgresQueryable, AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    destroy(): void;
+    readonly ended: AbortSignal;
+    release(): void;
+}
+
+// @public
 export class PostgresConnectionClosedError extends Error {
     constructor(message: string, cause: unknown);
     // (undocumented)
@@ -32,6 +40,13 @@ export class PostgresDatabaseAlreadyExistsError extends PostgresError {
 
 // @public
 export class PostgresDatabaseDoesNotExistError extends PostgresError {
+}
+
+// @public
+export interface PostgresDataSource extends PostgresQueryable {
+    reserve(options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<PostgresConnection>;
 }
 
 // @public

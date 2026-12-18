@@ -6,8 +6,14 @@ import {
   joinedSignal,
   refuseInnerIsolationLevel,
 } from '../postgres/inner-transaction.ts';
-import { PostgresError, mapDriverError } from '../postgres/postgres-error.ts';
+import {
+  PostgresConnectionClosedError,
+  PostgresError,
+  mapDriverError,
+} from '../postgres/postgres-error.ts';
 import type {
+  PostgresConnection,
+  PostgresDataSource,
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,
@@ -15,17 +21,15 @@ import type {
 } from '../postgres/postgres-queryable.ts';
 
 /**
- * The port over a postgres.js `Sql` of the host (ADR 0012), or over one
- * connection that the host reserved with `sql.reserve()` (ADR 0014). Over the
- * pool, a query runs on any connection of the pool, and a transaction runs in
- * `sql.begin`, on one connection. Over a reserved connection, every call and
- * every transaction runs on that connection, so each sees its session: its
- * TEMP tables, its settings and its session locks.
+ * The port over a postgres.js `Sql` of the host (ADR 0012): a query runs on
+ * any connection of the pool, and a transaction runs in `sql.begin`, on one
+ * connection. `reserve` lends one connection of the pool until its borrower
+ * releases or destroys it (ADR 0019).
  */
-export class PostgresJsQueryable implements PostgresQueryable {
-  readonly #sql: postgres.Sql | postgres.ReservedSql;
+export class PostgresJsQueryable implements PostgresDataSource {
+  readonly #sql: postgres.Sql;
 
-  constructor(sql: postgres.Sql | postgres.ReservedSql) {
+  constructor(sql: postgres.Sql) {
     this.#sql = sql;
   }
 
@@ -40,11 +44,9 @@ export class PostgresJsQueryable implements PostgresQueryable {
 
   /**
    * Commits when the work resolves and gives the work's value, and rolls back
-   * when it throws. An abort rejects with the reason: over the pool at once,
-   * since postgres.js withdraws a wait for a connection (`Leasing.signal`) and
-   * rolls back a transaction that began; over a reserved connection once its
-   * ROLLBACK ended, so that the next call on the connection runs outside the
-   * transaction.
+   * when it throws. An abort rejects with the reason at once, since
+   * postgres.js withdraws a wait for a connection (`Leasing.signal`) and rolls
+   * back a transaction that began.
    */
   transaction<T>(
     work: (transaction: PostgresQueryable) => Promise<T>,
@@ -53,12 +55,235 @@ export class PostgresJsQueryable implements PostgresQueryable {
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<T> {
-    const sql = this.#sql;
-    const signal = options?.signal;
-    const level = options?.isolationLevel;
-    if ('reserve' in sql) return inPool(sql, work, signal, level);
-    return onReserved(sql, work, signal, level);
+    return inPool(this.#sql, work, options?.signal, options?.isolationLevel);
   }
+
+  /**
+   * Leases a connection with `sql.reserve()`. An abort while it waits
+   * withdraws the lease (`Leasing.signal`) and rejects with the reason; a
+   * lease that postgres.js granted before the withdrawal goes back.
+   */
+  async reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<PostgresConnection> {
+    const signal = options?.signal;
+    signal?.throwIfAborted();
+    const reserving = this.#sql.reserve().signal(signal);
+    try {
+      return new PostgresJsConnection(await untilAborted(reserving, signal));
+    } catch (error) {
+      if (error === signal?.reason)
+        // The caller already has the abort. A withdrawn lease rejects with
+        // 57014 (postgres/src/pool.js:769-771), which reaches nobody.
+        reserving.then((late) => late.release(), lateReserveFailed);
+      throw mapDriverError(error);
+    }
+  }
+}
+
+/** The failure of a lease whose call an abort already rejected. */
+function lateReserveFailed(): void {}
+
+/**
+ * The port over one connection that the host reserved with `sql.reserve()`,
+ * and releases itself (ADR 0014): every call and every transaction runs on
+ * that connection, so each sees its session: its TEMP tables, its settings
+ * and its session locks. It lends no connection (ADR 0019).
+ */
+export class PostgresJsReservedQueryable implements PostgresQueryable {
+  readonly #sql: postgres.ReservedSql;
+
+  constructor(sql: postgres.ReservedSql) {
+    this.#sql = sql;
+  }
+
+  query(
+    sql: string,
+    parameters: readonly PostgresParameter[],
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly PostgresRow[]> {
+    const signal = options?.signal;
+    return untilAborted(run(this.#sql, sql, parameters, signal), signal);
+  }
+
+  /**
+   * Commits when the work resolves and gives the work's value, and rolls back
+   * when it throws. An abort rejects with the reason once the ROLLBACK ended,
+   * so that the next call on the connection runs outside the transaction.
+   */
+  transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: PostgresIsolationLevel;
+    },
+  ): Promise<T> {
+    return onReserved(
+      this.#sql,
+      work,
+      options?.signal,
+      options?.isolationLevel,
+    );
+  }
+}
+
+/**
+ * One connection that `PostgresJsQueryable.reserve` leased, lent to one
+ * caller (ADR 0019). Its calls run as those of `PostgresJsReservedQueryable`.
+ * postgres.js 4.3.0 gives no event when one leased connection closes, so
+ * `ended` aborts at the first call that finds it closed.
+ *
+ * Copy ledger: the lent, ended and busy states mirror
+ * `NodePostgresConnection` of src/pg/node-postgres-queryable.ts, which learns
+ * of the end from pg's events and destroys through pg-pool. Mirror each fix of
+ * the states in both classes until a third connection extracts them.
+ */
+class PostgresJsConnection implements PostgresConnection {
+  readonly #sql: postgres.ReservedSql;
+  readonly #ended = new AbortController();
+  readonly #returned = new AbortController();
+  /** Aborts when a call found the connection closed, or the borrower gave it up. */
+  readonly #lent: AbortSignal;
+  /** The calls and the transactions that have not ended. */
+  #running = 0;
+
+  constructor(sql: postgres.ReservedSql) {
+    this.#sql = sql;
+    this.#lent = AbortSignal.any([this.#ended.signal, this.#returned.signal]);
+  }
+
+  get ended(): AbortSignal {
+    return this.#ended.signal;
+  }
+
+  query(
+    sql: string,
+    parameters: readonly PostgresParameter[],
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly PostgresRow[]> {
+    const signal = options?.signal;
+    return this.#call(
+      () => run(this.#sql, sql, parameters, this.#cancelled(signal)),
+      signal,
+    );
+  }
+
+  /**
+   * Commits when the work resolves and gives the work's value, and rolls back
+   * when it throws or the signal aborts, as `PostgresJsReservedQueryable` does.
+   */
+  transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: PostgresIsolationLevel;
+    },
+  ): Promise<T> {
+    const signal = options?.signal;
+    return this.#call(
+      () =>
+        onReserved(
+          this.#sql,
+          work,
+          this.#cancelled(signal),
+          options?.isolationLevel,
+        ),
+      signal,
+    );
+  }
+
+  /** The signal of a statement: the caller's, and the borrower's `destroy()`, which cancels it on the server. */
+  #cancelled(signal: AbortSignal | undefined): AbortSignal | undefined {
+    return joinedSignal(signal, this.#returned.signal);
+  }
+
+  async #call<T>(
+    start: () => Promise<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
+    this.#lent.throwIfAborted();
+    this.#running += 1;
+    const running = start();
+    const end = () => {
+      this.#running -= 1;
+    };
+    running.then(end, end);
+    try {
+      return await untilAborted(running, joinedSignal(signal, this.#lent));
+    } catch (error) {
+      if (
+        error instanceof PostgresConnectionClosedError &&
+        !this.#returned.signal.aborted
+      )
+        this.#ended.abort(error);
+      throw error;
+    }
+  }
+
+  release(): void {
+    if (this.#returned.signal.aborted) return;
+    // postgres.js gives back a connection whose statement ends while it is
+    // released (postgres/src/pool.js:635-642), with what the statement took.
+    if (this.#running > 0) {
+      this.destroy();
+      return;
+    }
+    this.#returned.abort(
+      new PostgresConnectionClosedError(
+        'The borrower released the connection.',
+        undefined,
+      ),
+    );
+    this.#sql.release();
+  }
+
+  /**
+   * postgres.js 4.3.0 has no destroy of a connection: the abort of the running
+   * calls cancels each on the server, and the backend then ends itself.
+   */
+  destroy(): void {
+    if (this.#returned.signal.aborted) return;
+    this.#returned.abort(
+      new PostgresConnectionClosedError(
+        'The borrower destroyed the connection.',
+        undefined,
+      ),
+    );
+    void terminate(this.#sql).then(() => this.#sql.release());
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    this.release();
+  }
+}
+
+/**
+ * Ends the backend of a leased connection with
+ * `pg_terminate_backend(pg_backend_pid())`, which a role may call on its own
+ * backend (ADR 0019). A cancel of an aborted call that reaches the server
+ * after that call ended cancels this statement instead, with 57014, so it
+ * runs again. Any other outcome is the end of the backend: the statement
+ * fails with 57P01, or the connection closes under it.
+ */
+async function terminate(sql: postgres.ReservedSql): Promise<void> {
+  for (;;) {
+    try {
+      await sql.unsafe('SELECT pg_terminate_backend(pg_backend_pid())');
+      return;
+    } catch (error) {
+      if (!cancelled(error)) return;
+    }
+  }
+}
+
+/** postgres.js's error of a statement that a cancel stopped. */
+function cancelled(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === '57014'
+  );
 }
 
 /**

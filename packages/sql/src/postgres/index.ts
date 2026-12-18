@@ -20,6 +20,8 @@ export {
 } from './postgres-error.ts';
 export { quoteIdentifier } from './quote-identifier.ts';
 export type {
+  PostgresConnection,
+  PostgresDataSource,
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,

@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-18 (backlog #9192).
 
-Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as shown"), after he decided the verb `reserve()` the same day (go on the mutex paper, #9184); the researcher of that session drafted the design, and #8850 joined it. Each open point of the paper took the paper's recommendation. The paper is [docs/paper/README.md](../paper/README.md); not built yet.
+Decision-makers: Ezz, who gave his go on 2026-12-18 in session a9043e99 ("Go, as shown"), after he decided the verb `reserve()` the same day (go on the mutex paper, #9184); the researcher of that session drafted the design, and #8850 joined it. Each open point of the paper took the paper's recommendation. The paper is [docs/paper/README.md](../paper/README.md). Built on 2026-12-18 (#9192 step 2); the section [Built](#built) says where the build goes past the points below.
 
 Some work needs one session between calls: the mutex `PostgresStore` holds a session-level advisory lock for each key (mutex ADR 0022), and deepagents' plan check runs `EXECUTE AS … WITH NO REVERT` and `SET SHOWPLAN_XML ON`, which work only in ad hoc batches on one session (#8850). `PostgresQueryable` has only `query` and `transaction`; `SqlServerDataSource` pins a connection only inside a transaction ([ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)), and runs every call in `sp_executesql`.
 
@@ -14,6 +14,17 @@ Some work needs one session between calls: the mutex `PostgresStore` holds a ses
 4. `SqlServerDataSource` adds `reserve(options?: { signal })`, which gives a `SqlServerConnection`: `query`, `stream` and `transaction` on that one connection, `batch(sql)` (an ad hoc batch, rows per result set), `ended`, `release(): Promise<void>`, `destroy(): void`. `release()` resets the session with tedious's `reset` (sp_reset_connection, then the package's login settings again) and gives it back; a session the server cannot reset ends there. The connection comes from mssql's `pool.acquire`, and runs today's statement code through mssql's parent contract, as mssql's `Transaction` does.
 5. A call after `release()` or `destroy()` rejects with `PostgresConnectionClosedError` or `SqlServerConnectionClosedError`; a second `release()` or `destroy()` does nothing.
 6. The data source and its transactions keep no `batch` (README, ADR 0013): only a connection that resets at release has one.
+
+## Built
+
+- The ports `PostgresDataSource` and `PostgresConnection` are on `./postgres`; `NodePostgresQueryable.reserve` on `./pg`; `PostgresJsQueryable.reserve` and `PostgresJsReservedQueryable` on `./postgres-js`; `SqlServerDataSource.reserve` and the type `SqlServerConnection` on `./mssql` ([ADR 0020](./0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)).
+- pg's `release(true)` ends the client's connection, but a backend that runs a statement reads that end only after the statement and holds its locks until then. So a pg connection destroyed while a statement runs also gets `pg_terminate_backend` of its backend from another client of the pool, as a cancel of `NodePostgresQueryable` does with `pg_cancel_backend`.
+- On postgres.js, a `release()` while a statement runs would give the connection back once the statement ends, with what the statement took (`postgres/src/pool.js:635-642`), so the adapter counts its running calls and destroys instead, as on pg.
+- A SQL Server `release()` destroys a connection with a call running or a transaction open, as on Postgres: a reset under an open transaction would roll it back and give the connection to the next borrower while the transaction's work still runs on it.
+- A call of a SQL Server connection while a transaction of it runs is a `TypeError`, as one while a stream of it is open: it would wait in the connection's line behind the transaction whose work waits for it. SqlClient refuses a command without the transaction of its connection.
+- `ended` aborts only for an end that the borrower did not ask for: `release()` and `destroy()` stop listening.
+- The pin of a SQL Server connection is a subclass of mssql's `ConnectionPool` that never connects: @types/mssql types the parent of a `Request` and of a `Transaction` as a `ConnectionPool`, so `send`, `stream` and `OpenTransaction` take it with no cast. `reserve` takes the connection from the tarn pool of mssql's pool (`pool.pool`, typed), and an abort withdraws the wait (`PendingOperation.abort`).
+- `src/postgres/postgres-connection.test.ts` and `src/mssql/sqlserver-connection.test.ts` run on real servers; the second runs `query`, `stream`, `batch` and `transaction` of one connection on the mssql that the peer range installs.
 
 ## Considered Options
 

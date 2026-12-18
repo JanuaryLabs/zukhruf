@@ -14,10 +14,11 @@ import {
   keepLoginRefusal,
 } from './mssql-error.ts';
 import type { MssqlModule } from './mssql-module.ts';
+import { type SqlServerConnection, reserve } from './sqlserver-connection.ts';
 import { send, stream } from './sqlserver-statement.ts';
 import {
-  OpenTransaction,
-  SqlServerTransaction,
+  type SqlServerTransaction,
+  transact,
 } from './sqlserver-transaction.ts';
 
 /**
@@ -65,10 +66,11 @@ function fromConnectionString(
   return { ...config, pool: { ...config.pool, ...pool } };
 }
 
-/** The module that a data source loaded at its first call, and the pool it built with it. */
+/** The module that a data source loaded at its first call, the pool it built with it, and the config of the pool. */
 interface Loaded {
   readonly driver: MssqlModule;
   readonly pool: mssql.ConnectionPool;
+  readonly config: mssql.config;
 }
 
 /**
@@ -143,20 +145,22 @@ export class SqlServerDataSource
   ): Promise<T> {
     const signal = options?.signal;
     const { driver, pool } = await untilAborted(this.#connect(), signal);
-    const open = new OpenTransaction(driver, pool);
-    await open.begin(options?.isolationLevel, signal);
-    let value: T;
-    try {
-      value = await untilAborted(
-        work(new SqlServerTransaction(open, signal)),
-        signal,
-      );
-    } catch (error) {
-      await open.rollback();
-      throw error;
-    }
-    await open.commit();
-    return value;
+    return transact(driver, pool, work, signal, options?.isolationLevel);
+  }
+
+  /**
+   * Takes one connection of the pool for the caller alone (ADR 0019). An
+   * abort while it waits rejects with the reason, and withdraws the wait.
+   */
+  async reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<SqlServerConnection> {
+    const signal = options?.signal;
+    const { driver, pool, config } = await untilAborted(
+      this.#connect(),
+      signal,
+    );
+    return reserve(driver, pool, config, signal);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -196,7 +200,7 @@ export class SqlServerDataSource
       'connectionString' in this.#connection
         ? fromConnectionString(driver, this.#connection)
         : this.#connection;
-    const pool = new driver.ConnectionPool({
+    const forced: mssql.config = {
       ...config,
       requestTimeout: 0,
       validateConnection: 'socket',
@@ -209,11 +213,12 @@ export class SqlServerDataSource
         keepLoginRefusal(connection);
         doomOnFatalError(connection);
       },
-    });
+    };
+    const pool = new driver.ConnectionPool(forced);
     // mssql emits 'error' where it also rejects the call that failed with the
     // same error (mssql/lib/base/connection-pool.js:418-421,
     // lib/tedious/connection-pool.js:108-114); with no listener the process ends.
     pool.on('error', () => {});
-    return { driver, pool };
+    return { driver, pool, config: forced };
   }
 }

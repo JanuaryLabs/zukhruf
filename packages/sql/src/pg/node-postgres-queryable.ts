@@ -13,6 +13,8 @@ import {
   mapDriverError,
 } from '../postgres/postgres-error.ts';
 import type {
+  PostgresConnection,
+  PostgresDataSource,
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,
@@ -23,9 +25,10 @@ import type {
  * The port over a pg `Pool` of the host (ADR 0012). Each call borrows one
  * client of the pool; a transaction holds its client from BEGIN to COMMIT or
  * ROLLBACK. A client goes back to the pool when its last statement ends, also
- * after an abort rejected the caller.
+ * after an abort rejected the caller. `reserve` lends one client until its
+ * borrower releases or destroys it (ADR 0019).
  */
-export class NodePostgresQueryable implements PostgresQueryable {
+export class NodePostgresQueryable implements PostgresDataSource {
   readonly #pool: pg.Pool;
 
   constructor(pool: pg.Pool) {
@@ -55,21 +58,163 @@ export class NodePostgresQueryable implements PostgresQueryable {
     const borrowed = await borrow(this.#pool, signal);
     let value: T;
     try {
-      await borrowed.run(
-        level === undefined ? 'BEGIN' : `BEGIN ISOLATION LEVEL ${level}`,
-        [],
-        signal,
-      );
-      value = await untilAborted(
-        work(new NodePostgresTransaction(borrowed, signal)),
-        signal,
-      );
+      value = await begun(borrowed, work, signal, level);
     } catch (error) {
       await borrowed.rollback();
       throw error;
     }
     await borrowed.finish('COMMIT', [], undefined);
     return value;
+  }
+
+  /**
+   * Borrows one client of the pool, as each call does, and lends it to the
+   * caller until `release()` or `destroy()`.
+   */
+  async reserve(options?: {
+    readonly signal?: AbortSignal;
+  }): Promise<PostgresConnection> {
+    return new NodePostgresConnection(
+      await borrow(this.#pool, options?.signal),
+    );
+  }
+}
+
+/** BEGIN on the client, then the work: the caller commits or rolls back. */
+async function begun<T>(
+  borrowed: Borrowed,
+  work: (transaction: PostgresQueryable) => Promise<T>,
+  signal: AbortSignal | undefined,
+  level: PostgresIsolationLevel | undefined,
+): Promise<T> {
+  await borrowed.run(
+    level === undefined ? 'BEGIN' : `BEGIN ISOLATION LEVEL ${level}`,
+    [],
+    signal,
+  );
+  return untilAborted(
+    work(new NodePostgresTransaction(borrowed, signal)),
+    signal,
+  );
+}
+
+/**
+ * One client of the pool, lent to one caller (ADR 0019): each call and each
+ * transaction runs on it, so they share its session.
+ *
+ * Copy ledger: the lent, ended and busy states mirror `PostgresJsConnection`
+ * of src/postgres-js/postgres-js-queryable.ts, which ends a connection its own
+ * way (postgres.js has no destroy). Mirror each fix of the states in both
+ * classes until a third connection extracts them.
+ */
+class NodePostgresConnection implements PostgresConnection {
+  readonly #borrowed: Borrowed;
+  readonly #ended = new AbortController();
+  readonly #returned = new AbortController();
+  /** Aborts when the server or the network ends the connection, or the borrower gives it up. */
+  readonly #lent: AbortSignal;
+  readonly #listening: Disposable;
+  #transactions = 0;
+
+  constructor(borrowed: Borrowed) {
+    this.#borrowed = borrowed;
+    this.#lent = AbortSignal.any([this.#ended.signal, this.#returned.signal]);
+    this.#listening = borrowed.onEnd((cause) =>
+      this.#ended.abort(
+        new PostgresConnectionClosedError(
+          'The server or the network ended the connection.',
+          cause,
+        ),
+      ),
+    );
+  }
+
+  get ended(): AbortSignal {
+    return this.#ended.signal;
+  }
+
+  async query(
+    sql: string,
+    parameters: readonly PostgresParameter[],
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<readonly PostgresRow[]> {
+    this.#lent.throwIfAborted();
+    const signal = options?.signal;
+    return untilAborted(
+      this.#borrowed.run(sql, parameters, signal),
+      joinedSignal(signal, this.#lent),
+    );
+  }
+
+  /** Commits when the work resolves and gives the work's value; rolls back when it throws or the signal aborts. */
+  async transaction<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly isolationLevel?: PostgresIsolationLevel;
+    },
+  ): Promise<T> {
+    this.#lent.throwIfAborted();
+    this.#transactions += 1;
+    try {
+      return await untilAborted(
+        this.#transact(work, options?.signal, options?.isolationLevel),
+        this.#lent,
+      );
+    } finally {
+      this.#transactions -= 1;
+    }
+  }
+
+  /** A client whose ROLLBACK fails holds a session in an unknown state: it is destroyed, and the work's error stays the one that the caller gets. */
+  async #transact<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
+    signal: AbortSignal | undefined,
+    level: PostgresIsolationLevel | undefined,
+  ): Promise<T> {
+    let value: T;
+    try {
+      value = await begun(this.#borrowed, work, signal, level);
+    } catch (error) {
+      await this.#borrowed
+        .run('ROLLBACK', [], undefined)
+        .catch(() => this.destroy());
+      throw error;
+    }
+    await this.#borrowed.run('COMMIT', [], undefined);
+    return value;
+  }
+
+  release(): void {
+    if (this.#returned.signal.aborted) return;
+    if (this.#borrowed.running || this.#transactions > 0) {
+      this.destroy();
+      return;
+    }
+    this.#returned.abort(
+      new PostgresConnectionClosedError(
+        'The borrower released the connection.',
+        undefined,
+      ),
+    );
+    this.#listening[Symbol.dispose]();
+    this.#borrowed.giveBack();
+  }
+
+  destroy(): void {
+    if (this.#returned.signal.aborted) return;
+    this.#returned.abort(
+      new PostgresConnectionClosedError(
+        'The borrower destroyed the connection.',
+        undefined,
+      ),
+    );
+    this.#listening[Symbol.dispose]();
+    this.#borrowed.destroy(true);
+  }
+
+  async [Symbol.asyncDispose](): Promise<void> {
+    this.release();
   }
 }
 
@@ -121,6 +266,13 @@ const BACKENDS = new WeakMap<pg.PoolClient, number>();
  * listener the process ends. The call on it rejects with the same error.
  */
 function droppedSocket(): void {}
+
+/**
+ * The failure of the pg_terminate_backend that ends the backend of a client
+ * destroyed while a statement ran: the client is gone, and nobody waits for
+ * the end of its backend.
+ */
+function terminateFailed(): void {}
 
 /** The failure of a connect whose call an abort already rejected. */
 function lateConnectFailed(): void {}
@@ -223,6 +375,8 @@ class Borrowed {
   readonly #pool: pg.Pool;
   readonly #client: pg.PoolClient;
   readonly #pid: number;
+  /** The statements sent on the client that have not ended. */
+  #running = 0;
 
   constructor(pool: pg.Pool, client: pg.PoolClient, pid: number) {
     this.#pool = pool;
@@ -274,8 +428,7 @@ class Borrowed {
     try {
       await this.#client.query('ROLLBACK');
     } catch (error) {
-      this.#client.off('error', droppedSocket);
-      this.#client.release(Error.isError(error) ? error : true);
+      this.destroy(Error.isError(error) ? error : true);
       return;
     }
     this.giveBack();
@@ -284,6 +437,38 @@ class Borrowed {
   giveBack(): void {
     this.#client.off('error', droppedSocket);
     this.#client.release();
+  }
+
+  /** A statement sent on the client has not ended. */
+  get running(): boolean {
+    return this.#running > 0;
+  }
+
+  /**
+   * Removes the client from the pool, which ends its connection
+   * (pg-pool/index.js:172-181). A backend that runs a statement reads the end
+   * of its connection only after the statement, and holds its locks until
+   * then, so another client of the pool ends it with pg_terminate_backend.
+   */
+  destroy(cause: Error | true): void {
+    const running = this.running;
+    this.#client.off('error', droppedSocket);
+    this.#client.release(cause);
+    if (running) this.#terminate().catch(terminateFailed);
+  }
+
+  /** Calls `ended` when the client's connection fails or ends, until the listening is disposed. */
+  onEnd(ended: (cause: unknown) => void): Disposable {
+    const failed = (error: Error) => ended(error);
+    const closed = () => ended(undefined);
+    this.#client.on('error', failed);
+    this.#client.on('end', closed);
+    return {
+      [Symbol.dispose]: () => {
+        this.#client.off('error', failed);
+        this.#client.off('end', closed);
+      },
+    };
   }
 
   /**
@@ -295,9 +480,11 @@ class Borrowed {
     running: Promise<pg.QueryResult<PostgresRow>>,
     signal: AbortSignal | undefined,
   ): Promise<readonly PostgresRow[]> {
+    this.#running += 1;
     const statement = { ended: false };
     const end = () => {
       statement.ended = true;
+      this.#running -= 1;
     };
     running.then(end, end);
     using _cancel =
@@ -327,6 +514,15 @@ class Borrowed {
     }
     await canceller.finish(
       'SELECT pg_cancel_backend($1)',
+      [this.#pid],
+      undefined,
+    );
+  }
+
+  async #terminate(): Promise<void> {
+    const terminator = await connect(this.#pool);
+    await terminator.finish(
+      'SELECT pg_terminate_backend($1)',
       [this.#pid],
       undefined,
     );

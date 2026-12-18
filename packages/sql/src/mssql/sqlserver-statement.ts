@@ -42,6 +42,28 @@ export async function send(
   }
 }
 
+/**
+ * Sends one ad hoc batch through `request.batch`, with no parameters and not
+ * in sp_executesql, so a SET option, a #temp table and EXECUTE AS stay on the
+ * session after it (ADR 0019). Gives the rows of each result set, as mssql's
+ * `recordsets`; an abort cancels the request, as `send` does.
+ */
+export async function batch(
+  request: mssql.Request,
+  sql: string,
+  signal: AbortSignal | undefined,
+): Promise<readonly (readonly SqlServerRow[])[]> {
+  using _cancel =
+    signal === undefined
+      ? undefined
+      : addAbortListener(signal, () => request.cancel());
+  try {
+    return (await request.batch<SqlServerRow>(sql)).recordsets;
+  } catch (error) {
+    throw mapDriverError(error);
+  }
+}
+
 /** A statement that runs in mssql's stream mode (ADR 0015). */
 export interface StreamedStatement {
   /** The rows of its first result set, as the server sends them. */

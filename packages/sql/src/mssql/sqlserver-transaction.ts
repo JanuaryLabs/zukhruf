@@ -250,6 +250,35 @@ export class OpenTransaction {
   }
 }
 
+/**
+ * Begins a transaction on a connection that `parent` gives, runs the work,
+ * and commits when it resolves and gives the work's value; rolls back when it
+ * throws, and rejects with its error. `parent` is the data source's pool, or
+ * the pin of a reserved connection.
+ */
+export async function transact<T>(
+  driver: MssqlModule,
+  parent: mssql.ConnectionPool,
+  work: (transaction: SqlServerTransaction) => Promise<T>,
+  signal: AbortSignal | undefined,
+  level: SqlServerIsolationLevel | undefined,
+): Promise<T> {
+  const open = new OpenTransaction(driver, parent);
+  await open.begin(level, signal);
+  let value: T;
+  try {
+    value = await untilAborted(
+      work(new SqlServerTransaction(open, signal)),
+      signal,
+    );
+  } catch (error) {
+    await open.rollback();
+    throw error;
+  }
+  await open.commit();
+  return value;
+}
+
 /** The work's view of an open transaction. A host never makes one: `transaction()` gives it. */
 export class SqlServerTransaction implements SqlServerQueryable {
   readonly #open: OpenTransaction;

@@ -7,12 +7,12 @@ A client for SQL Server built on mssql, and the ports that the stores of zukhruf
 ### The objects
 
 **Data source**:
-The object that keeps open connections to one database and lends them out: `SqlServerDataSource`. It holds an mssql `ConnectionPool`, and it knows how to log in. .NET's `DbDataSource` and Npgsql's `NpgsqlDataSource`; Go's `sql.DB` ("a database handle representing a pool of zero or more underlying connections", [database/sql](https://pkg.go.dev/database/sql)).
+The object that keeps open connections to one database and lends them out: `SqlServerDataSource`, which holds an mssql `ConnectionPool` and knows how to log in, and `PostgresDataSource`, the port of a Postgres pool that `PostgresJsQueryable` and `NodePostgresQueryable` implement. Each lends one connection with `reserve()` ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). .NET's `DbDataSource` and Npgsql's `NpgsqlDataSource`; Go's `sql.DB` ("a database handle representing a pool of zero or more underlying connections", [database/sql](https://pkg.go.dev/database/sql)).
 _Avoid_: Pool (the mechanism, not the role), client, database, driver
 
 **Transaction**:
 The work that runs between `BEGIN TRANSACTION` and `COMMIT` or `ROLLBACK` on one connection: `SqlServerTransaction`, over an mssql `Transaction`. It commits when the work resolves, and rolls back when the work throws. A `transaction()` call inside a transaction joins it. On SQL Server it is the one way to run several calls on one session. Go's `sql.Tx`; .NET's `DbTransaction`.
-_Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`), savepoint (the package makes none), pinned connection (the package pins none; on Postgres the host can give a reserved connection)
+_Avoid_: Unit of work, trx, tx, nested transaction (SQL Server has no real nested transaction: an inner `COMMIT` only counts down `@@TRANCOUNT`), savepoint (the package makes none), pinned connection (a connection that `reserve()` lends is a **Connection**)
 
 **Queryable**:
 The port that a store calls: `query` and `transaction`. A data source and a transaction each implement it. Prisma's `SqlQueryable`; sqlc's `DBTX` in Go. `SqlServerQueryable` and `PostgresQueryable`.
@@ -27,11 +27,15 @@ The ADO.NET text of `key=value` pairs that names a server and a login, such as `
 _Avoid_: DSN, URL, connection URI
 
 **Adapter**:
-The class that implements `PostgresQueryable` over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql` or a reserved connection, `NodePostgresQueryable` over a pg `Pool`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
-_Avoid_: Driver (postgres.js and pg are the drivers), client, wrapper, data source (the package makes no Postgres pool)
+The class that implements a port over the host's own Postgres driver: `PostgresJsQueryable` over a postgres.js `Sql` and `NodePostgresQueryable` over a pg `Pool` implement `PostgresDataSource`; `PostgresJsReservedQueryable` over a reserved connection implements `PostgresQueryable`. The host owns the driver and its pool; the adapter imports only the driver's types ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)). Drizzle's `drizzle-orm/node-postgres` and `drizzle-orm/postgres-js`.
+_Avoid_: Driver (postgres.js and pg are the drivers), client, wrapper
+
+**Connection**:
+One connection of a data source's pool that `reserve()` lends to one caller until it calls `release()` or `destroy()`: a `PostgresConnection` or a `SqlServerConnection`. Each call and each transaction of it runs on its session. `ended` aborts when the server or the network ends it. A Postgres `release()` gives it back as it is; a SQL Server `release()` resets the session first; each destroys a connection with a call running or a transaction open ([ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). Go's `sql.Conn`; .NET's `DbConnection` of `DbDataSource.OpenConnection`.
+_Avoid_: Session (the state on the server), lease, pinned connection
 
 **Reserved connection**:
-One connection of a postgres.js pool that the host holds for itself with `sql.reserve()`: a `ReservedSql`. Over it, every call and every transaction of `PostgresJsQueryable` runs on that one connection, so each sees the session's TEMP tables, settings and session locks. The host reserves it and releases it. Its transaction sends BEGIN with its first statement and COMMIT with its last ones ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)). JDBC's `java.sql.Connection`; Npgsql's `NpgsqlConnection`. The general term is session affinity.
+One connection of a postgres.js pool that the host holds for itself with `sql.reserve()`: a `ReservedSql`. Over it, every call and every transaction of `PostgresJsReservedQueryable` runs on that one connection, so each sees the session's TEMP tables, settings and session locks. The host reserves it and releases it. Its transaction sends BEGIN with its first statement and COMMIT with its last ones ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)). JDBC's `java.sql.Connection`; Npgsql's `NpgsqlConnection`. The general term is session affinity.
 _Avoid_: Pinned connection (the SQL Server documents use it for what the package does not do), session, lease
 
 **mssql**:
@@ -42,7 +46,7 @@ _Avoid_: Driver (tedious is the driver), node-mssql (the repository's name, not 
 
 **sp_executesql**:
 The system procedure of SQL Server that runs one statement text with its parameters. Each `query` runs inside it: mssql's `request.query` calls tedious `execSql`, which sends `sp_executesql`. A `SET` option or a `#temp` table that the statement makes ends when the statement ends, so the next borrower does not see it ([sp_executesql](https://learn.microsoft.com/en-us/sql/relational-databases/system-stored-procedures/sp-executesql-transact-sql)).
-_Avoid_: Batch (a batch is a statement text that runs with no `sp_executesql` around it; the package has none), prepared statement
+_Avoid_: Batch (a batch is a statement text that runs with no `sp_executesql` around it: only `batch` of a reserved SQL Server connection sends one), prepared statement
 
 **Attention**:
 The TDS packet that asks the server to stop the running batch. The server stops it and acknowledges. When the acknowledgement does not come in 5 seconds, tedious ends the connection. mssql's `request.cancel()` sends it through tedious `Connection.cancel()`; go-mssqldb sends one on `ctx.Done()`.

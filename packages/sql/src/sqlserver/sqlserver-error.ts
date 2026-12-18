@@ -220,15 +220,12 @@ export function mapConnectError(
   error: Error,
 ): SqlServerError | SqlServerDatabaseNotReachableError {
   const [refusal] = serverMessages(error);
-  return refusal
-    ? kindOf(refusal, error)
-    : new SqlServerDatabaseNotReachableError(error.message, { cause: error });
-}
-
-/** The class of the server's number, or SqlServerError for a number that has none. */
-function kindOf(message: SqlServerMessage, cause: unknown): SqlServerError {
-  const Kind = KINDS.get(message.number) ?? SqlServerError;
-  return new Kind(message, cause);
+  if (!refusal)
+    return new SqlServerDatabaseNotReachableError(error.message, {
+      cause: error,
+    });
+  const Kind = KINDS.get(refusal.number) ?? SqlServerError;
+  return new Kind(refusal, error);
 }
 
 /**
@@ -285,7 +282,10 @@ export function mapDriverError(error: unknown): unknown {
   const kill = messages.find(({ number }) => number === KILL_STATE);
   if (kill) return new SqlServerConnectionClosedError(kill.message, error);
   const [first] = messages;
-  if (first) return kindOf(first, error);
+  if (first) {
+    const Kind = KINDS.get(first.number) ?? SqlServerError;
+    return new Kind(first, error);
+  }
   if (
     Error.isError(error) &&
     'code' in error &&

@@ -6,6 +6,28 @@
 
 import type mssql from 'mssql';
 
+// Warning: (ae-forgotten-export) The symbol "SqlServerQueryable" needs to be exported by the entry point index.d.ts
+//
+// @public
+export interface SqlServerConnection extends SqlServerQueryable, AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    batch(sql: string, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<readonly (readonly SqlServerRow[])[]>;
+    destroy(): void;
+    readonly ended: AbortSignal;
+    release(): Promise<void>;
+    // Warning: (ae-forgotten-export) The symbol "SqlServerParameters" needs to be exported by the entry point index.d.ts
+    // Warning: (ae-forgotten-export) The symbol "SqlServerRow" needs to be exported by the entry point index.d.ts
+    stream(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): AsyncGenerator<SqlServerRow, void, undefined>;
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
+
 // @public
 export interface SqlServerConnectionStringOptions {
     // (undocumented)
@@ -16,20 +38,18 @@ export interface SqlServerConnectionStringOptions {
     readonly pool?: SqlServerPoolOptions;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SqlServerQueryable" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class SqlServerDataSource implements SqlServerQueryable, AsyncDisposable {
     // (undocumented)
     [Symbol.asyncDispose](): Promise<void>;
     constructor(connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions);
-    // Warning: (ae-forgotten-export) The symbol "SqlServerParameters" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "SqlServerRow" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     query(sql: string, parameters: SqlServerParameters, options?: {
         readonly signal?: AbortSignal;
     }): Promise<readonly SqlServerRow[]>;
+    reserve(options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<SqlServerConnection>;
     stream(sql: string, parameters: SqlServerParameters, options?: {
         readonly signal?: AbortSignal;
     }): AsyncGenerator<SqlServerRow, void, undefined>;
@@ -64,7 +84,7 @@ export class SqlServerTransaction implements SqlServerQueryable {
 
 // Warnings were encountered during analysis:
 //
-// src/mssql/sqlserver-data-source.ts:141:7 - (ae-forgotten-export) The symbol "SqlServerIsolationLevel" needs to be exported by the entry point index.d.ts
+// src/mssql/sqlserver-connection.ts:48:7 - (ae-forgotten-export) The symbol "SqlServerIsolationLevel" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
