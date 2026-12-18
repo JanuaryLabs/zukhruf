@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
 function targets(exported) {
   if (typeof exported === 'string') return [exported];
@@ -14,8 +15,10 @@ function targets(exported) {
     .flatMap(([, value]) => targets(value));
 }
 
+const { positionals: roots } = parseArgs({ allowPositionals: true });
+
 let failed = false;
-for (const root of process.argv.slice(2)) {
+for (const root of roots) {
   const { name, exports } = JSON.parse(
     readFileSync(join(root, 'package.json'), 'utf8'),
   );
