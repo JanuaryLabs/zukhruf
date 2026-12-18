@@ -753,6 +753,41 @@ suite('walk', () => {
         'unknown-option',
         'docker',
       ],
+      ['csh -c', `csh -c 'git push'`, 'unread-shell', 'csh'],
+      [
+        'tcsh -c by its path',
+        `/bin/tcsh -c 'git push'`,
+        'unread-shell',
+        'tcsh',
+      ],
+      ['a script file csh runs', 'csh script.csh', 'unread-shell', 'csh'],
+      ['pwsh -Command', `pwsh -Command 'git push'`, 'unread-shell', 'pwsh'],
+      ['a script piped to csh', `echo 'git push' | csh`, 'unread-shell', 'csh'],
+      [
+        'a heredoc fed to tcsh',
+        "tcsh <<'EOF'\ngit push\nEOF",
+        'unread-shell',
+        'tcsh',
+      ],
+      ['a file fed to tcsh', 'tcsh < script.csh', 'unread-shell', 'tcsh'],
+      [
+        'tcsh -c past a wrapper',
+        `timeout 5 tcsh -c 'git push'`,
+        'unread-shell',
+        'tcsh',
+      ],
+      [
+        'tcsh -c that xargs runs',
+        `xargs tcsh -c 'git push'`,
+        'unread-shell',
+        'tcsh',
+      ],
+      [
+        'tcsh -c in a container',
+        `docker run img tcsh -c 'git push'`,
+        'unread-shell',
+        'tcsh',
+      ],
     ] as const,
     ([shape, text, reason, by]) =>
       test(`yields an unwalked script for ${shape}`, async () => {
@@ -766,6 +801,133 @@ suite('walk', () => {
         assert.deepEqual(
           unwalked.map((item) => [item.reason, item.by.name]),
           [[reason, by]],
+        );
+      }),
+  );
+
+  // The login shells of nixpkgs (passthru.shellPath) and the shells ShellCheck names,
+  // less those the walk reads.
+  void test.each(
+    [
+      'brush',
+      'csh',
+      'elvish',
+      'es',
+      'ion',
+      'ksh88',
+      'ksh93',
+      'loksh',
+      'mrsh',
+      'murex',
+      'nsh',
+      'nu',
+      'oh',
+      'oksh',
+      'osh',
+      'pwsh',
+      'rc',
+      'rush',
+      'sush',
+      'tcsh',
+      'xonsh',
+      'yash',
+      'ysh',
+    ] as const,
+    (name) =>
+      test(`yields an unread-shell item for ${name} -c and not its command`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX)
+            .parse(`${name} -c 'git push'`, 'bash')
+            .walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'unwalked'
+              ? [[item.kind, item.reason]]
+              : item.kind === 'program'
+                ? [[item.kind, item.name]]
+                : [],
+          ),
+          [
+            ['program', name],
+            ['unwalked', 'unread-shell'],
+          ],
+        );
+      }),
+  );
+
+  // zsh -c reads its zshenv, which the walk cannot read with no file reader in the start
+  // (ADR 0012) and which may change its folder: an unknown-text item, as before.
+  void test.each(
+    [
+      [
+        'a program whose name is no shell',
+        `cshx -c 'git push'`,
+        [],
+        ['0:bash /start inherited cshx -c git push'],
+      ],
+      [
+        'an unread shell with no word and nothing fed to its stdin',
+        'csh',
+        [],
+        ['0:bash /start inherited csh'],
+      ],
+      [
+        'bash -c',
+        `bash -c 'git push'`,
+        [],
+        [
+          '0:bash /start inherited bash -c git push',
+          '1:bash /start inherited git push',
+        ],
+      ],
+      [
+        'sh -c',
+        `sh -c 'git push'`,
+        [],
+        [
+          '0:bash /start inherited sh -c git push',
+          '1:posix /start inherited git push',
+        ],
+      ],
+      [
+        'zsh -c',
+        `zsh -c 'git push'`,
+        ['unknown-text'],
+        [
+          '0:bash /start inherited zsh -c git push',
+          '1:zsh null inherited git push',
+        ],
+      ],
+      [
+        'fish -c',
+        `fish -c 'git push'`,
+        [],
+        [
+          '0:bash /start inherited fish -c git push',
+          '1:bash /start inherited git push',
+        ],
+      ],
+    ] as const,
+    ([shape, text, reasons, expected]) =>
+      test(`yields no unread-shell item for ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          [
+            items.flatMap((item) =>
+              item.kind === 'unwalked' ? [item.reason] : [],
+            ),
+            await commands(text),
+          ],
+          [reasons, expected],
         );
       }),
   );

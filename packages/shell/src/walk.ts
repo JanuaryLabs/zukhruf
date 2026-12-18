@@ -202,6 +202,36 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
   ['mksh', 'mksh'],
   ['fish', 'bash'],
 ]);
+// The shells whose language the walk does not read: the login shells of nixpkgs (a
+// package with passthru.shellPath, which NixOS writes to /etc/shells), less the
+// restricted ones that run no script (git-shell, scponly, nologin), and the shells
+// ShellCheck names (Data.hs shellForExecutable, Parser.hs badShells), less those of
+// SHELL_LANGUAGES. Any other name is a program as any other.
+const UNREAD_SHELLS = new Set([
+  'brush',
+  'csh',
+  'elvish',
+  'es',
+  'ion',
+  'ksh88',
+  'ksh93',
+  'loksh',
+  'mrsh',
+  'murex',
+  'nsh',
+  'nu',
+  'oh',
+  'oksh',
+  'osh',
+  'pwsh',
+  'rc',
+  'rush',
+  'sush',
+  'tcsh',
+  'xonsh',
+  'yash',
+  'ysh',
+]);
 
 interface ScriptStart {
   readonly parser: ShellParser;
@@ -4496,7 +4526,8 @@ function* startupFile(
   return { scope: joined(ends) ?? scope, hidden };
 }
 
-// The commands a command starts beside its own: a shell's script; the command of find
+// The commands a command starts beside its own: a shell's script, or an unwalked item
+// for that of a shell the walk does not read; the command of find
 // -exec, -execdir, -ok or -okdir, up to `;` or `+`; xargs' command; the script ssh's host
 // runs (its words, or else its stdin), read as bash; the script watch runs through sh -c,
 // again and again; and the shell that docker run or exec starts in a container.
@@ -4525,7 +4556,12 @@ function* runs(
     return;
   }
   const written = (i: number) => nodeText(walker.source, words[i]!.node);
-  if (name === 'find') {
+  if (UNREAD_SHELLS.has(name)) {
+    // With no word after its name the shell reads its script from stdin, as nestedShell
+    // reads bash's: nothing fed is the terminal, the user's and not the line's.
+    if (words.length > 1 || stdinScript(walker, stmt, scope).kind !== 'none')
+      yield { kind: 'unwalked', reason: 'unread-shell', by };
+  } else if (name === 'find') {
     for (let i = 1; i < words.length; i += 1) {
       const where = FIND_RUNS.get(words[i]!.written);
       if (where === undefined) continue;
