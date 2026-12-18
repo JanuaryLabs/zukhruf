@@ -214,7 +214,7 @@ import {
   PostgresPassageStore,
   PostgresPassageVectors,
 } from '@zukhruf/retrieval/postgres';
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
 const pgStore = new PostgresPassageStore({
@@ -452,7 +452,7 @@ import {
   SqlServerPassageStore,
   SqlServerPassageVectors,
 } from '@zukhruf/retrieval/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using dataSource = new SqlServerDataSource({
   server: 'localhost',

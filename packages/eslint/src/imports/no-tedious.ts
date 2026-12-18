@@ -11,7 +11,7 @@ export default scopedRule(
       'Disallow tedious; @zukhruf/sql is the one SQL Server client over mssql',
     packages: ['tedious'],
     message:
-      'Reach SQL Server through `SqlServerDataSource` of @zukhruf/sql/sqlserver. A client written over tedious again owns its own sessions, signals, timeouts and error classes.',
+      'Reach SQL Server through `SqlServerDataSource` of @zukhruf/sql/mssql. A client written over tedious again owns its own sessions, signals, timeouts and error classes.',
   }),
   (context) => outsideSql(context) && outsideSqlDependencies(context),
 );

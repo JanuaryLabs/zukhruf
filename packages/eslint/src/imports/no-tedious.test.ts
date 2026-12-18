@@ -11,7 +11,7 @@ const RULE: RuleUnderTest = {
   id: 'zukhruf/no-tedious',
   configs: ['zukhruf/base'],
   message:
-    /^Reach SQL Server through `SqlServerDataSource` of @zukhruf\/sql\/sqlserver\. /,
+    /^Reach SQL Server through `SqlServerDataSource` of @zukhruf\/sql\/mssql\. /,
 };
 
 // Each test starts processes of its own over a workspace of its own, so the
@@ -53,9 +53,9 @@ describe('no-tedious', () => {
         reported: [],
       },
       {
-        label: 'an import of @zukhruf/sql/sqlserver',
+        label: 'an import of @zukhruf/sql/mssql',
         lines: [
-          `import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';`,
+          `import { SqlServerDataSource } from '@zukhruf/sql/mssql';`,
           `export { SqlServerDataSource };`,
         ],
         reported: [],

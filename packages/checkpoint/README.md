@@ -159,7 +159,7 @@ if (position) await context.commit(position);
 ```ts
 import { CheckpointStore, ConsumerGroup } from '@zukhruf/checkpoint';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
-import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
+import { PostgresJsQueryable } from '@zukhruf/sql/postgres-js';
 
 const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
   schema: 'copy',

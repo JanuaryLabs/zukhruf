@@ -939,7 +939,7 @@ The store takes the database that the host built once, of [`@zukhruf/database`](
 ```ts
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { ModelCacheStore } from '@zukhruf/model-middleware';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using dataSource = new SqlServerDataSource({
   server: 'localhost',
@@ -951,7 +951,7 @@ const database = new SqlServerDatabase(dataSource, { schema: 'dbo' });
 const store = new ModelCacheStore(database, { table: 'model_cache' });
 ```
 
-A `PostgresDatabase` over a `NodePostgresQueryable` or a `PostgresJsQueryable` of `@zukhruf/sql/postgres` is the same. The store imports no driver: `mssql`, `pg` and `postgres` load only where the host builds the database.
+A `PostgresDatabase` over a `NodePostgresQueryable` of `@zukhruf/sql/pg` or a `PostgresJsQueryable` of `@zukhruf/sql/postgres-js` is the same. The store imports no driver: `mssql`, `pg` and `postgres` load only where the host builds the database.
 
 ## The table of the store
 

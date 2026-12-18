@@ -271,7 +271,7 @@ export const warehouse = new PostgresDeclaration(
 import pg from 'pg';
 
 import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const queryable = new NodePostgresQueryable(pool);
@@ -339,7 +339,7 @@ The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. `@zukhruf/sch
 
 ```ts
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using queryable = new SqlServerDataSource({
   server: 'localhost',
