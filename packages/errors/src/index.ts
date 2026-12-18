@@ -19,7 +19,6 @@ type Concrete = new (...args: never[]) => unknown;
  */
 export class ErrorScope<const P extends `@${string}/${string}`> {
   readonly #package: P;
-  readonly #branded = new Set<string>();
 
   constructor(pkg: P) {
     this.#package = pkg;
@@ -55,14 +54,12 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   // The key is on the prototype, so an error rebuilt without its constructor
   // carries it (ADR 0001); the check holds only for a real error (ADR 0004).
   // A subclass that is not branded inherits this Symbol.hasInstance, and for it
-  // the check is the prototype chain, as Temporal's.
+  // the check is the prototype chain, as Temporal's. The scope keeps no names:
+  // a module evaluated again ('?copy', hot reload) brands a new class with the
+  // same key, which is legal; two classes with one name are a lint error
+  // (zukhruf/unique-error-name, ADR 0002).
   #brand(errorClass: AnyErrorClass, name: string): void {
-    const key = `${this.#package}/${name}`;
-    if (this.#branded.has(name)) {
-      throw new TypeError(`${this.#package} already branded the key ${key}`);
-    }
-    this.#branded.add(name);
-    const marker = Symbol.for(key);
+    const marker = Symbol.for(`${this.#package}/${name}`);
     Object.defineProperty(errorClass.prototype, marker, { value: true });
     Object.defineProperty(errorClass, Symbol.hasInstance, {
       value(this: AnyErrorClass, value: unknown): boolean {

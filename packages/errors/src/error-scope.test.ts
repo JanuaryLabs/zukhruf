@@ -250,7 +250,7 @@ void test('the brand of a class cannot be redefined or deleted', () => {
   assert.ok(new DisposedError() instanceof DisposedError);
 });
 
-void test('a second brand of one class throws a TypeError that names the key', () => {
+void test('a second brand of one class throws the TypeError of its Symbol.hasInstance, which cannot be redefined', () => {
   const errors = new ErrorScope('@zukhruf/pool');
   class DisposedError extends Error {
     override readonly name = 'DisposedError';
@@ -261,44 +261,25 @@ void test('a second brand of one class throws a TypeError that names the key', (
 
   assert.throws(() => errors.brand(DisposedError, 'DisposedError'), {
     name: 'TypeError',
-    message:
-      '@zukhruf/pool already branded the key @zukhruf/pool/DisposedError',
+    message: 'Cannot redefine property: Symbol(Symbol.hasInstance)',
   });
 });
 
-void test('a leaf with the name of a family of its scope throws the TypeError at its brand', () => {
-  const errors = new ErrorScope('@zukhruf/docker');
-  abstract class DockerError extends Error {
-    abstract override readonly name: 'ConnectionFailedError';
-    static {
-      errors.brandFamily(this, 'DockerError');
-    }
-  }
-
-  assert.ok(DockerError);
-  assert.throws(
-    () => {
-      class StrayDockerError extends Error {
-        override readonly name = 'DockerError';
-        static {
-          errors.brand(this, 'DockerError');
-        }
-      }
-      return StrayDockerError;
-    },
-    {
-      name: 'TypeError',
-      message:
-        '@zukhruf/docker already branded the key @zukhruf/docker/DockerError',
-    },
+void test('a module of errors evaluated again while the module of its scope is not loads, and the errors of each evaluation are instances of the class of the other', async () => {
+  const first: typeof import('./testing/reevaluated/errors.ts') =
+    await import('./testing/reevaluated/errors.ts');
+  const second: typeof import('./testing/reevaluated/errors.ts') = await import(
+    new URL('./testing/reevaluated/errors.ts?copy', import.meta.url).href
   );
-});
 
-void test('two classes with one name in two modules of one scope: the load of the second module throws the TypeError', async () => {
-  await import('./testing/one-name-twice/first.ts');
-
-  await assert.rejects(import('./testing/one-name-twice/second.ts'), {
-    name: 'TypeError',
-    message: '@zukhruf/probe already branded the key @zukhruf/probe/SameError',
-  });
+  const key = Symbol.for('@zukhruf/probe/ReloadedError');
+  assert.notEqual(second.ReloadedError, first.ReloadedError);
+  assert.ok(new second.ReloadedError() instanceof first.ReloadedError);
+  assert.ok(new first.ReloadedError() instanceof second.ReloadedError);
+  for (const errorClass of [first.ReloadedError, second.ReloadedError]) {
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(errorClass.prototype, key),
+      { value: true, writable: false, enumerable: false, configurable: false },
+    );
+  }
 });

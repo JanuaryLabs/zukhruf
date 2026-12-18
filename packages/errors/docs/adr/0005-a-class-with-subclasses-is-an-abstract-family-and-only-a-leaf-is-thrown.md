@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-18 (backlog #9198). Ezz approved the design on 2026-12-18.
 
+Changed 2026-12-18 (#9238): the scope no longer refuses a second brand of one name at load ([ADR 0002](./0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md)'s status). Two leaves of one package that declare the same literal are reported by the lint rule `zukhruf/unique-error-name` of `@zukhruf/eslint`; the Consequences below are kept as they were accepted.
+
 Decision-makers: the zukhruf session of 2026-12-18 (errors paper); Ezz approved "non-leaf error classes are abstract families (`brandFamily`), only leaves are thrown (`brand`)" ("Approve (Recommended)").
 
 zukhruf keeps a base class for each package and one for each source, so a broad `catch` still works (memory `nuanced-error-classes`, 2026-10-20: "Keep a base class for the package and one per source"). @zukhruf/docker has such a tree: `DockerError` → `ConnectionFailedError`, …, `DockerEngineError` → `ContainerNotFoundError`, …. Docker throws `DockerError` and `DockerEngineError` themselves too, for the cases whose handling is the same as their base's.
