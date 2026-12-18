@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 import {
   ApproximateSearchUnavailableError,

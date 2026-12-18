@@ -4,24 +4,8 @@
 
 ```ts
 
-import type pg from 'pg';
-import type postgres from 'postgres';
-
 // @public
 export function mapDriverError(error: unknown): unknown;
-
-// @public
-export class NodePostgresQueryable implements PostgresQueryable {
-    constructor(pool: pg.Pool);
-    // (undocumented)
-    query(sql: string, parameters: readonly PostgresParameter[], options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<readonly PostgresRow[]>;
-    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
-        readonly signal?: AbortSignal;
-        readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<T>;
-}
 
 // @public
 export class PostgresAuthenticationFailedError extends PostgresError {
@@ -70,19 +54,6 @@ export class PostgresInvalidInputValueError extends PostgresError {
 
 // @public (undocumented)
 export type PostgresIsolationLevel = 'read committed' | 'repeatable read' | 'serializable';
-
-// @public
-export class PostgresJsQueryable implements PostgresQueryable {
-    constructor(sql: postgres.Sql | postgres.ReservedSql);
-    // (undocumented)
-    query(sql: string, parameters: readonly PostgresParameter[], options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<readonly PostgresRow[]>;
-    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
-        readonly signal?: AbortSignal;
-        readonly isolationLevel?: PostgresIsolationLevel;
-    }): Promise<T>;
-}
 
 // @public
 export class PostgresLengthMismatchError extends PostgresError {

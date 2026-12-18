@@ -4,8 +4,6 @@
 
 ```ts
 
-import type mssql from 'mssql';
-
 // @public
 export function mapDriverError(error: unknown): unknown;
 
@@ -28,16 +26,6 @@ export class SqlServerConnectionClosedError extends Error {
 }
 
 // @public
-export interface SqlServerConnectionStringOptions {
-    // (undocumented)
-    readonly connectionString: string;
-    // Warning: (ae-forgotten-export) The symbol "SqlServerPoolOptions" needs to be exported by the entry point index.d.ts
-    //
-    // (undocumented)
-    readonly pool?: SqlServerPoolOptions;
-}
-
-// @public
 export class SqlServerDatabaseAlreadyExistsError extends SqlServerError {
 }
 
@@ -47,34 +35,10 @@ export class SqlServerDatabaseDoesNotExistError extends SqlServerError {
 
 // @public
 export class SqlServerDatabaseNotReachableError extends Error {
-    constructor(cause: mssql.ConnectionError);
+    constructor(message: string, options: Required<ErrorOptions>);
     // (undocumented)
     readonly cause: unknown;
 }
-
-// @public
-export class SqlServerDataSource implements SqlServerQueryable, AsyncDisposable {
-    // (undocumented)
-    [Symbol.asyncDispose](): Promise<void>;
-    constructor(connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions);
-    // (undocumented)
-    query(sql: string, parameters: SqlServerParameters, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<readonly SqlServerRow[]>;
-    stream(sql: string, parameters: SqlServerParameters, options?: {
-        readonly signal?: AbortSignal;
-    }): AsyncGenerator<SqlServerRow, void, undefined>;
-    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
-        readonly signal?: AbortSignal;
-        readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<T>;
-}
-
-// @public
-export type SqlServerDataSourceOptions = Omit<mssql.config, 'requestTimeout' | 'validateConnection' | 'options' | 'pool' | 'beforeConnect'> & {
-    readonly options?: Omit<mssql.IOptions, 'requestTimeout' | 'abortTransactionOnError'>;
-    readonly pool?: SqlServerPoolOptions;
-};
 
 // @public
 export class SqlServerError extends Error {
@@ -150,23 +114,6 @@ export class SqlServerTableDoesNotExistError extends SqlServerError {
 
 // @public
 export class SqlServerTooManyConnectionsError extends SqlServerError {
-}
-
-// @public
-export class SqlServerTransaction implements SqlServerQueryable {
-    // Warning: (ae-forgotten-export) The symbol "OpenTransaction" needs to be exported by the entry point index.d.ts
-    constructor(open: OpenTransaction, signal: AbortSignal | undefined);
-    // (undocumented)
-    query(sql: string, parameters: SqlServerParameters, options?: {
-        readonly signal?: AbortSignal;
-    }): Promise<readonly SqlServerRow[]>;
-    stream(sql: string, parameters: SqlServerParameters, options?: {
-        readonly signal?: AbortSignal;
-    }): AsyncGenerator<SqlServerRow, void, undefined>;
-    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
-        readonly signal?: AbortSignal;
-        readonly isolationLevel?: SqlServerIsolationLevel;
-    }): Promise<T>;
 }
 
 // @public

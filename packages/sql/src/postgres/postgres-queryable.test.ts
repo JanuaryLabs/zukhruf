@@ -15,8 +15,9 @@ import {
   postgresPool,
 } from '@zukhruf/testing/postgres';
 
+import { NodePostgresQueryable } from '../pg/index.ts';
+import { PostgresJsQueryable } from '../postgres-js/index.ts';
 import {
-  NodePostgresQueryable,
   PostgresAuthenticationFailedError,
   PostgresColumnNotFoundError,
   PostgresConnectionClosedError,
@@ -26,7 +27,6 @@ import {
   PostgresError,
   PostgresForeignKeyConstraintViolationError,
   PostgresInvalidInputValueError,
-  PostgresJsQueryable,
   PostgresLengthMismatchError,
   PostgresNullConstraintViolationError,
   type PostgresQueryable,

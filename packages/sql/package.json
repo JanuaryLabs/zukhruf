@@ -27,11 +27,29 @@
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
+    "./mssql": {
+      "@zukhruf/source": "./src/mssql/index.ts",
+      "types": "./dist/mssql/index.d.ts",
+      "import": "./dist/mssql/index.js",
+      "default": "./dist/mssql/index.js"
+    },
+    "./pg": {
+      "@zukhruf/source": "./src/pg/index.ts",
+      "types": "./dist/pg/index.d.ts",
+      "import": "./dist/pg/index.js",
+      "default": "./dist/pg/index.js"
+    },
     "./postgres": {
       "@zukhruf/source": "./src/postgres/index.ts",
       "types": "./dist/postgres/index.d.ts",
       "import": "./dist/postgres/index.js",
       "default": "./dist/postgres/index.js"
+    },
+    "./postgres-js": {
+      "@zukhruf/source": "./src/postgres-js/index.ts",
+      "types": "./dist/postgres-js/index.d.ts",
+      "import": "./dist/postgres-js/index.js",
+      "default": "./dist/postgres-js/index.js"
     },
     "./sqlite": {
       "@zukhruf/source": "./src/sqlite/index.ts",
@@ -58,7 +76,9 @@
   "devDependencies": {
     "@types/mssql": "^12.3.2",
     "@types/pg": "^8.23.1",
+    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "mssql": "^12.8.5",
     "pg": "^8.23.1",

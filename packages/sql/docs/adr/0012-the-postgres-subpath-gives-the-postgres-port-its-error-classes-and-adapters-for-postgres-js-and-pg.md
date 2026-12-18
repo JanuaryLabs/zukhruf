@@ -1,5 +1,7 @@
 # The Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg
 
+Superseded in part on 2026-12-18 (#9214) by [ADR 0020](./0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md) for where the adapters live: `NodePostgresQueryable` is in `./pg` and `PostgresJsQueryable` in `./postgres-js`, so no declaration of `./postgres` imports a driver.
+
 Amended on 2026-12-18 (#9192) by [ADR 0019](./0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md): `NodePostgresQueryable` and `PostgresJsQueryable` implement `PostgresDataSource` and lend one connection with `reserve`. `PostgresJsQueryable` takes the pool `Sql` only; a postgres.js connection that the host reserved goes to `PostgresJsReservedQueryable`, which lends none. The amendment of 2026-12-11 below, where `PostgresJsQueryable` takes a `ReservedSql` too, now reads `PostgresJsReservedQueryable`.
 
 Status: Accepted 2026-12-10 (backlog #6882).

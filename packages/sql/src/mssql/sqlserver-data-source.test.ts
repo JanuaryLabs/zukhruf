@@ -15,7 +15,6 @@ import {
   SqlServerAuthenticationFailedError,
   SqlServerColumnNotFoundError,
   SqlServerConnectionClosedError,
-  SqlServerDataSource,
   SqlServerDatabaseAlreadyExistsError,
   SqlServerDatabaseDoesNotExistError,
   SqlServerDatabaseNotReachableError,
@@ -33,7 +32,8 @@ import {
   SqlServerValueOutOfRangeError,
   mapDriverError,
   quoteIdentifier,
-} from './index.ts';
+} from '../sqlserver/index.ts';
+import { SqlServerDataSource } from './index.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the

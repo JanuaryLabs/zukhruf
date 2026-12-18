@@ -5,14 +5,14 @@ import { untilAborted } from '@zukhruf/async';
 import {
   joinedSignal,
   refuseInnerIsolationLevel,
-} from './inner-transaction.ts';
-import { PostgresError, mapDriverError } from './postgres-error.ts';
+} from '../postgres/inner-transaction.ts';
+import { PostgresError, mapDriverError } from '../postgres/postgres-error.ts';
 import type {
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,
   PostgresRow,
-} from './postgres-queryable.ts';
+} from '../postgres/postgres-queryable.ts';
 
 /**
  * The port over a postgres.js `Sql` of the host (ADR 0012), or over one

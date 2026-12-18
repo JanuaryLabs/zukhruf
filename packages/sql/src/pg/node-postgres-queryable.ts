@@ -7,17 +7,17 @@ import { untilAborted } from '@zukhruf/async';
 import {
   joinedSignal,
   refuseInnerIsolationLevel,
-} from './inner-transaction.ts';
+} from '../postgres/inner-transaction.ts';
 import {
   PostgresConnectionClosedError,
   mapDriverError,
-} from './postgres-error.ts';
+} from '../postgres/postgres-error.ts';
 import type {
   PostgresIsolationLevel,
   PostgresParameter,
   PostgresQueryable,
   PostgresRow,
-} from './postgres-queryable.ts';
+} from '../postgres/postgres-queryable.ts';
 
 /**
  * The port over a pg `Pool` of the host (ADR 0012). Each call borrows one

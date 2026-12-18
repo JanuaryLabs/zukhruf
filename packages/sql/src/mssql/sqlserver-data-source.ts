@@ -2,25 +2,59 @@ import type mssql from 'mssql';
 
 import { Future, untilAborted } from '@zukhruf/async';
 
-import type { MssqlModule } from './mssql-module.ts';
-import {
-  connectFailure,
-  doomOnFatalError,
-  keepLoginRefusal,
-} from './sqlserver-error.ts';
 import type {
-  SqlServerConnectionStringOptions,
-  SqlServerDataSourceOptions,
   SqlServerIsolationLevel,
   SqlServerParameters,
   SqlServerQueryable,
   SqlServerRow,
-} from './sqlserver-queryable.ts';
+} from '../sqlserver/sqlserver-queryable.ts';
+import {
+  connectFailure,
+  doomOnFatalError,
+  keepLoginRefusal,
+} from './mssql-error.ts';
+import type { MssqlModule } from './mssql-module.ts';
 import { send, stream } from './sqlserver-statement.ts';
 import {
   OpenTransaction,
   SqlServerTransaction,
 } from './sqlserver-transaction.ts';
+
+/**
+ * mssql's config without the keys that the package forces (ADR 0013). The
+ * nested keys go too: mssql reads `options.requestTimeout` before the
+ * top-level `requestTimeout` (mssql/lib/tedious/connection-pool.js:43).
+ * `beforeConnect` is the package's: it reads the server's number of a refused
+ * login, and keeps a connection that got a fatal error out of the pool.
+ */
+export type SqlServerDataSourceOptions = Omit<
+  mssql.config,
+  'requestTimeout' | 'validateConnection' | 'options' | 'pool' | 'beforeConnect'
+> & {
+  readonly options?: Omit<
+    mssql.IOptions,
+    'requestTimeout' | 'abortTransactionOnError'
+  >;
+  readonly pool?: SqlServerPoolOptions;
+};
+
+/**
+ * An ADO.NET connection string, and the settings of the pool, which a string
+ * cannot hold in full: mssql's parser reads no idle time (ADR 0015).
+ */
+export interface SqlServerConnectionStringOptions {
+  readonly connectionString: string;
+  readonly pool?: SqlServerPoolOptions;
+}
+
+/**
+ * The settings of mssql's pool without the one that the package forces: the
+ * caller's signal ends a wait for a connection (ADR 0008).
+ */
+type SqlServerPoolOptions = Omit<
+  mssql.PoolOpts<mssql.Connection>,
+  'acquireTimeoutMillis'
+>;
 
 /** mssql's config of a connection string, with the pool settings over those of the string. */
 function fromConnectionString(

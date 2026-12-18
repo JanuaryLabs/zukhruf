@@ -6,16 +6,18 @@ import { test } from '@zukhruf/parameterized-test';
 void test.each(
   [
     {
-      build: 'the built module',
-      entry: new URL('../../dist/sqlserver/index.js', import.meta.url).href,
+      build: 'the built modules',
+      port: new URL('../../dist/sqlserver/index.js', import.meta.url).href,
+      driver: new URL('../../dist/mssql/index.js', import.meta.url).href,
     },
     {
       build: 'the source',
-      entry: new URL('index.ts', import.meta.url).href,
+      port: new URL('../sqlserver/index.ts', import.meta.url).href,
+      driver: new URL('index.ts', import.meta.url).href,
     },
   ],
-  ({ build, entry }) =>
-    test(`${build} of ./sqlserver loads no mssql at import, nor when a data source is built or disposed unused; the first query loads it`, async () => {
+  ({ build, port, driver }) =>
+    test(`${build} of ./sqlserver and ./mssql load no mssql at import, nor when a data source is built or disposed unused; the first query loads it`, async () => {
       // Arrange: a host that installs no mssql, as Node refuses a package
       // that is not there.
       const hooks = registerHooks({
@@ -29,13 +31,16 @@ void test.each(
       });
       try {
         // Act
-        const sqlserver: typeof import('./index.ts') = await import(entry);
+        const sqlserver: typeof import('../sqlserver/index.ts') = await import(
+          port
+        );
+        const mssql: typeof import('./index.ts') = await import(driver);
         const quoted = sqlserver.quoteIdentifier('a]b');
-        const unused = new sqlserver.SqlServerDataSource({
+        const unused = new mssql.SqlServerDataSource({
           server: 'localhost',
         });
         await unused[Symbol.asyncDispose]();
-        await using source = new sqlserver.SqlServerDataSource({
+        await using source = new mssql.SqlServerDataSource({
           server: 'localhost',
         });
         const query = await source.query('SELECT 1', {}).then(

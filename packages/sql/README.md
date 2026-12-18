@@ -2,7 +2,7 @@
 
 Each host wrote the mssql code behind the driver-free ports of the zukhruf stores: 11 adapters, 12 pools, 9 timeout settings, 7 error classifiers and 5 cancel paths in 4 repos. A fix reached some copies only, such as the rule that a rollback after `XACT_ABORT` checks `@@TRANCOUNT` first. This package owns the ports and the client, so no host writes one.
 
-`./sqlserver` gives a SQL Server client built on mssql: a data source and a transaction, each with the port that the stores call. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call, a class per error kind and `quoteIdentifier` ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, with adapters over the host's postgres.js or pg, its error classes and `quoteIdentifier`. `./sqlite` gives SQLite's `quoteIdentifier` and imports nothing ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The name follows Go's `database/sql`.
+`./sqlserver` gives the port that the stores call, a class per SQL Server error kind and `quoteIdentifier`. `./mssql` gives a SQL Server client built on mssql: a data source and a transaction, each implementing that port. mssql owns the pool, the transaction and the parameter types. The package forces the mssql settings that the stores need, and adds what mssql lacks: a signal on each call and the error classes ([ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md)). `./postgres` gives the same port for Postgres, its error classes and `quoteIdentifier`; `./postgres-js` and `./pg` give adapters of the port over the host's postgres.js or pg. `./sqlite` gives SQLite's `quoteIdentifier` and imports nothing ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)). The name follows Go's `database/sql`.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -12,14 +12,14 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/sql mssql
 ```
 
-The package installs no driver. `./sqlserver` runs on the host's mssql, and `./postgres` on its postgres.js or pg. `./sqlite` needs none.
+The package installs no driver. `./mssql` runs on the host's mssql, `./postgres-js` on its postgres.js and `./pg` on its pg. `./sqlserver`, `./postgres` and `./sqlite` need none, and their declarations name no driver type, so a host type-checks them with no driver installed ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)).
 
 This program makes a data source and gives it to a database of [`@zukhruf/database`](../database/README.md), and the checkpoint store takes the database. The database takes the port, `SqlServerQueryable`, and the data source implements it. The options are mssql's config. `await using` closes every connection at the end of the block.
 
 ```ts title="checkpoints.ts"
 import { CheckpointStore } from '@zukhruf/checkpoint';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using dataSource = new SqlServerDataSource({
   server: 'localhost',
@@ -213,14 +213,14 @@ database.exec(`CREATE TABLE ${quoteIdentifier('a"b')} (v)`);
 
 ## Use the Postgres ports
 
-`./postgres` gives `PostgresQueryable`, the same port for Postgres, and two adapters over the host's own driver. The host installs `postgres` or `pg` ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).
+`./postgres` gives `PostgresQueryable`, the same port for Postgres. `./postgres-js` and `./pg` each give an adapter over the host's own driver. The host installs `postgres` or `pg` ([ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md)).
 
 ```ts
 import postgres from 'postgres';
 
 import { CheckpointStore } from '@zukhruf/checkpoint';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
-import { PostgresJsQueryable } from '@zukhruf/sql/postgres';
+import { PostgresJsQueryable } from '@zukhruf/sql/postgres-js';
 
 const sql = postgres(process.env.DATABASE_URL ?? '');
 const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
@@ -229,7 +229,7 @@ const database = new PostgresDatabase(new PostgresJsQueryable(sql), {
 const store = new CheckpointStore(database);
 ```
 
-With pg, use `new NodePostgresQueryable(pool)` over the host's `Pool`. `postgres`, `pg` and `@types/pg` are optional peers: the host installs the driver it uses, and the adapter imports only its types, so the package and the host share one copy of the driver.
+With pg, use `new NodePostgresQueryable(pool)` of `@zukhruf/sql/pg` over the host's `Pool`. `postgres`, `pg` and `@types/pg` are optional peers: the host installs the driver it uses, and the adapter imports only its types, so the package and the host share one copy of the driver.
 
 `PostgresJsQueryable` also takes a connection that the host reserved with `sql.reserve()`. Every call and every transaction then runs on that connection, so each sees its TEMP tables, its settings and its session locks. The host reserves the connection and releases it ([ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md)).
 
@@ -335,18 +335,19 @@ A login that the server refuses carries its number, 18456, or 18470, 18486, 1848
 
 The changes that callers see:
 
-| #   | Before                                                                  | After                                                                                                                                                    |
-| --- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'` | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores                                                                      |
-| 2   | A hand-written `sqlServerSession(pool)` over mssql                      | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is                                                            |
-| 3   | Parameters `Record<string, unknown>`                                    | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)                                                             |
-| 4   | `transaction(work)` gives `Promise<void>`                               | `transaction<T>(work, { signal, isolationLevel })` gives the work's value; the work gets a `SqlServerQueryable`, and a stub returns `work(x)` (ADR 0017) |
-| 5   | `Object(error).number`, `mssql.RequestError`                            | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`                                                                     |
-| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                 | No limit: pass `AbortSignal.timeout(ms)`                                                                                                                 |
-| 7   | `XACT_ABORT` as the server default                                      | Every session runs `XACT_ABORT ON`                                                                                                                       |
-| 8   | mssql's `SELECT 1` on each borrow                                       | mssql's socket check on each borrow                                                                                                                      |
-| 9   | An mssql pool of one connection as a pinned session                     | `transaction()`                                                                                                                                          |
-| 10  | A `Date` parameter as `DateTime`                                        | A `Date` parameter as `DateTime2(7)`                                                                                                                     |
+| #   | Before                                                                                                                                               | After                                                                                                                                                                                                                                |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `import type { SqlServerSession } from '@zukhruf/checkpoint/sqlserver'`                                                                              | `import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver'`, in all 4 stores                                                                                                                                                  |
+| 2   | A hand-written `sqlServerSession(pool)` over mssql                                                                                                   | `new SqlServerDataSource(config)`, with the host's mssql config, passed to the store as it is                                                                                                                                        |
+| 3   | Parameters `Record<string, unknown>`                                                                                                                 | `Record<string, SqlServerParameter>`; an object or an array is a type error (stringify JSON)                                                                                                                                         |
+| 4   | `transaction(work)` gives `Promise<void>`                                                                                                            | `transaction<T>(work, { signal, isolationLevel })` gives the work's value; the work gets a `SqlServerQueryable`, and a stub returns `work(x)` (ADR 0017)                                                                             |
+| 5   | `Object(error).number`, `mssql.RequestError`                                                                                                         | `error instanceof SqlServerTableDoesNotExistError` (or another kind), `error.number`                                                                                                                                                 |
+| 6   | mssql's 15 s request limit and tarn's 30 s borrow limit                                                                                              | No limit: pass `AbortSignal.timeout(ms)`                                                                                                                                                                                             |
+| 7   | `XACT_ABORT` as the server default                                                                                                                   | Every session runs `XACT_ABORT ON`                                                                                                                                                                                                   |
+| 8   | mssql's `SELECT 1` on each borrow                                                                                                                    | mssql's socket check on each borrow                                                                                                                                                                                                  |
+| 9   | An mssql pool of one connection as a pinned session                                                                                                  | `transaction()`                                                                                                                                                                                                                      |
+| 10  | A `Date` parameter as `DateTime`                                                                                                                     | A `Date` parameter as `DateTime2(7)`                                                                                                                                                                                                 |
+| 11  | `SqlServerDataSource`, `SqlServerTransaction` of `@zukhruf/sql/sqlserver`; `NodePostgresQueryable`, `PostgresJsQueryable` of `@zukhruf/sql/postgres` | Of `@zukhruf/sql/mssql`, `@zukhruf/sql/pg` and `@zukhruf/sql/postgres-js` ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)); an `@zukhruf/nx` migration moves the imports |
 
 ## The same concepts in other systems
 
@@ -389,7 +390,7 @@ A host passes the forced settings to no one: `SqlServerDataSourceOptions` has no
 ## API
 
 ```ts
-// @zukhruf/sql/sqlserver
+// @zukhruf/sql/mssql
 import type * as mssql from 'mssql';
 
 export type SqlServerDataSourceOptions = Omit<
@@ -412,6 +413,32 @@ type SqlServerPoolOptions = Omit<
   mssql.PoolOpts<mssql.Connection>,
   'acquireTimeoutMillis'
 >; // the caller's signal ends a wait for a connection
+
+export class SqlServerDataSource
+  implements SqlServerQueryable, AsyncDisposable
+{
+  constructor(
+    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
+  ); // does not log in
+  query: SqlServerQueryable['query'];
+  transaction: SqlServerQueryable['transaction'];
+  stream(
+    sql: string,
+    parameters: SqlServerParameters,
+    options?: { readonly signal?: AbortSignal },
+  ): AsyncGenerator<SqlServerRow, void, undefined>; // the first result set; an early leave or an abort cancels
+  [Symbol.asyncDispose](): Promise<void>; // pool.close()
+}
+
+export class SqlServerTransaction implements SqlServerQueryable {
+  query: SqlServerQueryable['query'];
+  transaction: SqlServerQueryable['transaction']; // joins this transaction
+  stream: SqlServerDataSource['stream']; // on the session of the transaction; an early leave rolls the transaction back
+}
+```
+
+```ts
+// @zukhruf/sql/sqlserver
 
 export type SqlServerParameter =
   string | number | bigint | boolean | Date | Buffer | null; // a bigint outside the int range binds as BIGINT
@@ -438,28 +465,6 @@ export interface SqlServerQueryable {
       readonly isolationLevel?: SqlServerIsolationLevel;
     },
   ): Promise<T>; // the value of the work, once the transaction commits
-}
-
-export class SqlServerDataSource
-  implements SqlServerQueryable, AsyncDisposable
-{
-  constructor(
-    connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions,
-  ); // does not log in
-  query: SqlServerQueryable['query'];
-  transaction: SqlServerQueryable['transaction'];
-  stream(
-    sql: string,
-    parameters: SqlServerParameters,
-    options?: { readonly signal?: AbortSignal },
-  ): AsyncGenerator<SqlServerRow, void, undefined>; // the first result set; an early leave or an abort cancels
-  [Symbol.asyncDispose](): Promise<void>; // pool.close()
-}
-
-export class SqlServerTransaction implements SqlServerQueryable {
-  query: SqlServerQueryable['query'];
-  transaction: SqlServerQueryable['transaction']; // joins this transaction
-  stream: SqlServerDataSource['stream']; // on the session of the transaction; an early leave rolls the transaction back
 }
 
 export class SqlServerError extends Error {
@@ -493,6 +498,7 @@ export class SqlServerConnectionClosedError extends Error {
 }
 
 export class SqlServerDatabaseNotReachableError extends Error {
+  constructor(message: string, options: Required<ErrorOptions>);
   readonly cause: unknown; // mssql's ETIMEOUT, EINSTLOOKUP, ESOCKET before the login, ELOGIN with no number
 }
 
@@ -532,18 +538,6 @@ export interface PostgresQueryable {
   ): Promise<T>; // the value of the work, once the transaction commits; an inner transaction joins the outer one
 }
 
-export class PostgresJsQueryable implements PostgresQueryable {
-  constructor(sql: import('postgres').Sql | import('postgres').ReservedSql); // over a reserved connection, every call and transaction runs on it
-  query: PostgresQueryable['query'];
-  transaction: PostgresQueryable['transaction'];
-}
-
-export class NodePostgresQueryable implements PostgresQueryable {
-  constructor(pool: import('pg').Pool);
-  query: PostgresQueryable['query'];
-  transaction: PostgresQueryable['transaction'];
-}
-
 export class PostgresError extends Error {
   readonly sqlState: string;
   readonly isTransient: boolean; // Npgsql's list
@@ -576,6 +570,28 @@ export function quoteIdentifier(name: string): string; // RangeError over 63 byt
 ```
 
 ```ts
+// @zukhruf/sql/postgres-js
+import type postgres from 'postgres';
+
+export class PostgresJsQueryable implements PostgresQueryable {
+  constructor(sql: postgres.Sql | postgres.ReservedSql); // over a reserved connection, every call and transaction runs on it
+  query: PostgresQueryable['query'];
+  transaction: PostgresQueryable['transaction'];
+}
+```
+
+```ts
+// @zukhruf/sql/pg
+import type pg from 'pg';
+
+export class NodePostgresQueryable implements PostgresQueryable {
+  constructor(pool: pg.Pool);
+  query: PostgresQueryable['query'];
+  transaction: PostgresQueryable['transaction'];
+}
+```
+
+```ts
 // @zukhruf/sql/sqlite
 export function quoteIdentifier(name: string): string; // RangeError for a name that holds a NUL
 ```
@@ -588,7 +604,7 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md): one package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath (superseded in part by ADR 0013).
+- [ADR 0001](./docs/adr/0001-one-package-zukhruf-sql-gives-the-sql-server-and-postgres-ports-and-clients-under-an-engine-subpath.md): one package, @zukhruf/sql, gives the SQL Server and Postgres ports and clients under an engine subpath (superseded in part by ADR 0013 and ADR 0020).
 - [ADR 0002](./docs/adr/0002-a-store-takes-a-queryable-port-of-query-and-transaction-and-a-store-that-only-reads-picks-query.md): a store takes a queryable port of query and transaction, and a store that only reads picks query (superseded in part by ADR 0013, amended by ADR 0019).
 - [ADR 0003](./docs/adr/0003-a-data-source-pools-tedious-connections-over-tarn-and-pins-one-with-connect.md): a data source pools tedious connections over tarn, and pins one with connect (superseded in part by ADR 0013).
 - [ADR 0004](./docs/adr/0004-a-connection-goes-back-to-the-data-source-reset-and-no-query-validates-a-borrow.md): a connection goes back to the data source reset, and no query validates a borrow (superseded in part by ADR 0013).
@@ -599,14 +615,15 @@ export function quoteIdentifier(name: string): string; // RangeError for a name 
 - [ADR 0009](./docs/adr/0009-parameters-are-named-and-take-their-sql-server-type-from-their-javascript-type-or-from-a-typed-value.md): parameters are named, and take their SQL Server type from their JavaScript type or from a typed value (superseded in part by ADR 0013).
 - [ADR 0010](./docs/adr/0010-a-sql-server-error-is-a-class-per-kind-under-one-base-class-that-carries-the-server-number.md): a SQL Server error is a class per kind, under one base class that carries the server number (superseded in part by ADR 0013).
 - [ADR 0011](./docs/adr/0011-quote-identifier-doubles-each-closing-bracket-as-quotename-does-and-refuses-a-name-over-128-characters.md): quoteIdentifier doubles each closing bracket, as QUOTENAME does, and refuses a name over 128 characters.
-- [ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md): the Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg (amended by ADR 0019).
+- [ADR 0012](./docs/adr/0012-the-postgres-subpath-gives-the-postgres-port-its-error-classes-and-adapters-for-postgres-js-and-pg.md): the Postgres subpath gives the Postgres port, its error classes, and adapters for postgres.js and pg (amended by ADR 0019, superseded in part by ADR 0020).
 - [ADR 0013](./docs/adr/0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the SQL Server client is built on mssql, and the package owns only what mssql lacks (superseded in part by ADR 0017 and ADR 0019).
 - [ADR 0014](./docs/adr/0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md): PostgresJsQueryable takes a reserved connection, and runs each statement with parameters prepared (superseded in part by ADR 0019).
 - [ADR 0015](./docs/adr/0015-a-stream-gives-the-rows-of-the-first-result-set-as-the-server-sends-them-and-a-data-source-takes-a-connection-string.md): a stream gives the rows of the first result set as the server sends them, and a data source takes a connection string.
 - [ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md): the sqlite subpath gives quoteIdentifier, which refuses a NUL, and mssql becomes an optional peer as pg and postgres are.
 - [ADR 0017](./docs/adr/0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md): a transaction gives the value of its work once it commits
-- [ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md): the sqlserver entry loads mssql at the first connection, not at import.
+- [ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md): the sqlserver entry loads mssql at the first connection, not at import (superseded in part by ADR 0020).
 - [ADR 0019](./docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md): a data source lends one connection with reserve, which the borrower releases or destroys (accepted, not built yet: [the paper](./docs/paper/README.md)).
+- [ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md): each driver has its own subpath, and the engine subpaths name no driver type.
 
 ## Layers
 
@@ -620,13 +637,13 @@ hosts (elt, deepagents, datahub, text2sql)
   │       │
   │       └──> @zukhruf/sql/sqlite: quoteIdentifier (imports nothing)
   │
-  ├──> @zukhruf/sql/sqlserver: SqlServerDataSource
+  ├──> @zukhruf/sql/mssql: SqlServerDataSource
   │       │
   │       └──> the host's mssql (optional peer, over tedious and tarn)
   │
-  └──> @zukhruf/sql/postgres: PostgresJsQueryable, NodePostgresQueryable
+  └──> @zukhruf/sql/postgres-js, @zukhruf/sql/pg: PostgresJsQueryable, NodePostgresQueryable
           │
           └──> the host's postgres or pg (optional peers, types only)
 ```
 
-A store imports the port types, `quoteIdentifier` and the error classes, and these load no driver: on SQL Server, mssql (an optional peer of this package that the host installs) loads at the first connection of a data source ([ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md)). A host builds the data source and passes it to the store. Only this package imports mssql, and the SQL Server fixture of `@zukhruf/testing` (`packages/testing/src/databases`), which cannot import this package without an nx build cycle. The `no-mssql` rule of `@zukhruf/eslint` warns on an import of mssql in a host, and the `no-tedious` rule warns on tedious everywhere but two test files that drive tedious itself (this package's `sqlserver-data-source.test.ts` and mutex's tedious lease subject); both are warnings in `zukhruf/base` until the hosts move onto `@zukhruf/sql`, and then they become errors ([eslint ADR 0019](../eslint/docs/adr/0019-no-mssql-and-no-tedious-are-warnings-until-the-hosts-move-onto-zukhruf-sql.md)). The published declarations name mssql's config type, so `@types/mssql` is an optional peer too; both are devDependencies for the tests ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)).
+A store imports the port types, `quoteIdentifier` and the error classes, and these load no driver: on SQL Server, mssql (an optional peer of this package that the host installs) loads at the first connection of a data source ([ADR 0018](./docs/adr/0018-the-sqlserver-entry-loads-mssql-at-the-first-connection-not-at-import.md)). A host builds the data source and passes it to the store. Only this package imports mssql, and the SQL Server fixture of `@zukhruf/testing` (`packages/testing/src/databases`), which cannot import this package without an nx build cycle. The `no-mssql` rule of `@zukhruf/eslint` warns on an import of mssql in a host, and the `no-tedious` rule warns on tedious everywhere but two test files that drive tedious itself (this package's `sqlserver-data-source.test.ts` and mutex's tedious lease subject); both are warnings in `zukhruf/base` until the hosts move onto `@zukhruf/sql`, and then they become errors ([eslint ADR 0019](../eslint/docs/adr/0019-no-mssql-and-no-tedious-are-warnings-until-the-hosts-move-onto-zukhruf-sql.md)). The declarations of `./mssql` name mssql's config type, so `@types/mssql` is an optional peer too, which only a host that imports `./mssql` needs ([ADR 0020](./docs/adr/0020-each-driver-has-its-own-subpath-and-the-engine-subpaths-name-no-driver-type.md)); both are devDependencies for the tests ([ADR 0016](./docs/adr/0016-the-sqlite-subpath-gives-quoteidentifier-which-refuses-a-nul-and-mssql-becomes-an-optional-peer-as-pg-and-postgres-are.md)).

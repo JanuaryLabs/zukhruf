@@ -1,4 +1,3 @@
-export { NodePostgresQueryable } from './node-postgres-queryable.ts';
 export {
   PostgresAuthenticationFailedError,
   PostgresColumnNotFoundError,
@@ -19,7 +18,6 @@ export {
   PostgresValueOutOfRangeError,
   mapDriverError,
 } from './postgres-error.ts';
-export { PostgresJsQueryable } from './postgres-js-queryable.ts';
 export { quoteIdentifier } from './quote-identifier.ts';
 export type {
   PostgresIsolationLevel,

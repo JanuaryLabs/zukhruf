@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type pg from 'pg';
 
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { Postgres } from '@zukhruf/testing/postgres';
 
 import { PostgresPassageStore } from '../postgres.ts';

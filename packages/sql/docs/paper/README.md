@@ -11,7 +11,7 @@ Two gaps, one paper:
 import pg from 'pg';
 
 import { PostgresDatabase } from '@zukhruf/database/postgres';
-import { NodePostgresQueryable } from '@zukhruf/sql/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const database = new PostgresDatabase(
   new NodePostgresQueryable(new pg.Pool({ connectionString })),
@@ -33,7 +33,7 @@ await database.transaction(async (transaction) => {
 ```
 
 ```ts
-import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
 
 await using source = new SqlServerDataSource({ connectionString });
 {

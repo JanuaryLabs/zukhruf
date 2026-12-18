@@ -2,18 +2,18 @@ import type mssql from 'mssql';
 
 import { Lock, untilAborted } from '@zukhruf/async';
 
-import type { MssqlModule } from './mssql-module.ts';
 import {
   SqlServerConnectionClosedError,
   SqlServerError,
   mapDriverError,
-} from './sqlserver-error.ts';
+} from '../sqlserver/sqlserver-error.ts';
 import type {
   SqlServerIsolationLevel,
   SqlServerParameters,
   SqlServerQueryable,
   SqlServerRow,
-} from './sqlserver-queryable.ts';
+} from '../sqlserver/sqlserver-queryable.ts';
+import type { MssqlModule } from './mssql-module.ts';
 import { send, stream } from './sqlserver-statement.ts';
 
 /** mssql's level of each isolation level, read from the module that the data source loaded. */

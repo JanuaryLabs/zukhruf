@@ -4,15 +4,15 @@ import type mssql from 'mssql';
 
 import { untilAborted } from '@zukhruf/async';
 
-import type { MssqlModule } from './mssql-module.ts';
 import {
   SqlServerConnectionClosedError,
   mapDriverError,
-} from './sqlserver-error.ts';
+} from '../sqlserver/sqlserver-error.ts';
 import type {
   SqlServerParameters,
   SqlServerRow,
-} from './sqlserver-queryable.ts';
+} from '../sqlserver/sqlserver-queryable.ts';
+import type { MssqlModule } from './mssql-module.ts';
 
 /**
  * Sends one statement with its named parameters through `request.query`, so
