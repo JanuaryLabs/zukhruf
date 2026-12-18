@@ -1,4 +1,4 @@
-import { brand } from './errors.ts';
+import { errors } from './errors.ts';
 
 /** The subject of a `PoolWarning`, by its code: the channel of a notify, the queue, and the job of a settle or a touch. */
 export type PoolWarningSubject =
@@ -49,6 +49,12 @@ const MESSAGES: Readonly<Record<PoolWarningSubject['code'], string>> = {
  * failure of a pass and keeps polling. Its code names the condition.
  */
 export class PoolWarning extends Error {
+  override readonly name = 'PoolWarning';
+
+  static {
+    errors.brand(this, 'PoolWarning');
+  }
+
   readonly code: PoolWarningSubject['code'];
   readonly detail: string;
 
@@ -57,7 +63,6 @@ export class PoolWarning extends Error {
       `${MESSAGES[subject.code]}: ${Error.isError(failure) ? failure.message : String(failure)}`,
       { cause: failure },
     );
-    this.name = 'PoolWarning';
     this.code = subject.code;
     if ('channel' in subject) {
       this.detail = `channel: ${subject.channel}`;
@@ -68,4 +73,3 @@ export class PoolWarning extends Error {
     }
   }
 }
-brand(PoolWarning, 'PoolWarning');

@@ -28,6 +28,8 @@ export class DeprecatedRevisionError extends Error {
         newest: number;
     });
     readonly kind: string;
+    // (undocumented)
+    readonly name = "DeprecatedRevisionError";
     readonly newest: number;
     readonly revision: number;
 }
@@ -35,6 +37,8 @@ export class DeprecatedRevisionError extends Error {
 // @public
 export class DisposedError extends Error {
     constructor();
+    // (undocumented)
+    readonly name = "DisposedError";
 }
 
 // @public (undocumented)
@@ -98,6 +102,8 @@ export class IdleTimeout implements Eviction {
 // @public
 export class JobCancelledError extends Error {
     constructor(id: string);
+    // (undocumented)
+    readonly name = "JobCancelledError";
 }
 
 // @public
@@ -111,6 +117,8 @@ export class JobFailedError extends Error {
     constructor(id: string, failure: Failure);
     // (undocumented)
     readonly failure: Failure;
+    // (undocumented)
+    readonly name = "JobFailedError";
 }
 
 // @public
@@ -125,6 +133,8 @@ export interface JobHandle<Output> {
 // @public
 export class JobNotFoundError extends Error {
     constructor(id: string);
+    // (undocumented)
+    readonly name = "JobNotFoundError";
 }
 
 // @public (undocumented)
@@ -204,6 +214,8 @@ export class PoolWarning extends Error {
     readonly code: PoolWarningSubject['code'];
     // (undocumented)
     readonly detail: string;
+    // (undocumented)
+    readonly name = "PoolWarning";
 }
 
 // @public
@@ -319,6 +331,8 @@ export class WorkerKind<Input, Output> {
 // @public
 export class WorkerUnavailableError extends Error {
     constructor(message: string, options?: ErrorOptions);
+    // (undocumented)
+    readonly name = "WorkerUnavailableError";
 }
 
 // (No @packageDocumentation comment for this package)
