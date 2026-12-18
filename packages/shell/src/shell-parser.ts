@@ -23,7 +23,6 @@ import type { ShellVariant } from './shell-variant.ts';
 const LANGUAGES: Record<ShellVariant, LangVariant> = {
   bash: LangVariant.LangBash,
   posix: LangVariant.LangPOSIX,
-  mksh: LangVariant.LangMirBSDKorn,
   zsh: LangVariant.LangZsh,
 };
 

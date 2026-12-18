@@ -59,25 +59,14 @@ export interface ZshOptions {
   readonly privileged: OptionState;
 }
 
-// mksh R59c: allexport (set -a), errexit (set -e) and physical (set -o physical). Not
-// probed.
-export interface MkshOptions {
-  readonly variant: 'mksh';
-  readonly allexport: OptionState;
-  readonly errexit: OptionState;
-  readonly physical: OptionState;
-}
-
-export type ShellOptions = BashOptions | ZshOptions | MkshOptions;
+export type ShellOptions = BashOptions | ZshOptions;
 
 // The options of a command substitution: bash clears errexit in one outside POSIX mode
-// (bash(1) `set -e`; inherit_errexit, which the walk does not hold, keeps it), and mksh,
-// not probed, is taken to clear it, the state under which more paths run; zsh, dash and
-// bash in POSIX mode keep it (probed: `set -e; x=$(cd /nope; pwd)` sets x in bash and
+// (bash(1) `set -e`; inherit_errexit, which the walk does not hold, keeps it); zsh, dash
+// and bash in POSIX mode keep it (probed: `set -e; x=$(cd /nope; pwd)` sets x in bash and
 // ends zsh, dash and bash as sh).
 export function substituted(options: ShellOptions): ShellOptions {
   if (options.variant === 'zsh' || options.errexit === false) return options;
-  if (options.variant === 'mksh') return { ...options, errexit: false };
   if (options.posix === true) return options;
   return { ...options, errexit: options.posix === false ? false : null };
 }
@@ -88,8 +77,7 @@ export const isBashOptions = (options: ShellOptions): options is BashOptions =>
 
 type BashField = Exclude<keyof BashOptions, 'variant'>;
 type ZshField = Exclude<keyof ZshOptions, 'variant'>;
-type MkshField = Exclude<keyof MkshOptions, 'variant'>;
-type Field = BashField | ZshField | MkshField;
+type Field = BashField | ZshField;
 
 const BASH_FIELDS: readonly BashField[] = [
   'allexport',
@@ -114,27 +102,17 @@ const ZSH_FIELDS: readonly ZshField[] = [
   'globSubst',
   'privileged',
 ];
-const MKSH_FIELDS: readonly MkshField[] = ['allexport', 'errexit', 'physical'];
-
-const ALL_FIELDS: readonly Field[] = [
-  ...BASH_FIELDS,
-  ...ZSH_FIELDS,
-  ...MKSH_FIELDS,
-];
+const ALL_FIELDS: readonly Field[] = [...BASH_FIELDS, ...ZSH_FIELDS];
 
 const isBashField = (field: Field): field is BashField =>
   BASH_FIELDS.some((each) => each === field);
 const isZshField = (field: Field): field is ZshField =>
   ZSH_FIELDS.some((each) => each === field);
-const isMkshField = (field: Field): field is MkshField =>
-  MKSH_FIELDS.some((each) => each === field);
 
 // The state of `field`, undefined where the variant holds no such option.
 function stateOf(options: ShellOptions, field: Field): OptionState | undefined {
   if (options.variant === 'zsh')
     return isZshField(field) ? options[field] : undefined;
-  if (options.variant === 'mksh')
-    return isMkshField(field) ? options[field] : undefined;
   return isBashField(field) ? options[field] : undefined;
 }
 
@@ -146,8 +124,6 @@ function write(
 ): ShellOptions {
   if (options.variant === 'zsh')
     return isZshField(field) ? { ...options, [field]: state } : options;
-  if (options.variant === 'mksh')
-    return isMkshField(field) ? { ...options, [field]: state } : options;
   return isBashField(field) ? { ...options, [field]: state } : options;
 }
 
@@ -199,8 +175,6 @@ const ZSH_DEFAULTS: ZshOptions = {
 
 function defaults(variant: ShellVariant): ShellOptions {
   if (variant === 'zsh') return ZSH_DEFAULTS;
-  if (variant === 'mksh')
-    return { variant, allexport: false, errexit: false, physical: false };
   return {
     variant,
     allexport: false,
@@ -220,7 +194,7 @@ function defaults(variant: ShellVariant): ShellOptions {
 // initialize_shell_variables, parse_shellopts, parse_bashopts; probed). sh as bash reads
 // them too, while dash reads none, so in 'posix' a name they give may turn the option on.
 // A value the walk does not know, or an environment whose rest may hold them, may name any.
-// zsh and mksh read no option from the environment.
+// zsh reads no option from the environment.
 export function startOptions(
   variant: ShellVariant,
   environment: Environment,
@@ -279,8 +253,8 @@ export function flagged(
   flags: (options: ShellOptions) => ShellOptions,
 ): ShellOptions {
   const options = flags(start);
-  if (options.variant === 'zsh' || options.variant === 'mksh') return options;
-  if (start.variant === 'zsh' || start.variant === 'mksh') return options;
+  if (options.variant === 'zsh') return options;
+  if (start.variant === 'zsh') return options;
   // The options the flags give on their own, from none the environment gives.
   const own = flags(defaults(start.variant));
   if (!isBashOptions(own)) return options;
@@ -319,15 +293,14 @@ const given = (
     : value.kind === 'unknown' || value.kind === 'maybe-unset';
 
 // The option a `set` letter names in each variant: bash's -a and -P, zsh's -a, -w
-// (chase_links), -T (cdable_vars), and -f (no_rcs, so -f turns rcs off),
-// mksh's -a (bash 5.3 set.def, zsh 5.9.1 Src/options.c optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
+// (chase_links), -T (cdable_vars), and -f (no_rcs, so -f turns rcs off) (bash 5.3
+// set.def, zsh 5.9.1 Src/options.c optletters). zsh with sh_option_letters reads ksh's letters, where only -a names an
 // option held here (zshoptions(1) SINGLE LETTER OPTIONS, sh/ksh emulation set).
 const LETTERS: Readonly<
   Record<ShellVariant | 'zsh-sh', Readonly<Record<string, Field>>>
 > = {
   bash: { a: 'allexport', e: 'errexit', P: 'physical', p: 'privileged' },
   posix: { a: 'allexport', e: 'errexit', P: 'physical', p: 'privileged' },
-  mksh: { a: 'allexport', e: 'errexit' },
   zsh: {
     a: 'allexport',
     e: 'errexit',
@@ -360,10 +333,8 @@ function named(
     return negated === undefined ? undefined : { field: negated, on: false };
   }
   const table = kind === 'shopt' ? BASH_SHOPT : BASH_SET;
-  const field = variant === 'mksh' && kind !== 'set' ? undefined : table[name];
-  if (field === undefined || (variant === 'mksh' && field === 'posix'))
-    return undefined;
-  return { field, on: true };
+  const field = table[name];
+  return field === undefined ? undefined : { field, on: true };
 }
 
 const BASH_SET: Readonly<Record<string, Field>> = {
@@ -450,7 +421,7 @@ export function setNamed(
 }
 
 // The options a name the walk does not know may set: in bash a shopt name only shopt's
-// options, and a set -o name only set's; in zsh and mksh any.
+// options, and a set -o name only set's; in zsh any.
 export function forgetNamed(
   options: ShellOptions,
   kind: NameKind,
@@ -488,8 +459,8 @@ export function restored(saved: ShellOptions, now: ShellOptions): ShellOptions {
   return saved;
 }
 
-// Whether cd goes by the links on disk, and whether a `..` does: bash's and mksh's
-// physical for both, zsh's chase_links for both and chase_dots for `..` alone.
+// Whether cd goes by the links on disk, and whether a `..` does: bash's physical for
+// both, zsh's chase_links for both and chase_dots for `..` alone.
 export function chases(options: ShellOptions): {
   readonly links: OptionState;
   readonly dots: OptionState;
@@ -502,7 +473,3 @@ export function chases(options: ShellOptions): {
   else if (chaseLinks === false && chaseDots === false) dots = false;
   return { links: chaseLinks, dots };
 }
-
-// Whether a cd to a name that is no folder may go where a variable of that name says.
-export const cdableVars = (options: ShellOptions): OptionState =>
-  options.variant === 'mksh' ? false : options.cdableVars;

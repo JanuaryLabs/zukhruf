@@ -46,7 +46,7 @@ type Tildes = 'none' | 'colons' | 'equals' | 'unknown';
 // may be dash, which never does so, or bash, which does once POSIX mode is off: there such
 // a word is unknown unless POSIX mode holds. zsh 5.9.1 expands after a `:` of a value and
 // of an element, and in any other word under magic_equal_subst, which the walk does not
-// follow: there such a word is unknown. mksh was not probed.
+// follow: there such a word is unknown.
 // A subscript the walk does not read (an expansion in it, an `=` in it) is unknown.
 // Checked against each shell (see shell-line.test.ts).
 const ASSIGNMENT_SHAPE = /^[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?=/;
@@ -59,7 +59,7 @@ function tildes(
 ): Tildes {
   const { options } = known;
   const { variant } = options;
-  if (variant === 'mksh' || role === 'any') return 'unknown';
+  if (role === 'any') return 'unknown';
   if (role === 'assignment') return 'colons';
   if (role === 'element') return variant === 'zsh' ? 'colons' : 'none';
   if (variant === 'zsh') return 'unknown';

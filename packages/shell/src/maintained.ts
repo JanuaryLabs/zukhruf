@@ -305,7 +305,6 @@ export const MAINTAINED: Readonly<
   bash: [BASH],
   posix: [BASH, DASH],
   zsh: [ZSH],
-  mksh: [],
 };
 
 // Whether a write to `name` may store a value other than the written text, in one of the

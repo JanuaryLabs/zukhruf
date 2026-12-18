@@ -264,7 +264,7 @@ function appendedTo(
 
 // How a write of elements treats those the array held: `replace` drops them (`a=(…)`,
 // `set -A a …`), `append` adds the new ones after them (`a+=(…)`), and `initial`
-// replaces only the first of them (`set +A a …`; zsh 5.9.1 and mksh R59c, probed:
+// replaces only the first of them (`set +A a …`; zsh 5.9.1, probed:
 // `x=(a b c); set +A x z` holds z b c).
 export type ElementsWrite = 'replace' | 'append' | 'initial';
 

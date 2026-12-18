@@ -107,8 +107,8 @@ function litFrom(lit: Lit, offset: number, value: string): Lit {
 }
 
 // What `declare`, `export`, `local`, `typeset` or `readonly` does to the scope. bash and
-// sh refuse `local` outside a function, which then assigns nothing (bash 5.3); zsh and
-// mksh take it there.
+// sh refuse `local` outside a function, which then assigns nothing (bash 5.3); zsh takes
+// it there.
 export function declare(walker: Walker, cmd: DeclClause, scope: Scope): Scope {
   if (
     cmd.variant?.value === 'local' &&
@@ -428,7 +428,7 @@ function exportFunctions(
 
 // `local NAME`, and `declare` or `typeset` without -g, in a function make NAME a variable
 // of the call, as zsh's `readonly`, its `typeset -r`, does too (zsh 5.9.1, probed:
-// `x=/etc; f() { readonly x=/tmp; }; f; echo $x` prints /etc; bash and mksh write the
+// `x=/etc; f() { readonly x=/tmp; }; f; echo $x` prints /etc; bash writes the
 // caller's), with no integer attribute or nameref of the caller's (bash 5.3): its value
 // is the caller's again once the call returns. In bash `local NAME` with no value leaves
 // it unset in the shell (probed: `x=1; f() { local x; echo ${x-u}; }` prints u, and

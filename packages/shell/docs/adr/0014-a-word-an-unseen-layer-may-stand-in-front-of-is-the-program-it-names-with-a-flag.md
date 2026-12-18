@@ -10,6 +10,8 @@ Amended on 2026-12-17 (#9033, round 2): a startup file the walk does not follow 
 
 Amended on 2026-12-17 (#9033): code in a startup file that the walk cannot read, and the startup files of a shell on another machine, are such a layer; they yield no `unknown-text` item. The Decision below is the amended one.
 
+Amended on 2026-12-18 (remove-code, Ezz approved): the walk no longer reads mksh. `ShellVariant` has no `'mksh'`, and ksh and mksh are shells the walk does not read: started with a script or with words after their name, they yield an unwalked item with the reason `'unread-shell'` (#9275). What this ADR says of mksh records the walk before that day.
+
 Status: Accepted 2026-12-17 (backlog #8958). Amends [ADR 0010](./0010-the-environment-gives-each-variable-as-set-unknown-or-maybe-unset.md) ("Imported functions") and [ADR 0003](./0003-the-walk-is-an-iterator-that-yields-each-script-each-command-and-each-script-it-does-not-read.md): `ProgramCommand` gains `mayBeShadowed: boolean`.
 
 Decision-makers: Ezz, on 2026-12-17 ("learn from leaders"; the API approved in a dialog with zukhruf-66: "ProgramCommand gains mayBeFunction: boolean, replacing the unknown-text item for a name that may be an unseen or imported function"; then renamed before any release, in a second dialog: "the unreleased ProgramCommand.mayBeFunction becomes mayBeShadowed: boolean, one fact for every unseen layer in front of the word (an unseen or imported function, an alias from code the walk did not read, an image's ENTRYPOINT in docker run / compose run without --entrypoint); those cases yield the program flagged and the walk goes on, no unknown-text item").

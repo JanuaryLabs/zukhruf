@@ -12,19 +12,12 @@ type Status = boolean | null;
 const not = (status: Status): Status => (status === null ? null : !status);
 
 // The integers of an integer comparison, as decimal integers that fit the shell's
-// integers: 32 bits in mksh R59c, in `[` and in `[[ ]]` alike (probed: `[ 2147483648 -gt
-// 1 ]` fails, `[ 4294967296 -eq 0 ]` passes), and 64 bits in bash, dash and zsh. A leading
-// 0 (octal in `[[ ]]`, decimal in `[`), a sign or spaces, which the shells read apart, and
-// any other text are not known.
-function integers(
-  a: string,
-  b: string,
-  variant: ShellVariant,
-): readonly [bigint, bigint] | null {
+// integers: 64 bits in bash, dash and zsh. A leading 0 (octal in `[[ ]]`, decimal in
+// `[`), a sign or spaces, which the shells read apart, and any other text are not known.
+function integers(a: string, b: string): readonly [bigint, bigint] | null {
   if (!DECIMAL.test(a) || !DECIMAL.test(b)) return null;
   const [x, y] = [BigInt(a), BigInt(b)];
-  const bits = variant === 'mksh' ? 32 : 64;
-  const fits = (n: bigint) => n === BigInt.asIntN(bits, n);
+  const fits = (n: bigint) => n === BigInt.asIntN(64, n);
   return fits(x) && fits(y) ? [x, y] : null;
 }
 
@@ -64,7 +57,7 @@ function binary(
   if (op === '-o') return a !== '' || b !== '';
   const compare = INTEGER.get(op);
   if (compare !== undefined) {
-    const read = integers(a, b, variant);
+    const read = integers(a, b);
     return read === null ? null : compare(...read);
   }
   if (['==', '<', '>', '-ef', '-nt', '-ot'].includes(op)) return null;
@@ -80,7 +73,7 @@ const operatorFirst = (a: string): boolean =>
   a === '!' || a === '(' || (a.startsWith('-') && a.length > 1);
 
 // `test` and `[` by the number of their operands, as POSIX gives it for up to four, which
-// bash follows; dash, zsh and mksh read three operands joined by -a or -o apart where
+// bash follows; dash and zsh read three operands joined by -a or -o apart where
 // the first may be an operator (see operatorFirst), and five or more go through each
 // shell's own precedence, which the walk does not read. A unary primary other than -n and
 // -z tests a file.
@@ -116,7 +109,7 @@ function operands(args: readonly string[], variant: ShellVariant): Status {
 
 // Whether `-t` may test standard output where it stands alone: zsh reads a lone `-t` as
 // `-t 1` unless posix_builtins, which the walk does not follow, is set (Src/cond.c);
-// bash, dash and mksh R59c read it as a word.
+// bash and dash read it as a word.
 const ttyDefault = (options: ShellOptions): boolean =>
   options.variant === 'zsh';
 
@@ -151,7 +144,7 @@ export interface ConditionalWord {
 const caseless = (options: ShellOptions): boolean => options.variant === 'bash';
 
 /**
- * The status of the expression of `[[ ]]` (bash 5.3, zsh 5.9.1, mksh R59c) in a shell
+ * The status of the expression of `[[ ]]` (bash 5.3, zsh 5.9.1) in a shell
  * with `options`, with `word` giving each word. `&&`, `||`, `!` and parentheses follow
  * from their parts; = == != decide where the right side is literal (two texts that
  * differ only where nocasematch may hold, as one may match the other with case ignored),
@@ -211,7 +204,7 @@ export function conditionalStatus(
       }
       const name = INTEGER_OPERATORS.get(x.op);
       if (name === undefined) return null;
-      const read = integers(a.value, b.value, options.variant);
+      const read = integers(a.value, b.value);
       return read === null ? null : INTEGER.get(name)!(...read);
     }
   }
