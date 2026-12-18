@@ -755,3 +755,120 @@ export const store = new MemoryCheckpointStore();
   assert.equal(tree.read(own, 'utf8'), ownText);
   assert.equal(logs.info.length + logs.warn.length, 0);
 });
+
+void test.each(
+  [
+    {
+      title:
+        'a SqlServerDatabase that the file imports from another module (elt)',
+      before: `import { SqlServerDatabase } from '@eltjs/sdk-microsoft-sql-server';
+import { SqlServerCheckpointStore } from '@zukhruf/checkpoint/sqlserver';
+
+export const source = new SqlServerDatabase(connection);
+export const store = await SqlServerCheckpointStore.open({ queryable: pool, schema: 'elt' });
+`,
+      after: `import { SqlServerDatabase } from '@eltjs/sdk-microsoft-sql-server';
+import { CheckpointStore } from '@zukhruf/checkpoint';
+import { SqlServerDatabase as ZukhrufSqlServerDatabase } from '@zukhruf/database/sqlserver';
+
+export const source = new SqlServerDatabase(connection);
+export const store = new CheckpointStore(new ZukhrufSqlServerDatabase(pool, { schema: 'elt' }));
+`,
+      aliases: [
+        `imports SqlServerDatabase of '@zukhruf/database/sqlserver' as ZukhrufSqlServerDatabase, since the file names SqlServerDatabase already`,
+      ],
+    },
+    {
+      title: 'a SqliteDatabase that the file declares itself',
+      before: `import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
+
+class SqliteDatabase {}
+export const store = new SqliteCheckpointStore({ database });
+`,
+      after: `import { CheckpointStore } from '@zukhruf/checkpoint';
+import { SqliteDatabase as ZukhrufSqliteDatabase } from '@zukhruf/database/sqlite';
+
+class SqliteDatabase {}
+export const store = new CheckpointStore(new ZukhrufSqliteDatabase(database));
+`,
+      aliases: [
+        `imports SqliteDatabase of '@zukhruf/database/sqlite' as ZukhrufSqliteDatabase, since the file names SqliteDatabase already`,
+      ],
+    },
+    {
+      title: 'a SqlServerDatabase whose first alias the file names too',
+      before: `import { SqlServerDatabase } from '@eltjs/sdk-microsoft-sql-server';
+import { ZukhrufSqlServerDatabase } from './zukhruf.ts';
+import { SqlServerCheckpointStore } from '@zukhruf/checkpoint/sqlserver';
+
+export const databases = [SqlServerDatabase, ZukhrufSqlServerDatabase];
+export const store = await SqlServerCheckpointStore.open({ queryable: pool });
+`,
+      after: `import { SqlServerDatabase } from '@eltjs/sdk-microsoft-sql-server';
+import { ZukhrufSqlServerDatabase } from './zukhruf.ts';
+import { CheckpointStore } from '@zukhruf/checkpoint';
+import { SqlServerDatabase as ZukhrufSqlServerDatabase2 } from '@zukhruf/database/sqlserver';
+
+export const databases = [SqlServerDatabase, ZukhrufSqlServerDatabase];
+export const store = new CheckpointStore(new ZukhrufSqlServerDatabase2(pool, { schema: 'dbo' }));
+`,
+      aliases: [
+        `imports SqlServerDatabase of '@zukhruf/database/sqlserver' as ZukhrufSqlServerDatabase2, since the file names SqlServerDatabase already`,
+      ],
+    },
+    {
+      title: 'a Write type of its own',
+      before: `import { ConsumerGroup } from '@zukhruf/checkpoint';
+import { type SqliteWrite } from '@zukhruf/checkpoint/sqlite';
+import type { Write } from './journal.ts';
+
+export function save(write: SqliteWrite, journal: Write): ConsumerGroup<never> {}
+`,
+      after: `import { ConsumerGroup, type Write as ZukhrufWrite } from '@zukhruf/checkpoint';
+import type { Write } from './journal.ts';
+
+export function save(write: ZukhrufWrite<'sqlite'>, journal: Write): ConsumerGroup<'sqlite'> {}
+`,
+      aliases: [
+        `imports Write of '@zukhruf/checkpoint' as ZukhrufWrite, since the file names Write already`,
+      ],
+    },
+    {
+      title:
+        'a SqliteDatabase that the file imports from @zukhruf/database under another name',
+      before: `import { SqliteDatabase as Database } from '@zukhruf/database/sqlite';
+import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
+
+export const cache = new Database(other);
+export const store = new SqliteCheckpointStore({ database });
+`,
+      after: `import { SqliteDatabase as Database } from '@zukhruf/database/sqlite';
+import { CheckpointStore } from '@zukhruf/checkpoint';
+
+export const cache = new Database(other);
+export const store = new CheckpointStore(new Database(database));
+`,
+      aliases: [],
+    },
+  ],
+  ({ title, before, after, aliases }) =>
+    test(`in a file with ${title}, the new code names the import that cannot clash, and a second run changes nothing`, async () => {
+      const tree = checkpointTree();
+      const path = 'libs/feed/src/feed.ts';
+      tree.write(path, before);
+
+      const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+      const once = tree.read(path, 'utf8');
+      const again = await captureLogs(() => moveCheckpointToDatabase(tree));
+
+      assert.equal(once, after);
+      assert.equal(tree.read(path, 'utf8'), after);
+      assert.deepEqual(
+        logs.info
+          .map(([message]) => message)
+          .filter((message) => message.startsWith(`${prefix} ${path} `)),
+        aliases.map((alias) => `${prefix} ${path} ${alias}`),
+      );
+      assert.equal(again.info.length + again.warn.length, 0);
+    }),
+);
