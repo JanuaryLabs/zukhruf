@@ -6,8 +6,11 @@
 
 import type { FencingToken } from '@zukhruf/fencing';
 import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import type { PostgresDatabaseTransaction } from '@zukhruf/database/postgres';
 import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import type { SqliteDatabaseTransaction } from '@zukhruf/database/sqlite';
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import type { SqlServerDatabaseTransaction } from '@zukhruf/database/sqlserver';
 
 // @public
 export class CappedTracker<P> {
@@ -185,6 +188,13 @@ export type StreamPartition = {
 };
 
 // @public
+export type Transactions = {
+    readonly sqlite: SqliteDatabaseTransaction;
+    readonly postgres: PostgresDatabaseTransaction;
+    readonly sqlserver: SqlServerDatabaseTransaction;
+};
+
+// @public
 export class UncappedTracker<P> {
     highest(): P | undefined;
     get pending(): number;
@@ -192,7 +202,7 @@ export class UncappedTracker<P> {
 }
 
 // @public
-export type Write<E extends Engine> = (transaction: Engines[E]) => E extends 'sqlite' ? undefined : Promise<void>;
+export type Write<E extends Engine> = (transaction: Transactions[E]) => E extends 'sqlite' ? undefined : Promise<void>;
 
 // (No @packageDocumentation comment for this package)
 

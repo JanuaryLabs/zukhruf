@@ -822,3 +822,20 @@ describe('EventDetector', () => {
     ]);
   });
 });
+
+// `nx run event-detection:typecheck` proves the line under `@ts-expect-error`:
+// it fails when that line compiles. The function never runs.
+function aDetectorTakesNoTransaction(
+  database: SqliteDatabase,
+  options: ConstructorParameters<typeof EventDetector>[1],
+): void {
+  database.transaction((transaction) => {
+    // @ts-expect-error -- its statements would commit or roll back with the host's transaction
+    void new EventDetector(transaction, options);
+  });
+}
+
+test('a detector does not take the database of a transaction', () => {
+  // Assert: the claim is the @ts-expect-error line above, which the typecheck target proves.
+  assert.equal(typeof aDetectorTakesNoTransaction, 'function');
+});

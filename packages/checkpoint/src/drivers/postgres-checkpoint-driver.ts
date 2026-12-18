@@ -1,4 +1,7 @@
-import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import type {
+  PostgresDatabase,
+  PostgresDatabaseTransaction,
+} from '@zukhruf/database/postgres';
 import { type PostgresParameter, quoteIdentifier } from '@zukhruf/sql/postgres';
 
 import { batches } from '../batches.ts';
@@ -71,7 +74,7 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
 
   async transaction(
     database: PostgresDatabase,
-    work: (transaction: PostgresDatabase) => Promise<void>,
+    work: (transaction: PostgresDatabaseTransaction) => Promise<void>,
   ): Promise<void> {
     await database.transaction(work);
   }
@@ -169,7 +172,7 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
   }
 
   async fence(
-    transaction: PostgresDatabase,
+    transaction: PostgresDatabaseTransaction,
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Promise<Row | undefined> {
@@ -182,14 +185,14 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
   }
 
   async write(
-    transaction: PostgresDatabase,
+    transaction: PostgresDatabaseTransaction,
     write: Write<'postgres'>,
   ): Promise<void> {
     await write(transaction);
   }
 
   async save(
-    transaction: PostgresDatabase,
+    transaction: PostgresDatabaseTransaction,
     key: CheckpointKey,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,

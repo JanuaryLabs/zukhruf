@@ -9,9 +9,9 @@ import { open } from '@zukhruf/sqlite-open';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
-import type { Database } from './index.ts';
+import type { Database, DatabaseTransaction } from './index.ts';
 import { PostgresDatabase } from './postgres.ts';
-import { SqliteDatabase } from './sqlite.ts';
+import { SqliteDatabase, type SqliteDatabaseTransaction } from './sqlite.ts';
 import { SqlServerDatabase } from './sqlserver.ts';
 
 // One connection that the host built, and the databases a host builds on it.
@@ -97,7 +97,7 @@ function declaration(
 }
 
 async function insert(
-  database: Database,
+  database: Database | DatabaseTransaction,
   table: string,
   id: number,
 ): Promise<void> {
@@ -281,7 +281,7 @@ void test.each(engines, ({ engine, connect }) =>
 );
 
 void test.each(servers, ({ engine, connect }) =>
-  test(`${engine}: work that resolves commits through the bound database, and work that rejects rolls back`, async () => {
+  test(`${engine}: work that resolves commits through the database of its transaction, and work that rejects rolls back`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
     await database.provision(declaration(database, 'test/notes', 'notes'), {
@@ -324,61 +324,15 @@ void test.each(servers, ({ engine, connect }) =>
 );
 
 void test.each(servers, ({ engine, connect }) =>
-  test(`${engine}: a transaction of a bound database resolves with the value of its own work`, async () => {
+  test(`${engine}: a provision during a transaction runs outside it, so a rollback keeps the table`, async () => {
     await using connection = await connect();
     const database = connection.database({ migrate: true });
-    await database.provision(declaration(database, 'test/notes', 'notes'), {
-      rows: 'keep',
-    });
-
-    const value = await database.transaction(async (transaction) => {
-      const inner = await transaction.transaction(async (joined) => {
-        await insert(joined, 'notes', 1);
-        return 'inner';
-      });
-      return { inner };
-    });
-
-    assert.deepEqual(
-      { value, ids: await ids(database, 'notes') },
-      { value: { inner: 'inner' }, ids: [1] },
-    );
-  }),
-);
-
-void test.each(servers, ({ engine, connect }) =>
-  test(`${engine}: a transaction of a bound database joins its transaction, and rolls back with it`, async () => {
-    await using connection = await connect();
-    const database = connection.database({ migrate: true });
-    await database.provision(declaration(database, 'test/notes', 'notes'), {
-      rows: 'keep',
-    });
 
     await assert.rejects(
-      database.transaction(async (transaction) => {
-        await transaction.transaction(async (inner) => {
-          await insert(inner, 'notes', 1);
+      database.transaction(async () => {
+        await database.provision(declaration(database, 'test/notes', 'notes'), {
+          rows: 'keep',
         });
-        throw new Error('stop');
-      }),
-      { message: 'stop' },
-    );
-
-    assert.deepEqual(await ids(database, 'notes'), []);
-  }),
-);
-
-void test.each(servers, ({ engine, connect }) =>
-  test(`${engine}: a provision of a bound database runs outside its transaction, so a rollback keeps the table`, async () => {
-    await using connection = await connect();
-    const database = connection.database({ migrate: true });
-
-    await assert.rejects(
-      database.transaction(async (transaction) => {
-        await transaction.provision(
-          declaration(transaction, 'test/notes', 'notes'),
-          { rows: 'keep' },
-        );
         throw new Error('stop');
       }),
       { message: 'stop' },
@@ -492,7 +446,7 @@ function noteIds(connection: DatabaseSync): number[] {
     .map((row) => Number(row['id']));
 }
 
-function insertNote(database: SqliteDatabase, id: number): void {
+function insertNote(database: SqliteDatabaseTransaction, id: number): void {
   database.connection.prepare('INSERT INTO notes (id) VALUES (?)').run(id);
 }
 
@@ -530,42 +484,6 @@ test('sqlite: a transaction whose work throws rolls back and rethrows the error 
   );
 });
 
-test('sqlite: a transaction of a bound database joins it and gives back the value of its own work', () => {
-  using connection = open(':memory:');
-  const database = notes(connection);
-
-  const value = database.transaction((transaction) => {
-    const inner = transaction.transaction((joined) => {
-      insertNote(joined, 1);
-      return 'inner';
-    });
-    return { inner, open: connection.isTransaction };
-  });
-
-  assert.deepEqual(
-    { value, ids: noteIds(connection) },
-    { value: { inner: 'inner', open: true }, ids: [1] },
-  );
-});
-
-test('sqlite: a transaction of a bound database rolls back with the transaction it joined', () => {
-  using connection = open(':memory:');
-  const database = notes(connection);
-
-  assert.throws(
-    () =>
-      database.transaction((transaction) => {
-        transaction.transaction((joined) => {
-          insertNote(joined, 1);
-        });
-        throw new Error('stop');
-      }),
-    { message: 'stop' },
-  );
-
-  assert.deepEqual(noteIds(connection), []);
-});
-
 test('sqlite: a work that returns a promise is refused with a TypeError and nothing it wrote is committed', () => {
   using connection = open(':memory:');
   const database = notes(connection);
@@ -585,32 +503,15 @@ test('sqlite: a work that returns a promise is refused with a TypeError and noth
   );
 });
 
-test('sqlite: a joined work that returns a promise is refused with a TypeError and its transaction rolls back', () => {
-  using connection = open(':memory:');
-  const database = notes(connection);
-
-  assert.throws(
-    () =>
-      database.transaction((transaction) => {
-        insertNote(transaction, 1);
-        // @ts-expect-error an async work is refused at compile time too; this checks the refusal at run time
-        void transaction.transaction(async () => {});
-      }),
-    { name: 'TypeError', message: /synchronously/ },
-  );
-
-  assert.deepEqual(noteIds(connection), []);
-});
-
-test('sqlite: a provision in a transaction that rolls back is undone and not kept, so the next provision makes the table', () => {
+test('sqlite: a provision during a transaction that rolls back is undone and not kept, so the next provision makes the table', () => {
   using connection = open(':memory:');
   const database = new SqliteDatabase(connection);
   const declared = declaration(database, 'test/notes', 'notes');
 
   assert.throws(
     () =>
-      database.transaction((transaction) => {
-        transaction.provision(declared, { rows: 'keep' });
+      database.transaction(() => {
+        database.provision(declared, { rows: 'keep' });
         throw new Error('stop');
       }),
     { message: 'stop' },
@@ -622,20 +523,6 @@ test('sqlite: a provision in a transaction that rolls back is undone and not kep
     { undone, made: tableExists(connection, 'notes') },
     { undone: true, made: true },
   );
-});
-
-test('sqlite: a database bound to a transaction shares the provisions of its root, so its provision of a kept declaration runs nothing', () => {
-  using connection = open(':memory:');
-  const database = new SqliteDatabase(connection);
-  const declared = declaration(database, 'test/notes', 'notes');
-  database.provision(declared, { rows: 'keep' });
-  connection.exec('DROP TABLE notes');
-
-  database.transaction((bound) => {
-    bound.provision(declared, { rows: 'keep' });
-  });
-
-  assert.equal(tableExists(connection, 'notes'), false);
 });
 
 test('sqlite: a transaction of the root database while one is open throws and leaves the open one to its work', () => {
@@ -651,14 +538,6 @@ test('sqlite: a transaction of the root database while one is open throws and le
   });
 
   assert.deepEqual(noteIds(connection), [1, 2]);
-});
-
-test('sqlite: a bound database whose transaction ended refuses a transaction', () => {
-  using connection = open(':memory:');
-  const database = new SqliteDatabase(connection);
-  const bound = database.transaction((transaction) => transaction);
-
-  assert.throws(() => bound.transaction(() => {}), { message: /has ended/ });
 });
 
 function tableExists(connection: DatabaseSync, name: string): boolean {
@@ -685,21 +564,5 @@ void test.each(servers, ({ engine, connect }) =>
     await assert.rejects(aborted, { name: 'AbortError' });
     await other;
     assert.equal(await exists(database, 'notes'), true);
-  }),
-);
-
-void test.each(servers, ({ engine, connect }) =>
-  test(`${engine}: a database bound to a transaction shares the provisions of its root, so its provision of a kept declaration runs nothing`, async () => {
-    await using connection = await connect();
-    const database = connection.database({ migrate: true });
-    const notes = declaration(database, 'test/notes', 'notes');
-    await database.provision(notes, { rows: 'keep' });
-    await drop(database, 'notes');
-
-    await database.transaction(async (bound) => {
-      await bound.provision(notes, { rows: 'keep' });
-    });
-
-    assert.equal(await exists(database, 'notes'), false);
   }),
 );

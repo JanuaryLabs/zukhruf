@@ -4,13 +4,15 @@
 
 ```ts
 
+import type { PostgresConnection } from '@zukhruf/sql/postgres';
+import type { PostgresDataSource } from '@zukhruf/sql/postgres';
 import type { PostgresIsolationLevel } from '@zukhruf/sql/postgres';
 import type { PostgresQueryable } from '@zukhruf/sql/postgres';
 import type { Rows } from '@zukhruf/schema-drift';
 
 // @public
-export class PostgresDatabase {
-    constructor(queryable: PostgresQueryable, options: {
+export class PostgresDatabase<Q extends PostgresQueryable = PostgresQueryable> {
+    constructor(queryable: Q, options: {
         readonly schema: string;
         readonly migrate?: boolean;
     });
@@ -22,12 +24,25 @@ export class PostgresDatabase {
         readonly rows: Rows;
         readonly signal?: AbortSignal;
     }): Promise<void>;
-    readonly queryable: PostgresQueryable;
+    readonly queryable: Q;
+    reserve(this: PostgresDatabase<PostgresDataSource>, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<PostgresConnection>;
     readonly schema: string;
-    transaction<T>(work: (transaction: PostgresDatabase) => Promise<T>, options?: {
+    transaction<T>(work: (transaction: PostgresDatabaseTransaction) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
     }): Promise<T>;
+}
+
+// @public
+export class PostgresDatabaseTransaction {
+    constructor(transaction: PostgresQueryable, options: {
+        readonly schema: string;
+    });
+    readonly engine = "postgres";
+    readonly queryable: PostgresQueryable;
+    readonly schema: string;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -1,51 +1,59 @@
 import type { Rows } from '@zukhruf/schema-drift';
 import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 import type {
+  PostgresConnection,
+  PostgresDataSource,
   PostgresIsolationLevel,
   PostgresQueryable,
 } from '@zukhruf/sql/postgres';
 
 import { Provisions } from '../provisions.ts';
+import { PostgresDatabaseTransaction } from './postgres-database-transaction.ts';
 
 /**
  * A Postgres database: the queryable that the host built, the schema of its
  * stores' tables and of the schema-drift ledger, the provisions of every store
  * in it, and its transactions. A store runs its statements on `queryable`, and
- * calls `provision` before its first one.
+ * calls `provision` before its first one. Over a data source it also lends one
+ * connection to one caller (ADR 0004).
  */
-export class PostgresDatabase {
+export class PostgresDatabase<Q extends PostgresQueryable = PostgresQueryable> {
   /** The engine, by which a store picks its driver. */
   readonly engine = 'postgres';
   /** The schema of every store's tables, and of the ledger of schema-drift. */
   readonly schema: string;
-  /** The queryable that the host built, or the transaction of this database. */
-  readonly queryable: PostgresQueryable;
-  #root: Root;
+  /** The queryable that the host built. */
+  readonly queryable: Q;
+  readonly #migrate: boolean;
+  readonly #provisions = new Provisions();
 
   constructor(
-    queryable: PostgresQueryable,
+    queryable: Q,
     options: { readonly schema: string; readonly migrate?: boolean },
   ) {
     this.schema = options.schema;
     this.queryable = queryable;
-    this.#root = new Root(queryable, options.migrate ?? true);
+    this.#migrate = options.migrate ?? true;
   }
 
   /**
    * Runs work in a transaction of the queryable (sql ADR 0006): commits when
    * work resolves and gives back its value, rolls back when it rejects (sql
-   * ADR 0017). Work gets a database bound to the transaction, which shares the
-   * provisions of this one.
+   * ADR 0017). Work gets the database of the transaction, which no store takes
+   * (ADR 0004).
    */
   async transaction<T>(
-    work: (transaction: PostgresDatabase) => Promise<T>,
+    work: (transaction: PostgresDatabaseTransaction) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<T> {
     return await this.queryable.transaction(
-      (transaction) => work(this.#bound(transaction)),
+      (transaction) =>
+        work(
+          new PostgresDatabaseTransaction(transaction, { schema: this.schema }),
+        ),
       options,
     );
   }
@@ -64,37 +72,30 @@ export class PostgresDatabase {
     },
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void> {
-    const root = this.#root;
-    await root.provisions.wait(
+    await this.#provisions.wait(
       declaration,
       async () => {
         const made = new PostgresDeclaration(declaration.statements, {
           name: declaration.name,
           ledgerSchema: this.schema,
         });
-        await (root.migrate
-          ? made.apply(root.queryable, { rows: options.rows })
-          : made.check(root.queryable));
+        await (this.#migrate
+          ? made.apply(this.queryable, { rows: options.rows })
+          : made.check(this.queryable));
       },
       options.signal,
     );
   }
 
-  #bound(transaction: PostgresQueryable): PostgresDatabase {
-    const bound = new PostgresDatabase(transaction, { schema: this.schema });
-    bound.#root = this.#root;
-    return bound;
-  }
-}
-
-/** The queryable that the host built, and what its databases share. */
-class Root {
-  readonly queryable: PostgresQueryable;
-  readonly migrate: boolean;
-  readonly provisions = new Provisions();
-
-  constructor(queryable: PostgresQueryable, migrate: boolean) {
-    this.queryable = queryable;
-    this.migrate = migrate;
+  /**
+   * Lends one connection of the data source to the caller alone, until it
+   * releases or destroys it (sql ADR 0019). It compiles only on a database
+   * over a data source: a database over one connection has none to lend.
+   */
+  async reserve(
+    this: PostgresDatabase<PostgresDataSource>,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<PostgresConnection> {
+    return await this.queryable.reserve(options);
   }
 }

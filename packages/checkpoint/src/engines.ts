@@ -1,6 +1,15 @@
-import type { PostgresDatabase } from '@zukhruf/database/postgres';
-import type { SqliteDatabase } from '@zukhruf/database/sqlite';
-import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import type {
+  PostgresDatabase,
+  PostgresDatabaseTransaction,
+} from '@zukhruf/database/postgres';
+import type {
+  SqliteDatabase,
+  SqliteDatabaseTransaction,
+} from '@zukhruf/database/sqlite';
+import type {
+  SqlServerDatabase,
+  SqlServerDatabaseTransaction,
+} from '@zukhruf/database/sqlserver';
 
 /**
  * The database of each engine, by the name in its `engine` (ADR 0018). A
@@ -17,12 +26,22 @@ export type Engines = {
 export type Engine = keyof Engines;
 
 /**
+ * The database that the work of a transaction gets on each engine (database
+ * ADR 0004): a commit's fence, write and save run on it, and no store takes
+ * it.
+ */
+export type Transactions = {
+  readonly sqlite: SqliteDatabaseTransaction;
+  readonly postgres: PostgresDatabaseTransaction;
+  readonly sqlserver: SqlServerDatabaseTransaction;
+};
+
+/**
  * The output of a commit, which runs in the commit's transaction after the
- * check of the epoch (ADR 0020), and gets the database bound to that
- * transaction. node:sqlite is synchronous, so a SQLite write returns
+ * check of the epoch (ADR 0020), and gets the database of that transaction. node:sqlite is synchronous, so a SQLite write returns
  * undefined and runs to its end before the commit goes on; a Postgres or SQL
  * Server write is async.
  */
 export type Write<E extends Engine> = (
-  transaction: Engines[E],
+  transaction: Transactions[E],
 ) => E extends 'sqlite' ? undefined : Promise<void>;

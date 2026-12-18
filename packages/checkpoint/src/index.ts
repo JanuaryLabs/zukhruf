@@ -11,7 +11,7 @@ export type {
 } from './checkpoint.ts';
 export { CheckpointStore } from './checkpoint-store.ts';
 export { ConsumerGroup } from './consumer-group.ts';
-export type { Engine, Engines, Write } from './engines.ts';
+export type { Engine, Engines, Transactions, Write } from './engines.ts';
 export {
   CheckpointFencedError,
   CorruptCheckpointError,

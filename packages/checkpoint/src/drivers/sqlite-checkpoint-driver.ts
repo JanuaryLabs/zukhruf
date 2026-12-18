@@ -1,4 +1,7 @@
-import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import type {
+  SqliteDatabase,
+  SqliteDatabaseTransaction,
+} from '@zukhruf/database/sqlite';
 
 import type {
   CheckpointKey,
@@ -49,11 +52,11 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
 
   /**
    * The BEGIN IMMEDIATE of the database takes the write lock before the fence
-   * reads the epoch. In a transaction of a bound database, work joins it.
+   * reads the epoch.
    */
   transaction(
     database: SqliteDatabase,
-    work: (transaction: SqliteDatabase) => void,
+    work: (transaction: SqliteDatabaseTransaction) => void,
   ): void {
     database.transaction(work);
   }
@@ -121,8 +124,11 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
     return page(select('').all(...where));
   }
 
-  fence(database: SqliteDatabase, key: CheckpointKey): Row | undefined {
-    return database.connection
+  fence(
+    transaction: SqliteDatabaseTransaction,
+    key: CheckpointKey,
+  ): Row | undefined {
+    return transaction.connection
       .prepare(
         `SELECT epoch FROM zukhruf_checkpoints WHERE consumer_group = ? AND stream = ? AND partition = ?`,
       )
@@ -134,7 +140,7 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
    * after the transaction, so a write that gives anything else is refused, and
    * the commit rolls back.
    */
-  write(transaction: SqliteDatabase, write: Write<'sqlite'>): void {
+  write(transaction: SqliteDatabaseTransaction, write: Write<'sqlite'>): void {
     const written: unknown = write(transaction);
     if (written !== undefined)
       throw new TypeError(
@@ -144,12 +150,12 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
 
   /** One statement for each row: node:sqlite runs each in the process (ADR 0015, point 4). */
   save(
-    database: SqliteDatabase,
+    transaction: SqliteDatabaseTransaction,
     key: CheckpointKey,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,
   ): void {
-    const { connection } = database;
+    const { connection } = transaction;
     const where = [key.consumerGroup, key.stream, key.partition] as const;
     const clear = connection.prepare(
       `DELETE FROM zukhruf_checkpoint_states WHERE consumer_group = ? AND stream = ? AND partition = ? AND state = ?`,

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
-import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import {
+  SqliteDatabase,
+  type SqliteDatabaseTransaction,
+} from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
@@ -89,7 +92,7 @@ function writeSubject(where: 'memory' | 'file'): WriteSubject<'sqlite'> {
       const { connection } = database;
       connection.exec('CREATE TABLE output (row TEXT NOT NULL)');
       const ran: string[] = [];
-      const insert = (transaction: SqliteDatabase, row: string) => {
+      const insert = (transaction: SqliteDatabaseTransaction, row: string) => {
         ran.push(row);
         transaction.connection
           .prepare('INSERT INTO output (row) VALUES (?)')

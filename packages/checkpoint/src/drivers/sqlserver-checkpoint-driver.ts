@@ -1,4 +1,7 @@
-import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import type {
+  SqlServerDatabase,
+  SqlServerDatabaseTransaction,
+} from '@zukhruf/database/sqlserver';
 import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
 
 import { batches } from '../batches.ts';
@@ -72,7 +75,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
 
   async transaction(
     database: SqlServerDatabase,
-    work: (transaction: SqlServerDatabase) => Promise<void>,
+    work: (transaction: SqlServerDatabaseTransaction) => Promise<void>,
   ): Promise<void> {
     await database.transaction(work);
   }
@@ -174,7 +177,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
   }
 
   async fence(
-    transaction: SqlServerDatabase,
+    transaction: SqlServerDatabaseTransaction,
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Promise<Row | undefined> {
@@ -187,7 +190,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
   }
 
   async write(
-    transaction: SqlServerDatabase,
+    transaction: SqlServerDatabaseTransaction,
     write: Write<'sqlserver'>,
   ): Promise<void> {
     await write(transaction);
@@ -195,7 +198,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
 
   /** Batches with OPENJSON, one request at a time (ADR 0015). */
   async save(
-    transaction: SqlServerDatabase,
+    transaction: SqlServerDatabaseTransaction,
     key: CheckpointKey,
     checkpoint: StoredCheckpoint,
     changes: StateChanges,

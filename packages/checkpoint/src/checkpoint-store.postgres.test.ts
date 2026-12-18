@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
-import { PostgresDatabase } from '@zukhruf/database/postgres';
+import {
+  PostgresDatabase,
+  type PostgresDatabaseTransaction,
+} from '@zukhruf/database/postgres';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
@@ -56,7 +59,10 @@ checkpointStoreWriteContract({
       'CREATE TABLE output (id serial PRIMARY KEY, row text NOT NULL)',
     );
     const ran: string[] = [];
-    const insert = async (transaction: PostgresDatabase, row: string) => {
+    const insert = async (
+      transaction: PostgresDatabaseTransaction,
+      row: string,
+    ) => {
       ran.push(row);
       await transaction.queryable.query(
         'INSERT INTO output (row) VALUES ($1)',
