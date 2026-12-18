@@ -137,7 +137,8 @@ const ALL_STUBS: FoundPrograms = { kind: 'found', programs: [] };
 /**
  * Finds each program of `real` on the PATH of this process, from the owner the row names:
  * the first line of its `--version` names that owner (npm's gives its version, 12). A program
- * not installed, or from another owner, makes the row's programs missing with the reason.
+ * not installed, or from another owner, makes the row's programs missing with the reason; a
+ * name this platform never ships (PLATFORM_OF) makes them elsewhere.
  */
 export async function findPrograms(
   real: RealPrograms,
