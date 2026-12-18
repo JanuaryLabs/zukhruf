@@ -7,7 +7,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 ## Use it
 
 ```sh
-npm install @zukhruf/model-middleware ai
+npm install @zukhruf/model-middleware @zukhruf/database @zukhruf/sqlite-open ai
 ```
 
 ```ts
