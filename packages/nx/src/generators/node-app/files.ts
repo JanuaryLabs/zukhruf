@@ -222,10 +222,8 @@ export { log } from 'evlog';
 export const healthzRouteTs = `import { validate } from '@sdk-it/hono/runtime';
 import type { Hono } from 'hono';
 
-// sdk-it discovers a route only when: the path is a string literal, an
-// argument is a call literally named \`validate\` whose selector is an arrow
-// function, the last argument is an arrow function, and the JSDoc block sits
-// directly above the statement.
+// sdk-it documents this route from the JSDoc block directly above the
+// statement.
 export default function (router: Hono): void {
   /**
    * @openapi getHealthz
