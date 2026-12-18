@@ -43,7 +43,8 @@ app.use(
 app.use('/api/*', compress());
 
 // Route modules register on the /api base path. Add new modules to this list;
-// sdk-it only discovers routes that use \`validate\` and a JSDoc @openapi tag.
+// sdk-it documents each route that passes \`validate\` or \`openapi\` of
+// @sdk-it/hono/runtime.
 for await (const route of [import('./routes/healthz.route.ts')]) {
   route.default(app.basePath('/api'));
 }
