@@ -1,23 +1,19 @@
-import { posix } from 'node:path';
-
-import {
-  ChangeType,
-  type StringChange,
-  type Tree,
-  applyChangesToString,
-  formatFiles,
-  joinPathFragments,
-  logger,
-  readJson,
-  visitNotIgnoredFiles,
-} from '@nx/devkit';
+import { ChangeType, type Tree, applyChangesToString } from '@nx/devkit';
 import * as ts from 'typescript';
 
-import { updateJsonIfChanged } from '../workspace.ts';
+import type { FileRewrite } from '../typescript-rewrite/file-rewrite.ts';
+import { rewriteTypeScript } from '../typescript-rewrite/rewrite-typescript.ts';
+import { SqliteDatabaseWraps } from '../typescript-rewrite/sqlite-database-wraps.ts';
+import {
+  importBindings,
+  initializer,
+  loadedModule,
+  members,
+  moduleName,
+  statementCall,
+} from '../typescript-rewrite/syntax.ts';
 
 const name = 'move-model-cache-to-database';
-
-const SOURCE = /\.[cm]?tsx?$/;
 
 const modelMiddleware = '@zukhruf/model-middleware';
 const sqliteDatabase = '@zukhruf/database/sqlite';
@@ -76,16 +72,6 @@ const rangeSources = [
   '@zukhruf/event-detection',
 ] as const;
 
-const sections = [
-  'dependencies',
-  'devDependencies',
-  'peerDependencies',
-] as const;
-
-type Manifest = Partial<
-  Record<(typeof sections)[number], Record<string, string>>
->;
-
 /** A name the new code needs, by the module that exports it. */
 type Needed =
   'ModelCacheStore' | 'SqliteDatabase' | 'SqlServerDatabase' | 'open';
@@ -96,71 +82,6 @@ const moduleOf: Readonly<Record<Needed, string>> = {
   SqlServerDatabase: sqlServerDatabase,
   open: sqliteOpen,
 };
-
-/** The packages that the new code imports, which a package.json may lack. */
-const addedPackages = ['@zukhruf/database', sqliteOpen] as const;
-
-function isNeeded(text: string): text is Needed {
-  return Object.hasOwn(moduleOf, text);
-}
-
-/**
- * The name the new code of a file gives each name it needs, so that its
- * import cannot clash with a binding of the file (#9212): the name the file
- * imports it under from its module already; else the name itself, when no
- * identifier of the file reads so; else an alias, the name after the scope
- * of its module (ZukhrufSqliteDatabase, zukhrufOpen), with 2, 3, … after it
- * until no identifier of the file reads so.
- */
-class LocalNames {
-  /** Each name that the file binds otherwise, to the alias it imports it under. */
-  readonly aliases = new Map<Needed, string>();
-  readonly #locals = new Map<Needed, string>();
-  readonly #taken = new Set<string>();
-  readonly #imported = new Map<Needed, string>();
-
-  constructor(source: ts.SourceFile) {
-    const collect = (node: ts.Node): void => {
-      if (ts.isIdentifier(node)) this.#taken.add(node.text);
-      ts.forEachChild(node, collect);
-    };
-    collect(source);
-    for (const statement of source.statements) {
-      if (!ts.isImportDeclaration(statement)) continue;
-      const named = statement.importClause?.namedBindings;
-      if (named === undefined || !ts.isNamedImports(named)) continue;
-      const module = moduleName(statement);
-      for (const element of named.elements) {
-        const imported = (element.propertyName ?? element.name).text;
-        if (
-          isNeeded(imported) &&
-          moduleOf[imported] === module &&
-          !this.#imported.has(imported)
-        )
-          this.#imported.set(imported, element.name.text);
-      }
-    }
-  }
-
-  local(needed: Needed): string {
-    const known = this.#locals.get(needed);
-    if (known !== undefined) return known;
-    const imported = this.#imported.get(needed);
-    let local = imported ?? needed;
-    if (imported === undefined && this.#taken.has(needed)) {
-      const alias = /^[a-z]/.test(needed)
-        ? `zukhruf${needed[0]?.toUpperCase()}${needed.slice(1)}`
-        : `Zukhruf${needed}`;
-      local = alias;
-      for (let suffix = 2; this.#taken.has(local); suffix += 1)
-        local = `${alias}${suffix}`;
-      this.aliases.set(needed, local);
-    }
-    this.#taken.add(local);
-    this.#locals.set(needed, local);
-    return local;
-  }
-}
 
 /**
  * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions,
@@ -177,7 +98,7 @@ class LocalNames {
  * an EventDetector and DecisionService.load take a SqliteDatabase, a
  * Collection built inside the options of an EventDetector too; a connection
  * that the file then wraps in more than one SqliteDatabase is logged; the
- * imports follow, each under the name LocalNames gives it (an alias, logged,
+ * imports follow, each under the name ImportAdder gives it (an alias, logged,
  * when the file binds that name otherwise), and the nearest package.json that declares
  * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions
  * or @zukhruf/event-detection gets @zukhruf/database, and
@@ -188,88 +109,36 @@ class LocalNames {
 export default async function moveModelCacheToDatabase(
   tree: Tree,
 ): Promise<void> {
-  const importers = new Map<string, ReadonlySet<string>>();
-  visitNotIgnoredFiles(tree, '', (path) => {
-    if (!SOURCE.test(path)) return;
-    if (
-      path.split('/').some((part) => part === 'node_modules' || part === 'dist')
-    )
-      return;
-    const before = tree.read(path, 'utf8');
-    if (before === null) return;
-    if (!exportsOf.keys().some((module) => before.includes(module))) return;
-    const after = moveFile(path, before);
-    if (after.text === before) return;
-    tree.write(path, after.text);
-    const packages = new Set(
-      addedPackages.filter((added) =>
-        after.needed
-          .values()
-          .some(
-            (needed) =>
-              moduleOf[needed] === added ||
-              moduleOf[needed].startsWith(`${added}/`),
-          ),
-      ),
-    );
-    if (packages.size > 0) importers.set(path, packages);
+  await rewriteTypeScript(tree, {
+    name,
+    reads: exportsOf.keys(),
+    imports: moduleOf,
+    removed: new Map([...storeModules].map((module) => [module, goneStores])),
+    dependencies: {
+      rangeOf: rangeSources,
+      onto: '@zukhruf/database',
+      alongside: [sqliteOpen],
+    },
+    rewrite: (file) => {
+      const rewrite = new Rewrite(file);
+      rewrite.visit(file.source);
+      rewrite.finish();
+    },
   });
-  addDependencies(tree, importers);
-  await formatFiles(tree);
-}
-
-/** The file after the rewrites, and the names its new code imports. */
-function moveFile(
-  path: string,
-  before: string,
-): { text: string; needed: ReadonlySet<Needed> } {
-  const source = ts.createSourceFile(
-    path,
-    before,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const rewrite = new Rewrite(path, source);
-  rewrite.visit(source);
-  rewrite.finish();
-  if (rewrite.changes.length === 0) return { text: before, needed: new Set() };
-  const moved = applyChangesToString(before, rewrite.changes);
-  const next = ts.createSourceFile(path, moved, ts.ScriptTarget.Latest, true);
-  for (const needed of rewrite.needed) {
-    const alias = rewrite.names.aliases.get(needed);
-    if (alias !== undefined)
-      logger.info(
-        `${name}: ${path} imports ${needed} of '${moduleOf[needed]}' as ${alias}, since the file names ${needed} already`,
-      );
-  }
-  return {
-    text: applyChangesToString(
-      moved,
-      importChanges(next, rewrite.needed, rewrite.names),
-    ),
-    needed: rewrite.needed,
-  };
 }
 
 /** The rewrites of one file, from its first parse. */
 class Rewrite {
-  readonly changes: StringChange[] = [];
-  readonly needed = new Set<Needed>();
-  readonly names: LocalNames;
-  readonly #path: string;
-  readonly #source: ts.SourceFile;
+  readonly #file: FileRewrite<Needed>;
   readonly #bindings: ReadonlyMap<string, Export>;
   readonly #importsSqliteDatabase: boolean;
-  /** The identifiers a warning already names, so the catch-all skips them. */
-  readonly #named = new Set<ts.Node>();
-  /** Each connection this wraps in a new SqliteDatabase, to its sites. */
-  readonly #wrapped = new Map<string, ts.Node[]>();
+  readonly #wraps: SqliteDatabaseWraps<Needed>;
 
-  constructor(path: string, source: ts.SourceFile) {
-    this.#path = path;
-    this.#source = source;
-    this.#bindings = bindings(source);
-    this.names = new LocalNames(source);
+  constructor(file: FileRewrite<Needed>) {
+    this.#file = file;
+    const { source } = file;
+    this.#bindings = importBindings(source, exportsOf);
+    this.#wraps = new SqliteDatabaseWraps(file);
     this.#importsSqliteDatabase = source.statements.some(
       (statement) =>
         ts.isImportDeclaration(statement) &&
@@ -282,15 +151,11 @@ class Rewrite {
       this.#goneImport(node);
       return;
     }
-    if (
-      (ts.isExportDeclaration(node) && isGone(node.moduleSpecifier)) ||
-      (ts.isCallExpression(node) &&
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        isGone(node.arguments[0]))
-    ) {
-      this.#warn(
+    const loaded = loadedModule(node);
+    if (loaded !== undefined && goneModules.has(loaded)) {
+      this.#file.warn(
         node,
-        `names '${goneModule(node)}', a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
+        `names '${loaded}', a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
       );
       return;
     }
@@ -310,61 +175,19 @@ class Rewrite {
 
   /** Logs each connection that this file now wraps in two SqliteDatabases. */
   finish(): void {
-    if (this.#wrapped.size === 0) return;
-    const existing = new Map<string, number>();
-    const wrapper = this.names.local('SqliteDatabase');
-    const count = (node: ts.Node): void => {
-      if (
-        ts.isNewExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === wrapper &&
-        node.arguments?.length === 1
-      ) {
-        const [argument] = node.arguments;
-        const key =
-          argument === undefined
-            ? undefined
-            : connectionKey(argument, this.#source);
-        if (key !== undefined) existing.set(key, (existing.get(key) ?? 0) + 1);
-      }
-      ts.forEachChild(node, count);
-    };
-    count(this.#source);
-    for (const [key, sites] of this.#wrapped) {
-      const total = sites.length + (existing.get(key) ?? 0);
-      if (total < 2) continue;
-      for (const site of sites)
-        this.#warn(
-          site,
-          `wraps ${key} in a SqliteDatabase, which this file does ${total} times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
-        );
-    }
+    this.#wraps.warnRewrapped();
   }
 
   /** `<declaration>.apply(…);` or `.check(…);` alone in a block: the statement goes. */
   #dropApply(statement: ts.ExpressionStatement): boolean {
-    const expression = ts.isAwaitExpression(statement.expression)
-      ? statement.expression.expression
-      : statement.expression;
-    if (
-      !ts.isCallExpression(expression) ||
-      !ts.isPropertyAccessExpression(expression.expression)
-    )
-      return false;
-    const method = expression.expression.name.text;
+    const call = statementCall(statement);
+    if (call === undefined) return false;
+    const { receiver, method } = call;
     if (method !== 'apply' && method !== 'check') return false;
-    const declaration = this.#declaration(expression.expression.expression);
+    const declaration = this.#declaration(receiver);
     if (declaration === undefined) return false;
-    const parent = statement.parent;
-    if (
-      !ts.isBlock(parent) &&
-      !ts.isSourceFile(parent) &&
-      !ts.isModuleBlock(parent) &&
-      !ts.isCaseOrDefaultClause(parent)
-    )
-      return false;
-    this.changes.push(deleteLines(this.#source, statement));
-    this.#info(
+    if (!this.#file.deleteStatement(statement)) return false;
+    this.#file.info(
       statement,
       `drops ${declaration.text}.${method}(…): ${declaration.owner} provisions its own tables at its first operation`,
     );
@@ -377,7 +200,7 @@ class Rewrite {
   ): boolean {
     const declaration = this.#declaration(node);
     if (declaration === undefined) return false;
-    this.#warn(
+    this.#file.warn(
       node,
       `uses ${declaration.text}, which is gone since ${declaration.owner} provisions its own tables at its first operation, so it stays; delete this use by hand.`,
     );
@@ -432,20 +255,19 @@ class Rewrite {
           database === undefined ||
           table === undefined
         ) {
-          this.#byHand(
+          this.#file.byHand(
             node,
             `new SqliteModelCacheStore(…) takes options other than { database, table }`,
             `build new ModelCacheStore(new SqliteDatabase(<its DatabaseSync>), { table: <its table> }) of '${modelMiddleware}' and '${sqliteDatabase}'`,
           );
           return false;
         }
-        this.#replace(
+        this.#file.replace(
           node,
-          `new ${this.names.local('ModelCacheStore')}(new ${this.names.local('SqliteDatabase')}(${this.#text(database)}), { table: ${this.#text(table)} })`,
-          ['ModelCacheStore', 'SqliteDatabase'],
+          `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.text(database)}), { table: ${this.#file.text(table)} })`,
         );
-        this.#wrap(database, node);
-        this.#info(
+        this.#wraps.add(database, node);
+        this.#file.info(
           node,
           'new SqliteModelCacheStore({ database, table }) becomes new ModelCacheStore(new SqliteDatabase(database), { table })',
         );
@@ -453,19 +275,18 @@ class Rewrite {
       }
       case 'MemoryModelCacheStore': {
         if (args.length > 0) {
-          this.#byHand(
+          this.#file.byHand(
             node,
             'new MemoryModelCacheStore(…) takes arguments',
             `build new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }) of '${modelMiddleware}', '${sqliteDatabase}' and '${sqliteOpen}'`,
           );
           return false;
         }
-        this.#replace(
+        this.#file.replace(
           node,
-          `new ${this.names.local('ModelCacheStore')}(new ${this.names.local('SqliteDatabase')}(${this.names.local('open')}(':memory:')), { table: 'model_cache' })`,
-          ['ModelCacheStore', 'SqliteDatabase', 'open'],
+          `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.imports.value('open')}(':memory:')), { table: 'model_cache' })`,
         );
-        this.#info(
+        this.#file.info(
           node,
           "new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' })",
         );
@@ -477,7 +298,7 @@ class Rewrite {
         const options = members(args[0]);
         const database = initializer(options?.get('database'));
         if (options === undefined || database === undefined) {
-          this.#byHand(
+          this.#file.byHand(
             node,
             `new ${constructed}(…) takes its database from options this cannot read`,
             `pass new SqliteDatabase(<the DatabaseSync>) of '${sqliteDatabase}' as the first argument and the other options as the second`,
@@ -487,13 +308,12 @@ class Rewrite {
         const rest = [...options]
           .filter(([key]) => key !== 'database')
           .map(([, member]) => this.#rewritten(member));
-        this.#replace(
+        this.#file.replace(
           node,
-          `new ${this.#text(node.expression)}(new ${this.names.local('SqliteDatabase')}(${this.#text(database)}), { ${rest.join(', ')} })`,
-          ['SqliteDatabase'],
+          `new ${this.#file.text(node.expression)}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.text(database)}), { ${rest.join(', ')} })`,
         );
-        this.#wrap(database, node);
-        this.#info(
+        this.#wraps.add(database, node);
+        this.#file.info(
           node,
           `new ${constructed}({ database, … }) becomes new ${constructed}(new SqliteDatabase(database), { … })`,
         );
@@ -518,7 +338,7 @@ class Rewrite {
     const options =
       call.arguments.length === 1 ? members(call.arguments[0]) : undefined;
     if (options?.has('signal')) {
-      this.#byHand(
+      this.#file.byHand(
         call,
         'SqlServerModelCacheStore.open(…) passes a signal, which ModelCacheStore takes on each get and set, since its constructor runs no query',
         `${step}, and pass the signal to each get and set`,
@@ -533,7 +353,7 @@ class Rewrite {
       queryable === undefined ||
       table === undefined
     ) {
-      this.#byHand(
+      this.#file.byHand(
         call,
         'SqlServerModelCacheStore.open(…) takes options other than { queryable, table }',
         step,
@@ -541,9 +361,9 @@ class Rewrite {
       return false;
     }
     if (!ts.isStringLiteralLike(table)) {
-      this.#byHand(
+      this.#file.byHand(
         call,
-        `SqlServerModelCacheStore.open(…) takes its table from ${table.getText(this.#source)}, not a string literal`,
+        `SqlServerModelCacheStore.open(…) takes its table from ${this.#file.text(table)}, not a string literal`,
         step,
       );
       return false;
@@ -552,20 +372,19 @@ class Rewrite {
       table.text,
     );
     if (parts === null) {
-      this.#byHand(
+      this.#file.byHand(
         call,
-        `SqlServerModelCacheStore.open(…) names the table ${table.getText(this.#source)}, which is not <schema>.<name>: the old store refused it`,
+        `SqlServerModelCacheStore.open(…) names the table ${this.#file.text(table)}, which is not <schema>.<name>: the old store refused it`,
         step,
       );
       return false;
     }
-    const quote = table.getText(this.#source).startsWith('"') ? '"' : "'";
-    this.#replace(
+    const quote = this.#file.text(table).startsWith('"') ? '"' : "'";
+    this.#file.replace(
       node,
-      `new ${this.names.local('ModelCacheStore')}(new ${this.names.local('SqlServerDatabase')}(${this.#text(queryable)}, { schema: ${quote}${parts[1]}${quote} }), { table: ${quote}${parts[2]}${quote} })`,
-      ['ModelCacheStore', 'SqlServerDatabase'],
+      `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqlServerDatabase')}(${this.#file.text(queryable)}, { schema: ${quote}${parts[1]}${quote} }), { table: ${quote}${parts[2]}${quote} })`,
     );
-    this.#info(
+    this.#file.info(
       node,
       `await SqlServerModelCacheStore.open({ queryable, table: '${table.text}' }) becomes new ModelCacheStore(new SqlServerDatabase(queryable, { schema: '${parts[1]}' }), { table: '${parts[2]}' })`,
     );
@@ -582,7 +401,7 @@ class Rewrite {
 
   #call(node: ts.CallExpression): boolean {
     if (this.#isOpen(node)) {
-      this.#byHand(
+      this.#file.byHand(
         node,
         'SqlServerModelCacheStore.open(…) is not awaited where it is called',
         `put new ModelCacheStore(new SqlServerDatabase(<its queryable>, { schema: '<the schema of the table>' }), { table: '<the table>' }) of '${modelMiddleware}' and '${sqlServerDatabase}' where its promise is awaited`,
@@ -600,7 +419,7 @@ class Rewrite {
       node.arguments.length === 1 ? members(node.arguments[0]) : undefined;
     const property = options?.get('database');
     if (options === undefined || property === undefined) {
-      this.#byHand(
+      this.#file.byHand(
         node,
         'DecisionService.load(…) takes options with no database key of their own',
         step,
@@ -611,30 +430,26 @@ class Rewrite {
     if (
       ts.isNewExpression(value) &&
       ts.isIdentifier(value.expression) &&
-      value.expression.text === this.names.local('SqliteDatabase')
+      value.expression.text === this.#file.imports.local('SqliteDatabase')
     )
       return false;
     if (this.#importsSqliteDatabase) {
-      this.#byHand(
+      this.#file.byHand(
         node,
-        `DecisionService.load(…) takes database: ${value.getText(this.#source)} in a file that imports SqliteDatabase already, so it may be one`,
+        `DecisionService.load(…) takes database: ${this.#file.text(value)} in a file that imports SqliteDatabase already, so it may be one`,
         `if it is a DatabaseSync, ${step}`,
       );
       return false;
     }
-    const wrapper = this.names.local('SqliteDatabase');
+    const wrapper = this.#file.imports.value('SqliteDatabase');
     if (ts.isShorthandPropertyAssignment(property))
-      this.#replace(
+      this.#file.replace(
         property,
         `database: new ${wrapper}(${property.name.text})`,
-        ['SqliteDatabase'],
       );
-    else
-      this.#replace(value, `new ${wrapper}(${this.#text(value)})`, [
-        'SqliteDatabase',
-      ]);
-    this.#wrap(value, node);
-    this.#info(
+    else this.#file.replace(value, `new ${wrapper}(${this.#file.text(value)})`);
+    this.#wraps.add(value, node);
+    this.#file.info(
       node,
       'DecisionService.load({ database, … }) takes database: new SqliteDatabase(database)',
     );
@@ -648,10 +463,10 @@ class Rewrite {
     if (clause.token !== ts.SyntaxKind.ImplementsKeyword) return;
     for (const type of clause.types) {
       if (this.#resolve(type.expression) !== 'ModelCacheStore') continue;
-      this.#named.add(type.expression);
+      this.#file.handled.add(type.expression);
       const owner = clause.parent;
       const named = owner.name === undefined ? 'a class' : owner.name.text;
-      this.#warn(
+      this.#file.warn(
         type,
         `${named} implements ModelCacheStore, which is a class now and no interface, so it stays; keep the cache in a table of a Database of @zukhruf/database by hand: new ModelCacheStore(database, { table }).`,
       );
@@ -660,7 +475,7 @@ class Rewrite {
 
   /** A use of a gone store that no rewrite above took. */
   #goneStoreUse(node: ts.Identifier): void {
-    if (this.#named.has(node)) return;
+    if (this.#file.handled.has(node)) return;
     const store = this.#bindings.get(node.text);
     if (store === undefined || !goneStores.has(store)) return;
     const parent = node.parent;
@@ -670,7 +485,7 @@ class Rewrite {
       ts.isImportSpecifier(parent)
     )
       return;
-    this.#warn(
+    this.#file.warn(
       node,
       `uses ${store}, which @zukhruf/model-middleware no longer exports, so it stays; replace it with ModelCacheStore of '${modelMiddleware}' over a Database of @zukhruf/database by hand.`,
     );
@@ -680,12 +495,12 @@ class Rewrite {
   #goneImport(node: ts.ImportDeclaration): void {
     const bindings = node.importClause?.namedBindings;
     if (
-      !isGone(node.moduleSpecifier) ||
+      !goneModules.has(moduleName(node) ?? '') ||
       bindings === undefined ||
       !ts.isNamespaceImport(bindings)
     )
       return;
-    this.#warn(
+    this.#file.warn(
       node,
       `imports ${moduleName(node)} as a namespace, a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
     );
@@ -696,424 +511,22 @@ class Rewrite {
     return ts.isIdentifier(node) ? this.#bindings.get(node.text) : undefined;
   }
 
-  #text(node: ts.Node): string {
-    return node.getText(this.#source);
-  }
-
   /**
    * The text of a node with the rewrites inside it, for a rewrite that
    * replaces the node around it: an option of an EventDetector can build a
    * Collection (#9213).
    */
   #rewritten(node: ts.Node): string {
-    const outer = this.changes.length;
+    const outer = this.#file.changes.length;
     this.visit(node);
-    const start = node.getStart(this.#source);
-    const inner = this.changes
+    const start = node.getStart(this.#file.source);
+    const inner = this.#file.changes
       .splice(outer)
       .map((change) =>
         change.type === ChangeType.Insert
           ? { ...change, index: change.index - start }
           : { ...change, start: change.start - start },
       );
-    return applyChangesToString(this.#text(node), inner);
+    return applyChangesToString(this.#file.text(node), inner);
   }
-
-  /** Records a connection that `site` wraps in a new SqliteDatabase. */
-  #wrap(connection: ts.Expression, site: ts.Node): void {
-    const key = connectionKey(connection, this.#source);
-    if (key !== undefined)
-      this.#wrapped.set(key, [...(this.#wrapped.get(key) ?? []), site]);
-  }
-
-  #replace(node: ts.Node, text: string, needed: readonly Needed[]): void {
-    replaceNode(this.changes, this.#source, node, text);
-    for (const each of needed) this.needed.add(each);
-  }
-
-  #where(node: ts.Node): string {
-    const { line } = this.#source.getLineAndCharacterOfPosition(
-      node.getStart(this.#source),
-    );
-    return `${this.#path}:${line + 1}`;
-  }
-
-  #info(node: ts.Node, message: string): void {
-    logger.info(`${name}: ${this.#where(node)} ${message}`);
-  }
-
-  #warn(node: ts.Node, message: string): void {
-    logger.warn(`${name}: ${this.#where(node)} ${message}`);
-  }
-
-  #byHand(node: ts.Node, what: string, step: string): void {
-    const callee =
-      ts.isNewExpression(node) || ts.isCallExpression(node)
-        ? node.expression
-        : node;
-    this.#named.add(
-      ts.isPropertyAccessExpression(callee) ? callee.expression : callee,
-    );
-    this.#warn(node, `${what}, so it stays; ${step} by hand.`);
-  }
-}
-
-/** The local name of each export this migration rewrites, to that export. */
-function bindings(source: ts.SourceFile): ReadonlyMap<string, Export> {
-  const found = new Map<string, Export>();
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement)) continue;
-    const exported = exportsOf.get(moduleName(statement) ?? '');
-    const named = statement.importClause?.namedBindings;
-    if (
-      exported === undefined ||
-      named === undefined ||
-      !ts.isNamedImports(named)
-    )
-      continue;
-    for (const element of named.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      const known = exported.values().find((each) => each === imported);
-      if (known !== undefined) found.set(element.name.text, known);
-    }
-  }
-  return found;
-}
-
-/**
- * The imports that the rewritten file needs: each gone store whose name the
- * file no longer uses leaves its import, and each name the new code uses is
- * imported as a value, into an import of its module when the file has one.
- */
-function importChanges(
-  source: ts.SourceFile,
-  needed: ReadonlySet<Needed>,
-  names: LocalNames,
-): StringChange[] {
-  const used = new Set<string>();
-  const collect = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node)) return;
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined)
-      return;
-    if (ts.isIdentifier(node)) used.add(node.text);
-    ts.forEachChild(node, collect);
-  };
-  collect(source);
-  const imports = source.statements.filter(ts.isImportDeclaration);
-  const missing = new Set(needed);
-  const changes: StringChange[] = [];
-  const added: string[] = [];
-  const deleted = new Set<ts.ImportDeclaration>();
-  for (const declaration of imports) {
-    const module = moduleName(declaration);
-    const clause = declaration.importClause;
-    const named = clause?.namedBindings;
-    if (
-      module === undefined ||
-      clause === undefined ||
-      named === undefined ||
-      !ts.isNamedImports(named)
-    )
-      continue;
-    const typeOnlyClause = clause.phaseModifier === ts.SyntaxKind.TypeKeyword;
-    const elements = named.elements.map((element) => ({
-      imported: (element.propertyName ?? element.name).text,
-      local: element.name.text,
-      typeOnly: typeOnlyClause || element.isTypeOnly,
-      text: element.getText(source),
-    }));
-    const kept = elements.filter(
-      (element) =>
-        !storeModules.has(module) ||
-        !goneStores.has(element.imported) ||
-        used.has(element.local),
-    );
-    let asValue = false;
-    for (const name of missing) {
-      if (moduleOf[name] !== module) continue;
-      const local = names.local(name);
-      const present = kept.find(
-        (element) => element.imported === name && element.local === local,
-      );
-      if (present === undefined && typeOnlyClause) continue;
-      if (present === undefined)
-        kept.push({
-          imported: name,
-          local,
-          typeOnly: false,
-          text: specifier(name, local),
-        });
-      else if (present.typeOnly) {
-        present.typeOnly = false;
-        asValue = true;
-      }
-      missing.delete(name);
-    }
-    if (
-      kept.length === elements.length &&
-      !asValue &&
-      kept.every((element, index) => element === elements[index])
-    )
-      continue;
-    if (kept.length === 0 && clause.name === undefined) {
-      changes.push(deleteLines(source, declaration));
-      deleted.add(declaration);
-      continue;
-    }
-    const specifiers = kept.map((element) =>
-      element.typeOnly
-        ? `type ${element.text.replace(/^type\s+/, '')}`
-        : element.text.replace(/^type\s+/, ''),
-    );
-    const typeOnly =
-      typeOnlyClause && kept.every((element) => element.typeOnly);
-    const head = [
-      'import',
-      typeOnly ? 'type' : undefined,
-      clause.name === undefined ? undefined : `${clause.name.text},`,
-    ]
-      .filter((part) => part !== undefined)
-      .join(' ');
-    const body = typeOnly
-      ? specifiers.map((specifier) => specifier.replace(/^type\s+/, ''))
-      : specifiers;
-    replaceNode(
-      changes,
-      source,
-      declaration,
-      `${head} { ${body.join(', ')} } from ${declaration.moduleSpecifier.getText(source)};`,
-    );
-  }
-  for (const name of [...missing].toSorted((a, b) =>
-    moduleOf[a].localeCompare(moduleOf[b]),
-  ))
-    added.push(
-      `import { ${specifier(name, names.local(name))} } from '${moduleOf[name]}';`,
-    );
-  if (added.length > 0) {
-    const last = imports.findLast((declaration) => !deleted.has(declaration));
-    const first = imports[0];
-    if (last === undefined)
-      changes.push({
-        type: ChangeType.Insert,
-        index:
-          first === undefined
-            ? 0
-            : source.text.lastIndexOf('\n', first.getStart(source) - 1) + 1,
-        text: `${added.join('\n')}\n`,
-      });
-    else
-      changes.push({
-        type: ChangeType.Insert,
-        index: last.getEnd(),
-        text: `\n${added.join('\n')}`,
-      });
-  }
-  return changes;
-}
-
-/** The import specifier of an export under a local name. */
-function specifier(imported: string, local: string): string {
-  return imported === local ? imported : `${imported} as ${local}`;
-}
-
-function replaceNode(
-  changes: StringChange[],
-  source: ts.SourceFile,
-  node: ts.Node,
-  text: string,
-): void {
-  const start = node.getStart(source);
-  changes.push(
-    { type: ChangeType.Delete, start, length: node.getEnd() - start },
-    { type: ChangeType.Insert, index: start, text },
-  );
-}
-
-/**
- * The change that deletes a statement: with its whole line when the line
- * holds nothing else, else the statement alone.
- */
-function deleteLines(source: ts.SourceFile, node: ts.Node): StringChange {
-  const text = source.text;
-  const start = node.getStart(source);
-  const end = node.getEnd();
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
-  const newline = text.indexOf('\n', end);
-  const lineEnd = newline === -1 ? text.length : newline + 1;
-  const alone =
-    text.slice(lineStart, start).trim() === '' &&
-    text.slice(end, lineEnd).trim() === '';
-  return alone
-    ? { type: ChangeType.Delete, start: lineStart, length: lineEnd - lineStart }
-    : { type: ChangeType.Delete, start, length: end - start };
-}
-
-type Member = ts.PropertyAssignment | ts.ShorthandPropertyAssignment;
-
-/**
- * Each key of an object literal to its member, in their order: undefined for
- * any other value, and for a literal with a spread, a method or a computed
- * key, whose keys this cannot know.
- */
-function members(
-  node: ts.Expression | undefined,
-): ReadonlyMap<string, Member> | undefined {
-  if (node === undefined || !ts.isObjectLiteralExpression(node))
-    return undefined;
-  const found = new Map<string, Member>();
-  for (const member of node.properties) {
-    if (
-      !(
-        ts.isPropertyAssignment(member) ||
-        ts.isShorthandPropertyAssignment(member)
-      ) ||
-      !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
-    )
-      return undefined;
-    found.set(member.name.text, member);
-  }
-  return found;
-}
-
-function initializer(member: Member): ts.Expression;
-function initializer(member: Member | undefined): ts.Expression | undefined;
-function initializer(member: Member | undefined): ts.Expression | undefined {
-  if (member === undefined) return undefined;
-  return ts.isPropertyAssignment(member) ? member.initializer : member.name;
-}
-
-/**
- * The text of an expression that names one connection each time it is read:
- * an identifier, or a chain of property reads from one or from `this`.
- */
-function connectionKey(
-  node: ts.Expression,
-  source: ts.SourceFile,
-): string | undefined {
-  let base: ts.Expression = node;
-  while (ts.isPropertyAccessExpression(base)) base = base.expression;
-  return ts.isIdentifier(base) || base.kind === ts.SyntaxKind.ThisKeyword
-    ? node.getText(source)
-    : undefined;
-}
-
-function goneModule(node: ts.ExportDeclaration | ts.CallExpression): string {
-  const specifier = ts.isExportDeclaration(node)
-    ? node.moduleSpecifier
-    : node.arguments[0];
-  return specifier !== undefined && ts.isStringLiteral(specifier)
-    ? specifier.text
-    : '';
-}
-
-function moduleName(node: ts.ImportDeclaration): string | undefined {
-  return ts.isStringLiteral(node.moduleSpecifier)
-    ? node.moduleSpecifier.text
-    : undefined;
-}
-
-function isGone(node: ts.Node | undefined): boolean {
-  return (
-    node !== undefined && ts.isStringLiteral(node) && goneModules.has(node.text)
-  );
-}
-
-/**
- * The nearest package.json up from each file that imports @zukhruf/database
- * or @zukhruf/sqlite-open now, of those that declare
- * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions,
- * @zukhruf/event-detection or @zukhruf/database, gets
- * each of the two that the file imports at the range and in the section of
- * the first of the four it declares.
- */
-function addDependencies(
-  tree: Tree,
-  importers: ReadonlyMap<string, ReadonlySet<string>>,
-): void {
-  const manifests = new Map<string, Set<string>>();
-  for (const [path, packages] of importers) {
-    const manifest = declaringManifest(tree, path);
-    if (manifest === undefined) {
-      for (const dependency of packages)
-        logger.warn(
-          `${name}: ${path} imports ${dependency}, and no package.json up from it declares ${rangeSources.join(', ')} or @zukhruf/database; add ${dependency} to its package.json at the version of @zukhruf/model-middleware it installs by hand.`,
-        );
-      continue;
-    }
-    manifests.set(
-      manifest,
-      new Set([...(manifests.get(manifest) ?? []), ...packages]),
-    );
-  }
-  for (const [path, packages] of [...manifests].toSorted(([a], [b]) =>
-    a < b ? -1 : 1,
-  )) {
-    const added: string[] = [];
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      const declared = declaredRange(manifest);
-      if (declared === undefined) return;
-      const { source, section, range } = declared;
-      for (const dependency of addedPackages) {
-        if (
-          !packages.has(dependency) ||
-          sections.some(
-            (section) => manifest[section]?.[dependency] !== undefined,
-          )
-        )
-          continue;
-        manifest[section] = sortedKeys({
-          ...manifest[section],
-          [dependency]: range,
-        });
-        added.push(
-          `gets ${dependency} ${range} in ${section}, the range of its ${source}`,
-        );
-      }
-    });
-    for (const each of added)
-      logger.info(`${name}: ${path} ${each}; run npm install`);
-  }
-}
-
-/** The first of the range sources that a manifest declares, with its section and range. */
-function declaredRange(manifest: Manifest):
-  | {
-      source: (typeof rangeSources)[number];
-      section: (typeof sections)[number];
-      range: string;
-    }
-  | undefined {
-  for (const source of rangeSources)
-    for (const section of sections) {
-      const range = manifest[section]?.[source];
-      if (range !== undefined) return { source, section, range };
-    }
-  return undefined;
-}
-
-function declaringManifest(tree: Tree, file: string): string | undefined {
-  let directory = posix.dirname(file);
-  for (;;) {
-    const path = joinPathFragments(directory, 'package.json');
-    if (tree.exists(path)) {
-      const manifest = readJson<Manifest>(tree, path);
-      if (
-        [...rangeSources, '@zukhruf/database'].some((dependency) =>
-          sections.some(
-            (section) => manifest[section]?.[dependency] !== undefined,
-          ),
-        )
-      )
-        return path;
-    }
-    if (directory === '.' || directory === '') return undefined;
-    directory = posix.dirname(directory);
-  }
-}
-
-function sortedKeys(record: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(record).toSorted(([a], [b]) => a.localeCompare(b)),
-  );
 }
