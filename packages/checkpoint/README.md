@@ -11,18 +11,17 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 ## Use it
 
 ```sh
-npm install @zukhruf/checkpoint @zukhruf/database
+npm install @zukhruf/checkpoint @zukhruf/database @zukhruf/sqlite-open
 ```
 
 ```ts
-import { DatabaseSync } from 'node:sqlite';
-
 import {
   CheckpointStore,
   ConsumerGroup,
   type Format,
 } from '@zukhruf/checkpoint';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
 
 type Position = { readonly above: string };
 
@@ -35,7 +34,7 @@ const positionFormat: Format<Position> = {
   },
 };
 
-const database = new SqliteDatabase(new DatabaseSync('copy.sqlite'));
+const database = new SqliteDatabase(open('copy.sqlite'));
 const group = new ConsumerGroup('mail-copy', new CheckpointStore(database));
 
 const context = await group.claim(
@@ -189,7 +188,7 @@ const group = new ConsumerGroup('mail-copy', new CheckpointStore(database));
 ## What the package does not do
 
 - **It does not build or close the database.** The host builds one database of `@zukhruf/database` for each connection, decides with `migrate` whether a first operation may change the tables, and closes the connection ([ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)).
-- **It has no store in memory and no port for a store of the host.** A test or a run that keeps no checkpoint builds `new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`.
+- **It has no store in memory and no port for a store of the host.** A test or a run that keeps no checkpoint builds `new CheckpointStore(new SqliteDatabase(open(':memory:')))`, with `open` of `@zukhruf/sqlite-open`.
 - **It does not decide when to commit.** The reader commits after each page, each batch or each interval. A commit cadence belongs to the reader, as auto commit belongs to the Kafka consumer and the commit policy to the Debezium engine ([ADR 0001](./docs/adr/0001-the-package-keeps-the-progress-of-a-reader-of-a-stream-and-the-checkpoint-stores-of-elt-and-the-position-of-sqlite-changefeed-move-into-it.md)).
 - **It does not assign partitions to workers.** A claim takes a partition, and a newer claim takes it from an older one. Load balancing over workers is the work of a group coordinator, such as `@zukhruf/election` or `@zukhruf/pool`.
 - **It does not know the start of a stream.** "The first record", "the newest record" and "a time" are words of the input. The reader picks its start when `context.checkpoint` is `undefined`.
@@ -240,7 +239,7 @@ No package on npm does this work for any store. Each candidate of the search on 
 | `new SqliteCheckpointStore({ database: E })`                                                                                 | `new CheckpointStore(new SqliteDatabase(E))`                                                                              | `CheckpointStore`; `SqliteDatabase` from `@zukhruf/database/sqlite` |
 | `await PostgresCheckpointStore.open({ queryable: Q, schema: S })`                                                            | `new CheckpointStore(new PostgresDatabase(Q, { schema: S }))`; with no `schema`, `{ schema: 'public' }`; the `await` goes | `PostgresDatabase` from `@zukhruf/database/postgres`                |
 | `await SqlServerCheckpointStore.open({ queryable: Q, schema: S })`                                                           | `new CheckpointStore(new SqlServerDatabase(Q, { schema: S }))`; with no `schema`, `{ schema: 'dbo' }`; the `await` goes   | `SqlServerDatabase` from `@zukhruf/database/sqlserver`              |
-| `new MemoryCheckpointStore()`                                                                                                | `new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`                                                   | `DatabaseSync` from `node:sqlite`; `SqliteDatabase`                 |
+| `new MemoryCheckpointStore()`                                                                                                | `new CheckpointStore(new SqliteDatabase(open(':memory:')))`                                                               | `open` from `@zukhruf/sqlite-open`; `SqliteDatabase`                |
 | The statement `XCheckpointStore.declaration….apply(…);` (also with `await`)                                                  | Removed                                                                                                                   | —                                                                   |
 | `...XCheckpointStore.declaration(…).statements` or `...SqliteCheckpointStore.declaration.statements` in an array             | Removed, and logged: the host applies its own declaration once with `rows: 'replace'`                                     | —                                                                   |
 | A type argument `SqliteWrite`, `PostgresWrite`, `SqlServerWrite` of `ConsumerGroup`, `PartitionContext` or `CheckpointStore` | `'sqlite'`, `'postgres'`, `'sqlserver'`                                                                                   | —                                                                   |
@@ -249,7 +248,7 @@ No package on npm does this work for any store. Each candidate of the search on 
 | `ConsumerGroup<never>`, `PartitionContext<P, never>`, `CheckpointStore<never>` as a type                                     | `ConsumerGroup<'sqlite'>` and so on                                                                                       | —                                                                   |
 | An import from `@zukhruf/checkpoint/sqlite`, `/postgres` or `/sqlserver`                                                     | Its names move to `@zukhruf/checkpoint`; the import goes when it is empty                                                 | —                                                                   |
 
-Each name in the last column is imported under the name the file already gives that export; when the file binds the plain name to something else (another module's `SqlServerDatabase`, its own `Write`), it is imported under a scope-prefixed alias, such as `ZukhrufSqlServerDatabase` or `NodeDatabaseSync`, and the alias is logged.
+Each name in the last column is imported under the name the file already gives that export; when the file binds the plain name to something else (another module's `SqlServerDatabase`, its own `Write`), it is imported under a scope-prefixed alias, such as `ZukhrufSqlServerDatabase` or `zukhrufOpen`, and the alias is logged.
 
 It logs, and does not change:
 
