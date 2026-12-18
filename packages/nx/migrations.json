@@ -201,9 +201,9 @@
       "implementation": "./dist/migrations/update-0-8-666/merge-newest-release-scopes.js"
     },
     "rename-mssql-classes": {
-      "version": "0.8.665",
+      "version": "0.8.666",
       "description": "The classes of @zukhruf/sql/mssql take the name of their driver, as those of /pg and /postgres-js do, and the names they had are now driver-free ports of @zukhruf/sql/sqlserver, so @zukhruf/database can name a data source that reserves a connection without naming mssql (sql ADR 0019 and 0020, amended by #9192): SqlServerDataSource becomes MssqlDataSource, SqlServerTransaction becomes MssqlTransaction, and the type SqlServerConnection moves to @zukhruf/sql/sqlserver. In each TypeScript file of the repo that git does not ignore, outside node_modules and dist: an import of SqlServerDataSource or SqlServerTransaction from @zukhruf/sql/mssql takes the new name, and so does each use of the name it bound in the file (a local that shadows it, a property of that name and a string stay; a shorthand property and a local export keep the name they had); an aliased import keeps its alias, and a re-export keeps the name the file exported. An import or a re-export of SqlServerConnection from @zukhruf/sql/mssql moves, under its alias and as a type, into the import or re-export of @zukhruf/sql/sqlserver of the same form that the file has, else the declaration that held only it names @zukhruf/sql/sqlserver, else a new import type or export type follows it. An import() of @zukhruf/sql/mssql, a type that names it with import(), a changed name read through a namespace import of it, an export * of it, and a string that names it stay, each logged with its file, its line and the step to take by hand. Each change is logged.",
-      "implementation": "./dist/migrations/update-0-8-665/rename-mssql-classes.js"
+      "implementation": "./dist/migrations/update-0-8-666/rename-mssql-classes.js"
     },
     "remove-mksh-shell-variant": {
       "version": "0.8.665",

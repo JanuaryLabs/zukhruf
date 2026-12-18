@@ -33,7 +33,7 @@ Both write one file, run their migration twice, and check the text after the fir
 
 ## The log of a use of a module that a rewrite of its imports cannot follow (migration)
 
-**`src/migrations/update-0-8-659/move-sql-drivers-to-subpaths.ts` → `src/migrations/update-0-8-665/rename-mssql-classes.ts`: `leftmost`, and the walk of `warnUnfollowed`.**
+**`src/migrations/update-0-8-659/move-sql-drivers-to-subpaths.ts` → `src/migrations/update-0-8-666/rename-mssql-classes.ts`: `leftmost`, and the walk of `warnUnfollowed`.**
 Both rewrite the named imports of `@zukhruf/sql` entries, and log, with the file, the line and the step by hand, each use whose names a rewrite of the imports cannot know: an `import()` of the entry, a type `import()` of it or of a changed name, a changed name read through a namespace import, an `export *` of it and a string that names it. `leftmost` is the same code. The second walk reads one entry, `@zukhruf/sql/mssql`, where the first reads two port entries through a map, and its messages name the new names and `@zukhruf/sql/sqlserver`. Mirror each fix of the walk in both files and name both in the commit; extract at a third migration that logs the uses of an entry it cannot follow.
 
 ## Copies shared with other packages
