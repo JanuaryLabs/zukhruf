@@ -1,5 +1,7 @@
 # The preset hooks keep a repo on the newest release and guard what a commit message releases
 
+Superseded in part on 2026-12-18 (#9300) for the options of `NewestRelease`. `init` writes `new NewestRelease({ scopes: ['@zukhruf'] })`, and the migration `merge-newest-release-scopes` (0.8.665) rewrites each `new NewestRelease({ scope: X })` that decisions 1 and 3 wrote, merging the steps that stand next to each other ([git-hooks ADR 0007](../../../git-hooks/docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md), amended on 2026-12-18).
+
 Status: Accepted 2026-12-13 by the owner (#8071).
 
 Decision-makers: the owner, who approved all three steps of #8071 on 2026-12-13: "All three".

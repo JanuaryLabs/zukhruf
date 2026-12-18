@@ -269,7 +269,7 @@ import {
 
 await prePush([
   new MergeUpstream(),
-  new NewestRelease({ scope: '@zukhruf' }),
+  new NewestRelease({ scopes: ['@zukhruf'] }),
   new Build({
     targets: ['build', 'api-report'],
     env: { NODE_ENV: 'production' },

@@ -16,7 +16,38 @@ import {
 import { repository } from './testing/pre-push-repository.ts';
 
 const hook = `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
-await prePush([new NewestRelease({ scope: '@zukhruf' })]);
+await prePush([new NewestRelease({ scopes: ['@zukhruf'] })]);
+`;
+
+// The hook with one NewestRelease that moves @zukhruf and @eltjs together.
+const bothScopesHook = `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
+await prePush([new NewestRelease({ scopes: ['@zukhruf', '@eltjs'] })]);
+`;
+
+// The hook with one NewestRelease for each scope, @zukhruf first.
+const scopeByScopeHook = `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
+await prePush([
+  new NewestRelease({ scopes: ['@zukhruf'] }),
+  new NewestRelease({ scopes: ['@eltjs'] }),
+]);
+`;
+
+// A pre-commit hook whose one step loads @eltjs/z from the install of the
+// staged commit, as a build of the repo resolves the imports of its packages.
+const loadsElt = `import { Step, preCommit } from '@zukhruf/git-hooks';
+import type { Commit } from '@zukhruf/git-hooks';
+
+class LoadsElt extends Step<Commit> {
+  readonly name = 'load';
+
+  async run(commit: Commit) {
+    const snapshot = await commit.snapshot({ packages: true });
+    const node = await snapshot.run(process.execPath, ['--eval', "require('@eltjs/z')"]);
+    return node.status === 0 ? this.pass('@eltjs/z loads') : this.fail(node.stderr);
+  }
+}
+
+await preCommit([new LoadsElt()]);
 `;
 
 // One version of a package that the registry can serve: its manifest and
@@ -141,7 +172,11 @@ async function registry(
 // root pins `peer` with it in its devDependencies.
 // `onInstall` runs at each request of an `npm install`. With `preCommit`, the
 // first commit also holds `.husky/pre-commit`, the hook in `.husky` that the
-// pushes name with core.hooksPath.
+// pushes name with core.hooksPath. With `eltjs`, the root also depends on
+// @eltjs/z ^0.1.0: @eltjs/z 0.1.0 loads `@zukhruf/x/old.js`, which @zukhruf/x
+// 1.0.0 has and 1.1.0 drops, and the registry can release @eltjs/z 0.2.0,
+// which loads only the main module of @zukhruf/x ^1.0.0. With `eltjsPeers`,
+// @eltjs/z 0.2.0 has these peerDependencies. `prePush` is the pre-push hook.
 async function releasedRepository(
   top: string,
   {
@@ -153,6 +188,9 @@ async function releasedRepository(
     peerPin,
     onInstall = async () => {},
     preCommit,
+    eltjs = false,
+    eltjsPeers = {},
+    prePush = hook,
   }: {
     readonly next?: Readonly<Record<string, string>>;
     readonly carrier?: boolean;
@@ -162,6 +200,9 @@ async function releasedRepository(
     readonly peerPin?: string;
     readonly onInstall?: () => Promise<void>;
     readonly preCommit?: string;
+    readonly eltjs?: boolean;
+    readonly eltjsPeers?: Readonly<Record<string, string>>;
+    readonly prePush?: string;
   } = {},
 ) {
   const packHome = join(top, 'pack-home');
@@ -169,14 +210,57 @@ async function releasedRepository(
   const packages: Published[] = [];
   const peered = peerPin !== undefined || Object.keys(nextPeers).length > 0;
   const peerVersions = peered ? ['1.0.0', '1.1.0', '1.2.0', '2.0.0'] : [];
-  for (const [name, version, dependencies, peerDependencies] of [
-    ['@zukhruf/x', '1.0.0', {}, {}],
-    ['@zukhruf/x', '1.1.0', next, nextPeers],
-    ['@zukhruf/y', '1.0.0', {}, {}],
-    ['@zukhruf/y', '1.1.0', {}, {}],
-    ['carrier', '1.0.0', { '@zukhruf/y': '^1.0.0' }, {}],
-    ...peerVersions.map((version) => ['peer', version, {}, {}] as const),
-  ] as const) {
+  const index = (version: string) => `exports.version = '${version}';\n`;
+  for (const {
+    name,
+    version,
+    dependencies = {},
+    peerDependencies = {},
+    files = { 'index.js': index(version) },
+  } of [
+    {
+      name: '@zukhruf/x',
+      version: '1.0.0',
+      files: { 'index.js': index('1.0.0'), 'old.js': index('1.0.0') },
+    },
+    {
+      name: '@zukhruf/x',
+      version: '1.1.0',
+      dependencies: next,
+      peerDependencies: nextPeers,
+    },
+    { name: '@zukhruf/y', version: '1.0.0' },
+    { name: '@zukhruf/y', version: '1.1.0' },
+    {
+      name: 'carrier',
+      version: '1.0.0',
+      dependencies: { '@zukhruf/y': '^1.0.0' },
+    },
+    ...peerVersions.map((version) => ({ name: 'peer', version })),
+    ...(eltjs
+      ? [
+          {
+            name: '@eltjs/z',
+            version: '0.1.0',
+            dependencies: { '@zukhruf/x': '^1.0.0' },
+            files: { 'index.js': "require('@zukhruf/x/old.js');\n" },
+          },
+          {
+            name: '@eltjs/z',
+            version: '0.2.0',
+            dependencies: { '@zukhruf/x': '^1.0.0' },
+            peerDependencies: eltjsPeers,
+            files: { 'index.js': "require('@zukhruf/x');\n" },
+          },
+        ]
+      : []),
+  ] satisfies {
+    readonly name: string;
+    readonly version: string;
+    readonly dependencies?: Readonly<Record<string, string>>;
+    readonly peerDependencies?: Readonly<Record<string, string>>;
+    readonly files?: Readonly<Record<string, string>>;
+  }[]) {
     await using source = await new TemporaryFiles().directory(`pack-`, {
       parent: top,
       files: {
@@ -186,7 +270,7 @@ async function releasedRepository(
           dependencies,
           peerDependencies,
         }),
-        'index.js': `exports.version = '${version}';\n`,
+        ...files,
       },
     });
     const pack = await new Command(
@@ -216,10 +300,11 @@ async function releasedRepository(
       '@zukhruf/y@1.0.0',
       'carrier@1.0.0',
       ...peerVersions.map((version) => `peer@${version}`),
+      ...(eltjs ? ['@eltjs/z@0.1.0'] : []),
     ]),
     onInstall,
   );
-  const repo = await repository(top, hook, {
+  const repo = await repository(top, prePush, {
     npm_config_registry: npmRegistry.url,
     npm_config_fetch_retries: '0',
   });
@@ -242,6 +327,7 @@ async function releasedRepository(
         dependencies: {
           '@zukhruf/x': '^1.0.0',
           ...(carrier ? { carrier: '1.0.0' } : {}),
+          ...(eltjs ? { '@eltjs/z': '^0.1.0' } : {}),
         },
         ...(peerPin === undefined
           ? {}
@@ -496,7 +582,7 @@ process.exitCode = 1;
   assert.notEqual(result.code, 0, result.stderr);
   assert.match(
     result.stderr,
-    /^bump\s+the pre-commit hook of the repo failed on the move to 1\.1\.0:$/m,
+    /^bump\s+the pre-commit hook of the repo failed on the move of @zukhruf to 1\.1\.0:$/m,
   );
   assert.match(result.stderr, /the generator broke on the bump/);
   assert.equal(await repo.head(), repo.local);
@@ -1024,6 +1110,209 @@ test('a release whose peer range npm has no version for skips the step, names th
   assert.equal(await repo.remoteHead(), repo.local);
   assert.equal(await repo.git('status', '--porcelain'), '');
   assert.equal(await repo.installed('.'), '1.0.0');
+});
+
+test('a step of two scopes whose lockfiles install an older release of both commits the move of both in one commit, names each scope with its version, stops the push once, and the next push passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    eltjs: true,
+    prePush: bothScopesHook,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.equal(
+    stopped.stderr.match(/; push again$/gm)?.length,
+    1,
+    stopped.stderr,
+  );
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 and @eltjs packages moved to 0\.2\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(
+    (await repo.git('log', '-1', '--format=%s', bump)).trim(),
+    'chore(deps): @zukhruf packages move to 1.1.0 and @eltjs packages move to 0.2.0',
+  );
+  const manifest: Manifest = JSON.parse(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.deepEqual(manifest.dependencies, {
+    '@eltjs/z': '^0.2.0',
+    '@zukhruf/x': '^1.1.0',
+  });
+  assert.equal(await repo.pin(bump, 'tool/package.json'), '1.1.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@eltjs/z'),
+    '0.2.0',
+  );
+  assert.equal(await repo.locked(bump, 'tool/package-lock.json'), '1.1.0');
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(
+    again.stderr,
+    /^bump\s+@zukhruf packages are at 1\.1\.0 and @eltjs packages are at 0\.2\.0$/m,
+  );
+  assert.equal(await repo.remoteHead(), bump);
+});
+
+test('a step of two scopes where the release of one asks for a package of the other as a peer moves both scopes in one commit and moves no peer pin', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    eltjs: true,
+    eltjsPeers: { '@zukhruf/x': '^1.1.0' },
+    prePush: `import { NewestRelease, prePush } from '@zukhruf/git-hooks';
+await prePush([new NewestRelease({ scopes: ['@eltjs', '@zukhruf'] })]);
+`,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+@eltjs packages moved to 0\.2\.0 and @zukhruf packages moved to 1\.1\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  assert.doesNotMatch(result.stderr, /moved @zukhruf\/x/);
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  const manifest: Manifest = JSON.parse(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.deepEqual(manifest.dependencies, {
+    '@eltjs/z': '^0.2.0',
+    '@zukhruf/x': '^1.1.0',
+  });
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@eltjs/z'),
+    '0.2.0',
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a step of two scopes with one scope behind and the other at its newest release moves the scope that is behind alone and names only it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    eltjs: true,
+    prePush: bothScopesHook,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@eltjs packages moved to 0\.2\.0 in 1 lockfile as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal(
+    (await repo.git('log', '-1', '--format=%s', bump)).trim(),
+    'chore(deps): @eltjs packages move to 0.2.0',
+  );
+  assert.deepEqual(
+    (await repo.git('diff', '--name-only', repo.local, bump))
+      .trim()
+      .split('\n'),
+    ['package-lock.json', 'package.json'],
+  );
+  assert.equal(await repo.pin(bump, 'package.json'), '^1.0.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.0.0');
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@eltjs/z'),
+    '0.2.0',
+  );
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(
+    again.stderr,
+    /^bump\s+@zukhruf packages are at 1\.0\.0 and @eltjs packages are at 0\.2\.0$/m,
+  );
+});
+
+test('a step for each scope stops every push when the move of the first scope breaks the old release of the second, which then never moves', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    eltjs: true,
+    prePush: scopeByScopeHook,
+    preCommit: loadsElt,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const first = await repo.push('--quiet', 'origin', 'main');
+  const second = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  for (const result of [first, second]) {
+    assert.notEqual(result.code, 0, result.stderr);
+    assert.match(
+      result.stderr,
+      /^bump\s+the pre-commit hook of the repo failed on the move of @zukhruf to 1\.1\.0:$/m,
+    );
+    assert.match(result.stderr, /Cannot find module '@zukhruf\/x\/old\.js'/);
+    assert.doesNotMatch(result.stderr, /@eltjs packages/);
+  }
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a step of two scopes moves them together where the move of one alone breaks the old release of the other, so the bump passes the pre-commit hook of the repo and the next push passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    eltjs: true,
+    prePush: bothScopesHook,
+    preCommit: loadsElt,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(stopped.code, 0, stopped.stderr);
+  assert.match(
+    stopped.stderr,
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 and @eltjs packages moved to 0\.2\.0 in 2 lockfiles as [0-9a-f]{7}; push again$/m,
+  );
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@eltjs/z'),
+    '0.2.0',
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(await repo.remoteHead(), bump);
 });
 
 // The entries of a lockfile of a commit, by key.
