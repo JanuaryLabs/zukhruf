@@ -282,14 +282,19 @@ jobs:
           tofu_wrapper: false
 
       # The differential test of @zukhruf/shell runs each row in real bash 5.3,
-      # zsh 5.9 and dash (packages/shell/docs/adr/0015), so only a machine that
-      # tests shell installs them, beside the SQL Server image. In ubuntu:24.04
-      # on 4 processors zsh took 6 s, and a miss of the cached bash build 50 to
-      # 55 s; a hit restores a 2.3 MB archive. matrix.projects is a comma list.
+      # zsh 5.9 and dash (packages/shell/docs/adr/0015). The runner's Ubuntu
+      # 26.04 has bash 5.3 and dash; only a machine that tests shell installs
+      # zsh 5.9 from apt, beside the SQL Server image. matrix.projects is a
+      # comma list.
       - name: Set up the shells
         if: contains(format(',{0},', matrix.projects), ',shell,')
         background: true
-        uses: $/.github/actions/setup-shells
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends zsh
+          bash -c 'echo "bash $BASH_VERSION"'
+          zsh -f -c 'echo "zsh $ZSH_VERSION"'
+          command -v dash
 
       # The tofu tests of @zukhruf/nx share OpenTofu's plugin cache in
       # os.tmpdir(), which is /tmp on the runner. On a fresh runner it is empty,
