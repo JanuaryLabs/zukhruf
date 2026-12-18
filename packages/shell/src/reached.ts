@@ -83,9 +83,65 @@ export interface Script {
   readonly depth: number;
   /** Where the script starts to run. */
   readonly place: Place;
+  /** Where the text of the script comes from: the line, a file, or another script (ADR 0016). */
+  readonly source: ScriptSource;
   /** The Word of a node of this script, with what the walk knew at its start. */
   word(node: SyntaxWord): Word;
 }
+
+/**
+ * Where the text of a script comes from (ADR 0016). `line` and the two file kinds are
+ * roots; every other kind names, in `in`, the script that holds its text. Follow `in` up
+ * to a root to learn whether the text is the line's own or a file's.
+ *
+ * - `line`: the line itself, at depth 0.
+ * - `file`: a file at `path` the walk read: `source` or `.`'s, or `/dev/null` on a
+ *   shell's stdin.
+ * - `startup-file`: a file at `path` that a shell reads as it starts (BASH_ENV, zshenv,
+ *   a login or interactive file).
+ * - `argument`: a word a command gives a shell as its script: `bash -c`'s, `su -c`'s, a
+ *   runner's `-c` or shell mode, the words ssh and watch join.
+ * - `heredoc`, `here-string`: the text redirected to a shell's stdin.
+ * - `pipe`: what the left side of a pipe writes to a shell (`echo 'git push' | bash`).
+ * - `eval`: eval's arguments, joined.
+ * - `emulate`: the command of zsh's `emulate -c`.
+ * - `trap`: trap's action, where a signal or the shell's exit runs it; `in` is the script
+ *   that ran `trap`.
+ * - `alias`: an alias's text in place of the words that name it, followed by the rest of
+ *   those words; `in` is the script whose words named it, and `definedIn` the script that
+ *   ran the `alias` that defined it.
+ * - `array`: a known array in the program's place (`"${a[@]}"`), spelled out.
+ * - `split`: a command whose program word, or a word a wrapper reads, field splitting
+ *   changes (`x="rm -rf"; $x /`), spelled out again.
+ */
+export type ScriptSource =
+  | { readonly kind: 'line' }
+  | { readonly kind: 'file' | 'startup-file'; readonly path: string }
+  | {
+      readonly kind:
+        | 'argument'
+        | 'heredoc'
+        | 'here-string'
+        | 'pipe'
+        | 'eval'
+        | 'emulate'
+        | 'trap'
+        | 'array'
+        | 'split';
+      /** The script whose text holds this one. */
+      readonly in: Script;
+    }
+  | {
+      readonly kind: 'alias';
+      /** The script whose words named the alias; the words after them end its text. */
+      readonly in: Script;
+      /**
+       * The script that ran the `alias` that defined the alias in the program's place. An
+       * alias whose value ends in a blank expands the next word as an alias too; this names
+       * the first alias's definer only.
+       */
+      readonly definedIn: Script;
+    };
 
 /** A variable of an environment that is set, to this value, on every path into the command. */
 export interface SetValue {

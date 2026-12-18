@@ -25,10 +25,7 @@ export function unreadFrom(now: Ready, scope: Scope): Scope {
   scope.positional = null;
   forgetAll(scope);
   for (const [name, alias] of scope.aliases)
-    scope.aliases.set(name, {
-      text: alias.text,
-      ready: joinReady(alias.ready, now),
-    });
+    scope.aliases.set(name, { ...alias, ready: joinReady(alias.ready, now) });
   scope.unaliased.clear();
   scope.options = forgetOptions(scope.options);
   const { variables } = scope;

@@ -12,6 +12,7 @@ import type {
 import { type Alias, type Ready, type Scope, join } from './scope.ts';
 import type { ShellParser } from './shell-parser.ts';
 import type { ShellVariant } from './shell-variant.ts';
+import type { FedText } from './words.ts';
 
 // Where a path leaves a statement: to the next one, out of the shell (`exit`), out of the
 // function (`return`), or out of the loop that many loops up (`break N`, `continue N`);
@@ -155,7 +156,7 @@ export interface Walker {
   readonly timed: Set<Stmt>;
   // The script that the left side of a pipe writes, by the statement on its right side
   // (null when it is not literal text): a shell there with no script of its own runs it.
-  readonly piped: Map<Stmt, string | null>;
+  readonly piped: Map<Stmt, FedText | null>;
   path: PathFrame[];
   substitution: Substitution | null;
   reach: Reach;

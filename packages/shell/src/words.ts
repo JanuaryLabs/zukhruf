@@ -9,7 +9,7 @@ import type {
 import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
 import type { OptionState, ShellOptions } from './options.ts';
-import type { Word } from './reached.ts';
+import type { Script, ScriptSource, Word } from './reached.ts';
 import type { Variables } from './variables.ts';
 
 // What a word's value depends on: the folder (null once a `cd` goes where the text does
@@ -694,9 +694,13 @@ const literalHeredoc = (delimiter: SyntaxWord | null) =>
 // expansion it cannot resolve, any other file with `<`, a file descriptor with `<&`). The
 // last redirection of stdin wins.
 export type Fed =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'unknown' };
+  { readonly kind: 'none' } | FedText | { readonly kind: 'unknown' };
+/** A text fed to a shell, and where it comes from. */
+export interface FedText {
+  readonly kind: 'text';
+  readonly text: string;
+  readonly source: ScriptSource;
+}
 
 const UNKNOWN: Fed = { kind: 'unknown' };
 const STDIN_FROM_FILE = new Set<number>([
@@ -710,7 +714,12 @@ const STDIN_TEXT = new Set<number>([
   RedirOperator.WordHdoc,
 ]);
 
-export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
+export function stdinFed(
+  source: Buffer,
+  script: Script,
+  stmt: Stmt,
+  known: Known,
+): Fed {
   let fed: Fed = { kind: 'none' };
   for (const redirect of stmt.redirs) {
     if (redirect.n !== null && redirect.n.value !== '0') continue;
@@ -720,7 +729,11 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
       redirect.hdoc
     ) {
       if (literalHeredoc(redirect.word)) {
-        fed = { kind: 'text', text: heredocBody(source, redirect.hdoc) };
+        fed = {
+          kind: 'text',
+          text: heredocBody(source, redirect.hdoc),
+          source: { kind: 'heredoc', in: script },
+        };
         continue;
       }
       const values = redirect.hdoc.parts.map((part) =>
@@ -733,11 +746,22 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
               : null,
       );
       fed = values.every((value) => value !== null)
-        ? { kind: 'text', text: values.join('') }
+        ? {
+            kind: 'text',
+            text: values.join(''),
+            source: { kind: 'heredoc', in: script },
+          }
         : UNKNOWN;
     } else if (redirect.op === RedirOperator.WordHdoc && redirect.word) {
       const value = wordValue(source, redirect.word, known, 'word');
-      fed = value === null ? UNKNOWN : { kind: 'text', text: `${value}\n` };
+      fed =
+        value === null
+          ? UNKNOWN
+          : {
+              kind: 'text',
+              text: `${value}\n`,
+              source: { kind: 'here-string', in: script },
+            };
     } else if (redirect.op === RedirOperator.DplIn)
       fed =
         redirect.word !== null && nodeText(source, redirect.word) === '-'
@@ -748,7 +772,11 @@ export function stdinFed(source: Buffer, stmt: Stmt, known: Known): Fed {
       fed =
         redirect.word !== null &&
         wordValue(source, redirect.word, known, 'word') === '/dev/null'
-          ? { kind: 'text', text: '' }
+          ? {
+              kind: 'text',
+              text: '',
+              source: { kind: 'file', path: '/dev/null' },
+            }
           : UNKNOWN;
   }
   return fed;

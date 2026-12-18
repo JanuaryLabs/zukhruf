@@ -13,6 +13,7 @@ export type {
   Redirection,
   RemotePlace,
   Script,
+  ScriptSource,
   SetValue,
   Start,
   Substitution,
