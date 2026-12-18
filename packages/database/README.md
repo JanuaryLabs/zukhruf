@@ -27,7 +27,7 @@ new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'app' });
 new SqlServerDatabase(new MssqlDataSource(login), { schema: 'dbo' });
 ```
 
-Each subpath imports only its own driver library, so a host that builds a `SqliteDatabase` never loads `mssql`, `pg` or `postgres` (#8919).
+No entry imports a driver: the Postgres and SQL Server entries use only the driver-free ports of `@zukhruf/sql`, so a host that builds a `SqliteDatabase` loads no `mssql`, `pg` or `postgres` (#8919), and each entry type-checks with no driver installed (`src/declarations-without-drivers.test.ts`).
 
 ## Let another process change the tables
 
