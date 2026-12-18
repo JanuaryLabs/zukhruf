@@ -5979,12 +5979,8 @@ suite('environment', () => {
       ['bash', 'export UID=7; git push; :', 'UID', UNKNOWN],
       // bash: its pid
       ['bash', 'export BASHPID=7; git push; :', 'BASHPID', UNKNOWN],
-      // bash: OPTIND=7
-      ['bash', 'export OPTIND=7; git push; :', 'OPTIND', setTo('7')],
       // zsh: read-only variable: PPID
       ['zsh', 'export PPID=7; git push; :', 'PPID', UNKNOWN],
-      // zsh: ZSH_VERSION=7
-      ['zsh', 'export ZSH_VERSION=7; git push; :', 'ZSH_VERSION', setTo('7')],
     ] as const,
     ([variant, text, name, value]) =>
       test(`the environment of a ${variant} command after ${text} holds what the shell passes of ${name}`, async () => {
@@ -6259,28 +6255,12 @@ suite('environment', () => {
     [
       // bash: word=[5] UID=5
       ['bash', 'keeps UID', 'UID', '5', setTo('5')],
-      // bash: word=[5.3.9(1)-release] BASH_VERSION=5.3.9(1)-release
-      [
-        'bash',
-        'gives BASH_VERSION its own value',
-        'BASH_VERSION',
-        null,
-        UNKNOWN,
-      ],
       // bash: word=[5], no BASH_ARGV0 (rows5.out); `: $BASH_ARGV0; env` prints it (probe3.out)
       ['bash', 'may drop BASH_ARGV0', 'BASH_ARGV0', null, MAYBE_UNSET],
       // bash: word=[22929], no RANDOM; `: $RANDOM; env` prints the value read (probe3.out)
       ['bash', 'computes RANDOM', 'RANDOM', null, MAYBE_UNSET],
-      // bash: word=[615235], no PPID
-      ['bash', 'drops PPID', 'PPID', null, undefined],
-      // bash: word=[], no PS1; the walk knows no word of an unset variable
-      ['bash', 'unsets PS1', 'PS1', null, undefined],
       // sh as bash and dash: word=[5] UID=5
       ['posix', 'keeps UID', 'UID', '5', setTo('5')],
-      // sh as bash: word=[1] LINENO=0; dash: word=[5] LINENO=5
-      ['posix', 'may give LINENO its own value', 'LINENO', null, UNKNOWN],
-      // sh as bash: word=[1] OPTIND=1; dash: word=[1] OPTIND=1
-      ['posix', 'gives OPTIND its own value', 'OPTIND', null, UNKNOWN],
       // sh as bash: word=[615408], no PPID; dash: word=[615426] PPID=615426
       ['posix', 'may drop PPID', 'PPID', null, MAYBE_UNSET],
       // sh as bash: word=[11853], no RANDOM; dash: word=[5] RANDOM=5
@@ -6289,10 +6269,6 @@ suite('environment', () => {
       ['posix', 'may unset PS1', 'PS1', null, MAYBE_UNSET],
       // zsh: word=[5] PS1=5
       ['zsh', 'keeps PS1', 'PS1', '5', setTo('5')],
-      // zsh: word=[1001] UID=5: it passes on the text its environment gave
-      ['zsh', 'gives UID its own value', 'UID', null, UNKNOWN],
-      // zsh: word=[5.9.1] ZSH_VERSION=5.9.1
-      ['zsh', 'gives ZSH_VERSION its own value', 'ZSH_VERSION', null, UNKNOWN],
     ] as const,
     ([variant, shape, name, word, expected]) =>
       test(`${variant} given ${name}=5 ${shape}`, async () => {
@@ -8365,7 +8341,9 @@ suite('environment', () => {
       SHELLOPTS: null,
       BASHOPTS: null,
       // The variables bash sets as it starts, whose values the walk does not know: under
-      // `env -i`, bash 5.3.9's `compgen -v` less `compgen -e`, and SHLVL and `_`.
+      // `env -i`, bash 5.3.9's `compgen -v` less `compgen -e`, and SHLVL and `_`; and PS1
+      // and PS2, which bash unsets and the walk does not track (ADR 0010, amendment of
+      // 2026-12-18).
       ...Object.fromEntries(
         [
           'BASH',
@@ -8400,6 +8378,8 @@ suite('environment', () => {
           'OSTYPE',
           'PATH',
           'PPID',
+          'PS1',
+          'PS2',
           'PS4',
           'RANDOM',
           'SECONDS',

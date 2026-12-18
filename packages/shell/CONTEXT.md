@@ -121,7 +121,7 @@ The options the walk reads, as one value whose fields are those of the shell's v
 _Avoid_: Flags, settings
 
 **Maintained variable**:
-A variable the shell sets and keeps up itself (bash's RANDOM, UID, SHLVL, `_`, PWD; zsh's PPID, USERNAME), with one row per shell of what the shell does to it as it starts (its **start rule**), at a write (stores the text, or replaces it with its own), in the environment of each command it runs (what the scope gives, the program's path, or SHLVL less one), and at `cd` (keeps the export or exports it). sh takes the join of bash's and dash's rows. `src/maintained.ts`; ADR 0010, #8846 amendment.
+A variable the shell sets and keeps up itself (bash's RANDOM, UID, SHLVL, `_`, PWD; zsh's PPID, USERNAME), with one row per shell. A **tracked** row, of a variable the shell takes from its environment or exports as it starts (PATH, PWD, OLDPWD, SHLVL, `_`, zsh's CDPATH and HOME), says what the shell does to it as it starts (its **start rule**), at a write (stores the text, or replaces it with its own), in the environment of each command it runs (what the scope gives, the program's path, or SHLVL less one), and at `cd` (keeps the export or exports it). Every other row (its build, its process, the time, its counters, its prompts: bash's RANDOM and BASH_VERSION, zsh's PPID and USERNAME) is **untracked**: set to a value the walk does not know, exported only where the environment gave it and then maybe, and unknown after a write. sh takes the join of bash's and dash's rows. `src/maintained.ts`; ADR 0010, #8846 amendment and amendment of 2026-12-18.
 _Avoid_: Special variable, dynamic variable (bash's word for those it computes as a word reads them)
 
 **Variable** (of the scope):
