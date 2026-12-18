@@ -12,7 +12,10 @@ import { scopedRule } from '../authoring/scoped-rule.ts';
 import { isRecord } from '../unknown-values.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 
-/** The packages whose declarations a host applies (schema-drift ADR 0007). */
+/**
+ * The packages whose declarations a store gives to the provision() of
+ * @zukhruf/database (root ADR 0016).
+ */
 const DRIFT_PACKAGES = new Set([
   '@zukhruf/schema-drift',
   '@zukhruf/sqlite-drift',
