@@ -37,6 +37,8 @@ jobs:
       id-token: write
     # The release restores the npm cache but never writes one.
     cache-mode: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       # The tags come with the history: Nx counts the commits since the newest
       # release tag that the pushed commit holds.
@@ -78,8 +80,67 @@ jobs:
         with:
           version: ${{ steps.version.outputs.version }}
 
+      # A package whose published files only a Mac builds (tag
+      # release:darwin) is left to release-darwin.
       - name: Publish
         if: steps.version.outputs.version != ''
         uses: $/.github/actions/nx-release-publish
         with:
           token: ${{ secrets.NPM_ACCESS_TOKEN }}
+          projects: '*,!tag:release:darwin'
+
+  # Publishes the packages whose published files a Mac builds, such as the
+  # Swift helper of @zukhruf/powerd (packages/macos/powerd/docs/adr/0005), at
+  # the version that release tagged. As biome's release, only these packages
+  # wait for a Mac: when none comes, the other packages are out already, and
+  # the Release run of a later push publishes what is still absent here.
+  release-darwin:
+    needs: release
+    if: needs.release.outputs.version != ''
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    cache-mode: read
+    steps:
+      - name: Checkout the pushed commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up the workspace
+        uses: $/.github/actions/setup-workspace
+        with:
+          registry-url: https://registry.npmjs.org/
+
+      - name: Set up Zig
+        uses: $/.github/actions/setup-zig
+
+      - name: Verify npm authentication
+        run: npm whoami
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_ACCESS_TOKEN }}
+
+      # The release job tagged this commit, so the action writes that tag's
+      # version again (tagged 'true').
+      - name: Version the pushed commit
+        id: version
+        uses: $/.github/actions/nx-release-version
+
+      - name: Build the native helpers
+        run: npx nx run-many -t helper --projects=tag:release:darwin
+
+      # A package must never reach npm without a file that its exports name.
+      - name: Check that each package packs every file of its exports
+        run: |
+          roots=$(npx nx show projects --projects=tag:release:darwin --json | jq -r '.[]' | while read -r project; do npx nx show project "$project" --json | jq -r .root; done)
+          node .github/actions/nx-release-publish/packs-every-export.mjs $roots
+
+      - name: Publish
+        uses: $/.github/actions/nx-release-publish
+        with:
+          token: ${{ secrets.NPM_ACCESS_TOKEN }}
+          projects: tag:release:darwin

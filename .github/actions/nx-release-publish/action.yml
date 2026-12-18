@@ -5,6 +5,10 @@ inputs:
   token:
     description: The npm token that publishes, given to npm as NODE_AUTH_TOKEN.
     required: true
+  projects:
+    description: The release projects to publish, as an Nx project pattern such as '*,!tag:release:darwin' (the --projects syntax). A job whose runner cannot build some packages publishes the others, and another job on a runner that can publishes the rest.
+    required: false
+    default: '*'
 
 runs:
   using: composite
@@ -13,5 +17,6 @@ runs:
       shell: bash
       env:
         NODE_AUTH_TOKEN: ${{ inputs.token }}
+        PROJECTS: ${{ inputs.projects }}
         NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
       run: node --input-type=module - < "$GITHUB_ACTION_PATH/publish.mjs"

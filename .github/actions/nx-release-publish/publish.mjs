@@ -33,6 +33,7 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 import { readNxJson } from 'nx/src/config/nx-json.js';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils.js';
 import { createProjectGraphAsync } from 'nx/src/project-graph/project-graph.js';
+import { findMatchingProjects } from 'nx/src/utils/find-matching-projects.js';
 
 const pollEvery = 15_000;
 const waitAtMost = 10 * 60_000;
@@ -50,8 +51,14 @@ if (error) throw new Error(`The release config is invalid: ${error.code}`);
 const npmConfig = JSON.parse(
   execFileSync('npm', ['config', 'list', '--json'], { encoding: 'utf8' }),
 );
+// The projects input picks a part of the release, for a runner that builds
+// only that part (powerd ADR 0005).
+const selected = new Set(
+  findMatchingProjects((process.env.PROJECTS ?? '*').split(','), graph.nodes),
+);
 const releases = Object.values(nxReleaseConfig.groups)
   .flatMap((group) => group.projects)
+  .filter((project) => selected.has(project))
   .map((project) => {
     const { name, version } = JSON.parse(
       readFileSync(

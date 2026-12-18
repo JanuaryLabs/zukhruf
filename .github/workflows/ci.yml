@@ -458,7 +458,9 @@ jobs:
   darwin:
     needs: plan
     if: needs.plan.outputs.darwin == 'true'
-    runs-on: macos-latest
+    # macOS 27 with Xcode 27: macos-latest is macOS 26, and the native macOS
+    # code targets the newest macOS only (powerd's helper builds for macOS 27).
+    runs-on: xcode-27
     timeout-minutes: 30
     environment: *nx-cache-environment
     steps:
