@@ -519,11 +519,11 @@ class LockServerWarning extends Error {
 - [ADR 0045](./docs/adr/0045-a-first-come-lock-store-counts-the-callers-that-wait-behind-the-holder-of-a-key.md): a first-come lock store counts the callers that wait behind the holder of a key.
 - [ADR 0046](./docs/adr/0046-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md): the socket of a directory is a plain pipe named by a hash of the folder.
 - [ADR 0047](./docs/adr/0047-a-sql-server-session-may-log-in-at-its-first-statement-and-the-lease-then-ends-on-the-holder-first.md): a SQL Server session may log in at its first statement, and the lease then ends on the holder first (amended by ADR 0050).
-- [ADR 0048](./docs/adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md): a database lock store takes a database that the host built, and provisions its objects at its first operation (accepted, not built yet: [the paper](./docs/paper/README.md)).
-- [ADR 0049](./docs/adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md): a Postgres lock store takes the session of each key from its database (accepted, not built yet).
-- [ADR 0050](./docs/adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md): a SQL Server lock store runs each statement on the queryable of its database (accepted, not built yet).
+- [ADR 0048](./docs/adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md): a database lock store takes a database that the host built, and provisions its objects at its first operation (built, #9184: [the paper](./docs/paper/README.md)).
+- [ADR 0049](./docs/adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md): a Postgres lock store takes the session of each key from its database (built, #9184).
+- [ADR 0050](./docs/adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md): a SQL Server lock store runs each statement on the queryable of its database (built, #9184).
 - [ADR 0051](./docs/adr/0051-mysqlstore-mariadbstore-and-sqlitestore-stay-outside-zukhruf-database.md): `MysqlStore`, `MariadbStore` and `SqliteStore` stay outside `@zukhruf/database`.
-- [ADR 0052](./docs/adr/0052-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md): hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest (accepted, not built yet).
+- [ADR 0052](./docs/adr/0052-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md): hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest (built, #9184: the migration `move-mutex-database-stores-to-database` of `@zukhruf/nx` 0.8.670).
 
 **Copied code**: [Code that is in two places](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
