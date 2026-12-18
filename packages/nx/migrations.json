@@ -191,9 +191,9 @@
       "implementation": "./dist/migrations/update-0-8-659/move-sql-drivers-to-subpaths.js"
     },
     "remove-hono-variables-of-zukhruf-evlog": {
-      "version": "0.8.659",
+      "version": "0.8.660",
       "description": "@zukhruf/evlog/hono declares the log and requestId variables of Hono's ContextVariableMap beside requestLogging(), as Hono's own middlewares declare theirs, so node-app's logging.ts writes no declare module 'hono' block (#9225); a host's own declaration of either member duplicates the package's, and one of another type, such as log?, fails TS2717 against it. In each TypeScript file whose nearest package.json declares @zukhruf/evlog: the log and requestId members of interface ContextVariableMap in a declare module 'hono' block go, whatever type they declare, with the comments above them; an interface left empty goes, a block left empty goes with the comments above it, and a file left with nothing goes; an import binding that only those members read goes, such as EvlogVariables of evlog/hono and RequestIdVariables of hono/request-id, and the import with its last binding. The other members stay. A project of which no file imports @zukhruf/evlog/hono, whose declaration would then not apply, a file that would stop being a module, and a default or namespace import that only those members read stay, each logged with its file, its line and the step to take by hand. Each removal is logged.",
-      "implementation": "./dist/migrations/update-0-8-659/remove-hono-variables-of-zukhruf-evlog.js"
+      "implementation": "./dist/migrations/update-0-8-660/remove-hono-variables-of-zukhruf-evlog.js"
     }
   },
   "packageJsonUpdates": {
