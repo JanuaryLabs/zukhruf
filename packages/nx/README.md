@@ -580,13 +580,13 @@ Nx gives a file to the deepest project root above it. The root docs (`docs/`, `R
 
 The root gets one target for each `targetName` of the `@nx/eslint/plugin` entries, `lint` by default:
 
-| Key         | Value                                                                                                                                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `command`   | `eslint .` with one `--ignore-pattern` for each line of the root `.gitignore` and `.nxignore`, as `includeIgnoreFile` of `@eslint/compat` converts it, then one `--ignore-pattern=<root>/` for each other project root, a root inside another root too |
-| `cwd`       | `.`                                                                                                                                                                                                                                                    |
-| `cache`     | `true`, with no outputs                                                                                                                                                                                                                                |
-| `inputs`    | `default`, the packages of `@zukhruf/eslint`, the `test.json` of `@zukhruf/nx`, each root flat config, and `eslint`                                                                                                                                    |
-| `dependsOn` | none: the root gets no `lint:overrides`, because its bin would check every project under the root again                                                                                                                                                |
+| Key         | Value                                                                                                                                                                                                                                                       |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`   | `eslint .` with one `--ignore-pattern` for each line of the root `.gitignore` and `.nxignore`, as `includeIgnoreFile` of `@eslint/config-helpers` reads it, then one `--ignore-pattern=<root>/` for each other project root, a root inside another root too |
+| `cwd`       | `.`                                                                                                                                                                                                                                                         |
+| `cache`     | `true`, with no outputs                                                                                                                                                                                                                                     |
+| `inputs`    | `default`, the packages of `@zukhruf/eslint`, the `test.json` of `@zukhruf/nx`, each root flat config, and `eslint`                                                                                                                                         |
+| `dependsOn` | none: the root gets no `lint:overrides`, because its bin would check every project under the root again                                                                                                                                                     |
 
 Thus `nx affected -t lint` lints a change to a root doc or a workflow, and `nx run <root name>:lint` lints all of them.
 
