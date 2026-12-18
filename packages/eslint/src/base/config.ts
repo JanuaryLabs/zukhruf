@@ -1,6 +1,6 @@
 import js from '@eslint/js';
 import functional from 'eslint-plugin-functional';
-import importX from 'eslint-plugin-import-x';
+import importX, { createNodeResolver } from 'eslint-plugin-import-x';
 import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -204,12 +204,12 @@ export const base: Concept = {
       {
         // ESM resolves a relative path as written, and TypeScript refuses an
         // extensionless relative import in a published .d.ts under nodenext
-        // (TS2835), so every consumer of the package breaks. `./x.js` and
-        // `./x.ts` both pass. A `#` subpath import is skipped: its target in
-        // package.json `imports` carries the extension. CommonJS require()
-        // adds the extension itself.
+        // (TS2835), so every consumer of the package breaks. A JavaScript
+        // file names the file it imports. A `#` subpath import is skipped:
+        // its target in package.json `imports` carries the extension.
+        // CommonJS require() adds the extension itself.
         name: 'zukhruf/base/import-extensions',
-        files: SOURCE,
+        files: JAVASCRIPT,
         ignores: COMMONJS,
         rules: {
           'import-x/extensions': [
@@ -220,6 +220,52 @@ export const base: Concept = {
               pathGroupOverrides: [
                 { pattern: '#*', action: 'ignore' },
                 { pattern: '#*/**', action: 'ignore' },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        // A relative import in TypeScript names the .ts or .tsx file, as
+        // Node.js runs it and tsc's rewriteRelativeImportExtensions emits it,
+        // so `./x.js` and an extensionless `./x` are reported. The resolver
+        // maps `./x.js` to x.ts, so --fix rewrites both to `./x.ts`. A package
+        // subpath (`@scope/pkg/sub.js`) names a file of its dist and keeps
+        // .js, and so does a relative path into a dist folder; a `#`
+        // subpath import is skipped as above. A warning until the
+        // repos name the .ts file (ADR 0024, #9314).
+        name: 'zukhruf/base/import-extensions-typescript',
+        files: TYPESCRIPT,
+        ignores: COMMONJS,
+        settings: {
+          'import-x/resolver-next': [
+            createNodeResolver({
+              extensions: ['.ts', '.tsx', '.js', '.mjs', '.json'],
+              extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
+            }),
+          ],
+        },
+        rules: {
+          'import-x/extensions': [
+            'warn',
+            'ignorePackages',
+            {
+              checkTypeImports: true,
+              fix: true,
+              pattern: { js: 'never', ts: 'always', tsx: 'always' },
+              pathGroupOverrides: [
+                { pattern: '#*', action: 'ignore' },
+                { pattern: '#*/**', action: 'ignore' },
+                { pattern: '@*/**', action: 'ignore' },
+                { pattern: '[!.]*/**', action: 'ignore' },
+                // A relative path into a dist folder names built JavaScript,
+                // as a type test of the published output imports it.
+                // minimatch's ** never matches a `..` segment, so the
+                // pattern spells up to six of them.
+                {
+                  pattern: '{.,..}{,/..}{,/..}{,/..}{,/..}{,/..}/**/dist/**',
+                  action: 'ignore',
+                },
               ],
             },
           ],
