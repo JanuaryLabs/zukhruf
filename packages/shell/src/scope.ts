@@ -221,13 +221,12 @@ function startVariable(
 // environment gives (`env -i bash -c 'exec env'` prints PWD and SHLVL; probed in a root
 // with an empty /etc, bash 5.3.9, sh as bash, zsh 5.9.1 -f, dash 0.5.13). SHLVL counts the
 // shells, `_` names the program that runs, and the walk knows neither. bash's `_` is
-// exported only as its environment gives it (see maintained.ts). mksh was not probed.
+// exported only as its environment gives it (see maintained.ts).
 function startExports(
   variant: ShellVariant,
   values: Map<string, EnvironmentValue>,
   exports: Map<string, EnvironmentValue>,
 ): void {
-  if (variant === 'mksh') return;
   const unknown: EnvironmentValue = { kind: 'unknown' };
   exports.set('PWD', unknown);
   for (const name of variant === 'zsh' ? ['SHLVL', '_'] : ['SHLVL']) {
@@ -259,7 +258,7 @@ export function startScope(
   parent: ExecutionEnvironment | null,
 ): Scope {
   // bash, and sh as bash in POSIX mode, declare each function the environment exports,
-  // whose body the walk does not read; zsh and mksh keep it as a variable.
+  // whose body the walk does not read; zsh keeps it as a variable.
   const imports = variant === 'bash' || variant === 'posix';
   const imported = new Map<string, OnPaths>();
   const exports = new Map<string, EnvironmentValue>();
@@ -278,16 +277,11 @@ export function startScope(
   // A shell starts with IFS set to the default, whatever the environment holds, and `export
   // IFS` exports it (bash 5.3, zsh 5.9.1). bash and sh keep an IFS the environment gives
   // exported, with the default value; zsh keeps its own unexported and passes the
-  // environment's on. mksh was not probed: its IFS and what it passes on are not known.
+  // environment's on.
   const ifs = exports.get('IFS');
   exports.delete('IFS');
   const values = new Map<string, EnvironmentValue>(exports);
-  values.set(
-    'IFS',
-    ifs !== undefined && variant === 'mksh'
-      ? { kind: 'unknown' }
-      : { kind: 'set', value: DEFAULT_IFS },
-  );
+  values.set('IFS', { kind: 'set', value: DEFAULT_IFS });
   if (ifs !== undefined && imports) exports.set('IFS', ifs);
   // The shell sets PWD to its folder (`cwd`, the path the system gives, as getcwd does),
   // but keeps the environment's PWD where that names the same folder through a symlink,

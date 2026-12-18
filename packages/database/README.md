@@ -24,7 +24,7 @@ import { open } from '@zukhruf/sqlite-open';
 
 new SqliteDatabase(open(path));
 new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'app' });
-new SqlServerDatabase(new SqlServerDataSource(login), { schema: 'dbo' });
+new SqlServerDatabase(new MssqlDataSource(login), { schema: 'dbo' });
 ```
 
 Each subpath imports only its own driver library, so a host that builds a `SqliteDatabase` never loads `mssql`, `pg` or `postgres` (#8919).

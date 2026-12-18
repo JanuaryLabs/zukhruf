@@ -36,11 +36,11 @@ void test.each(
         );
         const mssql: typeof import('./index.ts') = await import(driver);
         const quoted = sqlserver.quoteIdentifier('a]b');
-        const unused = new mssql.SqlServerDataSource({
+        const unused = new mssql.MssqlDataSource({
           server: 'localhost',
         });
         await unused[Symbol.asyncDispose]();
-        await using source = new mssql.SqlServerDataSource({
+        await using source = new mssql.MssqlDataSource({
           server: 'localhost',
         });
         const query = await source.query('SELECT 1', {}).then(

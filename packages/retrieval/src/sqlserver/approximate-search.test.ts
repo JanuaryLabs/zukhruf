@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServerError } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -29,7 +29,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query(
       `
       CREATE TABLE docs_passages (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);

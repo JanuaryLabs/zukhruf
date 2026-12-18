@@ -171,13 +171,11 @@ function dashSet(
   return changed;
 }
 
-// `set` in bash, in sh (bash in POSIX mode or dash) and in mksh. In sh a `set` one of the
-// two shells refuses ends that shell, as a special builtin's error does in POSIX mode,
-// so the other one's options are the ones the line runs on with. mksh was not probed: a
-// letter or name it may not have is passed over.
+// `set` in bash and in sh (bash in POSIX mode or dash). In sh a `set` one of the two
+// shells refuses ends that shell, as a special builtin's error does in POSIX mode, so the
+// other one's options are the ones the line runs on with.
 export function setCommand(options: ShellOptions, words: Words): ShellOptions {
   if (options.variant === 'zsh') return zshSet(options, words);
-  if (options.variant === 'mksh') return mkshSet(options, words);
   const bash = bashSet(options, words);
   if (options.variant === 'bash') return bash === 'refused' ? options : bash;
   const dash = dashSet(options, words);
@@ -185,36 +183,18 @@ export function setCommand(options: ShellOptions, words: Words): ShellOptions {
   return bash;
 }
 
-function mkshSet(options: ShellOptions, words: Words): ShellOptions {
-  let changed = options;
-  for (let at = 1; at < words.length; at += 1) {
-    const word = words[at];
-    if (word === null) return forgetOptions(changed);
-    if (word === undefined || !/^[-+][^-+]/.test(word)) break;
-    const on = word.startsWith('-');
-    for (const letter of word.slice(1)) {
-      changed = setLetter(changed, letter, on);
-      if (letter !== 'o') continue;
-      at += 1;
-      const name = words[at];
-      if (name !== undefined) changed = setNamed(changed, name, on);
-    }
-  }
-  return changed;
-}
-
 // bash's shopt: getopt "psuoq" reads its flags up to the first word that is no flag, and
 // every word after them is a name (shopt.def; probed: `shopt -s cdable_vars -q` sets
 // cdable_vars and calls -q a bad name). A flag it does not take, or -s with -u, changes
-// nothing; a name it does not have is passed over. With -o the names are set's. zsh and
-// mksh have no shopt.
+// nothing; a name it does not have is passed over. With -o the names are set's. zsh has
+// no shopt.
 const SHOPT: Grammar = { short: 'psuoq', long: [], permute: false };
 
 export function shoptCommand(
   options: ShellOptions,
   words: Words,
 ): ShellOptions {
-  if (options.variant === 'zsh' || options.variant === 'mksh') return options;
+  if (options.variant === 'zsh') return options;
   const flags = read(SHOPT, words);
   if (flags === 'unknown') return forgetOptions(options);
   if (flags.kind === 'unknown-option') return options;
@@ -394,7 +374,7 @@ export interface ShellFlags {
 // does. Each is null where a word the walk does not know may set it (bash(1) INVOCATION;
 // probed on bash 5.3.9 and zsh 5.9.1). Whether it runs privileged is an option (see
 // options.ts).
-export type Starts = BashStarts | ShStarts | ZshStarts | MkshStarts;
+export type Starts = BashStarts | ShStarts | ZshStarts;
 
 interface ShellStarts {
   readonly login: boolean | null;
@@ -419,10 +399,6 @@ export interface ZshStarts extends ShellStarts {
   readonly variant: 'zsh';
 }
 
-export interface MkshStarts extends ShellStarts {
-  readonly variant: 'mksh';
-}
-
 type Change = (options: ShellOptions) => ShellOptions;
 
 // The Starts of `variant` from what the flags gave.
@@ -442,8 +418,6 @@ function starts(
         noprofile: bash.noprofile,
       };
     case 'zsh':
-      return { variant, ...shell };
-    case 'mksh':
       return { variant, ...shell };
   }
 }
@@ -613,13 +587,11 @@ export function shellFlags(
   };
 }
 
-// The array that zsh's and mksh's `set -A NAME WORD…` writes: NAME holds the words after
-// it, and with `+A` they replace only its first elements (see ElementsWrite); an -s
-// before it sorts them, in an order the walk leaves unknown (zsh 5.9.1 bin_set, mksh R59c
-// c_set; probed: `set -sA x c b a` holds a b c). zsh's -A ends the options, so each word
-// after NAME is an element (probed: `set -A x -e b` holds -e b and leaves -e off); mksh
-// reads options up to `--` or the first word that is none (probed: `set -A x -e b` holds
-// b and turns -e on, `set -A x -- -a b` holds -a b).
+// The array that zsh's `set -A NAME WORD…` writes: NAME holds the words after it, and
+// with `+A` they replace only its first elements (see ElementsWrite); an -s before it
+// sorts them, in an order the walk leaves unknown (zsh 5.9.1 bin_set; probed: `set -sA x
+// c b a` holds a b c). -A ends the options, so each word after NAME is an element
+// (probed: `set -A x -e b` holds -e b and leaves -e off).
 export interface ArraySet {
   readonly name: string;
   readonly how: 'replace' | 'initial';
@@ -632,18 +604,14 @@ export function arraySet(
   variant: ShellVariant,
   words: Words,
 ): ArraySet | 'unknown' | null {
-  if (variant !== 'zsh' && variant !== 'mksh') return null;
+  if (variant !== 'zsh') return null;
   let array: { name: string | null; how: ArraySet['how'] } | null = null;
   let sorted = false;
   let at = 1;
   for (; at < words.length; at += 1) {
     const word = words[at] ?? null;
-    if (array !== null && variant === 'zsh') break;
+    if (array !== null) break;
     if (word === null) return 'unknown';
-    if (word === '--' && variant === 'mksh') {
-      at += 1;
-      break;
-    }
     if (!/^[-+]./.test(word)) break;
     for (let i = 1; i < word.length; i += 1) {
       const letter = word[i]!;

@@ -205,8 +205,6 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
   ['dash', 'posix'],
   ['ash', 'posix'],
   ['zsh', 'zsh'],
-  ['ksh', 'mksh'],
-  ['mksh', 'mksh'],
   ['fish', 'bash'],
 ]);
 // The shells whose language the walk does not read: the login shells of nixpkgs (a
@@ -220,9 +218,11 @@ const UNREAD_SHELLS = new Set([
   'elvish',
   'es',
   'ion',
+  'ksh',
   'ksh88',
   'ksh93',
   'loksh',
+  'mksh',
   'mrsh',
   'murex',
   'nsh',
@@ -516,11 +516,10 @@ const optionVariables = (scope: Scope): OptionVariables => ({
   path: scope.variables.get('path'),
 });
 
-// Whether the last command of a pipe runs in this shell: always in zsh, never in mksh,
-// and in bash as `shopt lastpipe` says.
+// Whether the last command of a pipe runs in this shell: always in zsh, and in bash as
+// `shopt lastpipe` says.
 function lastpipeState(options: ShellOptions): boolean | null {
   if (options.variant === 'zsh') return true;
-  if (options.variant === 'mksh') return false;
   return options.lastpipe;
 }
 
@@ -2349,13 +2348,11 @@ const POSIX_SPECIAL = [
 ];
 
 // The builtins each shell finds before a function of the same name, as probed: bash in
-// POSIX mode (sh) and dash 0.5.13 find each special builtin first, mksh R59c those and
-// local, zsh 5.9 the clauses export, readonly, typeset, local and declare, and bash 5.3
-// none.
+// POSIX mode (sh) and dash 0.5.13 find each special builtin first, zsh 5.9 the clauses
+// export, readonly, typeset, local and declare, and bash 5.3 none.
 const BUILTINS_FIRST: ReadonlyMap<ShellVariant, ReadonlySet<string>> = new Map([
   ['bash', new Set<string>()],
   ['posix', new Set(POSIX_SPECIAL)],
-  ['mksh', new Set([...POSIX_SPECIAL, 'local'])],
   ['zsh', new Set(['export', 'readonly', 'typeset', 'local', 'declare'])],
 ]);
 
@@ -2821,8 +2818,8 @@ function* builtinCall(
 // POSIX mode, which dash is always in and bash is in as `set -o posix` or a
 // POSIXLY_CORRECT says, one of the prefix too (`posixly`; probed: `POSIXLY_CORRECT=1 G=1
 // :` keeps G in bash). dash's `local` is special too and bash's is not (probed: `f() {
-// G=1 local H; }; f; echo ${G-u}` prints 1 in dash, u in sh as bash). The `.` of zsh and
-// mksh is left to sourcePrefix.
+// G=1 local H; }; f; echo ${G-u}` prints 1 in dash, u in sh as bash). The `.` of zsh is
+// left to sourcePrefix.
 function keptPrefix(
   options: ShellOptions,
   name: string,
@@ -3125,10 +3122,8 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
   }
 }
 
-// zsh's and mksh's `set -A NAME WORD…` writes the array NAME as `NAME=(WORD…)` does (see
-// ArraySet), the arrays zsh ties to PATH and CDPATH too. With no word mksh unsets NAME
-// (probed: `x=/etc; set -A x; echo ${x-u}` prints u), which the walk, reading no
-// element of an mksh array, leaves as an empty one.
+// zsh's `set -A NAME WORD…` writes the array NAME as `NAME=(WORD…)` does (see ArraySet),
+// the arrays zsh ties to PATH and CDPATH too.
 function writeArraySet(scope: Scope, array: ArraySet | 'unknown' | null): void {
   if (array === null) return;
   if (array === 'unknown') forgetAll(scope);
@@ -3598,8 +3593,8 @@ function* trap(
 
 // Whether trap's operand `signal` names EXIT: bash takes EXIT and 0 in any case and
 // refuses SIGEXIT ("invalid signal specification", bash 5.3), and zsh takes EXIT, SIGEXIT
-// and 0 in capitals only (zsh 5.9). For dash and mksh, which the walk was not checked
-// against, another spelling of EXIT may name it (null).
+// and 0 in capitals only (zsh 5.9). For dash, which the walk was not checked against,
+// another spelling of EXIT may name it (null).
 function exitSignal(variant: ShellVariant, signal: string): boolean | null {
   if (signal === 'EXIT' || signal === '0') return true;
   if (!/^(?:SIG)?EXIT$/i.test(signal)) return false;
@@ -3868,8 +3863,7 @@ function sourceTries(
     name === undefined ||
     name === null ||
     name === '' ||
-    name.startsWith('-') ||
-    options.variant === 'mksh'
+    name.startsWith('-')
   )
     return unknown;
   const here = fromFolder(scope.cwd, name);
@@ -4157,7 +4151,7 @@ const UNKNOWN_FILES: StartupFiles = { kind: 'unknown' };
 // reads one of `paths`, which the walk cannot tell, so where more than one is there the
 // file is one it does not follow (`build`); or its build may read one of `paths` or none,
 // so where any is there the file is one it does not follow (`maybe-build`); or files the
-// walk does not follow (zsh's login and interactive files, mksh's), which are a layer in
+// walk does not follow (zsh's login and interactive files), which are a layer in
 // front of the script, as code in a file it reads that it cannot read is (ADR 0012,
 // ADR 0014).
 type StartupFile = (at: Scope) => StartupTries;
@@ -5116,8 +5110,6 @@ function argv0(flags: ShellFlags, by: ProgramCommand): ShellFlags {
             ? flags.emulation
             : null,
       };
-    case 'mksh':
-      return { ...flags, starts: { ...starts, login } };
   }
 }
 
@@ -5165,7 +5157,6 @@ const ZSHENV_PATHS = [
 //   and it is not privileged, its zshenv in ZDOTDIR or HOME, each path as the file before
 //   it left the variables; as a login or interactive shell it reads more, which the walk
 //   does not read; emulating sh or ksh it reads none of them.
-// - mksh as a login or interactive shell reads files the walk does not read.
 // - su's login shell is the user's, which the walk does not name.
 // Where a flag the walk does not know may make the shell a login, an interactive or a
 // privileged one, or the walk does not know whether bash is in POSIX mode, the files are
@@ -5194,14 +5185,11 @@ function readsAtStart(
       : [];
   // A file a privileged shell skips, unknown where it may be privileged and names one.
   const unprivileged = (file: StartupFile): StartupFile[] => {
-    if (options.variant === 'mksh' || options.privileged === false)
-      return [file];
+    if (options.privileged === false) return [file];
     if (options.privileged) return [];
     return [namedUnknown(file)];
   };
   switch (starts.variant) {
-    case 'mksh':
-      return login || interactive ? files(notFollowed) : NO_FILES;
     case 'zsh': {
       if (flags.emulation === null) return UNKNOWN_FILES;
       if (flags.emulation === 'sh' || flags.emulation === 'ksh')

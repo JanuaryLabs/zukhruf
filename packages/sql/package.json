@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/sql",
   "version": "0.8.70",
-  "description": "A SQL Server client on mssql, with a signal on each call and a class per error kind; the ports that the stores of zukhruf call to run SQL; adapters of the Postgres port over postgres.js and pg; and quoteIdentifier for SQL Server, Postgres and SQLite.",
+  "description": "Driver-free SQL Server and Postgres ports for the zukhruf stores (a queryable, a data source that reserves one connection, error classes); MssqlDataSource on mssql; adapters over postgres.js and pg; quoteIdentifier for SQL Server, Postgres and SQLite.",
   "license": "MIT",
   "repository": {
     "type": "git",

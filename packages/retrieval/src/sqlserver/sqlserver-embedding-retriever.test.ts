@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
@@ -73,7 +73,7 @@ const emulation = await SqlServer.emulation({ environment: process.env });
 // then have no key: a key in that collation refuses ids that differ only in
 // case (error 2627).
 async function contract(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
   rows: readonly Row[],
   {
     schema = 'dbo',
@@ -128,7 +128,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     // `B` sorts before `a` in binary order, as SQLite and JavaScript sort ids,
     // and after it in the case-insensitive collation of the server.
     await contract(source, [
@@ -194,7 +194,7 @@ test(
     // Arrange: `a` and `A` are one id in the collation of the columns, and `B`
     // sorts after `a` in it.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(
       source,
       [
@@ -246,7 +246,7 @@ test(
   async () => {
     // Arrange: passage i is less like the query as i grows.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(
       source,
       Array.from({ length: 12 }, (_, i) => ({
@@ -289,7 +289,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const otherModel = embeddingModel(
       { q: [1, 0, 0, 0] },
@@ -357,7 +357,7 @@ test(
     // Arrange: `test/Mini` sorts before `test/large` in binary order, and after
     // it in the case-insensitive collation of the server.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], model: 'test/large (4 dimensions)' },
       { id: 'b', vector: [1, 0, 0, 0], model: 'test/Mini (4 dimensions)' },
@@ -397,7 +397,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const query = embeddingModel({ q: [1, 0] });
     const sent: string[] = [];
@@ -446,7 +446,7 @@ test(
     // dimensions, and a third identity differs from the query's only in case,
     // which the case-insensitive collation of the server would call equal.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'other', vector: [1, 0, 0, 0], model: 'test/large (4 dimensions)' },
       { id: 'upper', vector: [1, 0, 0, 0], model: 'TEST/MINI (4 dimensions)' },
@@ -481,7 +481,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], model: 'text-embedding-3-small' },
     ]);
@@ -541,7 +541,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, []);
     const query = embeddingModel({ q: [1, 0, 0, 0] });
     const retriever = new SqlServerEmbeddingRetriever({
@@ -577,7 +577,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const query = embeddingModel({});
     const retriever = new SqlServerEmbeddingRetriever({
@@ -611,7 +611,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a', vector: [3, 0, 0, 0] },
       { id: 'b', vector: [0.5, -0.25, 1, 2] },
@@ -660,7 +660,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'y', vector: [0, 1, 0, 0] },
@@ -723,7 +723,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'xy', vector: [1, 1, 0, 0] },
@@ -786,7 +786,7 @@ test(
     // Query i points from x toward y as i grows, so each query has its own
     // scores, and a query that got the vector of another would show.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'x', vector: [1, 0, 0, 0] },
       { id: 'y', vector: [0, 1, 0, 0] },
@@ -860,7 +860,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const before = embeddingModel({ q: [1, 0, 0, 0] });
     const controller = new AbortController();
@@ -915,7 +915,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       {
         id: 'a',
@@ -1042,7 +1042,7 @@ test(
   async () => {
     // Arrange: 12 passages of another product rank above the 2 of the filter.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       ...Array.from({ length: 12 }, (_, i) => ({
         id: `other${String(i).padStart(2, '0')}`,
@@ -1091,7 +1091,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       {
         id: 'a',
@@ -1209,7 +1209,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], product: 'vault' },
     ]);
@@ -1271,7 +1271,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
@@ -1333,7 +1333,7 @@ test(
     // Arrange: names that need quoting, and metadata columns with the names of
     // the cells beside the passage in the search.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query(
       `
     CREATE TABLE [docs ]]passages]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400), seq INT, start INT, [end] INT, text NVARCHAR(MAX), distance NVARCHAR(10), vector NVARCHAR(10), passage NVARCHAR(10), query NVARCHAR(10));
@@ -1382,7 +1382,7 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages and vectors of its own.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'dbo-a', vector: [1, 0, 0, 0] }]);
     // CREATE SCHEMA is the only statement of its batch.
     await source.query('CREATE SCHEMA rag', {});
@@ -1447,8 +1447,8 @@ test(
     // Arrange: both stores exist before either retriever, and their rows differ.
     await using first = await server().database();
     await using second = await server().database();
-    await using firstSource = new SqlServerDataSource(first.config);
-    await using secondSource = new SqlServerDataSource(second.config);
+    await using firstSource = new MssqlDataSource(first.config);
+    await using secondSource = new MssqlDataSource(second.config);
     await contract(firstSource, [{ id: 'first-a', vector: [1, 0, 0, 0] }]);
     await contract(secondSource, [{ id: 'second-a', vector: [1, 0, 0, 0] }]);
     const firstStore = new SqlServerPassageStore({
@@ -1504,7 +1504,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       {
         id: 'a',
@@ -1591,7 +1591,7 @@ test(
     // Arrange
     const refused = new TypeError('A passage has no draft flag');
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a', vector: [1, 0, 0, 0], year: 2024, draft: false },
       { id: 'b', vector: [0, 1, 0, 0], year: 2025 },
@@ -1640,7 +1640,7 @@ test(
   async () => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'x', vector: [1, 0, 0, 0] }]);
     const signals: (AbortSignal | undefined)[] = [];
     const host = source;
@@ -1699,7 +1699,7 @@ void test.each(
       async () => {
         // Arrange: the scores are 1, 0.5, 0 and -1 for the query.
         await using database = await server().database();
-        await using source = new SqlServerDataSource(database.config);
+        await using source = new MssqlDataSource(database.config);
         await contract(source, [
           { id: 'a', vector: [3, 0, 0, 0] },
           { id: 'b', vector: [1, 1, 1, 1] },
@@ -1848,7 +1848,7 @@ test(
       b: [0, 1, 0, 0],
     });
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'a', vector: [1, 0, 0, 0] }]);
     const retriever = new SqlServerEmbeddingRetriever({
       search: new ExactSearch(
@@ -1885,7 +1885,7 @@ test(
 // tags. The column is platform setup: a store only reads metadata columns,
 // and elt stores an array column as a json array.
 async function tagged(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
   rows: readonly (Row & { readonly tags: string | null })[],
 ): Promise<
   SqlServerPassageVectors<{ readonly tags: readonly string[] | null }>
@@ -1911,7 +1911,7 @@ async function tagged(
 }
 
 // The passage vectors of the contract, whose metadata is read as is.
-const vectorsOver = (source: SqlServerDataSource) =>
+const vectorsOver = (source: MssqlDataSource) =>
   new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
       queryable: source,
@@ -1927,7 +1927,7 @@ test(
   async () => {
     // Arrange: m heads x and y; n is in x behind m; o heads z.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'm', vector: [1, 0, 0, 0], tags: '["x","y"]' },
       { id: 'n', vector: [1, 1, 0, 0], tags: '["x"]' },
@@ -1967,7 +1967,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'a', vector: [1, 0, 0, 0], tags: null },
       { id: 'b', vector: [1, 1, 0, 0], tags: '[]' },
@@ -2021,7 +2021,7 @@ test(
     // Arrange: p and q share the year 2025, r and s have 2024; p holds the
     // number 3, q the text "3", r "x" and s "X".
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'p', vector: [1, 0, 0, 0], year: 2025 },
       { id: 'q', vector: [1, 1, 0, 0], year: 2025 },
@@ -2089,7 +2089,7 @@ test(
   async () => {
     // Arrange: sources A and B each hold two passages.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a1', source: 'A', seq: 0, vector: [1, 0, 0, 0] },
       { id: 'a2', source: 'A', seq: 1, vector: [1, 1, 1, 1] },
@@ -2137,7 +2137,7 @@ test(
   async () => {
     // Arrange: in source A the passage at seq 0 is not the best.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a0', source: 'A', seq: 0, vector: [0, 1, 0, 0] },
       { id: 'a1', source: 'A', seq: 1, vector: [1, 0, 0, 0] },
@@ -2199,7 +2199,7 @@ test(
   async () => {
     // Arrange: A heads with 1, B with about 0.707, C with 0.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'a1', source: 'A', vector: [1, 0, 0, 0] },
       { id: 'b1', source: 'B', vector: [1, 1, 0, 0] },
@@ -2232,7 +2232,7 @@ test(
   async () => {
     // Arrange: A holds a1 and 3 more; B holds b1 and b2.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: null },
       { id: 'a2', source: 'A', vector: v08, tags: null },
@@ -2304,7 +2304,7 @@ test(
     // Arrange: for the first query m heads x and y, o heads z; for the second
     // n heads x, o heads y and z, so m is a member of n and of o.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'm', vector: v10, tags: '["x","y"]' },
       { id: 'n', vector: v08, tags: '["x"]' },
@@ -2358,7 +2358,7 @@ test(
     // Arrange: S1 and S2 are of p, so s1a heads S2 too; s2b of S2 is of q,
     // so it falls under s1a, not under s3a, the head of q.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 's1a', source: 'S1', vector: v10, tags: '["p"]' },
       { id: 's1b', source: 'S1', vector: v06, tags: '["p"]' },
@@ -2414,7 +2414,7 @@ test(
   async () => {
     // Arrange: every passage is of A; a1 heads it with p.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: '["p"]' },
       { id: 'a2', source: 'A', vector: v08, tags: '["p"]' },
@@ -2464,7 +2464,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = await tagged(source, [
       { id: 'a1', source: 'A', vector: v10, tags: null },
       { id: 'a2', source: 'A', vector: v08, tags: '["q"]' },

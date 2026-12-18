@@ -1,11 +1,9 @@
 import { test } from 'node:test';
 
-import { errorsPackage, errorsTsconfig } from '../testing/errors-package.ts';
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
+import { errorsWorkspace } from '../testing/errors-package.ts';
 import { typedRuleTester } from '../testing/rule-tester.ts';
 import rule from './unique-error-name.ts';
 
-const pool = JSON.stringify({ name: '@x/pool', type: 'module' });
 const scope = `import { ErrorScope } from '@zukhruf/errors';\nexport const errors = new ErrorScope('@x/pool');\n`;
 
 /** A module of `@x/pool` that brands a leaf named `name` with the scope of `./scope.ts`. */
@@ -23,10 +21,7 @@ function leaf(name: string): string {
 
 test('a second leaf with one name in another file of the package is reported, with the file and line of the first', async () => {
   // Arrange
-  await using fixture = await fixtureWorkspace({
-    ...errorsPackage,
-    'tsconfig.json': errorsTsconfig,
-    'packages/pool/package.json': pool,
+  await using fixture = await errorsWorkspace('packages/pool', {
     'packages/pool/src/scope.ts': scope,
     'packages/pool/src/disposed.ts': leaf('DisposedError'),
     'packages/pool/src/more.ts': leaf('DisposedError'),
@@ -78,10 +73,7 @@ test('a brandFamily of a name that a brand in the same file took is reported', a
     `}`,
     ``,
   ].join('\n');
-  await using fixture = await fixtureWorkspace({
-    ...errorsPackage,
-    'tsconfig.json': errorsTsconfig,
-    'packages/pool/package.json': pool,
+  await using fixture = await errorsWorkspace('packages/pool', {
     'packages/pool/src/errors.ts': code,
   });
 
@@ -121,10 +113,7 @@ test('one name in each of two packages passes, and so does one brand of each nam
     `}`,
     ``,
   ].join('\n');
-  await using fixture = await fixtureWorkspace({
-    ...errorsPackage,
-    'tsconfig.json': errorsTsconfig,
-    'packages/pool/package.json': pool,
+  await using fixture = await errorsWorkspace('packages/pool', {
     'packages/pool/src/scope.ts': scope,
     'packages/pool/src/disposed.ts': leaf('DisposedError'),
     'packages/pool/src/closed.ts': leaf('ClosedError'),
@@ -160,10 +149,7 @@ test('a brand in a test file or a test helper does not take a name, and a brand 
     `}`,
     ``,
   ].join('\n');
-  await using fixture = await fixtureWorkspace({
-    ...errorsPackage,
-    'tsconfig.json': errorsTsconfig,
-    'packages/pool/package.json': pool,
+  await using fixture = await errorsWorkspace('packages/pool', {
     'packages/pool/src/scope.ts': scope,
     // Each sorts before src/zeta.ts, so each would take the name first.
     'packages/pool/src/a.test.ts': leaf('DisposedError'),

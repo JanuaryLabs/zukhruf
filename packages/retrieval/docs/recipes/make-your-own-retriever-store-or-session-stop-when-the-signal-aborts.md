@@ -7,7 +7,7 @@
 ## The rules
 
 1. **Pass the signal to every async call that you make.** `fetch` takes it as `signal`, and the AI SDK as `abortSignal`.
-2. **When your driver takes no signal, cancel the work on the server when the signal aborts.** The adapters of `@zukhruf/sql` do it for you: `NodePostgresQueryable` and `PostgresJsQueryable` cancel the query, and `SqlServerDataSource` calls mssql's `request.cancel()`. A queryable that you write over your own driver must do the same: node-postgres has no signal, so cancel with `pg_cancel_backend` from a second connection.
+2. **When your driver takes no signal, cancel the work on the server when the signal aborts.** The adapters of `@zukhruf/sql` do it for you: `NodePostgresQueryable` and `PostgresJsQueryable` cancel the query, and `MssqlDataSource` calls mssql's `request.cancel()`. A queryable that you write over your own driver must do the same: node-postgres has no signal, so cancel with `pg_cancel_backend` from a second connection.
 3. **Reject with `signal.reason`.** Call `signal.throwIfAborted()` after the work, in the success path and in the error path. Then the caller gets its own reason, not the driver's error ("canceling statement due to user request", `ECANCEL`).
 4. **Settle only when the work has stopped.** Do not return a connection to its pool before its cancel ended: the cancel can then stop the query of the next borrower.
 
@@ -199,9 +199,9 @@ store.get: rejected after 201 ms with TimeoutError: The operation was aborted du
 queries waiting on the lock, before the rollback: 0
 ```
 
-## Example 3: a SQL Server store over `SqlServerDataSource`
+## Example 3: a SQL Server store over `MssqlDataSource`
 
-`SqlServerDataSource` of `@zukhruf/sql` cancels the request with mssql's `request.cancel()` when its signal aborts. The program holds a table lock in a transaction of the data source, as in Example 2.
+`MssqlDataSource` of `@zukhruf/sql` cancels the request with mssql's `request.cancel()` when its signal aborts. The program holds a table lock in a transaction of the data source, as in Example 2.
 
 ```sh
 docker run -d --rm -p 1433:1433 -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Recipe-6960!' mcr.microsoft.com/mssql/server:2025-latest
@@ -212,7 +212,7 @@ SQLSERVER_HOST=localhost SQLSERVER_PORT=1433 SQLSERVER_USER=sa 'SQLSERVER_PASSWO
 import { setTimeout } from 'node:timers/promises';
 
 import { SqlServerPassageStore } from '@zukhruf/retrieval/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -222,7 +222,7 @@ const required = (name: string): string => {
 
 // The data source of @zukhruf/sql: on the abort of a query's signal it
 // cancels the request with mssql's request.cancel().
-await using dataSource = new SqlServerDataSource({
+await using dataSource = new MssqlDataSource({
   server: required('SQLSERVER_HOST'),
   port: Number(required('SQLSERVER_PORT')),
   user: required('SQLSERVER_USER'),

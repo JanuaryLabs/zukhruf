@@ -1,5 +1,4 @@
 /**
- * mvdan/sh's languages: `syntax.LangBash`, `LangPOSIX`, `LangMirBSDKorn` and
- * `LangZsh`.
+ * mvdan/sh's languages: `syntax.LangBash`, `LangPOSIX` and `LangZsh`.
  */
-export type ShellVariant = 'bash' | 'posix' | 'mksh' | 'zsh';
+export type ShellVariant = 'bash' | 'posix' | 'zsh';

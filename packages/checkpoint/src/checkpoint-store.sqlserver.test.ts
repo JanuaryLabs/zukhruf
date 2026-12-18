@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -19,7 +19,7 @@ import { inSmallHeap } from './testing/small-heap.ts';
 
 async function connected() {
   const database = await new SqlServer({ environment: process.env }).database();
-  const source = new SqlServerDataSource(database.config);
+  const source = new MssqlDataSource(database.config);
   return {
     source,
     options: database.config,
@@ -236,17 +236,17 @@ test('a stored position that is not JSON makes the claim reject with CorruptChec
   });
 });
 
-// A host's commit over SqlServerDataSource, in a process: `KEYS` values of
+// A host's commit over MssqlDataSource, in a process: `KEYS` values of
 // `SIZE` characters in one map state. The values share one string, so the
 // state itself takes one value of the heap. On 2026-12-10 the commit in
 // batches needed 24 to 32 MB of heap, whatever the number of values, and the
 // commit of all values in one statement more than 48 MB from 12 values of
 // 1 MiB on.
 const largeCommit = `
-  const { SqlServerDataSource } = await import(process.env.SQL);
+  const { MssqlDataSource } = await import(process.env.SQL);
   const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
   const { SqlServerDatabase } = await import(process.env.DATABASE);
-  const queryable = new SqlServerDataSource(JSON.parse(process.env.OPTIONS));
+  const queryable = new MssqlDataSource(JSON.parse(process.env.OPTIONS));
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
     const group = new ConsumerGroup('copy', new CheckpointStore(new SqlServerDatabase(queryable, { schema: 'dbo' })));
@@ -288,13 +288,13 @@ test('a commit of a map state larger than the heap commits in a heap of 48 MB, a
     );
 });
 
-// A host's scan over SqlServerDataSource, in a process: it reads every value
+// A host's scan over MssqlDataSource, in a process: it reads every value
 // of the map state and checks how many it read.
 const largeScan = `
-  const { SqlServerDataSource } = await import(process.env.SQL);
+  const { MssqlDataSource } = await import(process.env.SQL);
   const { CheckpointStore, ConsumerGroup } = await import(process.env.ENTRY);
   const { SqlServerDatabase } = await import(process.env.DATABASE);
-  const queryable = new SqlServerDataSource(JSON.parse(process.env.OPTIONS));
+  const queryable = new MssqlDataSource(JSON.parse(process.env.OPTIONS));
   const format = { version: 1, encode: (value) => value, decode: (version, json) => json };
   try {
     const group = new ConsumerGroup('copy', new CheckpointStore(new SqlServerDatabase(queryable, { schema: 'dbo' })));

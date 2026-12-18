@@ -12,7 +12,7 @@ import {
   SqlServerConnectionClosedError,
   SqlServerTableDoesNotExistError,
 } from '../sqlserver/index.ts';
-import { SqlServerDataSource } from './index.ts';
+import { MssqlDataSource } from './index.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
@@ -38,7 +38,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const sql =
       "SELECT n FROM (VALUES (1), (2)) AS t (n); SELECT 'later' AS word";
 
@@ -59,7 +59,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const sql = 'SELECT 1 AS n; SELECT 2 AS m; SELECT missing FROM dbo.missing';
 
     // Act
@@ -84,8 +84,8 @@ test(
     }).database();
     const reader = `
 import { parentPort, workerData } from 'node:worker_threads';
-const { SqlServerDataSource } = await import(workerData.entry);
-await using source = new SqlServerDataSource(workerData.config);
+const { MssqlDataSource } = await import(workerData.entry);
+await using source = new MssqlDataSource(workerData.config);
 let count = 0;
 for await (const row of source.stream(
   "SELECT TOP (200000) REPLICATE(N'x', 250) AS filler FROM sys.all_columns AS a CROSS JOIN sys.all_columns AS b",
@@ -123,11 +123,11 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
-    await using observer = new SqlServerDataSource(database.config);
+    await using observer = new MssqlDataSource(database.config);
     await source.query('CREATE TABLE dbo.reached (id int)', {});
 
     // Act
@@ -163,11 +163,11 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource({
+    await using source = new MssqlDataSource({
       ...database.config,
       pool: { max: 1 },
     });
-    await using observer = new SqlServerDataSource(database.config);
+    await using observer = new MssqlDataSource(database.config);
     await source.query('CREATE TABLE dbo.reached (id int)', {});
     const controller = new AbortController();
     const reason = new Error('the caller left');
@@ -200,7 +200,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query('CREATE TABLE dbo.items (id int)', {});
     let seen: unknown;
 
@@ -232,7 +232,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query('CREATE TABLE dbo.reached (id int)', {});
     await source.query('CREATE TABLE dbo.items (id int)', {});
 
@@ -262,7 +262,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     let inside: PromiseSettledResult<unknown>[] = [];
 
     // Act
@@ -292,8 +292,8 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
-    await using killer = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
+    await using killer = new MssqlDataSource(database.config);
     let killed = false;
     const gone = (spid: number, view: string) =>
       waitFor(

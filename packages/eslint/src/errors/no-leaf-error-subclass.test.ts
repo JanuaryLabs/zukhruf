@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 
-import { errorsPackage, errorsTsconfig } from '../testing/errors-package.ts';
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
+import { errorsWorkspace } from '../testing/errors-package.ts';
 import { typedRuleTester } from '../testing/rule-tester.ts';
 import rule from './no-leaf-error-subclass.ts';
 
@@ -9,20 +8,12 @@ const scope = `import { ErrorScope } from '@zukhruf/errors'; const errors = new 
 const leaf = `export class DisposedError extends Error { override readonly name = 'DisposedError'; static { errors.brand(this, 'DisposedError'); } }`;
 const family = `export abstract class PoolError extends Error { abstract override readonly name: 'JobFailedError'; static { errors.brandFamily(this, 'PoolError'); } }`;
 
-async function workspace(files: Record<string, string> = {}) {
-  return fixtureWorkspace({
-    ...errorsPackage,
-    'package.json': JSON.stringify({ name: '@x/pool', type: 'module' }),
-    'tsconfig.json': errorsTsconfig,
-    // On disk, so the tsconfig holds the case and the files it imports.
-    'src/case.ts': 'export {};\n',
-    ...files,
-  });
-}
+// On disk, so the tsconfig holds the case and the files it imports.
+const caseFile = { 'src/case.ts': 'export {};\n' };
 
 test('a subclass of a leaf in the same file is reported, as a class declaration and as a class expression', async () => {
   // Arrange
-  await using fixture = await workspace();
+  await using fixture = await errorsWorkspace('.', caseFile);
   const filename = fixture.path('src/case.ts');
   const leafSubclass = [
     { messageId: 'leafSubclass', data: { leaf: 'DisposedError' } },
@@ -53,7 +44,8 @@ test('a subclass of a leaf in the same file is reported, as a class declaration 
 
 test('a subclass of a leaf that another file of the program declares is reported, by a named, a renamed and a namespace import', async () => {
   // Arrange
-  await using fixture = await workspace({
+  await using fixture = await errorsWorkspace('.', {
+    ...caseFile,
     'src/errors.ts': `${scope} ${leaf}\n`,
   });
   const filename = fixture.path('src/case.ts');
@@ -87,7 +79,7 @@ test('a subclass of a leaf that another file of the program declares is reported
 
 test('a subclass of a family, of Error, or of a class that a brand of another kind marks passes', async () => {
   // Arrange
-  await using fixture = await workspace();
+  await using fixture = await errorsWorkspace('.', caseFile);
   const filename = fixture.path('src/case.ts');
 
   // Act + Assert
@@ -116,7 +108,8 @@ test('a subclass of a family, of Error, or of a class that a brand of another ki
 
 test('a leaf that only a .d.ts declares is not checked: the declaration has no static block to read', async () => {
   // Arrange
-  await using fixture = await workspace({
+  await using fixture = await errorsWorkspace('.', {
+    ...caseFile,
     'node_modules/@x/queue/package.json': JSON.stringify({
       name: '@x/queue',
       type: 'module',

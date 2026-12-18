@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import {
@@ -32,7 +32,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vectors = Array.from({ length: 50 }, (_, row) =>
       Vector.from(wave(row, 384)),
     );
@@ -61,7 +61,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     // Platform setup that no operation of the package exposes: SQL Server 2025
     // keeps float16 vectors behind PREVIEW_FEATURES; Azure SQL has them by default.
     await source.query(
@@ -90,7 +90,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     const vector = Vector.from(wave(3, 384));
     await source.query(
       'CREATE TABLE chunks (id INT PRIMARY KEY, embedding VECTOR(384) NOT NULL)',
@@ -147,7 +147,7 @@ void test.each(
         await using database = await new SqlServer({
           environment: process.env,
         }).database();
-        await using source = new SqlServerDataSource(database.config);
+        await using source = new MssqlDataSource(database.config);
         const rows: [string, Vector][] = [
           ['a', Vector.from([1, 0, 0])],
           ['b', Vector.from([0, 1, 0])],
@@ -215,7 +215,7 @@ test(
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     // Platform setup that no operation of the package exposes: SQL Server 2025
     // keeps float16 vectors behind PREVIEW_FEATURES; Azure SQL has them by default.
     await source.query(

@@ -12,7 +12,6 @@ import { isAbsolute, resolve } from 'node:path/posix';
 import {
   type OptionState,
   type ShellOptions,
-  cdableVars,
   chases,
   isBashOptions,
 } from './options.ts';
@@ -56,11 +55,10 @@ function logical({ cwd, variables }: FolderShell): string | null {
 }
 
 // What a builtin that moves writes to OLDPWD: bash the value PWD holds, zsh and dash their
-// own folder, so sh (bash or dash) the folder where the two agree. mksh was not probed.
+// own folder, so sh (bash or dash) the folder where the two agree.
 function oldFolder(shell: FolderShell): string | null {
   const { variant } = shell.options;
   if (variant === 'zsh' || variant === 'posix') return logical(shell);
-  if (variant === 'mksh') return null;
   const { set } = shell.variables.get('PWD');
   return set?.paths === 'all' ? set.text : null;
 }
@@ -89,7 +87,7 @@ function mayHold(variables: Variables, name: string): boolean {
 // cdable_vars may send it where the variable of its name says (bash's cd.def reads the
 // whole operand as the name, zsh's cd_able_vars its first part as `~name`).
 function mayLookElsewhere(shell: FolderShell): boolean {
-  if (cdableVars(shell.options) !== false) return true;
+  if (shell.options.cdableVars !== false) return true;
   return (
     mayHold(shell.variables, 'CDPATH') ||
     (shell.options.variant === 'zsh' && mayHold(shell.variables, 'cdpath'))
@@ -104,18 +102,15 @@ interface Resolving {
 }
 
 // The options each variant's cd reads before its operands: bash's getopt "eLP@" (`-@`
-// fails where the system has no extended attributes, as on Linux and macOS), zsh's qsLP,
-// mksh's LP. `fails`, a word bash refuses; `unknown`, a word whose value the walk does
+// fails where the system has no extended attributes, as on Linux and macOS), zsh's qsLP.
+// `fails`, a word bash refuses; `unknown`, a word whose value the walk does
 // not know. In bash the last of -L and -P wins; in zsh -P wins wherever it stands, and -L
 // keeps the links whatever chase_links says but leaves chase_dots on (zsh 5.9.1).
 function cdOptions(
   shell: FolderShell,
   words: Words,
 ): (Resolving & { readonly operands: Words }) | 'fails' | 'unknown' {
-  const { variant } = shell.options;
-  let letters: RegExp | null = null;
-  if (variant === 'zsh') letters = /^-[qsLP]+$/;
-  else if (variant === 'mksh') letters = /^-[LP]+$/;
+  const letters = shell.options.variant === 'zsh' ? /^-[qsLP]+$/ : null;
   const chased = chases(shell.options);
   let physical: OptionState = chased.links;
   let flag: 'P' | 'L' | undefined;
@@ -152,8 +147,8 @@ export function cd(shell: FolderShell, words: Words): FolderChange {
   if (read === 'unknown') return unknownMove(shell);
   const { operands } = read;
   const { variant } = shell.options;
-  // bash refuses more than one operand, and dash goes to the first; zsh and mksh replace
-  // the first in PWD with the second (`cd old new`) and refuse more than two.
+  // bash refuses more than one operand, and dash goes to the first; zsh replaces the
+  // first in PWD with the second (`cd old new`) and refuses more than two.
   if (variant === 'bash' && operands.length > 1) return STAYS;
   if (!isBashOptions(shell.options)) {
     if (operands.length > 2) return STAYS;
@@ -172,8 +167,7 @@ export function cd(shell: FolderShell, words: Words): FolderChange {
 // stays where it is; HOME empty is the folder the shell is in.
 function home(shell: FolderShell, resolving: Resolving): FolderChange {
   const { set } = shell.variables.get('HOME');
-  if (shell.variables.surelyUnset('HOME'))
-    return shell.options.variant === 'mksh' ? unknownMove(shell) : STAYS;
+  if (shell.variables.surelyUnset('HOME')) return STAYS;
   if (set?.paths !== 'all' || set.text === null) return unknownMove(shell);
   return to(shell, set.text === '' ? '.' : set.text, resolving);
 }
@@ -214,9 +208,8 @@ function to(
   const folder = resolve(base, operand);
   const named = absolute || dotDot || logical(shell) !== null;
   const { variant } = shell.options;
-  let text: string | null = folder;
-  if (/^\/\/(?!\/)/.test(operand) && variant !== 'zsh')
-    text = variant === 'mksh' ? null : `/${folder}`;
+  let text = folder;
+  if (/^\/\/(?!\/)/.test(operand) && variant !== 'zsh') text = `/${folder}`;
   return {
     kind: 'moves',
     folder,

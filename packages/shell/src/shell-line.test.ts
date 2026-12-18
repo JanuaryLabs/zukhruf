@@ -792,6 +792,9 @@ suite('walk', () => {
         'tcsh',
       ],
       ['a script file csh runs', 'csh script.csh', 'unread-shell', 'csh'],
+      ['ksh -c by its path', `/bin/ksh -c 'git push'`, 'unread-shell', 'ksh'],
+      ['a script file mksh runs', 'mksh script.sh', 'unread-shell', 'mksh'],
+      ['a login mksh', `mksh -l -c 'git status'`, 'unread-shell', 'mksh'],
       ['pwsh -Command', `pwsh -Command 'git push'`, 'unread-shell', 'pwsh'],
       ['a script piped to csh', `echo 'git push' | csh`, 'unread-shell', 'csh'],
       [
@@ -845,9 +848,11 @@ suite('walk', () => {
       'elvish',
       'es',
       'ion',
+      'ksh',
       'ksh88',
       'ksh93',
       'loksh',
+      'mksh',
       'mrsh',
       'murex',
       'nsh',
@@ -1571,15 +1576,6 @@ suite('walk', () => {
         'RANDOM=git; $RANDOM push',
         'posix',
         [['unknown', '$RANDOM']],
-      ],
-      [
-        'an IFS of the environment of a mksh, which was not probed',
-        `env IFS=: ksh -c 'x=git; $x push'`,
-        'bash',
-        [
-          ['ksh', '-c', 'x=git; $x push'],
-          ['unknown', '$x'],
-        ],
       ],
     ] as const,
     ([shape, text, variant, expected]) =>
@@ -3402,8 +3398,6 @@ suite('nested scripts', () => {
       ['zsh --emulate sh +-sh-word-split', 'zsh'],
       ['dash', 'posix'],
       ['ash', 'posix'],
-      ['/bin/ksh', 'mksh'],
-      ['mksh', 'mksh'],
     ] as const,
     ([shell, variant]) =>
       test(`walk reads the -c script of ${shell} -c as ${variant}`, async () => {
@@ -7015,13 +7009,6 @@ suite('environment', () => {
         'unknown',
       ],
       [
-        'the IFS a mksh passes on, which was not probed, as maybe unset',
-        `env IFS=: ksh -c 'git push'`,
-        [],
-        { ...BASH_EXPORTS, IFS: MAYBE_UNSET },
-        'unset',
-      ],
-      [
         'the IFS of a zsh whose function exported a local IFS, as maybe unset',
         `env IFS=: zsh -c 'f() { local IFS=q; export IFS; }; f; git push'`,
         [],
@@ -7402,38 +7389,26 @@ suite('environment', () => {
         ['docker false', 'git true'],
       ],
       [
-        "an mksh docker run starts behind the image's ENTRYPOINT",
-        `docker run --rm img mksh -c 'git status'`,
+        "a shell that an sh behind the image's ENTRYPOINT starts",
+        `docker run --rm img sh -c "sh -c 'git status'"`,
         'unset',
-        ['docker false', 'git true'],
+        ['docker false', 'sh true', 'git true'],
       ],
       [
-        'an mksh docker exec starts, which takes no function from its environment',
-        `docker exec c mksh -c 'git status'`,
-        'unset',
-        ['docker false', 'git false'],
-      ],
-      [
-        "a shell that an mksh behind the image's ENTRYPOINT starts",
-        `docker run --rm img mksh -c "mksh -c 'git status'"`,
-        'unset',
-        ['docker false', 'mksh true', 'git true'],
-      ],
-      [
-        "a function an mksh behind the image's ENTRYPOINT declares and calls",
-        `docker run --rm img mksh -c 'f() { git status; }; f'`,
+        "a function an sh behind the image's ENTRYPOINT declares and calls",
+        `docker run --rm img sh -c 'f() { git status; }; f'`,
         'unset',
         ['docker false', 'f true', 'git true'],
       ],
       [
-        "the text eval reads in an mksh behind the image's ENTRYPOINT",
-        `docker run --rm img mksh -c 'eval "git status"'`,
+        "the text eval reads in an sh behind the image's ENTRYPOINT",
+        `docker run --rm img sh -c 'eval "git status"'`,
         'unset',
         ['docker false', 'eval true', 'git true'],
       ],
       [
         "a function declared on the host that ssh reaches from behind the image's ENTRYPOINT",
-        `docker run --rm img mksh -c "ssh h 'f() { git status; }; f'"`,
+        `docker run --rm img sh -c "ssh h 'f() { git status; }; f'"`,
         'unset',
         ['docker false', 'ssh true', 'f true', 'git true'],
       ],
@@ -10190,22 +10165,6 @@ suite('control flow', () => {
   void test.each(
     [
       [
-        'mksh, which finds the special builtin eval before a function',
-        "eval(){ :; }; eval 'cd /tmp'; git push",
-        'mksh',
-        [
-          '0:mksh /start inherited eval cd /tmp',
-          '0:mksh /start inherited cd /tmp',
-          '0:mksh null inherited git push',
-        ],
-      ],
-      [
-        'mksh, which finds the special builtin set before a function',
-        'set(){ git push; }; set -e',
-        'mksh',
-        ['0:mksh /start inherited set -e'],
-      ],
-      [
         'sh, which gives the value in front of a call back after it',
         'f(){ :; }; x=ls; x=git f; $x push',
         'posix',
@@ -10612,26 +10571,6 @@ suite('control flow', () => {
       [`zsh's test -t`, 'zsh', 'test -t', ['A', 'B']],
       [`zsh's ! -t`, 'zsh', '[ ! -t ]', ['A', 'B']],
       [`bash's lone -t`, 'bash', '[ -t ]', ['A']],
-      // mksh R59c printed B, A, B and A.
-      [
-        `mksh's integer past 32 bits`,
-        'mksh',
-        '[ 2147483648 -gt 1 ]',
-        ['A', 'B'],
-      ],
-      [
-        `mksh's integer that 32 bits wrap to 0`,
-        'mksh',
-        '[ 4294967296 -eq 0 ]',
-        ['A', 'B'],
-      ],
-      [
-        `mksh's [[ integer past 32 bits`,
-        'mksh',
-        '[[ -9223372036854775808 -lt 0 ]]',
-        ['A', 'B'],
-      ],
-      [`mksh's largest integer`, 'mksh', '[ 2147483647 -gt 1 ]', ['A']],
       [`bash's integer past 32 bits`, 'bash', '[ 2147483648 -gt 1 ]', ['A']],
       // bash printed A, B, B and A.
       [
@@ -10646,9 +10585,8 @@ suite('control flow', () => {
         'shopt -s nocasematch; [[ A != "a" ]]',
         ['A', 'B'],
       ],
-      // zsh -f and mksh R59c printed B: neither has nocasematch.
+      // zsh -f printed B: it has no nocasematch.
       [`zsh's [[ == of two cases`, 'zsh', '[[ A == "a" ]]', ['B']],
-      [`mksh's [[ == of two cases`, 'mksh', '[[ A == "a" ]]', ['B']],
       [
         '[[ == of one text under nocasematch',
         'bash',
@@ -10905,13 +10843,6 @@ suite('files the host reads', () => {
       [
         'an interactive zsh, whose interactive files the walk does not follow',
         `zsh -ic 'git status'`,
-        {},
-        [],
-        true,
-      ],
-      [
-        'a login mksh, whose startup files the walk does not follow',
-        `mksh -l -c 'git status'`,
         {},
         [],
         true,
@@ -11268,10 +11199,9 @@ suite('files the host reads', () => {
       }),
   );
 
-  // zsh's and mksh's `set -A NAME WORD…` writes an array as `NAME=(…)` does, and a
-  // `readonly` in a zsh function makes a local (#8908, #8910). Each comment is the real
-  // shell's output in bwrap with `rm -rf *` run as `echo RM $PWD` (zsh 5.9.1 -f, mksh R59c;
-  // rows in /tmp/pkg-survey-2026-12-16/impl-8908/).
+  // zsh's `set -A NAME WORD…` writes an array as `NAME=(…)` does, and a `readonly` in a
+  // zsh function makes a local (#8908, #8910). Each comment is the real shell's output in
+  // bwrap with `rm -rf *` run as `echo RM $PWD` (zsh 5.9.1 -f; rows in /tmp/pkg-survey-2026-12-16/impl-8908/).
   void test.each(
     [
       // zsh: RM /tmp
@@ -11363,34 +11293,6 @@ suite('files the host reads', () => {
         'cdpath=(/a); set +A cdpath; cd b && rm -rf *',
         ['0 /start set +A cdpath', '0 /start cd b', '0 null rm -rf *'],
       ],
-      // mksh: RM /tmp
-      [
-        'an mksh set -A that writes the array a cd reads',
-        'mksh',
-        'x=/etc; set -A x /tmp; cd $x && rm -rf *',
-        ['0 /start set -A x /tmp', '0 /start cd $x', '0 null rm -rf *'],
-      ],
-      // mksh: RM /tmp
-      [
-        'an mksh set +A that replaces the first element of a scalar',
-        'mksh',
-        'x=/etc; set +A x /tmp; cd $x && rm -rf *',
-        ['0 /start set +A x /tmp', '0 /start cd $x', '0 null rm -rf *'],
-      ],
-      // mksh: RM /etc (x holds -A y)
-      [
-        'an mksh set -A whose -- ends the options before a second -A',
-        'mksh',
-        'y=/etc; set -A x -- -A y; cd $y && rm -rf *',
-        ['0 /start set -A x -- -A y', '0 /start cd /etc', '0 /etc rm -rf *'],
-      ],
-      // mksh: RM /tmp (x holds -a /tmp)
-      [
-        'an mksh set -A whose -- ends the options',
-        'mksh',
-        'x=/etc; set -A x -- -a /tmp; cd $x && rm -rf *',
-        ['0 /start set -A x -- -a /tmp', '0 /start cd $x', '0 null rm -rf *'],
-      ],
       // zsh: RM /etc
       [
         'a readonly in a zsh function, which makes a local',
@@ -11405,7 +11307,7 @@ suite('files the host reads', () => {
         'x=/etc; f() { readonly -g x=/tmp; }; f; cd "$x" && rm -rf *',
         ['0 /start f', '0 /start cd /tmp', '0 /tmp rm -rf *'],
       ],
-      // bash: RM /tmp; bash and mksh write the caller's
+      // bash: RM /tmp; bash writes the caller's
       [
         'a readonly in a bash function, which writes the caller',
         'bash',

@@ -19,6 +19,24 @@ export class SqlServerColumnNotFoundError extends SqlServerError {
 }
 
 // @public
+export interface SqlServerConnection extends SqlServerQueryable, AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    batch(sql: string, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<readonly (readonly SqlServerRow[])[]>;
+    destroy(): void;
+    readonly ended: AbortSignal;
+    release(): Promise<void>;
+    stream(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): AsyncGenerator<SqlServerRow, void, undefined>;
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public
 export class SqlServerConnectionClosedError extends Error {
     constructor(message: string, cause: unknown);
     // (undocumented)
@@ -38,6 +56,13 @@ export class SqlServerDatabaseNotReachableError extends Error {
     constructor(message: string, options: Required<ErrorOptions>);
     // (undocumented)
     readonly cause: unknown;
+}
+
+// @public
+export interface SqlServerDataSource extends SqlServerQueryable {
+    reserve(options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<SqlServerConnection>;
 }
 
 // @public
@@ -114,6 +139,17 @@ export class SqlServerTableDoesNotExistError extends SqlServerError {
 
 // @public
 export class SqlServerTooManyConnectionsError extends SqlServerError {
+}
+
+// @public
+export interface SqlServerTransaction extends SqlServerQueryable {
+    stream(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): AsyncGenerator<SqlServerRow, void, undefined>;
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
 }
 
 // @public

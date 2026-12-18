@@ -335,13 +335,13 @@ Apply the declaration.
 
 ## Work on SQL Server
 
-The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. `@zukhruf/schema-drift/sqlserver` knows a missing ledger by its error classes, which load no driver (sql ADR 0018); a host's own adapter throws them with `mapDriverError`. The example gives a `SqlServerDataSource`, makes the table as an older elt did, and repairs it.
+The host gives a `SqlServerQueryable` of `@zukhruf/sql/sqlserver`. `@zukhruf/schema-drift/sqlserver` knows a missing ledger by its error classes, which load no driver (sql ADR 0018); a host's own adapter throws them with `mapDriverError`. The example gives a `MssqlDataSource`, makes the table as an older elt did, and repairs it.
 
 ```ts
 import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
-await using queryable = new SqlServerDataSource({
+await using queryable = new MssqlDataSource({
   server: 'localhost',
   database: 'app',
   user: 'app',

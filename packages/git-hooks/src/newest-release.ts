@@ -11,9 +11,11 @@ import { workspaceFolders } from './snapshot/workspaces.ts';
 import { type Outcome, Step } from './step.ts';
 
 interface NewestReleaseOptions {
-  // The npm scope whose packages move to their newest release, such as
-  // `@zukhruf`.
-  readonly scope: string;
+  // The npm scopes whose packages move to their newest release in one move,
+  // such as `['@zukhruf', '@eltjs']`. Scopes whose packages depend on each
+  // other move together: a move of one alone can break on the old release of
+  // the other (#9300).
+  readonly scopes: readonly [string, ...string[]];
 }
 
 // An exact, `^` or `~` pin of one version. A copy of PIN in
@@ -115,15 +117,17 @@ class MigrationError extends Error {
 }
 
 // Brings the branch that the push sends to the newest release of the
-// packages of one scope; a push that sends no commit counts as a push of
+// packages of its scopes; a push that sends no commit counts as a push of
 // HEAD's branch when that branch is level with its remote-tracking ref, so an
 // up-to-date push takes a release too. When a lockfile of the pushed commit
-// installs a package of the scope at a version other than the one of npm's
-// `latest` dist-tag, the step moves each pin of the scope to that version,
-// updates each lockfile, commits the change on the branch as a commit of its
-// own, and stops the push one time: git fixed the pushed commits before the
-// hook ran, so the next push sends the new commit. A pin of a peer that a new
-// release asks for above its version moves in the same commit, to the newest
+// installs a package of a scope at a version other than the one of npm's
+// `latest` dist-tag, the step moves each pin of each scope that is behind to
+// that version in one move, updates each lockfile, commits the change on the
+// branch as a commit of its own, and stops the push one time: git fixed the
+// pushed commits before the hook ran, so the next push sends the new commit.
+// Scopes whose packages depend on each other move in one step, since a move
+// of one alone can fail on the old release of the other. A pin of a peer that
+// a new release asks for above its version moves in the same commit, to the newest
 // version in the peer range. Where the move takes @zukhruf/nx from A to B in a
 // folder with an nx.json, the same commit holds what its Nx
 // migrations of the versions in (A, B] wrote, and a migration that throws
@@ -138,11 +142,34 @@ class MigrationError extends Error {
 // tarball that npm's CDN does not serve yet skips the step too (ADR 0007).
 export class NewestRelease extends Step<Push> {
   readonly name = 'bump';
-  readonly #scope: string;
+  readonly #scopes: NewestReleaseOptions['scopes'];
 
-  constructor({ scope }: NewestReleaseOptions) {
+  constructor({ scopes }: NewestReleaseOptions) {
     super();
-    this.#scope = scope;
+    this.#scopes = scopes;
+  }
+
+  #inScopes(name: string): boolean {
+    return this.#scopes.some((scope) => name.startsWith(`${scope}/`));
+  }
+
+  // A phrase for each scope with a package in `packages`, in the order of the
+  // scopes, with the versions of its packages.
+  #byScope(
+    packages: Iterable<readonly [name: string, version: string]>,
+    phrase: (scope: string, versions: string) => string,
+  ): string[] {
+    const listed = [...packages];
+    return this.#scopes.flatMap((scope) => {
+      const versions = [
+        ...new Set(
+          listed
+            .filter(([name]) => name.startsWith(`${scope}/`))
+            .map(([, version]) => version),
+        ),
+      ];
+      return versions.length === 0 ? [] : [phrase(scope, versions.join(', '))];
+    });
   }
 
   async run(push: Push): Promise<Outcome> {
@@ -199,7 +226,7 @@ export class NewestRelease extends Step<Push> {
     ].sort();
     if (names.length === 0)
       return this.skip(
-        `skipped: no lockfile installs a ${this.#scope} package`,
+        `skipped: no lockfile installs a ${this.#scopes.join(' or ')} package`,
       );
     const newest = await newestVersions(snapshot, names);
     if (newest.kind === 'failed')
@@ -213,7 +240,10 @@ export class NewestRelease extends Step<Push> {
     );
     if (behind.length === 0)
       return this.pass(
-        `${this.#scope} packages are at ${[...new Set(newest.versions.values())].join(', ')}`,
+        this.#byScope(
+          newest.versions,
+          (scope, versions) => `${scope} packages are at ${versions}`,
+        ).join(' and '),
       );
     // The newest version of each package that is behind, by folder.
     const releases = new Map(
@@ -226,19 +256,20 @@ export class NewestRelease extends Step<Push> {
         ),
       ]),
     );
-    const versions = [
-      ...new Set(
-        [...releases.values()].flatMap((released) => [...released.values()]),
-      ),
-    ].join(', ');
-    const peers = await peerPins(snapshot, this.#scope, releases);
+    const released = [...releases.values()].flatMap((moves) => [...moves]);
+    const each = (verb: string) =>
+      this.#byScope(
+        released,
+        (scope, versions) => `${scope} packages ${verb} ${versions}`,
+      ).join(' and ');
+    const peers = await peerPins(snapshot, this.#scopes, releases);
     if (peers.kind === 'failed')
       return this.skip(`skipped: ${peers.reason}; the push goes on`);
     const stuck = peers.pins.filter((pin) => pin.kind === 'stuck');
     if (stuck.length > 0)
       return this.skip(
         [
-          `skipped: ${this.#scope} packages are behind ${versions}, but npm has no version for these peer pins, so nothing is committed; move them by hand:`,
+          `skipped: ${each('are behind')}, but npm has no version for these peer pins, so nothing is committed; move them by hand:`,
           ...stuck.map(
             ({ path, name, version, asks }) =>
               `  ${path}: ${name} ${version}: ${asks}`,
@@ -253,7 +284,7 @@ export class NewestRelease extends Step<Push> {
           (peerMoves.get(pin.path) ?? new Map()).set(pin.name, pin.to),
         );
     const manifests = await movedPins(snapshot.folder, behind, (path, name) =>
-      name.startsWith(`${this.#scope}/`)
+      this.#inScopes(name)
         ? newest.versions.get(name)
         : peerMoves.get(path)?.get(name),
     );
@@ -265,12 +296,12 @@ export class NewestRelease extends Step<Push> {
     try {
       result = await push.commitToBranch(branch, {
         paths: [...lockfiles, ...manifests.keys()],
-        message: `chore(deps): ${this.#scope} packages move to ${versions}`,
+        message: `chore(deps): ${each('move to')}`,
         work: async (bump) => {
           for (const [path, text] of manifests)
             await writeFile(join(bump.folder, path), text);
           // `install` takes the moved pins. `update` then moves each
-          // package of the scope that comes in through another package, such
+          // package of the scopes that comes in through another package, such
           // as a third party, to the newest version that its range allows.
           for (const folder of behind) {
             await updateLockfile(bump, folder, ['install']);
@@ -285,47 +316,50 @@ export class NewestRelease extends Step<Push> {
         },
       });
     } catch (error) {
+      const reaching = this.#byScope(
+        released,
+        (scope, versions) => `${scope} ${versions}`,
+      );
+      const stillReaching = `${reaching.join(' and ')} ${reaching.length === 1 ? 'is' : 'are'} still reaching npm`;
       if (error instanceof MigrationError)
         return this.fail(`${error.message}:\n${error.output}`);
       if (error instanceof InstallError)
         return error.stillReaching
           ? this.skip(
-              `skipped: ${this.#scope} ${versions} is still reaching npm: ${error.request}; the next push takes it`,
+              `skipped: ${stillReaching}: ${error.request}; the next push takes it`,
             )
           : this.fail(`${error.message}:\n${error.stderr}`);
       if (error instanceof DroppedLinksError)
         return this.skip(
           [
-            `skipped: ${this.#scope} packages are behind ${versions}, but npm dropped these links to another checkout, so nothing is committed:`,
+            `skipped: ${each('are behind')}, but npm dropped these links to another checkout, so nothing is committed:`,
             ...error.links.map((line) => `  ${line}`),
           ].join('\n'),
         );
       if (!(error instanceof LockfileUpdateError)) throw error;
       if (error.stillReaching)
-        return this.skip(
-          `skipped: ${this.#scope} ${versions} is still reaching npm; the next push takes it`,
-        );
+        return this.skip(`skipped: ${stillReaching}; the next push takes it`);
       return this.fail(`${error.message}:\n${error.stderr}`);
     }
     switch (result.kind) {
       case 'uncommitted':
         return this.skip(
           [
-            `skipped: ${this.#scope} packages are behind ${versions}, but these files have changes that are not committed:`,
+            `skipped: ${each('are behind')}, but these files have changes that are not committed:`,
             ...result.paths.map((path) => `  ${path}`),
           ].join('\n'),
         );
       case 'unchanged':
         return this.skip(
-          `skipped: ${this.#scope} packages are behind ${versions}, but no pin and no lockfile moved: a range of another package excludes the newest version`,
+          `skipped: ${each('are behind')}, but no pin and no lockfile moved: a range of another package excludes the newest version`,
         );
       case 'refused':
         return this.fail(
-          `the pre-commit hook of the repo failed on the move to ${versions}:\n${result.output}`,
+          `the pre-commit hook of the repo failed on the move of ${this.#byScope(released, (scope, versions) => `${scope} to ${versions}`).join(' and ')}:\n${result.output}`,
         );
       case 'busy':
         return this.skip(
-          `skipped: ${this.#scope} packages are behind ${versions}, but another git command holds index.lock, so nothing is committed`,
+          `skipped: ${each('are behind')}, but another git command holds index.lock, so nothing is committed`,
         );
       case 'moved':
         return this.skip(
@@ -341,7 +375,7 @@ export class NewestRelease extends Step<Push> {
         const count = `${moved.length} ${moved.length === 1 ? 'lockfile' : 'lockfiles'}`;
         return this.fail(
           [
-            `${this.#scope} packages moved to ${versions} in ${count} as ${result.sha.slice(0, 7)}; push again`,
+            `${each('moved to')} in ${count} as ${result.sha.slice(0, 7)}; push again`,
             ...peers.pins.flatMap((pin) =>
               pin.kind === 'moves'
                 ? [
@@ -358,7 +392,7 @@ export class NewestRelease extends Step<Push> {
     }
   }
 
-  // The versions of each package of the scope that each lockfile installs
+  // The versions of each package of the scopes that each lockfile installs
   // from the registry: folder → name → versions.
   async #locked(
     root: string,
@@ -373,11 +407,7 @@ export class NewestRelease extends Step<Push> {
       for (const { name, version, fromRegistry } of lockfile
         .thirdParty()
         .values())
-        if (
-          name.startsWith(`${this.#scope}/`) &&
-          fromRegistry &&
-          version !== undefined
-        )
+        if (this.#inScopes(name) && fromRegistry && version !== undefined)
           installs.set(name, (installs.get(name) ?? new Set()).add(version));
       locked.set(folder, installs);
     }
@@ -602,13 +632,13 @@ type PeerPins =
 
 // The pins of the folders and of their workspaces that the peer ranges of
 // the new releases exclude: `releases` maps each folder to the packages of
-// the scope that move there and their new versions. npm reads the peer
+// the scopes that move there and their new versions. npm reads the peer
 // ranges and the versions in each range, in the snapshot, from the registry
-// that the repo's .npmrc names. A peer of the scope moves with the scope, and
+// that the repo's .npmrc names. A peer of a scope moves with its scope, and
 // a peer that the repo does not pin is npm's to install.
 async function peerPins(
   snapshot: Snapshot,
-  scope: string,
+  scopes: readonly string[],
   releases: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): Promise<PeerPins> {
   const asked = [
@@ -655,7 +685,7 @@ async function peerPins(
     for (const [name, version] of released) {
       const release = `${name}@${version}`;
       for (const [peer, range] of peersOf.get(release) ?? [])
-        if (!peer.startsWith(`${scope}/`))
+        if (!scopes.some((scope) => peer.startsWith(`${scope}/`)))
           asks.set(peer, [...(asks.get(peer) ?? []), { release, range }]);
     }
     if (asks.size === 0) continue;

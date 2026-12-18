@@ -144,7 +144,7 @@ export class ShellSyntaxError extends Error {
 }
 
 // @public
-export type ShellVariant = 'bash' | 'posix' | 'mksh' | 'zsh';
+export type ShellVariant = 'bash' | 'posix' | 'zsh';
 
 // @public
 export interface Start {

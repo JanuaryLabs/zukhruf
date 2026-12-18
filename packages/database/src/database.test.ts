@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -43,7 +43,7 @@ const servers = [
       const server = await new SqlServer({
         environment: process.env,
       }).database();
-      const source = new SqlServerDataSource(server.config);
+      const source = new MssqlDataSource(server.config);
       return {
         database: (options) =>
           new SqlServerDatabase(source, { schema: 'app', ...options }),

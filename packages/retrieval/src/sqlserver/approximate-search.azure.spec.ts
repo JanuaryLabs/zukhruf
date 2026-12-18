@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
 import { test } from '@zukhruf/parameterized-test';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 
 import {
   ApproximateSearchUnavailableError,
@@ -26,9 +26,9 @@ import { embeddingModel } from '../testing/embedding-model.ts';
 
 const model = 'test/mini (16 dimensions)';
 
-function azure(): SqlServerDataSource {
+function azure(): MssqlDataSource {
   const { env } = process;
-  return new SqlServerDataSource({
+  return new MssqlDataSource({
     server: env['AZURE_SQL_SERVER'] ?? '',
     database: env['AZURE_SQL_DATABASE'] ?? '',
     user: env['AZURE_SQL_USER'] ?? '',
@@ -46,7 +46,7 @@ function azure(): SqlServerDataSource {
 // of pN is 2000 + N % 50, so a year holds 2% of the passages. Each test has
 // its own schema.
 async function corpus(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
 ): Promise<AsyncDisposable & { readonly schema: string }> {
   const schema = `zz_${randomBytes(6).toHex()}`;
   const disposable = {
@@ -102,7 +102,7 @@ async function corpus(
 }
 
 async function insert(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
   schema: string,
   row: {
     readonly id: string;
@@ -126,7 +126,7 @@ async function insert(
 }
 
 async function storedVector(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
   schema: string,
   id: string,
 ): Promise<number[]> {
@@ -138,7 +138,7 @@ async function storedVector(
 }
 
 function searches(
-  source: SqlServerDataSource,
+  source: MssqlDataSource,
   schema: string,
 ): {
   readonly approximate: ApproximateSearch<Metadata>;

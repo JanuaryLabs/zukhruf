@@ -1,7 +1,7 @@
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
 import { Server as NetServer, TcpEndpoint } from '@zukhruf/net';
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import type { SqlServerRow } from '@zukhruf/sql/sqlserver';
 import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
@@ -26,7 +26,7 @@ import { type Server, serverAt, serverFixture } from './server.ts';
  * after 1 s, so a child or a worker thread whose store is idle can exit.
  */
 const dataSource = (server: Server) =>
-  new SqlServerDataSource({
+  new MssqlDataSource({
     server: server.host,
     port: server.port,
     user: server.user,

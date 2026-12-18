@@ -191,7 +191,7 @@ function memoryLimitMb(cpus: number): number {
 }
 
 /**
- * The connection options of a database, which `new SqlServerDataSource(config)`
+ * The connection options of a database, which `new MssqlDataSource(config)`
  * of `@zukhruf/sql` and `new sql.ConnectionPool(config)` of mssql take as they
  * are. The server runs no TLS of its own, so the options turn encryption off.
  */

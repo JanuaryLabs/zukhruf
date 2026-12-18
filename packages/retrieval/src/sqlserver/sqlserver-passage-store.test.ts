@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
 import { SqlServerPassageStore } from '../sqlserver.ts';
@@ -21,7 +21,7 @@ const emulation = await SqlServer.emulation({ environment: process.env });
 // of the keyword index needs; every other text column keeps the
 // case-insensitive collation of the server.
 async function contract(
-  queryable: SqlServerDataSource,
+  queryable: MssqlDataSource,
   rows: readonly {
     readonly id: string;
     readonly source: string;
@@ -54,7 +54,7 @@ test(
   async () => {
     // Arrange
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'g0', source: 'guide', seq: 0 },
       { id: 'g1', source: 'guide', seq: 1 },
@@ -111,7 +111,7 @@ test(
     // Arrange: `Guide` is another source than `guide`, though the
     // case-insensitive collation of the server would call them equal.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [
       { id: 'g5', source: 'guide', seq: 5 },
       { id: 'g0', source: 'guide', seq: 0 },
@@ -178,7 +178,7 @@ test(
     // has no key: a key in that collation refuses `a` beside `A` (error 2627).
     // `B` sorts after `a` in that collation.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query(
       `
     CREATE TABLE docs_passages (id NVARCHAR(450) NOT NULL, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
@@ -218,7 +218,7 @@ test(
   async () => {
     // Arrange: the name `docs ]passages]` has the closing bracket of a T-SQL identifier.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await source.query(
       `
     CREATE TABLE [docs ]]passages]]] (id NVARCHAR(450) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY, source NVARCHAR(400) NOT NULL, seq INT NOT NULL, start INT NOT NULL, [end] INT NOT NULL, text NVARCHAR(MAX) NOT NULL);
@@ -256,7 +256,7 @@ test(
     // Arrange: the same contract in dbo, the default schema of the user, and
     // in a second schema, each with passages of its own.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'dbo-g0', source: 'guide', seq: 0 }]);
     // CREATE SCHEMA is the only statement of its batch.
     await source.query('CREATE SCHEMA rag', {});
@@ -323,7 +323,7 @@ test(
   async () => {
     // Arrange: the session records the signal of each query.
     await using database = await server().database();
-    await using source = new SqlServerDataSource(database.config);
+    await using source = new MssqlDataSource(database.config);
     await contract(source, [{ id: 'g0', source: 'guide', seq: 0 }]);
     const signals: (AbortSignal | undefined)[] = [];
     const host = source;
