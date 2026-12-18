@@ -390,3 +390,51 @@ test('a commit whose last value the table refuses writes none of its values, and
     [['kept', 'committed']],
   );
 });
+
+test('a trigger that a host makes after the first operation of a store refuses the next commit with its message', async () => {
+  await using database = await opened('memory');
+  const group = new ConsumerGroup('copy', database.store);
+  await (await group.claim(inbox, position)).commit(1);
+  const context = await group.claim(inbox, position);
+  database.connection.exec(`CREATE TRIGGER refuse_commit
+    BEFORE UPDATE ON zukhruf_checkpoints
+    BEGIN SELECT RAISE(ABORT, 'refused by the spy'); END`);
+
+  await assert.rejects(context.commit(2), /refused by the spy/);
+
+  assert.equal(
+    database.connection
+      .prepare('SELECT checkpoint_id FROM zukhruf_checkpoints')
+      .get()?.['checkpoint_id'],
+    1,
+  );
+});
+
+test('a new SqliteDatabase over the connection drops a trigger on the store tables at its first operation, and the commit succeeds', async () => {
+  using connection = open(':memory:');
+  await (
+    await new ConsumerGroup(
+      'copy',
+      new CheckpointStore(new SqliteDatabase(connection)),
+    ).claim(inbox, position)
+  ).commit(1);
+  connection.exec(`CREATE TRIGGER refuse_commit
+    BEFORE UPDATE ON zukhruf_checkpoints
+    BEGIN SELECT RAISE(ABORT, 'refused by the spy'); END`);
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(new SqliteDatabase(connection)),
+  );
+
+  const context = await group.claim(inbox, position);
+  await context.commit(2);
+
+  assert.deepEqual(
+    connection
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger'")
+      .all(),
+    [],
+  );
+  const reader = await group.claim(inbox, position);
+  assert.deepEqual(reader.checkpoint, { position: 2, checkpointId: 2 });
+});
