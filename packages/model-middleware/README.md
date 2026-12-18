@@ -18,8 +18,9 @@ import {
   ModelCacheStore,
   embeddingCacheMiddleware,
 } from '@zukhruf/model-middleware';
+import { open } from '@zukhruf/sqlite-open';
 
-const database = new SqliteDatabase(new DatabaseSync('cache.db'));
+const database = new SqliteDatabase(open('cache.db'));
 const store = new ModelCacheStore(database, { table: 'model_cache' });
 const model = wrapEmbeddingModel({
   model: openai.embedding('text-embedding-3-small'),

@@ -20,6 +20,7 @@ const name = 'move-checkpoint-stores-to-database';
 const SOURCE = /\.[cm]?tsx?$/;
 
 const checkpoint = '@zukhruf/checkpoint';
+const sqliteOpen = '@zukhruf/sqlite-open';
 
 type Engine = 'sqlite' | 'postgres' | 'sqlserver';
 
@@ -128,7 +129,7 @@ type Manifest = Partial<
 >;
 
 /** A name the new code needs, by the module that exports it. */
-type Needed = 'CheckpointStore' | 'Write' | Database | 'DatabaseSync';
+type Needed = 'CheckpointStore' | 'Write' | Database | 'open';
 
 /** Whether the new code reads a name as a value or only as a type. */
 type Use = 'value' | 'type';
@@ -139,8 +140,11 @@ const moduleOf: Readonly<Record<Needed, string>> = {
   SqliteDatabase: '@zukhruf/database/sqlite',
   PostgresDatabase: '@zukhruf/database/postgres',
   SqlServerDatabase: '@zukhruf/database/sqlserver',
-  DatabaseSync: 'node:sqlite',
+  open: sqliteOpen,
 };
+
+/** The packages that the new code imports, which a package.json may lack. */
+const addedPackages = ['@zukhruf/database', sqliteOpen] as const;
 
 function isNeeded(text: string): text is Needed {
   return Object.hasOwn(moduleOf, text);
@@ -151,8 +155,8 @@ function isNeeded(text: string): text is Needed {
  * import cannot clash with a binding of the file (#9212): the name the file
  * imports it under from its module already; else the name itself, when no
  * identifier of the file reads so; else an alias, the name after the scope
- * of its module (Zukhruf for @zukhruf/*, Node for node:*), with 2, 3, … after
- * it until no identifier of the file reads so.
+ * of its module (ZukhrufSqliteDatabase, zukhrufOpen), with 2, 3, … after it
+ * until no identifier of the file reads so.
  */
 class LocalNames {
   /** Each name that the file binds otherwise, to the alias it imports it under. */
@@ -190,10 +194,12 @@ class LocalNames {
     const imported = this.#imported.get(needed);
     let local = imported ?? needed;
     if (imported === undefined && this.#taken.has(needed)) {
-      const prefix = moduleOf[needed].startsWith('node:') ? 'Node' : 'Zukhruf';
-      local = `${prefix}${needed}`;
+      const alias = /^[a-z]/.test(needed)
+        ? `zukhruf${needed[0]?.toUpperCase()}${needed.slice(1)}`
+        : `Zukhruf${needed}`;
+      local = alias;
       for (let suffix = 2; this.#taken.has(local); suffix += 1)
-        local = `${prefix}${needed}${suffix}`;
+        local = `${alias}${suffix}`;
       this.aliases.set(needed, local);
     }
     this.#taken.add(local);
@@ -212,20 +218,22 @@ class LocalNames {
  * new SqliteCheckpointStore, an awaited PostgresCheckpointStore.open or
  * SqlServerCheckpointStore.open, and new MemoryCheckpointStore() become a
  * CheckpointStore over a SqliteDatabase, a PostgresDatabase or a
- * SqlServerDatabase; a write type as the engine of ConsumerGroup,
+ * SqlServerDatabase, the one of MemoryCheckpointStore over open(':memory:')
+ * of @zukhruf/sqlite-open, which zukhruf/no-raw-database-sync of
+ * @zukhruf/eslint asks for; a write type as the engine of ConsumerGroup,
  * PartitionContext or CheckpointStore becomes the engine's name, and in any
  * other type Write of that engine; a store's class as a type becomes
  * CheckpointStore of its engine; the imports follow, each under the name
  * LocalNames gives it (an alias, logged, when the file binds that name
  * otherwise), and the nearest
- * package.json that declares @zukhruf/checkpoint gets @zukhruf/database at
- * that range. A use this cannot rewrite for sure stays and is logged with its
+ * package.json that declares @zukhruf/checkpoint gets @zukhruf/database, and
+ * @zukhruf/sqlite-open when the file opens one, at that range. A use this cannot rewrite for sure stays and is logged with its
  * file, its line and the step to take by hand. Each change is logged.
  */
 export default async function moveCheckpointToDatabase(
   tree: Tree,
 ): Promise<void> {
-  const importers: string[] = [];
+  const importers = new Map<string, ReadonlySet<string>>();
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
     if (
@@ -238,10 +246,20 @@ export default async function moveCheckpointToDatabase(
     const after = moveFile(path, before);
     if (after.text === before) return;
     tree.write(path, after.text);
-    if (after.needed.keys().some((needed) => isDatabase(needed)))
-      importers.push(path);
+    const packages = new Set(
+      addedPackages.filter((added) =>
+        after.needed
+          .keys()
+          .some(
+            (needed) =>
+              moduleOf[needed] === added ||
+              moduleOf[needed].startsWith(`${added}/`),
+          ),
+      ),
+    );
+    if (packages.size > 0) importers.set(path, packages);
   });
-  addDatabaseDependency(tree, importers);
+  addDependencies(tree, importers);
   await formatFiles(tree);
 }
 
@@ -525,18 +543,18 @@ class Rewrite {
         this.#byHand(
           node,
           'new MemoryCheckpointStore(…) takes arguments',
-          `build new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))`,
+          `build new CheckpointStore(new SqliteDatabase(open(':memory:'))) of '${checkpoint}', '${moduleOf.SqliteDatabase}' and '${sqliteOpen}'`,
         );
         return false;
       }
       this.#replace(
         node,
-        `new ${this.names.local('CheckpointStore')}(new ${this.names.local('SqliteDatabase')}(new ${this.names.local('DatabaseSync')}(':memory:')))`,
-        ['CheckpointStore', 'SqliteDatabase', 'DatabaseSync'],
+        `new ${this.names.local('CheckpointStore')}(new ${this.names.local('SqliteDatabase')}(${this.names.local('open')}(':memory:')))`,
+        ['CheckpointStore', 'SqliteDatabase', 'open'],
       );
       this.#info(
         node,
-        "new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:')))",
+        "new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))",
       );
       return true;
     }
@@ -963,14 +981,6 @@ function isGeneric(exported: Export | undefined): exported is Generic {
   );
 }
 
-function isDatabase(needed: Needed): needed is Database {
-  return (
-    needed === 'SqliteDatabase' ||
-    needed === 'PostgresDatabase' ||
-    needed === 'SqlServerDatabase'
-  );
-}
-
 /** The local name of each export this migration rewrites, to that export. */
 function bindings(source: ts.SourceFile): ReadonlyMap<string, Export> {
   const found = new Map<string, Export>();
@@ -1222,45 +1232,57 @@ function isGoneModule(node: ts.Node | undefined): boolean {
 
 /**
  * The nearest package.json up from each file that imports @zukhruf/database
- * now, of those that declare @zukhruf/checkpoint or @zukhruf/database, gets
- * @zukhruf/database at the range and in the section of its
- * @zukhruf/checkpoint.
+ * or @zukhruf/sqlite-open now, of those that declare @zukhruf/checkpoint or
+ * @zukhruf/database, gets each of the two that the file imports at the range
+ * and in the section of its @zukhruf/checkpoint.
  */
-function addDatabaseDependency(tree: Tree, importers: readonly string[]): void {
-  const manifests = new Set<string>();
-  for (const path of importers) {
+function addDependencies(
+  tree: Tree,
+  importers: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
+  const manifests = new Map<string, Set<string>>();
+  for (const [path, packages] of importers) {
     const manifest = declaringManifest(tree, path);
     if (manifest === undefined) {
-      logger.warn(
-        `${name}: ${path} imports @zukhruf/database, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
-      );
+      for (const dependency of packages)
+        logger.warn(
+          `${name}: ${path} imports ${dependency}, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add ${dependency} to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
+        );
       continue;
     }
-    manifests.add(manifest);
+    manifests.set(
+      manifest,
+      new Set([...(manifests.get(manifest) ?? []), ...packages]),
+    );
   }
-  for (const path of [...manifests].toSorted()) {
-    let added: string | undefined;
+  for (const [path, packages] of [...manifests].toSorted(([a], [b]) =>
+    a < b ? -1 : 1,
+  )) {
+    const added: string[] = [];
     updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      if (
-        sections.some(
-          (section) => manifest[section]?.['@zukhruf/database'] !== undefined,
-        )
-      )
-        return;
       const section = sections.find(
         (each) => manifest[each]?.[checkpoint] !== undefined,
       );
       const range =
         section === undefined ? undefined : manifest[section]?.[checkpoint];
       if (section === undefined || range === undefined) return;
-      manifest[section] = sortedKeys({
-        ...manifest[section],
-        '@zukhruf/database': range,
-      });
-      added = `gets @zukhruf/database ${range} in ${section}, the range of its @zukhruf/checkpoint`;
+      for (const dependency of addedPackages) {
+        if (
+          !packages.has(dependency) ||
+          sections.some((each) => manifest[each]?.[dependency] !== undefined)
+        )
+          continue;
+        manifest[section] = sortedKeys({
+          ...manifest[section],
+          [dependency]: range,
+        });
+        added.push(
+          `gets ${dependency} ${range} in ${section}, the range of its @zukhruf/checkpoint`,
+        );
+      }
     });
-    if (added !== undefined)
-      logger.info(`${name}: ${path} ${added}; run npm install`);
+    for (const each of added)
+      logger.info(`${name}: ${path} ${each}; run npm install`);
   }
 }
 

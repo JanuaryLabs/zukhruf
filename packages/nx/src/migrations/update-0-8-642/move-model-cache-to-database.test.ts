@@ -134,8 +134,12 @@ export const store = ${call};
     }),
 );
 
-test('a MemoryModelCacheStore becomes a ModelCacheStore over an in-memory SqliteDatabase, with DatabaseSync imported', async () => {
+test('a MemoryModelCacheStore becomes a ModelCacheStore over an in-memory SqliteDatabase that open of @zukhruf/sqlite-open makes, and its package.json gets @zukhruf/sqlite-open', async () => {
   const tree = generatorTree();
+  writeJson(tree, 'package.json', {
+    name: '@acme/source',
+    devDependencies: { '@zukhruf/model-middleware': '^0.8.638' },
+  });
   const path = 'libs/cache/src/cache.test.ts';
   tree.write(
     path,
@@ -151,17 +155,28 @@ const middleware = embeddingCacheMiddleware({ store: new MemoryModelCacheStore()
     tree.read(path, 'utf8'),
     `import { embeddingCacheMiddleware, ModelCacheStore } from '@zukhruf/model-middleware';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { DatabaseSync } from 'node:sqlite';
+import { open } from '@zukhruf/sqlite-open';
 
-const middleware = embeddingCacheMiddleware({ store: new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' }) });
+const middleware = embeddingCacheMiddleware({ store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }) });
 `,
   );
+  assert.deepEqual(readJson(tree, 'package.json'), {
+    name: '@acme/source',
+    devDependencies: {
+      '@zukhruf/database': '^0.8.638',
+      '@zukhruf/model-middleware': '^0.8.638',
+      '@zukhruf/sqlite-open': '^0.8.638',
+    },
+  });
   assert.deepEqual(
     logs.info.map(([message]) => message),
     [
-      `${prefix} ${path}:3 new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' })`,
+      `${prefix} ${path}:3 new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' })`,
+      `${prefix} package.json gets @zukhruf/database ^0.8.638 in devDependencies, the range of its @zukhruf/model-middleware; run npm install`,
+      `${prefix} package.json gets @zukhruf/sqlite-open ^0.8.638 in devDependencies, the range of its @zukhruf/model-middleware; run npm install`,
     ],
   );
+  assert.deepEqual(logs.warn, []);
 });
 
 test('a Collection takes a SqliteDatabase, and the applies of its declarations go', async () => {
@@ -425,7 +440,7 @@ export function cached(store: SqliteModelCacheStore): void {}
   );
 });
 
-test('the nearest package.json that declares model-middleware gets @zukhruf/database at its range and in its section', async () => {
+test('the nearest package.json that declares model-middleware gets @zukhruf/database, and @zukhruf/sqlite-open for a MemoryModelCacheStore, at its range and in its section', async () => {
   const tree = generatorTree();
   writeJson(tree, 'libs/cache/package.json', {
     name: '@acme/cache',
@@ -457,6 +472,7 @@ const collection = new Collection({ database, model });
     dependencies: {
       '@zukhruf/database': '^0.8.638',
       '@zukhruf/model-middleware': '^0.8.638',
+      '@zukhruf/sqlite-open': '^0.8.638',
       ai: '^7.1.5',
     },
   });
@@ -473,6 +489,7 @@ const collection = new Collection({ database, model });
       .filter((message) => message.includes('package.json')),
     [
       `${prefix} libs/cache/package.json gets @zukhruf/database ^0.8.638 in dependencies, the range of its @zukhruf/model-middleware; run npm install`,
+      `${prefix} libs/cache/package.json gets @zukhruf/sqlite-open ^0.8.638 in dependencies, the range of its @zukhruf/model-middleware; run npm install`,
       `${prefix} libs/feed/package.json gets @zukhruf/database ~0.8.638 in devDependencies, the range of its @zukhruf/embeddings; run npm install`,
     ],
   );
@@ -557,9 +574,9 @@ export const store: ModelCacheStore = new MemoryModelCacheStore();
     tree.read(path, 'utf8'),
     `import { ModelCacheStore, type embeddingCacheMiddleware } from '@zukhruf/model-middleware';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { DatabaseSync } from 'node:sqlite';
+import { open } from '@zukhruf/sqlite-open';
 
-export const store: ModelCacheStore = new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' });
+export const store: ModelCacheStore = new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' });
 `,
   );
 });
@@ -681,7 +698,7 @@ export const store = new MemoryModelCacheStore(entries);
   assert.deepEqual(
     logs.warn.map(([message]) => message),
     [
-      `${prefix} ${path}:3 new MemoryModelCacheStore(…) takes arguments, so it stays; build new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' }) by hand.`,
+      `${prefix} ${path}:3 new MemoryModelCacheStore(…) takes arguments, so it stays; build new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }) of '@zukhruf/model-middleware', '@zukhruf/database/sqlite' and '@zukhruf/sqlite-open' by hand.`,
     ],
   );
 });
@@ -800,24 +817,41 @@ export const service = await DecisionService.load({ model, database: new Zukhruf
       ],
     },
     {
-      title: 'a DatabaseSync of its own',
-      before: `import { MemoryModelCacheStore } from '@zukhruf/model-middleware';
-import { DatabaseSync } from './sqlite-shim.ts';
+      title: 'an open of its own',
+      before: `import { open } from 'node:fs/promises';
+import { MemoryModelCacheStore } from '@zukhruf/model-middleware';
 
-export const shim = new DatabaseSync();
+export const file = await open('cache.log');
+export const store = new MemoryModelCacheStore();
+`,
+      after: `import { open } from 'node:fs/promises';
+import { ModelCacheStore } from '@zukhruf/model-middleware';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open as zukhrufOpen } from '@zukhruf/sqlite-open';
+
+export const file = await open('cache.log');
+export const store = new ModelCacheStore(new SqliteDatabase(zukhrufOpen(':memory:')), { table: 'model_cache' });
+`,
+      aliases: [
+        `imports open of '@zukhruf/sqlite-open' as zukhrufOpen, since the file names open already`,
+      ],
+    },
+    {
+      title: 'an open of @zukhruf/sqlite-open under another name',
+      before: `import { MemoryModelCacheStore } from '@zukhruf/model-middleware';
+import { open as openSqlite } from '@zukhruf/sqlite-open';
+
+export const database = openSqlite('cache.sqlite');
 export const store = new MemoryModelCacheStore();
 `,
       after: `import { ModelCacheStore } from '@zukhruf/model-middleware';
-import { DatabaseSync } from './sqlite-shim.ts';
+import { open as openSqlite } from '@zukhruf/sqlite-open';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { DatabaseSync as NodeDatabaseSync } from 'node:sqlite';
 
-export const shim = new DatabaseSync();
-export const store = new ModelCacheStore(new SqliteDatabase(new NodeDatabaseSync(':memory:')), { table: 'model_cache' });
+export const database = openSqlite('cache.sqlite');
+export const store = new ModelCacheStore(new SqliteDatabase(openSqlite(':memory:')), { table: 'model_cache' });
 `,
-      aliases: [
-        `imports DatabaseSync of 'node:sqlite' as NodeDatabaseSync, since the file names DatabaseSync already`,
-      ],
+      aliases: [],
     },
     {
       title:

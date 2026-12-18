@@ -22,6 +22,7 @@ const SOURCE = /\.[cm]?tsx?$/;
 const modelMiddleware = '@zukhruf/model-middleware';
 const sqliteDatabase = '@zukhruf/database/sqlite';
 const sqlServerDatabase = '@zukhruf/database/sqlserver';
+const sqliteOpen = '@zukhruf/sqlite-open';
 
 /** The modules that exported the store classes before 0.8.638. */
 const storeModules = new Set([
@@ -87,14 +88,17 @@ type Manifest = Partial<
 
 /** A name the new code needs, by the module that exports it. */
 type Needed =
-  'ModelCacheStore' | 'SqliteDatabase' | 'SqlServerDatabase' | 'DatabaseSync';
+  'ModelCacheStore' | 'SqliteDatabase' | 'SqlServerDatabase' | 'open';
 
 const moduleOf: Readonly<Record<Needed, string>> = {
   ModelCacheStore: modelMiddleware,
   SqliteDatabase: sqliteDatabase,
   SqlServerDatabase: sqlServerDatabase,
-  DatabaseSync: 'node:sqlite',
+  open: sqliteOpen,
 };
+
+/** The packages that the new code imports, which a package.json may lack. */
+const addedPackages = ['@zukhruf/database', sqliteOpen] as const;
 
 function isNeeded(text: string): text is Needed {
   return Object.hasOwn(moduleOf, text);
@@ -105,8 +109,8 @@ function isNeeded(text: string): text is Needed {
  * import cannot clash with a binding of the file (#9212): the name the file
  * imports it under from its module already; else the name itself, when no
  * identifier of the file reads so; else an alias, the name after the scope
- * of its module (Zukhruf for @zukhruf/*, Node for node:*), with 2, 3, … after
- * it until no identifier of the file reads so.
+ * of its module (ZukhrufSqliteDatabase, zukhrufOpen), with 2, 3, … after it
+ * until no identifier of the file reads so.
  */
 class LocalNames {
   /** Each name that the file binds otherwise, to the alias it imports it under. */
@@ -144,10 +148,12 @@ class LocalNames {
     const imported = this.#imported.get(needed);
     let local = imported ?? needed;
     if (imported === undefined && this.#taken.has(needed)) {
-      const prefix = moduleOf[needed].startsWith('node:') ? 'Node' : 'Zukhruf';
-      local = `${prefix}${needed}`;
+      const alias = /^[a-z]/.test(needed)
+        ? `zukhruf${needed[0]?.toUpperCase()}${needed.slice(1)}`
+        : `Zukhruf${needed}`;
+      local = alias;
       for (let suffix = 2; this.#taken.has(local); suffix += 1)
-        local = `${prefix}${needed}${suffix}`;
+        local = `${alias}${suffix}`;
       this.aliases.set(needed, local);
     }
     this.#taken.add(local);
@@ -165,21 +171,24 @@ class LocalNames {
  * SqliteModelCacheStore, SqlServerModelCacheStore, Collection,
  * DecisionService or EventDetector goes; each SqliteModelCacheStore, awaited
  * SqlServerModelCacheStore.open and MemoryModelCacheStore becomes a
- * ModelCacheStore over a SqliteDatabase or a SqlServerDatabase; a Collection,
+ * ModelCacheStore over a SqliteDatabase or a SqlServerDatabase, the one of
+ * MemoryModelCacheStore over open(':memory:') of @zukhruf/sqlite-open, which
+ * zukhruf/no-raw-database-sync of @zukhruf/eslint asks for; a Collection,
  * an EventDetector and DecisionService.load take a SqliteDatabase, a
  * Collection built inside the options of an EventDetector too; a connection
  * that the file then wraps in more than one SqliteDatabase is logged; the
  * imports follow, each under the name LocalNames gives it (an alias, logged,
  * when the file binds that name otherwise), and the nearest package.json that declares
  * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions
- * or @zukhruf/event-detection gets @zukhruf/database at that range. A use this
+ * or @zukhruf/event-detection gets @zukhruf/database, and
+ * @zukhruf/sqlite-open when the file opens one, at that range. A use this
  * cannot rewrite for sure stays and is logged with its file, its line and the
  * step to take by hand. Each change is logged.
  */
 export default async function moveModelCacheToDatabase(
   tree: Tree,
 ): Promise<void> {
-  const importers: string[] = [];
+  const importers = new Map<string, ReadonlySet<string>>();
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
     if (
@@ -192,13 +201,20 @@ export default async function moveModelCacheToDatabase(
     const after = moveFile(path, before);
     if (after.text === before) return;
     tree.write(path, after.text);
-    if (
-      after.needed.has('SqliteDatabase') ||
-      after.needed.has('SqlServerDatabase')
-    )
-      importers.push(path);
+    const packages = new Set(
+      addedPackages.filter((added) =>
+        after.needed
+          .values()
+          .some(
+            (needed) =>
+              moduleOf[needed] === added ||
+              moduleOf[needed].startsWith(`${added}/`),
+          ),
+      ),
+    );
+    if (packages.size > 0) importers.set(path, packages);
   });
-  addDatabaseDependency(tree, importers);
+  addDependencies(tree, importers);
   await formatFiles(tree);
 }
 
@@ -440,18 +456,18 @@ class Rewrite {
           this.#byHand(
             node,
             'new MemoryModelCacheStore(…) takes arguments',
-            `build new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' })`,
+            `build new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }) of '${modelMiddleware}', '${sqliteDatabase}' and '${sqliteOpen}'`,
           );
           return false;
         }
         this.#replace(
           node,
-          `new ${this.names.local('ModelCacheStore')}(new ${this.names.local('SqliteDatabase')}(new ${this.names.local('DatabaseSync')}(':memory:')), { table: 'model_cache' })`,
-          ['ModelCacheStore', 'SqliteDatabase', 'DatabaseSync'],
+          `new ${this.names.local('ModelCacheStore')}(new ${this.names.local('SqliteDatabase')}(${this.names.local('open')}(':memory:')), { table: 'model_cache' })`,
+          ['ModelCacheStore', 'SqliteDatabase', 'open'],
         );
         this.#info(
           node,
-          "new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(new DatabaseSync(':memory:')), { table: 'model_cache' })",
+          "new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' })",
         );
         return true;
       }
@@ -1005,46 +1021,75 @@ function isGone(node: ts.Node | undefined): boolean {
 
 /**
  * The nearest package.json up from each file that imports @zukhruf/database
- * now, of those that declare @zukhruf/model-middleware, @zukhruf/embeddings,
- * @zukhruf/vector-decisions, @zukhruf/event-detection or @zukhruf/database,
- * gets @zukhruf/database at
- * the range and in the section of the first of those it declares.
+ * or @zukhruf/sqlite-open now, of those that declare
+ * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions,
+ * @zukhruf/event-detection or @zukhruf/database, gets
+ * each of the two that the file imports at the range and in the section of
+ * the first of the four it declares.
  */
-function addDatabaseDependency(tree: Tree, importers: readonly string[]): void {
-  const manifests = new Map<string, string>();
-  for (const path of importers) {
+function addDependencies(
+  tree: Tree,
+  importers: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
+  const manifests = new Map<string, Set<string>>();
+  for (const [path, packages] of importers) {
     const manifest = declaringManifest(tree, path);
     if (manifest === undefined) {
-      logger.warn(
-        `${name}: ${path} imports @zukhruf/database, and no package.json up from it declares ${rangeSources.join(', ')} or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/model-middleware it installs by hand.`,
-      );
+      for (const dependency of packages)
+        logger.warn(
+          `${name}: ${path} imports ${dependency}, and no package.json up from it declares ${rangeSources.join(', ')} or @zukhruf/database; add ${dependency} to its package.json at the version of @zukhruf/model-middleware it installs by hand.`,
+        );
       continue;
     }
-    manifests.set(manifest, path);
+    manifests.set(
+      manifest,
+      new Set([...(manifests.get(manifest) ?? []), ...packages]),
+    );
   }
-  for (const path of [...manifests.keys()].toSorted()) {
-    let added: string | undefined;
+  for (const [path, packages] of [...manifests].toSorted(([a], [b]) =>
+    a < b ? -1 : 1,
+  )) {
+    const added: string[] = [];
     updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      if (
-        sections.some(
-          (section) => manifest[section]?.['@zukhruf/database'] !== undefined,
+      const declared = declaredRange(manifest);
+      if (declared === undefined) return;
+      const { source, section, range } = declared;
+      for (const dependency of addedPackages) {
+        if (
+          !packages.has(dependency) ||
+          sections.some(
+            (section) => manifest[section]?.[dependency] !== undefined,
+          )
         )
-      )
-        return;
-      for (const source of rangeSources)
-        for (const section of sections) {
-          const range = manifest[section]?.[source];
-          if (range === undefined || added !== undefined) continue;
-          manifest[section] = sortedKeys({
-            ...manifest[section],
-            '@zukhruf/database': range,
-          });
-          added = `gets @zukhruf/database ${range} in ${section}, the range of its ${source}`;
-        }
+          continue;
+        manifest[section] = sortedKeys({
+          ...manifest[section],
+          [dependency]: range,
+        });
+        added.push(
+          `gets ${dependency} ${range} in ${section}, the range of its ${source}`,
+        );
+      }
     });
-    if (added !== undefined)
-      logger.info(`${name}: ${path} ${added}; run npm install`);
+    for (const each of added)
+      logger.info(`${name}: ${path} ${each}; run npm install`);
   }
+}
+
+/** The first of the range sources that a manifest declares, with its section and range. */
+function declaredRange(manifest: Manifest):
+  | {
+      source: (typeof rangeSources)[number];
+      section: (typeof sections)[number];
+      range: string;
+    }
+  | undefined {
+  for (const source of rangeSources)
+    for (const section of sections) {
+      const range = manifest[section]?.[source];
+      if (range !== undefined) return { source, section, range };
+    }
+  return undefined;
 }
 
 function declaringManifest(tree: Tree, file: string): string | undefined {
