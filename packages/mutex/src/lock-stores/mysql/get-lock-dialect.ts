@@ -1,7 +1,7 @@
 import { untilAborted } from '@zukhruf/async';
 
 import { keyDigest } from '../../shared/key-digest.ts';
-import type { SessionLockDialect } from '../session/session-lock-store.ts';
+import type { HeldOnASessionDialect } from '../session/session-lock-store.ts';
 
 /** The events and the close of one connection to a server of the MySQL family: the parts that both drivers share. */
 export interface GetLockSession {
@@ -72,7 +72,7 @@ function isRow(value: unknown): value is Row {
  */
 export function getLockDialect<Session extends GetLockSession>(
   server: GetLockServer<Session>,
-): SessionLockDialect<Session> {
+): HeldOnASessionDialect<Session> {
   const runOn =
     (session: Session): RunStatement =>
     async (sql, values) => {
@@ -82,7 +82,6 @@ export function getLockDialect<Session extends GetLockSession>(
       return isRow(first) ? first : undefined;
     };
   return {
-    server: server.server,
     lockName: lockNameArgument,
     // A timeout of `GET_LOCK` (MariaDB's longest is one year) waits again.
     wait: async (session, { name }, signal) => {
@@ -128,9 +127,18 @@ export function getLockDialect<Session extends GetLockSession>(
       }
       return row?.['holder'] !== null;
     },
-    detach: (session, { error, end }) => {
-      session.off('error', error);
-      session.off('end', end);
+    watch: (session, ended) => {
+      const failed = (error: Error) => ended(error);
+      const closed = () =>
+        ended(new Error(`The ${server.server} session ended.`));
+      session.on('error', failed);
+      session.on('end', closed);
+      return {
+        [Symbol.dispose]: () => {
+          session.off('error', failed);
+          session.off('end', closed);
+        },
+      };
     },
     giveBack: (session) => server.giveBack(session),
     destroy: (session) => session.destroy(),

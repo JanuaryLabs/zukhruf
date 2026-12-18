@@ -9,7 +9,7 @@ import { uniqueKey } from '../../testing/contract/keys.ts';
 import { type Server, serverAt } from '../../testing/subjects/server.ts';
 import {
   sqlServerFixture,
-  sqlServerSession,
+  sqlServerQueryable,
   sqlServerStoreOn,
 } from '../../testing/subjects/sqlserver.ts';
 import { leaseName } from './sqlserver-store.ts';
@@ -49,33 +49,26 @@ test('a waiter gets the key of a holder that vanished with no close, though the 
     allowHalfOpen: true,
   }).serve(new TcpEndpoint());
   const storeOver = (endpoint: Pick<Server, 'host' | 'port'>) =>
-    sqlServerStoreOn(() => sqlServerSession({ ...server, ...endpoint }), {
+    sqlServerStoreOn(sqlServerQueryable({ ...server, ...endpoint }), {
       heartbeatInterval,
       leaseDuration,
       clock: globalThis,
     });
   const key = uniqueKey();
-  const held = await (
-    await storeOver({
-      host: hop.address.address,
-      port: hop.address.port,
-    })
-  ).acquire(key);
+  const held = await storeOver({
+    host: hop.address.address,
+    port: hop.address.port,
+  }).acquire(key);
   /** The holder of the key's row and the age of its last renewal on the server's clock, read from another session. */
   const holderOnTheServer = async () => {
-    const session = await sqlServerSession(server);
-    try {
-      const [row] = await session.query(
-        `SELECT CAST(holder AS nvarchar(36)) AS holder, DATEDIFF(millisecond, renewed, SYSUTCDATETIME()) AS age
-         FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
-        { name: leaseName(key) },
-      );
-      return row === undefined
-        ? 'no row'
-        : `holder ${String(row.holder)}, renewed ${String(row.age)} ms ago`;
-    } finally {
-      session.close();
-    }
+    const [row] = await sqlServerQueryable(server).query(
+      `SELECT CAST(holder AS nvarchar(36)) AS holder, DATEDIFF(millisecond, renewed, SYSUTCDATETIME()) AS age
+       FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
+      { name: leaseName(key) },
+    );
+    return row === undefined
+      ? 'no row'
+      : `holder ${String(row['holder'])}, renewed ${String(row['age'])} ms ago`;
   };
   const vanishedHolder = await holderOnTheServer();
   const cancel = new AbortController();
@@ -86,7 +79,7 @@ test('a waiter gets the key of a holder that vanished with no close, though the 
   // Act: the holder's machine vanishes, and another process asks for the key.
   proxy.add(new Vanish({ stream: 'upstream' }));
   proxy.add(new Vanish({ stream: 'downstream' }));
-  const waiting = (await storeOver(server))
+  const waiting = storeOver(server)
     .acquire(key, { signal: AbortSignal.any([t.signal, cancel.signal]) })
     .then(
       async (lease) => {

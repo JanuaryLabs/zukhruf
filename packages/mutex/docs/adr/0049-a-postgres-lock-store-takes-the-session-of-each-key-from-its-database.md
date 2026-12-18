@@ -1,5 +1,7 @@
 # A Postgres lock store takes the session of each key from its database
 
+Amended on 2026-12-18 (#9184, as built): `isHeld` and the provision borrow a client of the same pool for one statement, so a pool of `max: N` holds at most N - 1 keys while a holder check or a provision runs; the Confirmation's "answers isHeld with no free slot" does not hold. Size the pool for one statement beside the held keys.
+
 Status: Accepted 2026-12-18 (backlog #9184).
 
 Amended on 2026-12-18 by sql ADR 0019 and database ADR 0004 (#9192), which decide the types that point 4 left open: the port is `PostgresDataSource`, which lends a `PostgresConnection`; `reserve` compiles only on a `PostgresDatabase<PostgresDataSource>`, so the store takes that type; and a transaction's work gets a `PostgresDatabaseTransaction`, which has no `reserve`, so a store is never built over a transaction.

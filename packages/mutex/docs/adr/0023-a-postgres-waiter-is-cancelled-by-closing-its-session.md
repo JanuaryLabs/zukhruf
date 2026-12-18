@@ -1,5 +1,7 @@
 # A Postgres waiter is cancelled by closing its session
 
+Amended on 2026-12-18 (#9184): since the Postgres store takes each key's session from `PostgresDatabase.reserve()` (ADR 0049), a cancel destroys that connection, and `NodePostgresQueryable` ends its backend with `pg_terminate_backend` from another client of the pool (sql ADR 0019). So a cancel now needs a second connection for that moment; the waiter's session still ends with the cancel.
+
 A caller of `PostgresStore` can cancel its wait with a signal ([ADR 0008](./0008-a-caller-cancels-an-acquire-mode-gives-up.md)). The waiting session runs one blocking `pg_advisory_lock`, and a session can run only one query at a time. node-postgres has no documented cancel. Its `Client#cancel` is not documented, needs the `Query` object, and cannot go through the structural session of [ADR 0022](./0022-a-database-lock-store-takes-its-session-from-the-caller.md). Thus the store cancels a wait by closing the waiting session:
 
 1. When the signal aborts, the store destroys the waiting session with `release(true)`.

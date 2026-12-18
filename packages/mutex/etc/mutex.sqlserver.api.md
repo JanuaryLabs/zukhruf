@@ -6,43 +6,22 @@
 
 import { Clock } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
-import { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
-
-// @public
-export interface SqlServerSession {
-    close(): void;
-    // (undocumented)
-    on(event: 'error', listener: (error: Error) => void): unknown;
-    query(text: string, parameters: Record<string, string>): Promise<Record<string, unknown>[]>;
-}
+import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 
 // Warning: (ae-forgotten-export) The symbol "LockStore" needs to be exported by the entry point index.d.ts
 //
 // @public
 export class SqlServerStore implements LockStore {
+    constructor(database: SqlServerDatabase, options: {
+        readonly heartbeatInterval: number;
+        readonly leaseDuration?: number;
+        readonly clock: Clock;
+    });
     // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
     // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
-    //
-    // (undocumented)
     acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
-    static install(session: SqlServerQueryable, options?: {
-        readonly schema?: string;
-        readonly signal?: AbortSignal;
-    }): Promise<void>;
     isHeld(key: string): Promise<boolean>;
-    static open(options: SqlServerStoreOptions): Promise<SqlServerStore>;
-    // (undocumented)
     tryAcquire(key: string): Promise<LockHandle | undefined>;
-}
-
-// @public (undocumented)
-export interface SqlServerStoreOptions {
-    clock: Clock;
-    connect(): Promise<SqlServerSession>;
-    heartbeatInterval: number;
-    leaseDuration?: number;
-    schema?: string;
-    signal?: AbortSignal;
 }
 
 // (No @packageDocumentation comment for this package)

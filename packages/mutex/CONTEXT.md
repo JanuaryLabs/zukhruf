@@ -117,19 +117,19 @@ A reach that includes all processes on all machines that reach one server, for e
 _Avoid_: Distributed, global, cluster, remote
 
 **Session**:
-A connection to the server of a network lock store. The server keeps the lock of a key while the session that holds it lasts, and releases the lock when the session ends. `SqlServerStore` keeps no lock on a session: it runs each statement on a session of its own, and its keys are lease rows. For a Docker engine lock store, the session of a holder is its attach to its claim. For a socket lock store, a session is one `SocketStore` object across failovers: a random id, a record in the folder `sessions` of the directory and a presence, from before its first connection until the store is disposed. Each new leader waits for the recorded sessions in its recovery (see [ADR 0033](docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
+A connection to the server of a network lock store. The server keeps the lock of a key while the session that holds it lasts, and releases the lock when the session ends. `PostgresStore` reserves the session of each held or waited key from its database. `SqlServerStore` keeps no lock on a session: it runs each statement on the queryable of its database, and its keys are lease rows. For a Docker engine lock store, the session of a holder is its attach to its claim. For a socket lock store, a session is one `SocketStore` object across failovers: a random id, a record in the folder `sessions` of the directory and a presence, from before its first connection until the store is disposed. Each new leader waits for the recorded sessions in its recovery (see [ADR 0033](docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
 _Avoid_: Connection pool, client
 
 **Lease row**:
 The row of a key in the table `zukhruf_mutex_leases` of `SqlServerStore`: the holder ID of the grant, the fencing token, the server's time of the last renewal, and the lease duration. The lease ends when the lease duration passed since the last renewal, on the server's clock, and another store can then take the key. See [ADR 0035](docs/adr/0035-a-sql-server-key-is-a-lease-that-ends-unless-its-holder-renews-it.md).
 _Avoid_: Lock row, application lock
 
-**Install** (ADR 0043):
-The host's one step that makes the objects of a database lock store in a schema, before the first open: `PostgresStore.install` makes `zukhruf_mutex_tokens`, and `SqlServerStore.install` makes `zukhruf_mutex_leases` and `zukhruf_mutex_tokens`, with their rows in the ledger of `@zukhruf/schema-drift`. It keeps the rows and the value of the sequence, so a token never goes back. The store's open only checks the objects, and throws `SchemaDriftError` when one is missing or stale.
-_Avoid_: Migrate, create, set up
+**Provision** (ADR 0048):
+What a database lock store asks of its database at its first operation: `database.provision` of `@zukhruf/database` with the store's declaration, rows `'keep'`. `PostgresStore` provisions `<schema>.zukhruf_mutex_tokens`, and `SqlServerStore` provisions `<schema>.zukhruf_mutex_leases` and `<schema>.zukhruf_mutex_tokens`, with their rows in the ledger of `@zukhruf/schema-drift`, in the schema of the database. It keeps the rows and the value of the sequence, so a token never goes back. On a database built with `migrate: false` it only checks the objects, and the first operation throws `SchemaDriftError` when one is missing or stale.
+_Avoid_: Install, migrate, create, set up
 
 **Lease duration**:
-The longest silence that the others accept from a holder or a process before it loses what it holds. For `SqlServerStore`, the time since the last renewal of a lease row, on the server's clock; the holder counts it from the send of that renewal, which is earlier, so the holder stops first. For `SocketStore`, the silence after which a follower ends a leader, or a new leader ends the recovery of a session (ADR 0033).
+The longest silence that the others accept from a holder or a process before it loses what it holds. For `SqlServerStore`, the time since the last renewal of a lease row, on the server's clock; the holder counts it from the call of that renewal, which is earlier, so the holder stops first. For `SocketStore`, the silence after which a follower ends a leader, or a new leader ends the recovery of a session (ADR 0033).
 _Avoid_: TTL, timeout
 
 **Claim**:

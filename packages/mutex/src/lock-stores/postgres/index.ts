@@ -1,5 +1,1 @@
-export {
-  PostgresStore,
-  type PostgresSession,
-  type PostgresStoreOptions,
-} from './postgres-store.ts';
+export { PostgresStore } from './postgres-store.ts';

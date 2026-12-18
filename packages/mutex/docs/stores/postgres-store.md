@@ -8,35 +8,33 @@ A network lock store that uses a Postgres advisory lock as the lock. Each proces
 
 ## What
 
-Each held key has one session: one connection to the Postgres server. The session holds a session-level advisory lock on a number that the store makes from the key. To release the key, the session unlocks that number. The store does not import a Postgres driver. You give it a `connect` function, and the store gets each session from that function ([ADR 0022](../adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md)).
+Each held key has one session: one connection to the Postgres server. The session holds a session-level advisory lock on a number that the store makes from the key. To release the key, the session unlocks that number. The store does not import a Postgres driver. You give it a `PostgresDatabase` of [`@zukhruf/database`](../../../database/README.md) over a data source, and the store reserves each session from it ([ADR 0049](../adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md)).
 
-The store keeps one object in the database: the sequence `<schema>.zukhruf_mutex_tokens` of its fencing tokens. The host makes it once with `PostgresStore.install`, at deploy or at start, and `PostgresStore.open` only checks it ([ADR 0043](../adr/0043-a-database-lock-store-checks-its-objects-when-it-opens-and-the-host-installs-them.md)).
+The store keeps one object in the database: the sequence `<schema>.zukhruf_mutex_tokens` of its fencing tokens, in the schema of the database. The store makes it at its first operation through the database, and every later operation finds it ([ADR 0048](../adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md)).
 
 ```ts
 import pg from 'pg';
 
+import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { Mutex } from '@zukhruf/mutex';
 import { PostgresStore } from '@zukhruf/mutex/postgres';
+import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,
 });
-
-// Once, at deploy or at start, with a role that may create in the schema.
-await PostgresStore.install(session);
+const database = new PostgresDatabase(new NodePostgresQueryable(pool), {
+  schema: 'public',
+});
 
 const mutex = new Mutex(
-  await PostgresStore.open({
-    connect: () => pool.connect(),
-    heartbeatInterval: 5_000,
-    clock: globalThis,
-  }),
+  new PostgresStore(database, { heartbeatInterval: 5_000, clock: globalThis }),
 );
 ```
 
-`session` is a `PostgresQueryable` of [`@zukhruf/sql/postgres`](../../../sql/README.md), such as a `NodePostgresQueryable` of `@zukhruf/sql/pg`, or a `PostgresJsQueryable` (over a pool) or `PostgresJsReservedQueryable` (over a reserved connection) of `@zukhruf/sql/postgres-js`: `query` and `transaction`. It is not the session of the store, which has no `transaction`.
+The database must be a `PostgresDatabase<PostgresDataSource>`: its queryable is a pool that lends one connection with `reserve()`, such as `NodePostgresQueryable` of `@zukhruf/sql/pg` or `PostgresJsQueryable` of `@zukhruf/sql/postgres-js`. A database over one reserved connection has no second session to lend, and the database that a transaction's work gets (`PostgresDatabaseTransaction`) is another type: neither compiles as the store's database.
 
 ## Why
 
@@ -64,42 +62,42 @@ Two keys can get the same number. Then they are one lock: one key waits for the 
 **One session for each held key.** Postgres grants a lock again to a session that already holds it. The locks stack, and each lock needs its own unlock. Thus a session that holds a key never asks for a second key, and a second caller of a key never uses the session of the holder.
 
 1. Callers in one process first line up in a queue in memory, in the order of their calls. Only the first caller in that queue continues to the next step. Thus one process uses at most one session for each key, however many callers wait.
-2. That caller gets a session from `connect`. The store attaches its own `error` and `end` listeners at once.
+2. That caller provisions the sequence (a settled provision runs no query), then reserves a session with `database.reserve({ signal })`. The store listens to the session's `ended` signal at once.
 3. The session sets `statement_timeout` and `lock_timeout` to `0`. Thus a timeout of the pool does not stop the wait.
 4. The session runs `SELECT pg_advisory_lock($1::bigint)`. The query waits in Postgres' lock queue until the server grants the lock. The store does not poll.
 5. After the grant, the session runs `SELECT nextval(<sequence>)`. The store reads the result with `BigInt` and makes the fencing token from it. A later grant always runs `nextval` later, so it gets a larger number.
 6. While the key is held, the session asks `pg_locks` each `heartbeatInterval` milliseconds whether it still holds the lock. See [The heartbeat](#the-heartbeat).
-7. To release the key, the session runs `SELECT pg_advisory_unlock($1::bigint)`. If the result is `true`, the session resets `statement_timeout` and `lock_timeout`, and the store gives it back with `release()`. Thus the pool gets its own settings back. Then the next caller in the in-process queue continues.
+7. To release the key, the session runs `SELECT pg_advisory_unlock($1::bigint)`. If the result is `true`, the session resets `statement_timeout` and `lock_timeout`, and the store gives it back to the pool with `release()`. Thus the pool gets its own settings back. Then the next caller in the in-process queue continues.
 
-**A cancel.** A caller cancels its wait with a signal. The store then closes the waiting session with `release(true)`, and the call rejects with `signal.reason` at once. The store needs no second session. If the server grants the lock just before the close, the end of the session releases it.
+**A cancel.** A caller cancels its wait with a signal. The store then destroys the waiting session with `destroy()`, and the call rejects with `signal.reason` at once ([ADR 0023](../adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md)). If the server grants the lock just before the close, the end of the session releases it.
 
-The server does not see the close at once. Its process for that session stays in the lock queue until the key is free, as a phantom waiter. The phantom waiter uses one connection slot of the server. When the holder releases the key, the server finds the closed connection, ends the phantom waiter, and the next waiter gets the key. Set the server setting `client_connection_check_interval` to end a phantom waiter sooner: the server then checks the connection of each running query at that interval. Its default `0` turns the check off. See [ADR 0023](../adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md).
+The server does not see a closed connection while its process waits in the lock queue. So the data source of `@zukhruf/sql` ends the process of a session that it destroys while a statement runs: `NodePostgresQueryable` runs `pg_terminate_backend` on another connection of the pool ([sql ADR 0019](../../../sql/docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). The destroyed connection gave its slot back first, so a pool of one session can run it. A data source that only closes the socket leaves a phantom waiter in the lock queue until the key is free; the server setting `client_connection_check_interval` ends it sooner.
 
 ### The heartbeat
 
-A holder must know when its session ends. A session that ends with a reset or a close emits `error` or `end`. But a network that stops silently sends nothing. TCP keep-alive with `keepAlive: true` of node-postgres waits for the idle time of the operating system first, approximately 2 hours on Linux. Thus the session of each holder sends a heartbeat each `heartbeatInterval` milliseconds. The heartbeat reads `pg_locks` for the lock of the key, granted to `pg_backend_pid()`: the session itself. It asks about the lock, not about the connection. A session that connects again by itself answers a query, but it does not hold the lock. If the query fails, if it finds no lock, or if no answer arrives within `heartbeatInterval`, the store aborts the signal of the lease with `LeaseLostError` and destroys the session. The heartbeat runs no advisory lock function, so it acquires nothing, and a heartbeat that timed out leaves no lock behind.
+A holder must know when its session ends. A session that ends with a reset or a close aborts its `ended` signal. But a network that stops silently sends nothing. TCP keep-alive with `keepAlive: true` of node-postgres waits for the idle time of the operating system first, approximately 2 hours on Linux. Thus the session of each holder sends a heartbeat each `heartbeatInterval` milliseconds. The heartbeat reads `pg_locks` for the lock of the key, granted to `pg_backend_pid()`: the session itself. It asks about the lock, not about the connection. A session that connects again by itself answers a query, but it does not hold the lock. If the query fails, if it finds no lock, or if no answer arrives within `heartbeatInterval`, the store aborts the signal of the lease with `LeaseLostError` and destroys the session. A session whose `ended` signal aborts loses the lease at once. The heartbeat runs no advisory lock function, so it acquires nothing, and a heartbeat that timed out leaves no lock behind.
 
 `heartbeatInterval` is the longest time that a holder can work after its session ended, before its signal aborts. Until then, only the [fencing token](../concepts/fencing-tokens.md) protects the resource.
 
-**The token.** The tokens come from the sequence `<schema>.zukhruf_mutex_tokens`. The name is fixed; only the schema is an option, `public` by default. The store runs no DDL.
+**The token.** The tokens come from the sequence `<schema>.zukhruf_mutex_tokens`. The name is fixed; the schema is the schema of the database.
 
-### Install and open
+### The provision
 
-`PostgresStore.install(session, { schema, signal })` applies the declaration of the store with [`@zukhruf/schema-drift`](../../../schema-drift/README.md): it makes the sequence and its row in the ledger `<schema>.zukhruf_schema_drift`, under schema-drift's lock, in one transaction. It runs:
+The constructor runs no query. The first `acquire`, `tryAcquire` or `isHeld` gives the declaration of the store to `database.provision`, with `rows: 'keep'` and the signal of the call; every later operation finds the provision settled ([ADR 0048](../adr/0048-a-database-lock-store-takes-a-database-that-the-host-built-and-provisions-its-objects-at-its-first-operation.md)). The declaration is named `'@zukhruf/mutex/postgres-store'` and has one statement:
 
 ```sql
 CREATE SEQUENCE "<schema>".zukhruf_mutex_tokens AS bigint CACHE 1
 ```
 
-It applies with `rows: 'keep'` only. A stale sequence, such as one that a host made by hand before this release, has no ledger row; `install` makes it again and sets its last value back, so the next token is larger than each token that it gave. `rows: 'replace'` would start the sequence again at 1, and a fenced resource would then refuse every new token, or take a token that it saw before. Thus the declaration is not exported, and no host can apply it with `replace`.
+On a database built with `migrate` (the default), [`@zukhruf/schema-drift`](../../../schema-drift/README.md) applies it: it makes the sequence and its row in the ledger `<schema>.zukhruf_schema_drift`, under schema-drift's lock, in one transaction, or finds both and runs nothing. On a database built with `migrate: false`, it only checks, and the first operation throws `SchemaDriftError` of `@zukhruf/schema-drift` when the sequence is missing or stale; `objects` names it, for example `{ name: 'public.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' }`. A provision that rejects is not kept, so the next operation runs it again. A `Mutex` or a `LeaderSelector` sees the error as a failed acquire.
 
-A host that keeps its own declaration in the same schema calls `PostgresStore.install` beside its own `apply`. A host whose tokens came from a sequence of another name sets the new sequence past the last token of the old one before the first `open`: `SELECT setval('<schema>.zukhruf_mutex_tokens', <last token>)`. A host that moves from objects of other names must not run an old build and a new build at the same time: the old build locks the old objects and the new build locks these, so for that time two holders can hold one key. Stop every old build before the first new one opens the store, as in a slot swap or a rolling deploy (found by datahub, whose staging and production slots share one warehouse).
+The rows are always `'keep'`. A stale sequence, such as one that a host made by hand before 0.8, has no ledger row; the provision makes it again and sets its last value back, so the next token is larger than each token that it gave. `rows: 'replace'` would start the sequence again at 1, and a fenced resource would then refuse every new token, or take a token that it saw before. Thus the declaration is not exported, and no host can provision it with `replace`. The name and the statement are those of the `install` of 0.8.x, so a database where `install` ran has the same ledger row, and the provision only checks it.
 
-`PostgresStore.open(options)` gets one session from `connect`, runs schema-drift's `check` on it, and gives the session back. It throws `SchemaDriftError` of `@zukhruf/schema-drift` when the sequence is missing or stale; `objects` names it, for example `{ name: 'public.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' }`. The next step is the host's: run `install`. `signal` stops the check; the session whose query the signal stopped is destroyed with `release(true)`.
+A host whose tokens came from a sequence of another name sets the new sequence past the last token of the old one before the first operation: `SELECT setval('<schema>.zukhruf_mutex_tokens', <last token>)`. A host that moves from objects of other names must not run an old build and a new build at the same time: the old build locks the old objects and the new build locks these, so for that time two holders can hold one key. Stop every old build before the first new one runs an operation of the store, as in a slot swap or a rolling deploy (found by datahub, whose staging and production slots share one warehouse).
 
 ### The grants
 
-The role that runs `install` needs `CREATE` on the schema. The role of the app needs only:
+The role of the app needs `CREATE` on the schema at the first operation, unless the database is built with `migrate: false`. A host that keeps DDL at deploy builds a database over a role that may create in the schema there and runs one `isHeld`; its app builds its database with `migrate: false`, and the role of the app needs only:
 
 ```sql
 GRANT USAGE ON SCHEMA public TO app_role;
@@ -107,13 +105,13 @@ GRANT USAGE ON SEQUENCE public.zukhruf_mutex_tokens TO app_role;
 GRANT SELECT ON public.zukhruf_schema_drift TO app_role;
 ```
 
-`USAGE` on the sequence is for `nextval`. `SELECT` on the ledger is for the check of `open`, which reads the checksum of the sequence there. A `CREATE SEQUENCE IF NOT EXISTS` in the store would fail for a role without `CREATE` on the schema, also when the sequence exists (see [Evidence](#evidence)). `nextval` gives each session a different number, also when many sessions call it at the same time. A sequence with `CACHE 1` gives the numbers in the order of the calls. A sequence with a larger cache does not, so do not create the sequence with a larger cache. A sequence never gives a number again, and `pg_dump` keeps its last number. The tokens thus increase across all machines and across a restore of a dump. Gaps between tokens are normal.
+`USAGE` on the sequence is for `nextval`. `SELECT` on the ledger is for the check of the provision, which reads the checksum of the sequence there. A `CREATE SEQUENCE IF NOT EXISTS` in the store would fail for a role without `CREATE` on the schema, also when the sequence exists (see [Evidence](#evidence)). `nextval` gives each session a different number, also when many sessions call it at the same time. A sequence with `CACHE 1` gives the numbers in the order of the calls. A sequence with a larger cache does not, so do not create the sequence with a larger cache. A sequence never gives a number again, and `pg_dump` keeps its last number. The tokens thus increase across all machines and across a restore of a dump. Gaps between tokens are normal.
 
 ### Sessions and the pool
 
-The store keeps a session for each key that this process holds or waits for. A holder check gets one more session for one query. A cancel needs no session. If the pool has no free session, `connect` waits.
+The store keeps a session for each key that this process holds or waits for (#4904). A holder check and the provision run one statement on the database's queryable, which borrows a connection of the same pool for that statement. If the pool has no free session, `reserve` waits.
 
-A session that holds nothing goes back to the pool with `release()`, and the store first removes its `error` and `end` listeners from it. A session whose lock state is not known is destroyed with `release(true)`, because a plain `release()` keeps the lock on the session. The next caller that borrows that session would then get the key at once (see [Evidence](#evidence)).
+A session that holds nothing goes back to the pool with `release()`, and the store first stops listening to its `ended` signal. A session whose lock state is not known is destroyed with `destroy()`, because a plain release keeps the lock on the session. The next caller that borrows that session would then get the key at once (see [Evidence](#evidence)).
 
 ## Acquire modes
 
@@ -121,7 +119,7 @@ A session that holds nothing goes back to the pool with `release()`, and the sto
 
 ## Holder check
 
-`isHeld(key)` gets a session, reads `pg_locks`, and gives the session back. It never runs an advisory lock function, so it never makes a key busy ([ADR 0015](../adr/0015-a-holder-check-never-acquires-the-key.md)). `pg_locks` shows a 64-bit number in two columns: the high half in `classid` and the low half in `objid`, with `objsubid` equal to 1. Advisory locks belong to one database, so the query reads only the rows of the current database:
+`isHeld(key)` reads `pg_locks` with one `query` of the database's queryable: any session can read it, and the query filters by the database, not by the session. It never runs an advisory lock function, so it never makes a key busy ([ADR 0015](../adr/0015-a-holder-check-never-acquires-the-key.md)). `pg_locks` shows a 64-bit number in two columns: the high half in `classid` and the low half in `objid`, with `objsubid` equal to 1. Advisory locks belong to one database, so the query reads only the rows of the current database:
 
 ```sql
 SELECT EXISTS (
@@ -139,33 +137,31 @@ A waiter has a row with `granted` equal to `false`, so it does not count as a ho
 ## Failure modes
 
 - **A holder process stops:** its kernel closes the connection. The server ends the session and releases the key. The next waiter gets the key.
-- **A session ends while the holder runs:** the server releases the key at once, and another holder can get it. Causes: the network drops the connection, `pg_terminate_backend`, `idle_session_timeout`, and a restart of the server. The session emits `error` or `end`. The store then aborts the signal of the lease with `LeaseLostError` ([ADR 0013](../adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)). node-postgres can emit `error` two times for one end, and the lease is lost only one time.
+- **A session ends while the holder runs:** the server releases the key at once, and another holder can get it. Causes: the network drops the connection, `pg_terminate_backend`, `idle_session_timeout`, and a restart of the server. The `ended` signal of the session aborts with `PostgresConnectionClosedError` of `@zukhruf/sql`. The store then aborts the signal of the lease with `LeaseLostError` ([ADR 0013](../adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)), once.
 - **The server restarts, or a standby is promoted:** each session ends, so each key is released and each holder gets a lost lease. Postgres does not write advisory locks to the WAL, so a promoted standby holds none of the locks of the old primary.
 - **A silent partition:** the network stops and sends no reset. The server can release the key, and the holder does not see the end of its session. The [heartbeat](#the-heartbeat) finds it within `heartbeatInterval`, and the signal of the lease aborts. Until then, only the [fencing token](../concepts/fencing-tokens.md) protects the resource. A waiting session has no heartbeat: set `keepAlive: true` and `keepAliveInitialDelayMillis` on the pool (the example uses `10_000`), so that TCP keep-alive finds a dead connection of a waiter within seconds. With `keepAliveInitialDelayMillis` equal to `0`, Node.js keeps the idle time of the operating system, approximately 2 hours on Linux.
 - **A holder machine stops with no reset:** the server sees the end of the session only through its own TCP keep-alive (`tcp_keepalives_idle`, `tcp_keepalives_interval`, `tcp_keepalives_count`). Until then, the key stays held, and waiters wait.
-- **A cancelled waiter stays on the server:** its process waits in the lock queue as a phantom waiter until the key is free, and uses one connection slot of the server. Set `client_connection_check_interval` to end it sooner. See [A cancel](#how-it-works).
+- **A cancelled waiter on a data source that only closes its socket:** its process waits in the lock queue as a phantom waiter until the key is free, and uses one connection slot of the server. `NodePostgresQueryable` ends it with `pg_terminate_backend`; for another data source, set `client_connection_check_interval`. See [A cancel](#how-it-works).
 - **A holder freezes:** waiters wait. If the server ends the session meanwhile, another holder can get the key. The frozen holder sees the lost lease only when it runs again. A [fenced resource](../concepts/fencing-tokens.md) refuses its late writes.
 - **PgBouncer in transaction pooling or statement pooling:** not supported. PgBouncer gives the server connection to another client after each transaction or statement. That client then holds the lock of the holder, and Postgres grants the key to it at once. The unlock of the holder can run on another server connection. Use PgBouncer in session pooling, or connect to Postgres directly.
 - **A reset of a session:** `DISCARD ALL` releases each advisory lock of the session. `RESET ALL` does not. Do not run `DISCARD ALL` on a session that the store holds.
-- **Timeouts on the session:** do not set `query_timeout` on the pool that `connect` uses. It is a setting of node-postgres on the client, so the store cannot change it. When it fires, node-postgres rejects the query, but the server continues to wait and later grants the lock to a session that nobody uses (see [Evidence](#evidence)). The store sets `statement_timeout` and `lock_timeout` to `0` before it waits, and resets them before it gives the session back.
-- **The host did not install the store:** `open` throws `SchemaDriftError` that names `<schema>.zukhruf_mutex_tokens` as missing, or as stale when the sequence has no ledger row. Run `PostgresStore.install` (see [Install and open](#install-and-open)).
-- **The role of the app has no `SELECT` on the ledger:** `open` fails with the error of Postgres, `permission denied for table zukhruf_schema_drift` (`42501`). See [The grants](#the-grants).
-- **The sequence is dropped after `open`:** the next grant fails with the error of Postgres (`relation "<schema>.zukhruf_mutex_tokens" does not exist`), and the call rejects. The store releases the key when it cannot make the token.
+- **Timeouts on the session:** do not set `query_timeout` on the pool of the database. It is a setting of node-postgres on the client, so the store cannot change it. When it fires, node-postgres rejects the query, but the server continues to wait and later grants the lock to a session that nobody uses (see [Evidence](#evidence)). The store sets `statement_timeout` and `lock_timeout` to `0` before it waits, and resets them before it gives the session back.
+- **A database built with `migrate: false` where the sequence is missing or stale:** the first operation throws `SchemaDriftError` that names `<schema>.zukhruf_mutex_tokens` as missing, or as stale when the sequence has no ledger row. Provision it at deploy (see [The provision](#the-provision)).
+- **The role of the app has no `CREATE` on the schema, on a database built with `migrate`:** the first operation fails with the error of Postgres, and the next operation tries the provision again. See [The grants](#the-grants).
+- **The role of the app has no `SELECT` on the ledger:** the first operation fails with the error of Postgres, `permission denied for table zukhruf_schema_drift` (`42501`). See [The grants](#the-grants).
+- **The sequence is dropped after the provision:** the next grant fails with the error of Postgres (`relation "<schema>.zukhruf_mutex_tokens" does not exist`), and the call rejects. The store releases the key when it cannot make the token. A new store over a new database object provisions it again.
 - **The tokens after a promotion:** a sequence writes its numbers to the WAL in blocks ahead of use. A standby that was promoted with asynchronous replication could perhaps give a token again that the old primary gave. We did not test this. Use synchronous replication if your fenced resource must never see a token two times.
 
 See [failure modes](../concepts/failure-modes.md).
 
 ## Options
 
-| Option              | Default  | Description                                                                                                                                                                                                                                                                                |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `connect`           | —        | A function that gives a new session. `pool.connect` of `pg.Pool` fits. A session has `query(text, values)`, `on('error' \| 'end')`, `off`, and `release(destroy)`. The store owns each session that it gets.                                                                               |
-| `schema`            | `public` | The schema where `install` made the sequence `zukhruf_mutex_tokens` and the ledger of schema-drift.                                                                                                                                                                                        |
-| `heartbeatInterval` | —        | Milliseconds between two heartbeats of a holder, and the time limit of each heartbeat. It is the longest time that a holder can work after its session ended, before its signal aborts.                                                                                                    |
-| `clock`             | —        | The clock of the heartbeat: the wait between two heartbeats, and the time limit of each heartbeat. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). |
-| `signal`            | —        | Stops the check of `open`.                                                                                                                                                                                                                                                                 |
+`new PostgresStore(database, options)` takes a `PostgresDatabase<PostgresDataSource>` of `@zukhruf/database/postgres`, whose `schema` holds the sequence and the ledger of schema-drift, and these options. Both are required.
 
-These are the options of `open`. `connect`, `heartbeatInterval` and `clock` are required. `install` takes `{ schema, signal }`.
+| Option              | Description                                                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `heartbeatInterval` | Milliseconds between two heartbeats of a holder, and the time limit of each heartbeat. It is the longest time that a holder can work after its session ended, before its signal aborts.                                                                                                    |
+| `clock`             | The clock of the heartbeat: the wait between two heartbeats, and the time limit of each heartbeat. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)). |
 
 ## Evidence
 
@@ -177,11 +173,13 @@ Each design error that the review found has a test in [`src/lock-stores/postgres
 - **A session that reconnects silently loses its lease.** The session of the holder hides the end of its connection, and connects again. The server ended the old connection, so the key is free. The signal of the lease aborts within two intervals. Wrong design: a heartbeat that asks about the connection (`SELECT 1`), not the lock.
 - **The next acquire after a cancel gets the only session of the pool at once.** The pool of the waiter has one session. After the cancel and the release of the holder, the next acquire of the waiter's store gets the key within 300 ms. Wrong design: a cancel that gets a second session from the pool.
 - **A cancelled waiter that the server grants later gives the key to the next waiter.** After the holder releases, a caller in another pool gets the key. Wrong design: a cancel that does not close the waiting session.
-- **A role with USAGE on the schema and the sequence, and SELECT on the ledger, can open and acquire.** The role has no `CREATE` on the schema. Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
-- **Open on a database where the host installed nothing throws SchemaDriftError that names the sequence as missing, and makes nothing.** Wrong design: an `open` that makes the sequence, or skips the check.
-- **Install over the sequence that a host made by hand keeps its value.** The sequence gave tokens up to 41 and has no ledger row; after `install`, the next token is 42. Wrong design: `install` with `rows: 'replace'`, which starts the sequence again at 1.
-- **Install with a schema makes the sequence and the ledger in that schema, and open with that schema mints from it.** Wrong design: a declaration, a ledger or a `nextval` that names another schema.
-- **Open gives its signal to the check, and destroys the session whose query the signal stopped.** Wrong design: an `open` that drops its signal, or gives a session with a running query back to the pool.
+- **A role with USAGE on the schema and the sequence, and SELECT on the ledger, can acquire on a database built with migrate: false.** The role has no `CREATE` on the schema. Wrong design: `CREATE SEQUENCE IF NOT EXISTS` in the store.
+- **The first acquire on a database built with migrate: false where nothing was made throws SchemaDriftError that names the sequence as missing, and makes nothing.** Wrong design: a store that makes the sequence on its own, or skips the check.
+- **The first acquire on a fresh database makes the sequence and its ledger, and a store over another database object of the same server database finds them and mints the next token.** Wrong design: a store that needs a step of the host before its first operation, or a provision that starts the sequence again.
+- **The first acquire over the sequence that a host made by hand keeps its value.** The sequence gave tokens up to 41 and has no ledger row; after the first acquire, the next token is 42. Wrong design: a provision with `rows: 'replace'`, which starts the sequence again at 1.
+- **The first acquire on a database with a schema makes the sequence and the ledger in that schema, and mints from it.** Wrong design: a declaration, a ledger or a `nextval` that names another schema.
+- **Each key that a store holds holds its lock on a connection of its own, which no other key of the store shares.** `pg_locks` shows two backends for two held keys. Wrong design: one session for every key, which Postgres would grant a key again.
+- **A cancelled acquire that waits on the server ends its connection, so the server no longer lists the waiting backend.** Wrong design: a cancel that leaves the waiting session lent, or gives it back to the pool.
 - **A released key leaves no lock on the session that goes back to the pool.** The next borrower of the one session of the pool holds no advisory lock. Wrong design: a plain `release()` of a session that can still hold the lock.
 
 These facts come from probes before the design. Each probe used `pg` (node-postgres) 8.23.1. The server was PostgreSQL 18.3, except where the item says `postgres:18-alpine`:

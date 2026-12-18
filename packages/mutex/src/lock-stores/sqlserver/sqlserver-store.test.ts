@@ -4,9 +4,13 @@ import { createServer } from 'node:net';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { type Clock, delay } from '@zukhruf/async';
+import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import { quoteIdentifier } from '@zukhruf/sql/sqlserver';
+import {
+  type SqlServerQueryable,
+  quoteIdentifier,
+} from '@zukhruf/sql/sqlserver';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
@@ -15,20 +19,14 @@ import { uniqueKey } from '../../testing/contract/keys.ts';
 import {
   type Server,
   serverAt,
-  serverFixture,
   serverOf,
 } from '../../testing/subjects/server.ts';
 import {
-  installOn,
   sqlServerFixture,
-  sqlServerSession,
+  sqlServerQueryable,
   sqlServerStoreOn,
 } from '../../testing/subjects/sqlserver.ts';
-import {
-  type SqlServerSession,
-  SqlServerStore,
-  leaseName,
-} from './sqlserver-store.ts';
+import { SqlServerStore, leaseName } from './sqlserver-store.ts';
 
 /**
  * The first tests are the contract of a lock store. Each test after them is a
@@ -50,25 +48,40 @@ const storeOver = (
   clock: Clock = globalThis,
   lease = leaseDuration,
 ) =>
-  sqlServerStoreOn(() => sqlServerSession(server), {
+  sqlServerStoreOn(sqlServerQueryable(server), {
     heartbeatInterval,
     leaseDuration: lease,
     clock,
   });
 
-/** Runs `text` on a session of the test, not of a store. */
-async function observe(
+/** Runs `text` on the queryable of the test, not in a store. */
+const observe = (
   server: Server,
   text: string,
   parameters: Record<string, string> = {},
-) {
-  const session = await sqlServerSession(server);
-  try {
-    return await session.query(text, parameters);
-  } finally {
-    session.close();
-  }
-}
+) => sqlServerQueryable(server).query(text, parameters);
+
+/**
+ * The queryable of `server` whose each statement first runs `before`, which
+ * may wait or throw as a borrow of a connection to a slow or a down server
+ * does, and then `answered` once the statement answers.
+ */
+const queryableAround = (
+  server: Server,
+  before: () => void | Promise<void>,
+  answered: () => void,
+): SqlServerQueryable => {
+  const queryable = sqlServerQueryable(server);
+  return {
+    query: async (sql, parameters, options) => {
+      await before();
+      const rows = await queryable.query(sql, parameters, options);
+      answered();
+      return rows;
+    },
+    transaction: (work, options) => queryable.transaction(work, options),
+  };
+};
 
 /**
  * A holder whose heartbeat runs on a clock that the test never moves, so it
@@ -78,10 +91,10 @@ async function observe(
 async function takenOver(server: Server, signal: AbortSignal) {
   const clock = createClock();
   const key = uniqueKey();
-  const held = await (await storeOver(server, clock)).acquire(key);
-  const taken = await (
-    await storeOver(server, globalThis, lastingLease)
-  ).acquire(key, { signal });
+  const held = await storeOver(server, clock).acquire(key);
+  const taken = await storeOver(server, globalThis, lastingLease).acquire(key, {
+    signal,
+  });
   return { key, clock, held, taken };
 }
 
@@ -89,7 +102,7 @@ test('the tokens of later grants are larger, across stores', async () => {
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
-  const stores = await Promise.all([storeOver(server), storeOver(server)]);
+  const stores = [storeOver(server), storeOver(server)];
   const tokens: bigint[] = [];
 
   // Act
@@ -108,8 +121,8 @@ test('a key is free for another store as soon as its release resolves', async ()
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
-  const holder = await storeOver(server);
-  const other = await storeOver(server);
+  const holder = storeOver(server);
+  const other = storeOver(server);
   let busy = 0;
 
   // Act
@@ -134,62 +147,58 @@ test('two keys that differ only after 255 characters are two locks', async () =>
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const prefix = 'k'.repeat(255);
-  await using _ = await (await storeOver(server)).acquire(`${prefix}:a`);
+  await using _ = await storeOver(server).acquire(`${prefix}:a`);
 
   // Act
-  const other = await (await storeOver(server)).tryAcquire(`${prefix}:b`);
+  const other = await storeOver(server).tryAcquire(`${prefix}:b`);
 
   // Assert
   assert.ok(other, 'A key must not wait for another key');
   await other[Symbol.asyncDispose]();
 });
 
-/** The error of a connect that the test refuses: open got past its own checks. */
-const connected = new Error('open connected');
-
-const unconnected = {
-  connect: () => Promise.reject(connected),
-  clock: globalThis,
+/** A queryable that no statement may reach: the constructor runs none. */
+const unreachable: SqlServerQueryable = {
+  query: () => Promise.reject(new Error('The store ran a query')),
+  transaction: () => Promise.reject(new Error('The store ran a transaction')),
 };
 
-test('open refuses a lease duration that is not larger than two heartbeat intervals, before it connects', async () => {
+/** A store over a database that no statement reaches, with `options`. */
+const storeWithout = (options: {
+  heartbeatInterval: number;
+  leaseDuration?: number;
+}) =>
+  new SqlServerStore(new SqlServerDatabase(unreachable, { schema: 'dbo' }), {
+    ...options,
+    clock: globalThis,
+  });
+
+test('a store refuses a lease duration that is not larger than two heartbeat intervals when it is built', () => {
   // Arrange
-  const options = { ...unconnected, heartbeatInterval: 500 };
+  const heartbeatInterval = 500;
 
   // Act
-  const atTwo = SqlServerStore.open({ ...options, leaseDuration: 1_000 });
-  const aboveTwo = SqlServerStore.open({ ...options, leaseDuration: 1_001 });
+  const atTwo = () => storeWithout({ heartbeatInterval, leaseDuration: 1_000 });
+  const aboveTwo = () =>
+    storeWithout({ heartbeatInterval, leaseDuration: 1_001 });
 
   // Assert: a renewal must have more than one interval to answer.
-  await assert.rejects(atTwo, RangeError);
-  await assert.rejects(aboveTwo, connected);
+  assert.throws(atTwo, RangeError);
+  assert.doesNotThrow(aboveTwo);
 });
 
-test('the default lease duration is 30 seconds', async () => {
+test('the default lease duration is 30 seconds', () => {
   // Arrange, Act
-  const atTwo = SqlServerStore.open({
-    ...unconnected,
-    heartbeatInterval: 15_000,
-  });
-  const belowTwo = SqlServerStore.open({
-    ...unconnected,
-    heartbeatInterval: 14_999,
-  });
+  const atTwo = () => storeWithout({ heartbeatInterval: 15_000 });
+  const belowTwo = () => storeWithout({ heartbeatInterval: 14_999 });
 
   // Assert
-  await assert.rejects(atTwo, RangeError);
-  await assert.rejects(belowTwo, connected);
+  assert.throws(atTwo, RangeError);
+  assert.doesNotThrow(belowTwo);
 });
 
-/** A new database where the host installed nothing. */
-const emptyFixture = async () =>
-  serverFixture(
-    await new SqlServer({ environment: process.env }).database(),
-    async () => {},
-  );
-
 /** The tables and the sequences of the database, as `<schema>.<name>`, in name order. */
-const objectsOf = async (server: Server) =>
+const schemaObjects = async (server: Server) =>
   (
     await observe(
       server,
@@ -197,26 +206,27 @@ const objectsOf = async (server: Server) =>
     )
   ).map(({ name }) => String(name));
 
-/** Opens a store of the test in `schema`. */
-const openIn = (server: Server, schema?: string) =>
-  SqlServerStore.open({
-    connect: () => sqlServerSession(server),
-    ...(schema === undefined ? {} : { schema }),
-    heartbeatInterval,
-    leaseDuration,
-    clock: globalThis,
-  });
+/** A store of the test over a database of `server` with `options`, which makes its objects at its first operation unless `migrate` is false. */
+const storeIn = (
+  server: Server,
+  options: { readonly schema: string; readonly migrate?: boolean },
+) =>
+  new SqlServerStore(
+    new SqlServerDatabase(sqlServerQueryable(server), options),
+    { heartbeatInterval, leaseDuration, clock: globalThis },
+  );
 
-test('open on a database where the host installed nothing throws SchemaDriftError that names the table and the sequence as missing, in order, and makes nothing', async () => {
+test('the first acquire on a database built with migrate: false where nothing was made throws SchemaDriftError that names the table and the sequence as missing, in order, and makes nothing', async () => {
   // Arrange
-  await using fixture = await emptyFixture();
+  await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
+  const store = storeIn(server, { schema: 'dbo', migrate: false });
 
   // Act
-  const opening = openIn(server);
+  const acquiring = store.acquire('report:daily');
 
   // Assert
-  await assert.rejects(opening, (error) => {
+  await assert.rejects(acquiring, (error) => {
     assert.ok(error instanceof SchemaDriftError);
     assert.deepEqual(error.objects, [
       { name: 'dbo.zukhruf_mutex_leases', kind: 'table', drift: 'missing' },
@@ -224,20 +234,50 @@ test('open on a database where the host installed nothing throws SchemaDriftErro
     ]);
     return true;
   });
-  assert.deepEqual(await objectsOf(server), []);
+  assert.deepEqual(await schemaObjects(server), []);
 });
 
-test('open after the host dropped the sequence names only the sequence as missing', async () => {
+test('the first acquire on a fresh database makes the table, the sequence and their ledger, and a store over another database object of the same server database finds them and mints the next token', async () => {
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
+  const firstToken = async (store: SqlServerStore) => {
+    await using held = await store.acquire('report:daily');
+    return held.token.value;
+  };
+
+  // Act
+  const first = await firstToken(storeIn(server, { schema: 'dbo' }));
+  const second = await firstToken(storeIn(server, { schema: 'dbo' }));
+
+  // Assert
+  assert.deepEqual(
+    [first, second],
+    [1n, 2n],
+    'The second store must mint from the sequence that the first made',
+  );
+  assert.deepEqual(await schemaObjects(server), [
+    'dbo.zukhruf_mutex_leases',
+    'dbo.zukhruf_mutex_tokens',
+    'dbo.zukhruf_schema_drift',
+  ]);
+});
+
+test('the first acquire on a database built with migrate: false after the host dropped the sequence names only the sequence as missing', async () => {
+  // Arrange: the store made its objects at deploy with one isHeld.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  await storeIn(server, { schema: 'dbo' }).isHeld('report:daily');
   await observe(server, 'DROP SEQUENCE dbo.zukhruf_mutex_tokens');
 
   // Act
-  const opening = openIn(server);
+  const acquiring = storeIn(server, {
+    schema: 'dbo',
+    migrate: false,
+  }).acquire('report:daily');
 
   // Assert
-  await assert.rejects(opening, (error) => {
+  await assert.rejects(acquiring, (error) => {
     assert.ok(error instanceof SchemaDriftError);
     assert.deepEqual(error.objects, [
       { name: 'dbo.zukhruf_mutex_tokens', kind: 'sequence', drift: 'missing' },
@@ -246,11 +286,11 @@ test('open after the host dropped the sequence names only the sequence as missin
   });
 });
 
-test('install over the table and the sequence that a host made by hand keeps the value of the sequence, so the next token is larger than every token that it gave', async () => {
+test('the first acquire over the table and the sequence that a host made by hand keeps the value of the sequence, so the next token is larger than every token that it gave', async () => {
   // Arrange: the DDL that the store page told a host to run before #6875,
   // and tokens 1 to 41 that the sequence gave. The objects have no ledger
   // row, so they are stale.
-  await using fixture = await emptyFixture();
+  await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   await observe(
     server,
@@ -262,30 +302,33 @@ test('install over the table and the sequence that a host made by hand keeps the
     `DECLARE @first sql_variant;
      EXEC sys.sp_sequence_get_range @sequence_name = N'dbo.zukhruf_mutex_tokens', @range_size = 41, @range_first_value = @first OUTPUT;`,
   );
-  await assert.rejects(openIn(server), SchemaDriftError);
+  await assert.rejects(
+    storeIn(server, { schema: 'dbo', migrate: false }).acquire('report:daily'),
+    SchemaDriftError,
+  );
 
   // Act
-  await installOn(server);
-  await using held = await (await openIn(server)).acquire('report:daily');
+  await using held = await storeIn(server, { schema: 'dbo' }).acquire(
+    'report:daily',
+  );
 
   // Assert
   assert.equal(held.token.value, 42n);
 });
 
-test('install with a schema makes the table, the sequence and the ledger in that schema, and open with that schema keeps its leases there', async () => {
+test('the first acquire on a database with a schema makes the table, the sequence and the ledger in that schema, and keeps its leases there', async () => {
   // Arrange
-  await using fixture = await emptyFixture();
+  await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   await observe(server, 'CREATE SCHEMA locks');
+  const key = uniqueKey();
 
   // Act
-  await installOn(server, { schema: 'locks' });
-  const key = uniqueKey();
-  await using held = await (await openIn(server, 'locks')).acquire(key);
+  await using held = await storeIn(server, { schema: 'locks' }).acquire(key);
 
   // Assert
   assert.equal(held.token.value, 1n);
-  assert.deepEqual(await objectsOf(server), [
+  assert.deepEqual(await schemaObjects(server), [
     'locks.zukhruf_mutex_leases',
     'locks.zukhruf_mutex_tokens',
     'locks.zukhruf_schema_drift',
@@ -300,44 +343,45 @@ test('install with a schema makes the table, the sequence and the ledger in that
   );
 });
 
-test('open gives its signal to the check, and closes the session whose query the signal stopped', async () => {
-  // Arrange: a session whose query answers only after the host stopped, as
-  // a slow server; the host stops while the first query runs.
-  const reason = new Error('the host stops');
-  const late = new Error('the query answered after the host stopped');
+test('a cancel of an acquire whose first provision gets no answer rejects at once with the reason of its signal', async (t) => {
+  // Arrange: a database whose server never answers, as one behind a dead link.
+  const unanswered = () =>
+    new Promise<never>((_, reject) =>
+      t.signal.addEventListener('abort', () => reject(t.signal.reason), {
+        once: true,
+      }),
+    );
+  const store = new SqlServerStore(
+    new SqlServerDatabase(
+      { query: unanswered, transaction: unanswered },
+      { schema: 'dbo' },
+    ),
+    { heartbeatInterval, leaseDuration, clock: globalThis },
+  );
   const cancel = new AbortController();
-  let closes = 0;
-  const session: SqlServerSession = {
-    query: () => {
-      cancel.abort(reason);
-      return new Promise((_, reject) => setTimeout(() => reject(late), 500));
-    },
-    on: () => undefined,
-    close: () => {
-      closes += 1;
-    },
-  };
+  const reason = new Error('the host stops');
+  const acquiring = store
+    .acquire('report:daily', { signal: cancel.signal })
+    .then(
+      () =>
+        assert.fail('An acquire on a server that never answers was granted'),
+      (error: unknown) => error,
+    );
 
   // Act
-  const opening = SqlServerStore.open({
-    connect: async () => session,
-    heartbeatInterval,
-    leaseDuration,
-    clock: globalThis,
-    signal: cancel.signal,
-  });
+  cancel.abort(reason);
 
   // Assert
-  await assert.rejects(opening, (error) => error === reason);
-  assert.equal(closes, 1);
+  assert.equal(await acquiring, reason);
 });
 
-test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence and SELECT on the ledger can open and acquire', async () => {
-  // Arrange: the owner installed the store; the login of the app may use it, and create nothing.
+test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence and SELECT on the ledger can acquire on a database built with migrate: false', async () => {
+  // Arrange: the owner provisioned the store at deploy with one isHeld; the
+  // login of the app may use it, and create nothing.
   await using database = await new SqlServer({
     environment: process.env,
   }).database();
-  await installOn(database);
+  await storeIn(database, { schema: 'dbo' }).isHeld('report:daily');
   await using login = await database.login();
   const user = quoteIdentifier(login.user);
   await observe(
@@ -348,11 +392,10 @@ test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence
   );
 
   // Act
-  const store = await openIn({
-    ...serverOf(database),
-    user: login.user,
-    password: login.password,
-  });
+  const store = storeIn(
+    { ...serverOf(database), user: login.user, password: login.password },
+    { schema: 'dbo', migrate: false },
+  );
   const token = await (async () => {
     await using held = await store.acquire('report:daily');
     return held.token.value;
@@ -362,12 +405,56 @@ test('a user with SELECT, INSERT and UPDATE on the table, UPDATE on the sequence
   assert.equal(token, 1n);
 });
 
+/** The lease row of `key` as the server keeps it: its holder, and its last renewal as text. */
+async function leaseRow(server: Server, key: string) {
+  const [row] = await observe(
+    server,
+    'SELECT CAST(holder AS nvarchar(36)) AS holder, CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+    { name: leaseName(key) },
+  );
+  assert.ok(row, `The key ${key} has no lease row`);
+  return { holder: row['holder'], renewed: row['renewed'] };
+}
+
+test('a store keeps the lease row of a key through the queryable of its database: the grant sets its holder, a heartbeat renews it, and the release frees it', async (t) => {
+  // Arrange: the heartbeat runs on a clock that the test moves.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const clock = createClock();
+  const key = uniqueKey();
+  const held = await storeOver(server, clock, lastingLease).acquire(key);
+  const granted = await leaseRow(server, key);
+
+  // Act
+  await clock.tickAsync(heartbeatInterval);
+  const renewed = await waitFor(
+    async () => {
+      const row = await leaseRow(server, key);
+      assert.notEqual(
+        row.renewed,
+        granted.renewed,
+        'No renewal reached the row',
+      );
+      return row;
+    },
+    { signal: t.signal },
+  );
+  await held[Symbol.asyncDispose]();
+  const released = await leaseRow(server, key);
+
+  // Assert
+  assert.equal(typeof granted.holder, 'string', 'The grant must set a holder');
+  assert.equal(renewed.holder, granted.holder);
+  assert.equal(released.holder, null, 'The release must free the row');
+  assert.equal(held.signal.aborted, false, String(held.signal.reason));
+});
+
 test('a holder that stops renewing loses its key to a waiter leaseDuration after its last renewal, on the clock of the server', async (t) => {
   // Arrange: the holder's heartbeat runs on a clock that never moves.
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const key = uniqueKey();
-  const held = await (await storeOver(server, createClock())).acquire(key);
+  const held = await storeOver(server, createClock()).acquire(key);
   const [before] = await observe(
     server,
     `SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
@@ -376,9 +463,7 @@ test('a holder that stops renewing loses its key to a waiter leaseDuration after
   assert.ok(typeof before?.renewed === 'string');
 
   // Act
-  await using _taken = await (
-    await storeOver(server)
-  ).acquire(key, {
+  await using _taken = await storeOver(server).acquire(key, {
     signal: t.signal,
   });
 
@@ -426,9 +511,9 @@ test('the release of a holder whose key another store took leaves the key with t
   await held[Symbol.asyncDispose]();
 
   // Assert
-  const third = await (
-    await storeOver(server, globalThis, lastingLease)
-  ).tryAcquire(key);
+  const third = await storeOver(server, globalThis, lastingLease).tryAcquire(
+    key,
+  );
   await using _third = third;
   assert.equal(
     third,
@@ -459,10 +544,8 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
-    const stores = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        storeOver(server, globalThis, lastingLease),
-      ),
+    const stores = Array.from({ length: 8 }, () =>
+      storeOver(server, globalThis, lastingLease),
     );
     const holders: number[] = [];
 
@@ -497,10 +580,8 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
     if (snapshot) await readCommittedSnapshot(server);
-    const stores = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        storeOver(server, globalThis, lastingLease),
-      ),
+    const stores = Array.from({ length: 8 }, () =>
+      storeOver(server, globalThis, lastingLease),
     );
     const holders: number[] = [];
 
@@ -509,9 +590,9 @@ void test.each(isolations, ({ snapshot, isolation }) =>
     // every grant.
     for (let round = 0; round < 20; round++) {
       const key = uniqueKey();
-      const first = await (
-        await storeOver(server, globalThis, lastingLease)
-      ).acquire(key);
+      const first = await storeOver(server, globalThis, lastingLease).acquire(
+        key,
+      );
       await first[Symbol.asyncDispose]();
       assert.equal(first.signal.aborted, false, String(first.signal.reason));
       const handles: LockHandle[] = [];
@@ -534,39 +615,53 @@ void test.each(isolations, ({ snapshot, isolation }) =>
   }),
 );
 
-test('a holder whose first session comes later than two heartbeat intervals keeps its lease, as the server starts the lease when the grant runs', async (t) => {
+test('a holder whose grant reaches the server three heartbeat intervals after the store called it, as over a borrow and a login of a cold pool, counts its lease from the call, so it stops before the server can end the lease', async (t) => {
   // Arrange: the heartbeat runs on a clock that the test moves, so a slow
-  // answer of a loaded server spends none of the lease (#6799). The session
-  // of the grant comes three intervals late, as a cold pool's over a slow link
-  // (#5973), and each renewal fails as a connect to a server that is down, so
-  // only the start of the count keeps the lease.
+  // answer of a loaded server spends none of the lease (#6799). The store
+  // made its objects with one isHeld; then the borrow of the grant takes
+  // three intervals, as a cold pool's login over a slow link (#5973), and
+  // each renewal fails as a login to a server that is down.
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const refused = await refusedConnect(server);
   const clock = createClock();
-  let connects = 0;
-  const store = await sqlServerStoreOn(
-    async () => {
-      connects += 1;
-      if (connects > 2) throw refused;
-      if (connects === 2) clock.tick(3 * heartbeatInterval);
-      return sqlServerSession(server);
-    },
+  let link: 'up' | 'slow' | 'down' = 'up';
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      () => {
+        if (link === 'down') throw refused;
+        if (link === 'slow') {
+          clock.tick(3 * heartbeatInterval);
+          link = 'down';
+        }
+      },
+      () => {},
+    ),
     { heartbeatInterval, leaseDuration, clock },
   );
-  await using held = await store.acquire(uniqueKey(), { signal: t.signal });
+  const key = uniqueKey();
+  await store.isHeld(key);
+  link = 'slow';
+  await using held = await store.acquire(key, { signal: t.signal });
 
-  // Act: a lease counted from before the session would have ended three
-  // intervals ago; the one counted from the grant ends in a millisecond.
-  await clock.tickAsync(leaseDuration - 1);
+  // Act: the lease counted from the call of the grant ends in a millisecond.
+  await clock.tickAsync(leaseDuration - 3 * heartbeatInterval - 1);
+  const heldBeforeTheEnd = !held.signal.aborted;
+  await clock.tickAsync(1);
 
-  // Assert
-  assert.equal(held.signal.aborted, false, String(held.signal.reason));
+  // Assert: the server started the lease only when the grant ran.
+  assert.equal(heldBeforeTheEnd, true, String(held.signal.reason));
+  assert.equal(
+    held.signal.aborted,
+    true,
+    'The holder must stop leaseDuration after it called the grant',
+  );
 });
 
 test('a holder whose renewals take longer than one heartbeat interval keeps its lease, as a renewal may take until the lease ends (#5973)', async (t) => {
   // Arrange: the heartbeat runs on a clock that the test moves, so a slow
-  // answer of a loaded server spends none of the lease (#6799). Each connect
+  // answer of a loaded server spends none of the lease (#6799). Each borrow
   // of a renewal waits one and a half intervals on that clock, as a renewal
   // over a slow link.
   await using fixture = await sqlServerFixture(process.env);
@@ -574,22 +669,18 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
   const clock = createClock();
   let slow = false;
   let answered = 0;
-  const store = await sqlServerStoreOn(
-    async () => {
-      if (slow) {
-        await delay(1.5 * heartbeatInterval, { clock, signal: t.signal });
-      }
-      const session = await sqlServerSession(server);
-      return {
-        query: async (text, parameters) => {
-          const rows = await session.query(text, parameters);
-          answered += 1;
-          return rows;
-        },
-        on: (event, listener) => session.on(event, listener),
-        close: () => session.close(),
-      };
-    },
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      async () => {
+        if (slow) {
+          await delay(1.5 * heartbeatInterval, { clock, signal: t.signal });
+        }
+      },
+      () => {
+        answered += 1;
+      },
+    ),
     { heartbeatInterval, leaseDuration, clock },
   );
   await using held = await store.acquire(uniqueKey(), { signal: t.signal });
@@ -617,9 +708,9 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
 });
 
 /**
- * The error of a session whose login reaches a port where nothing listens, as
- * a holder gets when it cannot reach its server. The session logs in at its
- * first query (ADR 0047), so the query rejects with it.
+ * The error of a statement whose login reaches a port where nothing listens,
+ * as a holder gets when it cannot reach its server. The data source logs in
+ * at its first statement (ADR 0047), so the statement rejects with it.
  */
 async function refusedConnect(server: Server): Promise<unknown> {
   const listener = createServer();
@@ -630,19 +721,12 @@ async function refusedConnect(server: Server): Promise<unknown> {
   assert.ok(typeof address === 'object' && address !== null);
   const { port } = address;
   await new Promise((resolve) => listener.close(resolve));
-  const session = await sqlServerSession({
-    ...server,
-    host: '127.0.0.1',
-    port,
-  });
-  try {
-    return await session.query('SELECT 1 AS one', {}).then(
+  return sqlServerQueryable({ ...server, host: '127.0.0.1', port })
+    .query('SELECT 1 AS one', {})
+    .then(
       () => assert.fail(`A login to the closed port ${port} succeeded`),
       (error: unknown) => error,
     );
-  } finally {
-    session.close();
-  }
 }
 
 test(
@@ -651,7 +735,7 @@ test(
   async (t) => {
     // Arrange: the heartbeat runs on a clock that the test moves. After the
     // grant, only the second try reaches the server: the first renewal and
-    // each try after the second fail as a connect to a server that is down, so
+    // each try after the second fail as a login to a server that is down, so
     // only the second try can move the end of the lease.
     await using fixture = await sqlServerFixture(process.env);
     const server = serverAt(fixture.location);
@@ -659,22 +743,18 @@ test(
     const clock = createClock();
     let tries: number | undefined;
     let answered = false;
-    const store = await sqlServerStoreOn(
-      async () => {
-        if (tries === undefined) return sqlServerSession(server);
-        tries += 1;
-        if (tries !== 2) throw refused;
-        const session = await sqlServerSession(server);
-        return {
-          query: async (text, parameters) => {
-            const rows = await session.query(text, parameters);
-            answered = true;
-            return rows;
-          },
-          on: (event, listener) => session.on(event, listener),
-          close: () => session.close(),
-        };
-      },
+    const store = sqlServerStoreOn(
+      queryableAround(
+        server,
+        () => {
+          if (tries === undefined) return;
+          tries += 1;
+          if (tries !== 2) throw refused;
+        },
+        () => {
+          if (tries === 2) answered = true;
+        },
+      ),
       { heartbeatInterval, leaseDuration, clock },
     );
     const key = uniqueKey();
@@ -691,7 +771,7 @@ test(
     // Act: the first renewal fails, and the second try reaches the server
     // before the lease of the grant ends.
     await clock.tickAsync(heartbeatInterval);
-    assert.equal(tries, 1, 'The first renewal must have connected');
+    assert.equal(tries, 1, 'The first renewal must have been called');
     await clock.tickAsync(leaseDuration - heartbeatInterval - 1);
     await waitFor(() => assert.ok(held.signal.aborted || answered), {
       signal: t.signal,
@@ -718,8 +798,8 @@ test(
 
 test('a holder whose renewals keep failing with an error keeps its lease until leaseDuration after its last renewal that succeeded, and then loses it with a cause that names the deadline over the last error (#7017)', async (t) => {
   // Arrange: the heartbeat runs on a clock that the test moves. The grant
-  // and the first renewal reach the server; each connect after them fails
-  // as a connect to a server that is down.
+  // and the first renewal reach the server; each statement after them fails
+  // as a login to a server that is down.
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const refused = await refusedConnect(server);
@@ -727,23 +807,18 @@ test('a holder whose renewals keep failing with an error keeps its lease until l
   let reachable = true;
   let answered = 0;
   let refusals = 0;
-  const store = await sqlServerStoreOn(
-    async () => {
-      if (!reachable) {
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      () => {
+        if (reachable) return;
         refusals += 1;
         throw refused;
-      }
-      const session = await sqlServerSession(server);
-      return {
-        query: async (text, parameters) => {
-          const rows = await session.query(text, parameters);
-          answered += 1;
-          return rows;
-        },
-        on: (event, listener) => session.on(event, listener),
-        close: () => session.close(),
-      };
-    },
+      },
+      () => {
+        answered += 1;
+      },
+    ),
     { heartbeatInterval, leaseDuration, clock },
   );
   await using held = await store.acquire(uniqueKey());
@@ -790,24 +865,28 @@ test('a holder whose renewals keep failing with an error keeps its lease until l
 
 test('a holder whose heartbeat interval is longer than a second tries a failed renewal again after one second, as Consul does (#7017)', async () => {
   // Arrange: the heartbeat runs on a clock that the test moves; each
-  // connect after the grant fails as a connect to a server that is down.
+  // statement after the grant fails as a login to a server that is down.
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const refused = await refusedConnect(server);
   const clock = createClock();
   let tries: number | undefined;
-  const store = await sqlServerStoreOn(
-    async () => {
-      if (tries === undefined) return sqlServerSession(server);
-      tries += 1;
-      throw refused;
-    },
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      () => {
+        if (tries === undefined) return;
+        tries += 1;
+        throw refused;
+      },
+      () => {},
+    ),
     { heartbeatInterval: 3_000, leaseDuration: 10_000, clock },
   );
   await using held = await store.acquire(uniqueKey());
   tries = 0;
   await clock.tickAsync(3_000);
-  assert.equal(tries, 1, 'The first renewal must have connected');
+  assert.equal(tries, 1, 'The first renewal must have been called');
 
   // Act
   await clock.tickAsync(999);
@@ -826,28 +905,31 @@ test('a holder whose heartbeat wakes after its lease ended sends no renewal, and
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
   const clock = createClock();
-  let connects = 0;
-  const store = await sqlServerStoreOn(
-    () => {
-      connects += 1;
-      return sqlServerSession(server);
-    },
+  let calls = 0;
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      () => {
+        calls += 1;
+      },
+      () => {},
+    ),
     { heartbeatInterval, leaseDuration, clock },
   );
   await using held = await store.acquire(uniqueKey());
-  const beforeTheWake = connects;
+  const beforeTheWake = calls;
 
   // Act
   clock.jump(leaseDuration + heartbeatInterval);
 
   // Assert: the heartbeat either sends a renewal or gives up.
   await waitFor(
-    () => assert.ok(held.signal.aborted || connects !== beforeTheWake),
+    () => assert.ok(held.signal.aborted || calls !== beforeTheWake),
     { signal: t.signal },
   );
   assert.ok(held.signal.reason instanceof LeaseLostError);
   assert.equal(
-    connects,
+    calls,
     beforeTheWake,
     'A renewal after the lease ended must not go to the server, where it would renew a lease that its holder gave up',
   );

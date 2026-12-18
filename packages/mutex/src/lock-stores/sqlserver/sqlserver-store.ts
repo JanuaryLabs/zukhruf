@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
+import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
-import { SqlServerDeclaration } from '@zukhruf/schema-drift/sqlserver';
 import {
-  type SqlServerQueryable as SchemaDriftSession,
-  mapDriverError,
+  type SqlServerQueryable,
+  type SqlServerRow,
   quoteIdentifier,
 } from '@zukhruf/sql/sqlserver';
 
@@ -15,103 +15,17 @@ import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
 import { InProcessTurns } from '../../shared/in-process-turns.ts';
 import { keyDigest } from '../../shared/key-digest.ts';
 
-/**
- * One connection to SQL Server: only the methods that the store calls. No
- * driver object fits it as it is; a `Connection` of tedious fits it through a
- * small wrapper.
- */
-export interface SqlServerSession {
-  /** Runs one batch. Each parameter is an `nvarchar`. Resolves to the rows of the batch. */
-  query(
-    text: string,
-    parameters: Record<string, string>,
-  ): Promise<Record<string, unknown>[]>;
-  on(event: 'error', listener: (error: Error) => void): unknown;
-  /** Ends the session: closes the connection, or gives it back to its pool. */
-  close(): void;
-}
-
-export interface SqlServerStoreOptions {
-  /**
-   * Gives a session. The store runs one batch on it, and then closes it. A
-   * holder's lease counts from the moment the store has the session, so a
-   * session that logs in at its first query spends that login from the lease,
-   * and the lease ends on the holder before it ends on the server (#5973,
-   * ADR 0047).
-   */
-  connect(): Promise<SqlServerSession>;
-  /**
-   * The schema of the table `zukhruf_mutex_leases` and the sequence
-   * `zukhruf_mutex_tokens` that `install` made, and of the ledger of
-   * schema-drift. Default: `'dbo'`.
-   */
-  schema?: string;
-  /** Milliseconds between two renewals of a holder, and between two tries of a waiter. */
-  heartbeatInterval: number;
-  /**
-   * Milliseconds after its last renewal, on the server's clock, at which the
-   * lease of a holder ends and another store can take the key. A holder whose
-   * renewals failed or got no answer for this long, from when the statement
-   * of its last renewal that succeeded went to the server, stops: its signal
-   * aborts. It must be larger than two heartbeat intervals, so a renewal has
-   * more than one interval to answer. Default: 30,000.
-   */
-  leaseDuration?: number;
-  /** The clock of the heartbeat and of the tries: `globalThis` in production, a fake clock in a test. */
-  clock: Clock;
-  /** Stops the check of `open`. */
-  signal?: AbortSignal;
+/** The timing of the leases of a store. */
+interface LeaseTiming {
+  readonly heartbeatInterval: number;
+  readonly leaseDuration: number;
+  readonly clock: Clock;
 }
 
 /** The lease table and the token sequence of the store in a schema. */
 const objectsIn = (schema: string) => ({
   table: `${quoteIdentifier(schema)}.zukhruf_mutex_leases`,
   sequence: `${quoteIdentifier(schema)}.zukhruf_mutex_tokens`,
-});
-
-/**
- * The objects of the store in `schema`, with the ledger of schema-drift in
- * the same schema. Not exported: `install` applies it with rows 'keep' only,
- * since 'replace' would restart the sequence and give smaller tokens.
- */
-const declaration = (schema: string) => {
-  const { table, sequence } = objectsIn(schema);
-  return new SqlServerDeclaration(
-    [
-      `CREATE TABLE ${table} (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL)`,
-      `CREATE SEQUENCE ${sequence} AS bigint START WITH 1 NO CACHE`,
-    ],
-    { name: '@zukhruf/mutex/sqlserver-store', ledgerSchema: schema },
-  );
-};
-
-/**
- * The session of the store as schema-drift's check reads through it: each
- * parameter as the `nvarchar` that the session sends, a query that stops
- * when the signal aborts, and the driver's error as the class of
- * `@zukhruf/sql`, by which schema-drift knows a missing table.
- */
-const checkedThrough = (
-  session: SqlServerSession,
-): Pick<SchemaDriftSession, 'query'> => ({
-  query: async (sql, parameters, options) => {
-    try {
-      return await untilAborted(
-        session.query(
-          sql,
-          Object.fromEntries(
-            Object.entries(parameters).map(([name, value]) => [
-              name,
-              String(value),
-            ]),
-          ),
-        ),
-        options?.signal,
-      );
-    } catch (error) {
-      throw mapDriverError(error);
-    }
-  },
 });
 
 type Objects = ReturnType<typeof objectsIn>;
@@ -173,15 +87,16 @@ const statementsOn = (objects: Objects) => ({
 
 type Statements = ReturnType<typeof statementsOn>;
 
-/** Runs one statement; `sent` runs once the session is there, right before the statement goes to the server. */
+/** Runs one statement; `sent` runs right before the call to the queryable, which may borrow a connection and log in first. */
 type Run = (
   statement: string,
-  parameters: Record<string, string>,
+  parameters: Readonly<Record<string, string>>,
   sent?: () => void,
-) => Promise<Record<string, unknown>[]>;
+) => Promise<readonly SqlServerRow[]>;
 
 /**
- * Keeps a lease row in a table of SQL Server for each key. The holder renews
+ * Keeps a lease row in a table of SQL Server for each key, with each
+ * statement on the queryable of its database. The holder renews
  * its row each `heartbeatInterval`, and another store takes the key when the
  * lease ended on the server's clock, `leaseDuration` after its last renewal.
  * Thus a holder that vanished loses its key also when the server never sees
@@ -194,64 +109,69 @@ type Run = (
  */
 export class SqlServerStore implements LockStore {
   readonly #turns = new InProcessTurns();
-  readonly #options: SqlServerStoreOptions & { leaseDuration: number };
+  readonly #queryable: SqlServerQueryable;
+  /**
+   * Makes the lease table and the token sequence of the store in the schema
+   * of the database, with the ledger of schema-drift in the same schema, once
+   * for the database. Rows 'keep' only, since 'replace' would restart the
+   * sequence and give smaller tokens.
+   */
+  readonly #provision: (until: {
+    readonly signal?: AbortSignal;
+  }) => Promise<void>;
+  readonly #timing: LeaseTiming;
   readonly #statements: Statements;
 
-  private constructor(
-    options: SqlServerStoreOptions & { leaseDuration: number },
-    schema: string,
+  /**
+   * Runs no query. Throws RangeError when `leaseDuration` is not larger than
+   * two heartbeat intervals.
+   */
+  constructor(
+    database: SqlServerDatabase,
+    options: {
+      /** Milliseconds between two renewals of a holder, and between two tries of a waiter. */
+      readonly heartbeatInterval: number;
+      /**
+       * Milliseconds after its last renewal, on the server's clock, at which
+       * the lease of a holder ends and another store can take the key. A
+       * holder whose renewals failed or got no answer for this long, from
+       * when the statement of its last renewal that succeeded was called,
+       * stops: its signal aborts. It must be larger than two heartbeat
+       * intervals, so a renewal has more than one interval to answer.
+       * Default: 30,000.
+       */
+      readonly leaseDuration?: number;
+      /** The clock of the heartbeat and of the tries: `globalThis` in production, a fake clock in a test. */
+      readonly clock: Clock;
+    },
   ) {
-    this.#options = options;
-    this.#statements = statementsOn(objectsIn(schema));
-  }
-
-  /**
-   * Makes the lease table and the token sequence of the store in `schema`,
-   * and their ledger rows, or rebuilds a stale one and keeps its rows and its
-   * value, so a token never goes back. The host runs it before the first
-   * `open`, with a role that may create in the schema. Default schema:
-   * `'dbo'`.
-   */
-  static async install(
-    session: SchemaDriftSession,
-    options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
-  ): Promise<void> {
-    await declaration(options.schema ?? 'dbo').apply(session, {
-      ...options,
-      rows: 'keep',
-    });
-  }
-
-  /**
-   * Checks on one session that `install` made the table and the sequence of
-   * the schema, and gives the store. Throws `SchemaDriftError` of
-   * `@zukhruf/schema-drift` when one is missing or stale, and runs no DDL. A
-   * `leaseDuration` that is not larger than two heartbeat intervals throws
-   * `RangeError` before the connect.
-   */
-  static async open(options: SqlServerStoreOptions): Promise<SqlServerStore> {
-    const { heartbeatInterval, leaseDuration = 30_000 } = options;
+    const { heartbeatInterval, leaseDuration = 30_000, clock } = options;
     if (!(leaseDuration > 2 * heartbeatInterval)) {
       throw new RangeError(
         `leaseDuration (${leaseDuration} ms) must be larger than two heartbeat intervals (${2 * heartbeatInterval} ms), so a renewal has more than one interval to answer.`,
       );
     }
-    const schema = options.schema ?? 'dbo';
-    const session = await options.connect();
-    // A driver can emit `error` after the close, and an `error` with no listener stops the process.
-    session.on('error', () => {});
-    try {
-      await declaration(schema).check(checkedThrough(session), options);
-    } finally {
-      session.close();
-    }
-    return new SqlServerStore({ ...options, leaseDuration }, schema);
+    const objects = objectsIn(database.schema);
+    const declaration = {
+      name: '@zukhruf/mutex/sqlserver-store',
+      statements: [
+        `CREATE TABLE ${objects.table} (name binary(16) NOT NULL PRIMARY KEY, holder uniqueidentifier NULL, token bigint NOT NULL, renewed datetime2 NOT NULL, duration int NOT NULL)`,
+        `CREATE SEQUENCE ${objects.sequence} AS bigint START WITH 1 NO CACHE`,
+      ],
+    };
+    this.#queryable = database.queryable;
+    this.#provision = (until) =>
+      database.provision(declaration, { rows: 'keep', ...until });
+    this.#timing = { heartbeatInterval, leaseDuration, clock };
+    this.#statements = statementsOn(objects);
   }
 
+  /** Provisions the table and the sequence first, then tries the key each heartbeat interval until a grant. */
   acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
     return this.#turns.acquire(key, options, async () => {
       const signal = options?.signal;
-      const { clock, heartbeatInterval } = this.#options;
+      await this.#provision(signal === undefined ? {} : { signal });
+      const { clock, heartbeatInterval } = this.#timing;
       for (;;) {
         const handle = await this.#try(key, signal);
         if (handle) return handle;
@@ -260,12 +180,17 @@ export class SqlServerStore implements LockStore {
     });
   }
 
+  /** Provisions the table and the sequence first, then tries the key once. */
   tryAcquire(key: string): Promise<LockHandle | undefined> {
-    return this.#turns.tryAcquire(key, () => this.#try(key, undefined));
+    return this.#turns.tryAcquire(key, async () => {
+      await this.#provision({});
+      return this.#try(key, undefined);
+    });
   }
 
-  /** Reads the row of `key`, and never takes the key. */
+  /** Provisions the table and the sequence first, then reads the row of `key`, and never takes the key. */
   async isHeld(key: string): Promise<boolean> {
+    await this.#provision({});
     const [row] = await this.#run(this.#statements.held, {
       name: leaseName(key),
     });
@@ -278,7 +203,7 @@ export class SqlServerStore implements LockStore {
     signal: AbortSignal | undefined,
   ): Promise<LockHandle | undefined> {
     signal?.throwIfAborted();
-    const lease = new KeyLease(key, this.#run, this.#statements, this.#options);
+    const lease = new KeyLease(key, this.#run, this.#statements, this.#timing);
     const granting = lease.grant();
     let token: FencingToken | undefined;
     try {
@@ -295,17 +220,10 @@ export class SqlServerStore implements LockStore {
     return token && lease.hold(token);
   }
 
-  /** Runs one statement on a session of its own. */
-  readonly #run: Run = async (statement, parameters, sent) => {
-    const session = await this.#options.connect();
-    // A driver can emit `error` after the close, and an `error` with no listener stops the process.
-    session.on('error', () => {});
-    try {
-      sent?.();
-      return await session.query(statement, parameters);
-    } finally {
-      session.close();
-    }
+  /** Runs one statement on the queryable of the database (ADR 0050). */
+  readonly #run: Run = (statement, parameters, sent) => {
+    sent?.();
+    return this.#queryable.query(statement, parameters);
   };
 }
 
@@ -328,7 +246,7 @@ class KeyLease {
   readonly #clock: Clock;
   readonly #row: { name: string; holder: string };
   readonly #lease: LeaseController;
-  /** When the grant statement went to the server, on the clock. */
+  /** When the store called the grant statement, on the clock. */
   #granted = 0;
   /** Aborts when the store stops holding: a release, or a lost lease. */
   readonly #done = new AbortController();
@@ -337,11 +255,7 @@ class KeyLease {
     key: string,
     run: Run,
     statements: Statements,
-    {
-      heartbeatInterval,
-      leaseDuration,
-      clock,
-    }: SqlServerStoreOptions & { leaseDuration: number },
+    { heartbeatInterval, leaseDuration, clock }: LeaseTiming,
   ) {
     this.#key = key;
     this.#run = run;
@@ -370,11 +284,10 @@ class KeyLease {
   }
 
   /**
-   * Starts the heartbeat, counted from when the grant statement went to the
-   * server: the server starts the lease when it runs the statement, which is
-   * later, so the holder still stops before the lease can end. A count from
-   * before the session came lost the lease at the first renewal when the
-   * connect took longer than two intervals (#5973).
+   * Starts the heartbeat, counted from when the store called the grant
+   * statement: the server starts the lease when it runs the statement, which
+   * is later, after a borrow of a connection and a login, so the holder
+   * still stops before the lease can end (ADR 0047, ADR 0050).
    */
   hold(token: FencingToken): LockHandle {
     void this.#beat(this.#granted);
@@ -391,7 +304,7 @@ class KeyLease {
    * fails with an error is tried again each second, or each interval when
    * that is shorter, as Consul's `RenewPeriodic` does (ADR 0044). The holder
    * stops when no renewal succeeded within the lease, counted from when the
-   * statement of the last renewal that succeeded went to the server: the
+   * store called the statement of the last renewal that succeeded: the
    * server counts the lease from a time after that, on its own clock, so the
    * holder stops before the lease can end. A renewal may take until then, as
    * a renewal of etcd or Consul may take until the lease's TTL (ADR 0042).

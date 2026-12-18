@@ -1,85 +1,20 @@
+import { addAbortListener } from 'node:events';
+
 import { type Clock, untilAborted } from '@zukhruf/async';
-import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
+import type { PostgresDatabase } from '@zukhruf/database/postgres';
 import {
-  type PostgresQueryable as SchemaDriftSession,
-  mapDriverError,
+  type PostgresConnection,
+  type PostgresDataSource,
   quoteIdentifier,
 } from '@zukhruf/sql/postgres';
 
+import type { LockHandle } from '../../mutex/lease.ts';
+import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
 import { keyDigest } from '../../shared/key-digest.ts';
 import {
   type SessionLockDialect,
-  SessionLockStore,
+  SessionLocks,
 } from '../session/session-lock-store.ts';
-
-/**
- * One connection to the Postgres server: only the methods that the store
- * calls. A `PoolClient` of `pg` (node-postgres) fits it.
- */
-export interface PostgresSession {
-  query(
-    text: string,
-    values: unknown[],
-  ): Promise<{ rows: Record<string, unknown>[] }>;
-  on(event: 'error', listener: (error: Error) => void): unknown;
-  on(event: 'end', listener: () => void): unknown;
-  off(event: 'error' | 'end', listener: (error: Error) => void): unknown;
-  /** `true` destroys the session; `false` gives it back to its pool. */
-  release(destroy: boolean): void;
-}
-
-export interface PostgresStoreOptions {
-  /** Gives a new session. The store owns each session that it gets. */
-  connect(): Promise<PostgresSession>;
-  /**
-   * The schema of the sequence `zukhruf_mutex_tokens` that `install` made,
-   * and of the ledger of schema-drift. Default: `'public'`.
-   */
-  schema?: string;
-  /**
-   * Milliseconds between two heartbeats of a holder, and the time limit of
-   * each heartbeat: the longest time that a holder can work after its session
-   * ended, before its signal aborts.
-   */
-  heartbeatInterval: number;
-  /** The clock of the heartbeat: `globalThis` in production, a fake clock in a test. */
-  clock: Clock;
-  /** Stops the check of `open`. */
-  signal?: AbortSignal;
-}
-
-const tokensIn = (schema: string) =>
-  `${quoteIdentifier(schema)}.zukhruf_mutex_tokens`;
-
-/**
- * The objects of the store in `schema`, with the ledger of schema-drift in
- * the same schema. Not exported: `install` applies it with rows 'keep' only,
- * since 'replace' would restart the sequence and give smaller tokens.
- */
-const declaration = (schema: string) =>
-  new PostgresDeclaration(
-    [`CREATE SEQUENCE ${tokensIn(schema)} AS bigint CACHE 1`],
-    { name: '@zukhruf/mutex/postgres-store', ledgerSchema: schema },
-  );
-
-/**
- * The session of the store as schema-drift's check reads through it: the
- * rows, a query that stops when the signal aborts, and the error classes of
- * @zukhruf/sql, by which the check knows a missing ledger.
- */
-const checkedThrough = (
-  session: PostgresSession,
-): Pick<SchemaDriftSession, 'query'> => ({
-  query: async (sql, parameters, options) => {
-    try {
-      return (
-        await untilAborted(session.query(sql, [...parameters]), options?.signal)
-      ).rows;
-    } catch (error) {
-      throw mapDriverError(error);
-    }
-  },
-});
 
 /** The granted advisory locks of a lock number in the database of the session. */
 const lockRows = `FROM pg_catalog.pg_locks
@@ -95,53 +30,83 @@ const heldQuery = `SELECT EXISTS (SELECT 1 ${lockRows}) AS held`;
 const holdsQuery = `SELECT EXISTS (SELECT 1 ${lockRows} AND pid = pg_catalog.pg_backend_pid()) AS held`;
 
 /**
- * Holds a session-level advisory lock of Postgres for each key, on a session
- * of its own. The server releases the lock when the session ends, so a
- * holder that stops never leaves a key locked. Every process on every machine
- * that reaches one database shares the locks.
+ * Holds a session-level advisory lock of Postgres for each key, on a
+ * connection of its own that the database reserves. The server releases the
+ * lock when the session ends, so a holder that stops never leaves a key
+ * locked. Every process on every machine that reaches one database shares the
+ * locks.
  *
  * Callers in this process first line up in a queue in memory, so only the
- * first one gets a session: one session per key per process, however many
- * callers wait, and first-come order within the process.
+ * first one gets a connection: one connection per held or waited key per
+ * process, however many callers wait, and first-come order within the
+ * process.
  */
-export class PostgresStore extends SessionLockStore<PostgresSession> {
-  private constructor(options: PostgresStoreOptions, sequence: string) {
-    super(options, postgresDialect(sequence));
+export class PostgresStore implements LockStore {
+  readonly #database: PostgresDatabase<PostgresDataSource>;
+  /**
+   * Makes the sequence of the store in the schema of the database, with the
+   * ledger of schema-drift in the same schema, once for the database. Rows
+   * 'keep' only, since 'replace' would restart the sequence and give smaller
+   * tokens.
+   */
+  readonly #provision: (until: {
+    readonly signal?: AbortSignal;
+  }) => Promise<void>;
+  readonly #locks: SessionLocks<PostgresConnection>;
+
+  /** Runs no query. */
+  constructor(
+    database: PostgresDatabase<PostgresDataSource>,
+    options: {
+      /**
+       * Milliseconds between two heartbeats of a holder, and the time limit
+       * of each heartbeat: the longest time that a holder can work after its
+       * session ended, before its signal aborts.
+       */
+      readonly heartbeatInterval: number;
+      /** The clock of the heartbeat: `globalThis` in production, a fake clock in a test. */
+      readonly clock: Clock;
+    },
+  ) {
+    const sequence = `${quoteIdentifier(database.schema)}.zukhruf_mutex_tokens`;
+    const declaration = {
+      name: '@zukhruf/mutex/postgres-store',
+      statements: [`CREATE SEQUENCE ${sequence} AS bigint CACHE 1`],
+    };
+    this.#database = database;
+    this.#provision = (until) =>
+      database.provision(declaration, { rows: 'keep', ...until });
+    this.#locks = new SessionLocks(
+      {
+        connect: async (signal) => {
+          const until = signal === undefined ? {} : { signal };
+          await this.#provision(until);
+          return database.reserve(until);
+        },
+        heartbeatInterval: options.heartbeatInterval,
+        clock: options.clock,
+      },
+      postgresDialect(sequence),
+    );
   }
 
-  /**
-   * Makes the sequence of the store in `schema`, and its ledger row, or
-   * rebuilds a stale one and keeps its value, so a token never goes back.
-   * The host runs it before the first `open`, with a role that may create
-   * in the schema. Default schema: `'public'`.
-   */
-  static async install(
-    session: SchemaDriftSession,
-    options: { readonly schema?: string; readonly signal?: AbortSignal } = {},
-  ): Promise<void> {
-    await declaration(options.schema ?? 'public').apply(session, {
-      ...options,
-      rows: 'keep',
-    });
+  /** Provisions the sequence first, then waits on a reserved connection of its own. */
+  acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
+    return this.#locks.acquire(key, options);
   }
 
-  /**
-   * Checks on one session that `install` made the sequence of the schema, and
-   * gives the store. Throws `SchemaDriftError` of `@zukhruf/schema-drift` when
-   * the sequence is missing or stale, and runs no DDL.
-   */
-  static async open(options: PostgresStoreOptions): Promise<PostgresStore> {
-    const schema = options.schema ?? 'public';
-    const session = await options.connect();
-    try {
-      await declaration(schema).check(checkedThrough(session), options);
-    } catch (error) {
-      // A query that the signal left running ends with its session.
-      session.release(true);
-      throw error;
-    }
-    session.release(false);
-    return new PostgresStore(options, tokensIn(schema));
+  /** Provisions the sequence first, then tries on a reserved connection of its own. */
+  tryAcquire(key: string): Promise<LockHandle | undefined> {
+    return this.#locks.tryAcquire(key);
+  }
+
+  /** Provisions the sequence first, then reads `pg_locks` with one query of the database, and never acquires the lock. */
+  async isHeld(key: string): Promise<boolean> {
+    await this.#provision({});
+    const [row] = await this.#database.queryable.query(heldQuery, [
+      lockNumber(key),
+    ]);
+    return row?.['held'] === true;
   }
 }
 
@@ -154,17 +119,10 @@ export function lockNumber(key: string): string {
   return keyDigest(key).readBigInt64BE(0).toString();
 }
 
-const rowsOf = async (
-  session: PostgresSession,
-  text: string,
-  values: unknown[],
-) => (await session.query(text, values)).rows;
-
 function postgresDialect(
   sequence: string,
-): SessionLockDialect<PostgresSession> {
+): SessionLockDialect<PostgresConnection> {
   return {
-    server: 'Postgres',
     lockName: lockNumber,
     wait: async (session, { name }, signal) => {
       // A timeout of the pool must not stop the wait.
@@ -172,57 +130,49 @@ function postgresDialect(
         'SET statement_timeout = 0; SET lock_timeout = 0',
         [],
       );
+      // A cancel destroys the session (ADR 0023): no cancel on another connection.
       await untilAborted(
         session.query('SELECT pg_advisory_lock($1::bigint)', [name]),
         signal,
       );
     },
     try: async (session, { name }) => {
-      const [row] = await rowsOf(
-        session,
+      const [row] = await session.query(
         'SELECT pg_try_advisory_lock($1::bigint) AS locked',
         [name],
       );
-      return row?.locked === true;
+      return row?.['locked'] === true;
     },
     mint: async (session) => {
-      const [row] = await rowsOf(
-        session,
+      const [row] = await session.query(
         'SELECT nextval($1::regclass)::text AS token',
         [sequence],
       );
-      if (typeof row?.token !== 'string') {
+      const token = row?.['token'];
+      if (typeof token !== 'string') {
         throw new Error(
           `nextval of sequence ${JSON.stringify(sequence)} gave no number.`,
         );
       }
-      return BigInt(row.token);
+      return BigInt(token);
     },
     holds: async (session, { name }) => {
-      const [row] = await rowsOf(session, holdsQuery, [name]);
-      return row?.held === true;
+      const [row] = await session.query(holdsQuery, [name]);
+      return row?.['held'] === true;
     },
     release: async (session, { name }) => {
-      const [row] = await rowsOf(
-        session,
+      const [row] = await session.query(
         'SELECT pg_advisory_unlock($1::bigint) AS released',
         [name],
       );
-      if (row?.released !== true) return false;
+      if (row?.['released'] !== true) return false;
       await session.query('RESET statement_timeout; RESET lock_timeout', []);
       return true;
     },
-    /** Reads `pg_locks`, and never runs an advisory lock function. */
-    isHeld: async (session, { name }) => {
-      const [row] = await rowsOf(session, heldQuery, [name]);
-      return row?.held === true;
-    },
-    detach: (session, { error, end }) => {
-      session.off('error', error);
-      session.off('end', end);
-    },
+    watch: (session, ended) =>
+      addAbortListener(session.ended, () => ended(session.ended.reason)),
     // The session holds nothing: it goes back to the pool with its own settings.
-    giveBack: (session) => session.release(false),
-    destroy: (session) => session.release(true),
+    giveBack: (session) => session.release(),
+    destroy: (session) => session.destroy(),
   };
 }

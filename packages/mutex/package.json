@@ -47,29 +47,21 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/database": "^0.8.70",
     "@zukhruf/election": "^0.8.70",
     "@zukhruf/fencing": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/lease": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/rpc": "^0.8.70",
-    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/sql": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70"
   },
   "peerDependencies": {
-    "@types/mssql": "^12.3.2",
-    "@zukhruf/docker": "^0.8.70",
-    "mssql": "^12.8.5"
+    "@zukhruf/docker": "^0.8.70"
   },
   "peerDependenciesMeta": {
-    "@types/mssql": {
-      "optional": true
-    },
     "@zukhruf/docker": {
-      "optional": true
-    },
-    "mssql": {
       "optional": true
     }
   },
@@ -82,6 +74,7 @@
     "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
+    "@zukhruf/schema-drift": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "esbuild": "0.28.2",
     "hono": "^5.0.3",

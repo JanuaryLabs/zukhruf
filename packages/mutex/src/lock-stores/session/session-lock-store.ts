@@ -6,18 +6,6 @@ import type { LockHandle } from '../../mutex/lease.ts';
 import type { AcquireOptions, LockStore } from '../../mutex/lock-store.ts';
 import { InProcessTurns } from '../../shared/in-process-turns.ts';
 
-/** The events of a session that tell the store that the session ended. */
-export interface SessionEvents {
-  on(event: 'error', listener: (error: Error) => void): unknown;
-  on(event: 'end', listener: () => void): unknown;
-}
-
-/** The listeners that the store puts on each session that it owns. */
-export interface SessionListeners {
-  error: (error: Error) => void;
-  end: () => void;
-}
-
 /** The lock of one key on the server. */
 export interface SessionLock {
   key: string;
@@ -26,9 +14,7 @@ export interface SessionLock {
 }
 
 /** What differs between the servers of the SQL lock stores, and between their drivers. */
-export interface SessionLockDialect<Session extends SessionEvents> {
-  /** The name of the server in error messages. */
-  readonly server: string;
+export interface SessionLockDialect<Session> {
   /** The name of the lock of `key` on the server. */
   lockName(key: string): string;
   /** Waits in the server's queue until the session holds the lock. A cancel of `signal` rejects at once. */
@@ -45,19 +31,31 @@ export interface SessionLockDialect<Session extends SessionEvents> {
   holds(session: Session, lock: SessionLock): Promise<boolean>;
   /** Releases the lock; `false` when the session did not hold it. */
   release(session: Session, lock: SessionLock): Promise<boolean>;
-  /** Whether any session holds the lock now. It never acquires the lock. */
-  isHeld(session: Session, lock: SessionLock): Promise<boolean>;
-  /** Takes the store's listeners off a session that goes back to its pool. */
-  detach(session: Session, listeners: SessionListeners): void;
+  /**
+   * Calls `ended` when the server or the network ends the session, until the
+   * watch is disposed.
+   */
+  watch(session: Session, ended: (reason: unknown) => void): Disposable;
   /** Gives back a session that holds nothing: to its pool, or by a close. */
   giveBack(session: Session): void;
   /** Ends the connection: the server then releases each lock of the session. */
   destroy(session: Session): void;
 }
 
-export interface SessionLockStoreOptions<Session extends SessionEvents> {
-  /** Gives a new session. The store owns each session that it gets. */
-  connect(): Promise<Session>;
+/** The dialect of a store that asks the holder of a key on a session of its own. */
+export interface HeldOnASessionDialect<
+  Session,
+> extends SessionLockDialect<Session> {
+  /** Whether any session holds the lock now. It never acquires the lock. */
+  isHeld(session: Session, lock: SessionLock): Promise<boolean>;
+}
+
+export interface SessionLocksOptions<Session> {
+  /**
+   * Gives a new session; a cancel of `signal` may reject it. The store owns
+   * each session that it gets.
+   */
+  connect(signal: AbortSignal | undefined): Promise<Session>;
   /**
    * Milliseconds between two heartbeats of a holder, and the time limit of
    * each heartbeat: the longest time that a holder can work after its session
@@ -69,24 +67,25 @@ export interface SessionLockStoreOptions<Session extends SessionEvents> {
 }
 
 /**
- * Holds a session-level lock of a SQL server for each key, on a session of
- * its own. The server releases the lock when the session ends, so a holder
- * that stops never leaves a key locked. Every process on every machine that
- * reaches one database shares the locks.
+ * The session locks of a store: a session-level lock of a SQL server for each
+ * held or waited key, on a session of its own. The server releases the lock
+ * when the session ends, so a holder that stops never leaves a key locked.
+ * Every process on every machine that reaches one database shares the locks.
  *
  * Callers in this process first line up in a queue in memory, so only the
  * first one gets a session: one session per key per process, however many
  * callers wait, and first-come order within the process.
  */
-export class SessionLockStore<
-  Session extends SessionEvents,
-> implements LockStore {
+export class SessionLocks<Session> implements Pick<
+  LockStore,
+  'acquire' | 'tryAcquire'
+> {
   readonly #turns = new InProcessTurns();
-  readonly #options: SessionLockStoreOptions<Session>;
+  readonly #options: SessionLocksOptions<Session>;
   readonly #dialect: SessionLockDialect<Session>;
 
   constructor(
-    options: SessionLockStoreOptions<Session>,
+    options: SessionLocksOptions<Session>,
     dialect: SessionLockDialect<Session>,
   ) {
     this.#options = options;
@@ -110,30 +109,13 @@ export class SessionLockStore<
     });
   }
 
-  /** Asks the server on a short session, and never acquires the lock. */
-  async isHeld(key: string): Promise<boolean> {
-    const dialect = this.#dialect;
-    const session = new OwnedSession(await this.#options.connect(), dialect);
-    try {
-      const held = await dialect.isHeld(session.session, {
-        key,
-        name: dialect.lockName(key),
-      });
-      session.giveBack();
-      return held;
-    } catch (error) {
-      session.destroy();
-      throw error;
-    }
-  }
-
   /** Gets a session for `key`. A cancel never waits for `connect`: a session that comes later is given back at once. */
   async #session(
     key: string,
     signal: AbortSignal | undefined,
   ): Promise<KeySession<Session>> {
     const dialect = this.#dialect;
-    const connecting = this.#options.connect();
+    const connecting = this.#options.connect(signal);
     try {
       return new KeySession(
         new OwnedSession(await untilAborted(connecting, signal), dialect),
@@ -155,29 +137,66 @@ export class SessionLockStore<
 }
 
 /**
- * A session from `connect` that the store owns until it gives it back or
- * destroys it, once. Its `ended` signal aborts when the session emits `error`
- * or `end`. Its listeners stay on a destroyed session, because a driver can
- * emit `error` after the close.
+ * Holds a session-level lock of a SQL server for each key, on a session of
+ * its own, and asks whether a key is held on a short session.
  */
-class OwnedSession<Session extends SessionEvents> {
+export class SessionLockStore<Session> implements LockStore {
+  readonly #locks: SessionLocks<Session>;
+  readonly #connect: () => Promise<Session>;
+  readonly #dialect: HeldOnASessionDialect<Session>;
+
+  constructor(
+    options: SessionLocksOptions<Session>,
+    dialect: HeldOnASessionDialect<Session>,
+  ) {
+    this.#locks = new SessionLocks(options, dialect);
+    this.#connect = () => options.connect(undefined);
+    this.#dialect = dialect;
+  }
+
+  acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
+    return this.#locks.acquire(key, options);
+  }
+
+  tryAcquire(key: string): Promise<LockHandle | undefined> {
+    return this.#locks.tryAcquire(key);
+  }
+
+  /** Asks the server on a short session, and never acquires the lock. */
+  async isHeld(key: string): Promise<boolean> {
+    const dialect = this.#dialect;
+    const session = new OwnedSession(await this.#connect(), dialect);
+    try {
+      const held = await dialect.isHeld(session.session, {
+        key,
+        name: dialect.lockName(key),
+      });
+      session.giveBack();
+      return held;
+    } catch (error) {
+      session.destroy();
+      throw error;
+    }
+  }
+}
+
+/**
+ * A session from `connect` that the store owns until it gives it back or
+ * destroys it, once. Its `ended` signal aborts when the server or the network
+ * ends the session. Its watch stays on a destroyed session, because a driver
+ * can emit `error` after the close.
+ */
+class OwnedSession<Session> {
   readonly session: Session;
   readonly #dialect: SessionLockDialect<Session>;
   readonly #ended = new AbortController();
   readonly #owned = new AbortController();
-  readonly #listeners: SessionListeners = {
-    error: (error) => this.#ended.abort(error),
-    end: () =>
-      this.#ended.abort(
-        new Error(`The ${this.#dialect.server} session ended.`),
-      ),
-  };
+  readonly #watch: Disposable;
 
   constructor(session: Session, dialect: SessionLockDialect<Session>) {
     this.session = session;
     this.#dialect = dialect;
-    session.on('error', this.#listeners.error);
-    session.on('end', this.#listeners.end);
+    this.#watch = dialect.watch(session, (reason) => this.#ended.abort(reason));
   }
 
   get ended(): AbortSignal {
@@ -188,7 +207,7 @@ class OwnedSession<Session extends SessionEvents> {
   giveBack(): void {
     if (this.#owned.signal.aborted) return;
     this.#owned.abort();
-    this.#dialect.detach(this.session, this.#listeners);
+    this.#watch[Symbol.dispose]();
     this.#dialect.giveBack(this.session);
   }
 
@@ -201,7 +220,7 @@ class OwnedSession<Session extends SessionEvents> {
 }
 
 /** One session for one key: it waits for the lock or tries it, then holds it with a heartbeat. */
-class KeySession<Session extends SessionEvents> {
+class KeySession<Session> {
   readonly #owned: OwnedSession<Session>;
   readonly #lock: SessionLock;
   readonly #heartbeatInterval: number;

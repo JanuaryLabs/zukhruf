@@ -6,41 +6,22 @@
 
 import { Clock } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
-import { PostgresQueryable } from '@zukhruf/sql/postgres';
+import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import { PostgresDataSource } from '@zukhruf/sql/postgres';
 
-// @public
-export interface PostgresSession {
-    // (undocumented)
-    off(event: 'error' | 'end', listener: (error: Error) => void): unknown;
-    // (undocumented)
-    on(event: 'error', listener: (error: Error) => void): unknown;
-    // (undocumented)
-    on(event: 'end', listener: () => void): unknown;
-    // (undocumented)
-    query(text: string, values: unknown[]): Promise<{
-        rows: Record<string, unknown>[];
-    }>;
-    release(destroy: boolean): void;
-}
-
-// Warning: (ae-forgotten-export) The symbol "SessionLockStore" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "LockStore" needs to be exported by the entry point index.d.ts
 //
 // @public
-export class PostgresStore extends SessionLockStore<PostgresSession> {
-    static install(session: PostgresQueryable, options?: {
-        readonly schema?: string;
-        readonly signal?: AbortSignal;
-    }): Promise<void>;
-    static open(options: PostgresStoreOptions): Promise<PostgresStore>;
-}
-
-// @public (undocumented)
-export interface PostgresStoreOptions {
-    clock: Clock;
-    connect(): Promise<PostgresSession>;
-    heartbeatInterval: number;
-    schema?: string;
-    signal?: AbortSignal;
+export class PostgresStore implements LockStore {
+    constructor(database: PostgresDatabase<PostgresDataSource>, options: {
+        readonly heartbeatInterval: number;
+        readonly clock: Clock;
+    });
+    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
+    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -4,8 +4,13 @@ import pg from 'pg';
 
 import type { Clock } from '@zukhruf/async';
 import { Proxy, Timeout } from '@zukhruf/chaos';
+import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
+import type {
+  PostgresConnection,
+  PostgresDataSource,
+} from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import {
   type DatabaseOptions,
@@ -14,7 +19,6 @@ import {
 } from '@zukhruf/testing/postgres';
 
 import {
-  type PostgresSession,
   PostgresStore,
   lockNumber,
 } from '../../lock-stores/postgres/postgres-store.ts';
@@ -31,30 +35,11 @@ import {
 } from '../contract/subject.ts';
 import { silentlyReconnectingSession } from '../silently-reconnecting-session.ts';
 
-/** Runs `PostgresStore.install` on the database at `location`, as the host does before it starts. */
-export async function installAt(
-  location: string,
-  options?: { schema?: string },
-): Promise<void> {
-  const pool = new pg.Pool({ connectionString: location });
-  try {
-    await PostgresStore.install(new NodePostgresQueryable(pool), options);
-  } finally {
-    await pool.end();
-  }
-}
-
-/** A new database where the host installed the store; its connection string is the location. */
+/** A new database where nothing was made: each store provisions its sequence at its first operation. Its connection string is the location. */
 export async function postgresFixture(
   environment: DatabaseOptions['environment'],
 ): Promise<Fixture> {
   const database = await new Postgres({ environment }).database();
-  try {
-    await installAt(database.connectionString);
-  } catch (error) {
-    await database.cleanup();
-    throw error;
-  }
   return {
     location: database.connectionString,
     [Symbol.asyncDispose]: () => database.cleanup(),
@@ -66,8 +51,8 @@ export async function postgresFixture(
  * app to. A child or a thread never ends its pool, so its pool lets it exit
  * once its sessions are idle.
  */
-export const postgresStore = (pool: Pick<pg.Pool, 'connect'>) =>
-  storeOn(pool, 5_000, globalThis);
+export const postgresStore = (pool: pg.Pool) =>
+  storeOn(new NodePostgresQueryable(pool), 5_000, globalThis);
 
 export const postgresPoolConfig = (
   location: string,
@@ -93,15 +78,10 @@ export const subject: Subject<Host> = {
   fixture: postgresFixture,
   open: async (location) => {
     const host = postgresPool(postgresPoolConfig(location, false));
-    try {
-      return {
-        store: await postgresStore(host.pool),
-        [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
-      };
-    } catch (error) {
-      await host[Symbol.asyncDispose]();
-      throw error;
-    }
+    return {
+      store: postgresStore(host.pool),
+      [Symbol.asyncDispose]: () => host[Symbol.asyncDispose](),
+    };
   },
   process: { module, admit() {} },
   grantLatency: 10,
@@ -112,12 +92,11 @@ export const sharing = sharesWithProcesses(subject.process);
 export const threadSharing = sharesWithThreads<Host>({ module, admit() {} });
 
 function storeOn(
-  pool: Pick<pg.Pool, 'connect'>,
+  source: PostgresDataSource,
   heartbeatInterval: number,
   clock: Clock,
 ) {
-  return PostgresStore.open({
-    connect: () => pool.connect(),
+  return new PostgresStore(new PostgresDatabase(source, { schema: 'public' }), {
     heartbeatInterval,
     clock,
   });
@@ -155,7 +134,11 @@ export const partitionable: Partitionable = {
     stack.use(proxy);
     stack.use(hop);
     return {
-      store: await storeOn(host.pool, this.heartbeatInterval, clock),
+      store: storeOn(
+        new NodePostgresQueryable(host.pool),
+        this.heartbeatInterval,
+        clock,
+      ),
       partition: () => {
         // From the cut on, pg reports on the pool the end of each idle
         // session that a release gave back, and drops it; before the cut, a
@@ -174,7 +157,11 @@ export const sessionControl: SessionControl = {
     const host = postgresPool({ connectionString: location });
     const admin = await adminOf(location);
     return {
-      store: await storeOn(host.pool, heartbeatInterval, globalThis),
+      store: storeOn(
+        new NodePostgresQueryable(host.pool),
+        heartbeatInterval,
+        globalThis,
+      ),
       async killHolder() {
         await admin.query(
           `SELECT pg_terminate_backend(pid) FROM pg_locks
@@ -198,32 +185,37 @@ export const sessionControl: SessionControl = {
       );
       return Object.assign(client, { pid: Number(rows[0]?.pid) });
     });
-    const session: PostgresSession = {
-      query: (text, values) =>
-        reconnecting.query((connection) => connection.query(text, values)),
-      on: () => session,
-      off: () => session,
-      release: () => void reconnecting.current().end(),
+    const end = () => void reconnecting.current().end();
+    // The connection never tells the store that it ended.
+    const connection: PostgresConnection = {
+      ended: new AbortController().signal,
+      query: async (text, parameters) =>
+        (
+          await reconnecting.query((client) =>
+            client.query(text, [...parameters]),
+          )
+        ).rows,
+      transaction: () =>
+        Promise.reject(
+          new TypeError('The store runs no transaction on a key session.'),
+        ),
+      release: end,
+      destroy: end,
+      [Symbol.asyncDispose]: async () => end(),
     };
-    // open checks on a client of its own: the release at the end of the
-    // check would end the connection that the test kills.
-    const checker = Object.assign(await adminOf(location), {
-      release: () => {},
-    });
-    const sessions: PostgresSession[] = [session, checker];
-    let store: PostgresStore;
-    try {
-      store = await PostgresStore.open({
-        connect: async () => sessions.pop() ?? session,
-        heartbeatInterval,
-        clock: globalThis,
-      });
-    } finally {
-      await checker.end();
-    }
+    // The provision and isHeld run on a pool of their own: a statement of
+    // theirs must not run on the connection that the test kills.
+    const host = postgresPool({ connectionString: location });
+    const pooled = new NodePostgresQueryable(host.pool);
+    const source: PostgresDataSource = {
+      query: (text, parameters, options) =>
+        pooled.query(text, parameters, options),
+      transaction: (work, options) => pooled.transaction(work, options),
+      reserve: async () => connection,
+    };
     const admin = await adminOf(location);
     return {
-      store,
+      store: storeOn(source, heartbeatInterval, globalThis),
       async kill(signal) {
         const killed = reconnecting.first.pid;
         await admin.query('SELECT pg_terminate_backend($1)', [killed]);
@@ -262,6 +254,7 @@ export const sessionControl: SessionControl = {
       async [Symbol.asyncDispose]() {
         reconnecting.resume();
         await admin.end();
+        await host[Symbol.asyncDispose]();
       },
     };
   },
@@ -288,7 +281,7 @@ export const poolControl: PoolControl = {
   async pooled(location, size) {
     const host = postgresPool({ connectionString: location, max: size });
     return {
-      store: await storeOn(host.pool, 200, globalThis),
+      store: storeOn(new NodePostgresQueryable(host.pool), 200, globalThis),
       async nextBorrowerHoldsALock() {
         const borrower = await host.pool.connect();
         try {
