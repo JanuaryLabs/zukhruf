@@ -62,7 +62,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     schema: [],
     messages: {
       secondScope:
-        'The package {{name}} already declares its ErrorScope in {{file}}:{{line}}. A scope refuses a second brand of one name only among its own brands, so with two scopes two classes of the package can take one key and answer `instanceof` for each other. Brand every error class of the package with that one scope (@zukhruf/errors ADR 0002).',
+        'The package {{name}} already declares its ErrorScope in {{file}}:{{line}}. A package declares the prefix of its keys once, in the one literal that zukhruf/no-foreign-error-scope checks. Brand every error class of the package with that one scope (@zukhruf/errors ADR 0002).',
     },
   },
   create(context) {

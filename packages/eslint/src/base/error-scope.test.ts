@@ -5,8 +5,8 @@ import { errorsPackage, errorsTsconfig } from '../testing/errors-package.ts';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
-// Each mistake once: a scope of another package, a second scope, and a
-// subclass of a leaf.
+// Each mistake once: a scope of another package, a second scope, a subclass
+// of a leaf, and a second brand of one name.
 const mistakes = [
   `import { ErrorScope } from '@zukhruf/errors';`,
   `const errors = new ErrorScope('@x/pool');`,
@@ -19,13 +19,18 @@ const mistakes = [
   `  }`,
   `}`,
   `export class ClosedError extends DisposedError {}`,
+  `export class OtherDisposedError extends Error {`,
+  `  static {`,
+  `    errors.brand(this, 'DisposedError');`,
+  `  }`,
+  `}`,
   ``,
 ].join('\n');
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('error-scope', () => {
-  test('base reports the scope and leaf mistakes in shipped code, and not in tests or test helpers', async () => {
+  test('base reports the scope, leaf and name mistakes in shipped code, and not in tests or test helpers', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({
       ...errorsPackage,
@@ -50,6 +55,7 @@ describe('error-scope', () => {
           'zukhruf/no-foreign-error-scope',
           'zukhruf/one-error-scope',
           'zukhruf/no-leaf-error-subclass',
+          'zukhruf/unique-error-name',
         ].includes(ruleId ?? ''),
       )
       .map(
@@ -59,8 +65,10 @@ describe('error-scope', () => {
       .toSorted();
     assert.deepEqual(reported, [
       'src/errors.ts:11 zukhruf/no-leaf-error-subclass',
+      'src/errors.ts:14 zukhruf/unique-error-name',
       'src/errors.ts:3 zukhruf/no-foreign-error-scope',
       'src/errors.ts:3 zukhruf/one-error-scope',
+      'src/errors.ts:8 zukhruf/unique-error-name',
     ]);
   });
 });
