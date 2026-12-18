@@ -249,6 +249,8 @@ No package on npm does this work for any store. Each candidate of the search on 
 | `ConsumerGroup<never>`, `PartitionContext<P, never>`, `CheckpointStore<never>` as a type                                     | `ConsumerGroup<'sqlite'>` and so on                                                                                       | —                                                                   |
 | An import from `@zukhruf/checkpoint/sqlite`, `/postgres` or `/sqlserver`                                                     | Its names move to `@zukhruf/checkpoint`; the import goes when it is empty                                                 | —                                                                   |
 
+Each name in the last column is imported under the name the file already gives that export; when the file binds the plain name to something else (another module's `SqlServerDatabase`, its own `Write`), it is imported under a scope-prefixed alias, such as `ZukhrufSqlServerDatabase` or `NodeDatabaseSync`, and the alias is logged.
+
 It logs, and does not change:
 
 - the body of a `write`, and each function typed with a removed write type: its argument is now a database (`.connection` on SQLite, `.queryable` on Postgres and SQL Server), and a SQLite write returns `undefined`;
