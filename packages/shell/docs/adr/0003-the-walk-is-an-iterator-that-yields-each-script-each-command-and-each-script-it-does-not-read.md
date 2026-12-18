@@ -14,10 +14,12 @@ Amended on 2026-12-17 by [ADR 0013](./0013-the-walk-is-async-so-npms-parser-load
 
 Amended on 2026-12-18 under D5, by backlog #9275 (Ezz named the reason `unread-shell`): a shell whose language the walk does not read was a program and no more, so `csh -c 'git push'` gave `csh` and never `git push`, a silence D5 forbids. Such a shell now yields an `UnwalkedScript` with `reason: 'unread-shell'` (by: the shell) when it starts with any word after its name, since the walk reads none of their options and cannot tell `-c` text or a script file from `--version`, or with a script fed to its stdin (a pipe, a heredoc, a here-string, a file). With no word and nothing fed it reads the terminal, which is the user's, as a bare `bash` does, so it stays a program. Which names are shells comes from two sources, not a guess: the login shells of nixpkgs (a package with `passthru.shellPath` is a `types.shellPackage`, which NixOS writes to `/etc/shells`, `nixos/modules/config/shells-environment.nix`), less the restricted ones that run no script (`git-shell`, `scponly`, `nologin`), and the shells ShellCheck names (`Data.hs` `shellForExecutable`, `Parser.hs` `badShells`), less those the walk reads. Any other name is a program as any other, so an unknown program is not refused.
 
+Amended on 2026-12-18 by [ADR 0016](./0016-a-script-says-where-its-text-comes-from.md) (agent-plugin #9311): each `Script` item carries `source: ScriptSource`, which says where its text came from (the line, a file, a startup file, or the script whose text holds it), so a guard can tell the command's own text from text a user wrote on disk.
+
 ## Decision
 
 - `ShellLine.walk(start)` returns an `AsyncGenerator<Reached>` (amended 2026-12-17 by [ADR 0013](./0013-the-walk-is-async-so-npms-parser-loads-on-first-use.md): a `Generator<Reached>` before, read with `for…of`). `Reached = Script | ProgramCommand | UnknownProgramCommand | UnwalkedScript`.
-- A `Script` item comes before the commands of that script, also for a script with no command.
+- A `Script` item comes before the commands of that script, also for a script with no command (amended 2026-12-18 by [ADR 0016](./0016-a-script-says-where-its-text-comes-from.md): it carries `source: ScriptSource`).
 - An `UnwalkedScript` item (`reason: 'depth' | 'unknown-text'`, `by`: the command that runs it) replaces each silence. (Amended 2026-12-16: `| 'unknown-option'`; 2026-12-18: `| 'unread-shell'`.)
 - A `break` stops the walk; no later script is parsed.
 
