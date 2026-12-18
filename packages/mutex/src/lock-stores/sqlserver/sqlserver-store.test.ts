@@ -424,6 +424,26 @@ test('a store keeps the lease row of a key through the queryable of its database
   const key = uniqueKey();
   const held = await storeOver(server, clock, lastingLease).acquire(key);
   const granted = await leaseRow(server, key);
+  assert.equal(typeof granted.renewed, 'string', 'The grant must set renewed');
+  // A renewal writes the clock of the server, which moves in steps: 4 ms on
+  // SQL Server 2025 on Linux, and up to 86 ms on a starved server. A renewal
+  // in the step of the grant writes the time of the grant, and the fake clock
+  // gives no second renewal, so the test waits for the next step first.
+  await waitFor(
+    async () => {
+      const [now] = await observe(
+        server,
+        'SELECT CASE WHEN SYSUTCDATETIME() > CAST(@granted AS datetime2) THEN 1 ELSE 0 END AS later',
+        { granted: String(granted.renewed) },
+      );
+      assert.equal(
+        now?.['later'],
+        1,
+        'The clock of the server is at the grant',
+      );
+    },
+    { interval: 1, signal: t.signal },
+  );
 
   // Act
   await clock.tickAsync(heartbeatInterval);
