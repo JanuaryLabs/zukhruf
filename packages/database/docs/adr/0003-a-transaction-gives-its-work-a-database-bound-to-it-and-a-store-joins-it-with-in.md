@@ -1,5 +1,7 @@
 # A transaction gives its work a database bound to it, and a store joins it with `in`
 
+Superseded in part on 2026-12-18 (#9192) by [ADR 0004](./0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): `work` gets a `PostgresDatabaseTransaction`, `SqlServerDatabaseTransaction` or `SqliteDatabaseTransaction`, a type of its own with `engine`, `schema` and `queryable` (`connection` on SQLite), which has no `transaction`, `provision` or `reserve` and which no store's constructor takes. So point 1's "a database of the same class", with its join of a bound database's transaction, and point 3, a provision from a bound database, go. A nested unit joins with `transaction.queryable.transaction(…)` (sql ADR 0013). A checkpoint commit's `write` gets that type. The rest of this record stands.
+
 Status: Accepted 2026-12-17 (#9063).
 
 Amended 2026-12-17 (#9064, Ezz's ruling on checkpoint ADR 0020): no store has `in`. A store that writes in a transaction takes it through its own API: a checkpoint commit's `write` gets the database bound to the commit's transaction. The rest of this record stands.

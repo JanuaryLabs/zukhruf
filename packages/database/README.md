@@ -186,6 +186,7 @@ The database throws no error class of its own. A drift is `SchemaDriftError` of 
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-each-engine-is-a-class-on-its-own-subpath-and-takes-the-connection-that-the-host-built.md): each engine is a class on its own subpath, and takes the connection that the host built.
-- [ADR 0002](./docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md): a database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks.
-- [ADR 0003](./docs/adr/0003-a-transaction-gives-its-work-a-database-bound-to-it-and-a-store-joins-it-with-in.md): a transaction gives its work a database bound to it, and a store joins it with `in`.
+- [ADR 0001](./docs/adr/0001-each-engine-is-a-class-on-its-own-subpath-and-takes-the-connection-that-the-host-built.md): each engine is a class on its own subpath, and takes the connection that the host built (amended by ADR 0004).
+- [ADR 0002](./docs/adr/0002-a-database-provisions-each-declaration-once-at-the-first-operation-of-a-store-and-migrate-false-only-checks.md): a database provisions each declaration once, at the first operation of a store, and `migrate: false` only checks (superseded in part by ADR 0004).
+- [ADR 0003](./docs/adr/0003-a-transaction-gives-its-work-a-database-bound-to-it-and-a-store-joins-it-with-in.md): a transaction gives its work a database bound to it, and a store joins it with `in` (superseded in part by ADR 0004).
+- [ADR 0004](./docs/adr/0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): a database over a data source reserves a connection, and a transaction gives its work a database of its own type (accepted, not built yet: [the paper](../sql/docs/paper/README.md), which spans `@zukhruf/sql` and this package).

@@ -1,5 +1,7 @@
 # The SQL Server client is built on mssql, and the package owns only what mssql lacks
 
+Superseded in part on 2026-12-18 (#9192, #8850) by [ADR 0019](./0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md) for the pinned connection, the reset and `batch`: `SqlServerDataSource.reserve()` lends one connection, a `SqlServerConnection` taken with mssql's `pool.acquire`, whose `release()` resets the session with tedious's `reset` and destroys a connection whose reset fails, and which alone has `batch`. The data source and its transactions keep no reset and no `batch`, and work that needs one session may reserve a connection in place of a `transaction()`. The rest of this record stands.
+
 Superseded in part on 2026-12-17 by [ADR 0017](./0017-a-transaction-gives-the-value-of-its-work-once-it-commits.md) for what `transaction` gives back: `transaction<T>(work, { signal, isolationLevel })` gives `Promise<T>`, the value of the work once the transaction commits, in place of `Promise<void>`.
 
 Status: Accepted 2026-12-10 (backlog #6882).
