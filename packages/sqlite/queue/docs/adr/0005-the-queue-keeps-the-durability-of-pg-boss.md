@@ -1,5 +1,7 @@
 # The queue keeps the durability of pg-boss
 
+Superseded in part on 2026-12-18 (#9371) by [ADR 0012](./0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md), accepted and not built yet ([the paper](../paper/README.md)): the `path` form goes, so the queue opens no file on the main thread. A host opens it with `open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })`, as the `{ database }` bullet below says, and builds a `SqliteDatabase` over it. `SqliteJobQueueThread` opens its file in its thread with synchronous FULL ([ADR 0014](./0014-the-thread-form-takes-the-path-and-builds-its-database-inside-its-thread.md)). The durability decided below stays true.
+
 `@zukhruf/sqlite-open` changed the default of a write-ahead log to `synchronous = NORMAL` (its ADR 0007). With `NORMAL`, SQLite syncs the `-wal` file only before each checkpoint. A power loss can then roll back a `send` that returned a job id.
 
 pg-boss on Postgres does not lose such a job. Postgres returns from a commit after it flushes its write-ahead log, because `synchronous_commit` is `on` by default. A job that `send` acknowledged and that a power loss removes is a divergence ([ADR 0002](./0002-the-parity-suite-is-the-contract.md)). The parity suite cannot find it, because it does not cut the power.

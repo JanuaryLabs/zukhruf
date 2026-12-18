@@ -375,7 +375,7 @@ The package throws its own errors. A host that needs its own error translates at
 
 ## Documentation
 
-- [0001 Postgres's LISTEN and NOTIFY on one SQLite file](./docs/adr/0001-postgres-listen-and-notify-on-one-sqlite-file.md)
+- [0001 Postgres's LISTEN and NOTIFY on one SQLite file](./docs/adr/0001-postgres-listen-and-notify-on-one-sqlite-file.md) (superseded in part by ADR 0015)
 - [0002 The queue is the truth and the wake is a hint](./docs/adr/0002-the-queue-is-the-truth-and-the-wake-is-a-hint.md)
 - [0003 No hub: each listener serves its own socket](./docs/adr/0003-no-hub-each-listener-serves-its-own-socket.md)
 - [0004 The wake goes out after the synchronous transaction](./docs/adr/0004-the-wake-goes-out-after-the-synchronous-transaction.md)
@@ -383,9 +383,13 @@ The package throws its own errors. A host that needs its own error translates at
 - [0006 Identical notifications of one transaction are not folded](./docs/adr/0006-identical-notifications-of-one-transaction-are-not-folded.md)
 - [0007 The socket folder is short and belongs to one user](./docs/adr/0007-the-socket-folder-is-short-and-belongs-to-one-user.md)
 - [0008 The socket address is the third place, so its extraction comes first](./docs/adr/0008-the-socket-address-is-the-third-place-so-its-extraction-comes-first.md)
-- [0009 The file records the release that made its tables, and an older release leaves them alone](./docs/adr/0009-the-file-records-the-release-that-made-its-tables-and-an-older-release-leaves-them-alone.md) (superseded in part by ADR 0014)
+- [0009 The file records the release that made its tables, and an older release leaves them alone](./docs/adr/0009-the-file-records-the-release-that-made-its-tables-and-an-older-release-leaves-them-alone.md) (superseded by ADR 0017)
 - [0010 The trim wakes the laggard, and a dead listener is forgotten once its rows are gone](./docs/adr/0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md)
 - [0011 A refused connect removes a listener only when its presence is free](./docs/adr/0011-a-refused-connect-removes-a-listener-only-when-its-presence-is-free.md)
-- [0012 The notifications run in a thread of their own](./docs/adr/0012-the-notifications-run-in-a-thread-of-their-own.md)
-- [0013 A clock that has attach waits for the thread](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md)
-- [0014 The host installs the tables, and the constructor only checks them](./docs/adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md)
+- [0012 The notifications run in a thread of their own](./docs/adr/0012-the-notifications-run-in-a-thread-of-their-own.md) (superseded in part by ADR 0016)
+- [0013 A clock that has attach waits for the thread](./docs/adr/0013-a-clock-that-has-attach-waits-for-the-thread.md) (superseded in part by ADR 0016)
+- [0014 The host installs the tables, and the constructor only checks them](./docs/adr/0014-the-host-installs-the-tables-and-the-constructor-only-checks-them.md) (superseded by ADRs 0015 to 0017)
+- [0015 `Notifications` takes a `SqliteDatabase` that the host built, and provisions its tables at its first `listen` or `notify`](./docs/adr/0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md) (accepted, not built yet: [the paper](./docs/paper/README.md))
+- [0016 `NotificationsThread` is built with `new`, and its first call spawns the thread](./docs/adr/0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md) (accepted, not built yet)
+- [0017 The file records no release, and one release of the package works on a file](./docs/adr/0017-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md) (accepted, not built yet)
+- [0018 Hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest](./docs/adr/0018-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md) (accepted, not built yet)

@@ -1,5 +1,7 @@
 # The schema is a declaration and keeps the jobs
 
+Superseded in part on 2026-12-18 (#9371) by [ADR 0012](./0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md), accepted and not built yet ([the paper](../paper/README.md)): the queue takes a `SqliteDatabase` that the host built, and its first verb provisions the declaration through `database.provision` with rows `'keep'`, which the store fixes; the host's `install` and its `rows` go. Where this record says `start()` or `install` applies, read "the first verb". The foreign-key handling around a keep rebuild is `SqliteDeclaration.apply`'s of `@zukhruf/schema-drift`, and the queue sets no pragma. The declaration that keeps the jobs, and the consequences below, stay true.
+
 Superseded in part on 2026-12-02 (#6874) by [ADR 0010](./0010-the-host-installs-the-tables-and-start-only-checks-them.md): `start()` no longer applies the declaration. The host calls `SqliteJobQueue.install(database, { rows })`, and `start()` only checks the file and throws `SchemaDriftError`. Where this record says `start()` applies, read `install`. The declaration, `rows: 'keep'` as the host's choice, and the consequences below stay true.
 
 Changed in part on 2026-11-14 (#4369) by [ADR 0006](./0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md): `pgboss_version` also records the release that last applied the declaration, and `start()` applies it only when the file records no later release. The rest of the decision below stays true.

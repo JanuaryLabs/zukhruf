@@ -1,5 +1,7 @@
 # Postgres's LISTEN and NOTIFY on one SQLite file
 
+Superseded in part on 2026-12-18 (#9372) for the form of the constructor, by [ADR 0015](./0015-notifications-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-listen-or-notify.md), accepted and not built yet ([the paper](../paper/README.md)): the union of `{ path }` and `{ database }` goes. `new Notifications(database, { clock, maxQueuedNotifications? })` takes a `SqliteDatabase` of `@zukhruf/database` that the host built, and the host owns and closes its connection. The required `clock` and the rest of the decision below stay true.
+
 A commit in one program on a SQLite file tells no other program. `@zukhruf/sqlite-queue` states this as a divergence from pg-boss: "`useListenNotify` wakes the workers of this `SqliteJobQueue` only" (`packages/sqlite/queue/README.md`, backlog #4334). The pool needs the same push on one computer (map tickets 11 and 20). Ezz decided on 2026-11-13 that a missing capability goes to the package that must have it. A notification across programs on a SQLite file is a capability of the SQLite family, not of the queue or the pool.
 
 Postgres has the capability, with a contract of 13 lines (research 19 §1: the NOTIFY, LISTEN and protocol pages of the Postgres 18 docs, and the header of `src/backend/commands/async.c`). pg-boss and `pg` (node-postgres) are built on it. When this package gives a new API, a host that runs on both stores writes its code twice.

@@ -1,5 +1,7 @@
 # The notifications run in a thread of their own
 
+Superseded in part on 2026-12-18 (#9372) by [ADR 0016](./0016-notificationsthread-is-built-with-new-and-its-first-call-spawns-the-thread.md), accepted and not built yet ([the paper](../paper/README.md)): `NotificationsThread.create(options)` goes. `new NotificationsThread({ path, clock, maxQueuedNotifications? })` runs nothing, and its first `listen`, `unlisten` or `notify` spawns the thread, which builds a `SqliteDatabase` over the path and a `Notifications` that provisions its tables there; a failed spawn rejects that call. The thread still opens the file itself with synchronous FULL, and the rest of the decision below stays true.
+
 Status: Accepted 2026-11-28 (backlog #4984, step 3).
 
 Amended on 2026-12-11 (#7980): the first test of the Confirmation checks an order, not a duration ("runs the host's timers while a notify waits for another process's write lock"), as its sqlite-queue twin does since #7034. Another process holds the write lock, and when a 200 ms timer of the host fires, the lock is still held and the notify has not settled. The 50 ms timer under 100 ms late failed on a loaded CI runner with no fault in the code (120 ms late, CI 48854195341).
