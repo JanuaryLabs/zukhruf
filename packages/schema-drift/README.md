@@ -131,7 +131,7 @@ SchemaDriftError: The database does not store the declaration as declared:
 Apply the declaration.
 ```
 
-A package calls `check` in its constructor or its `open`, and gives it the signal of its `open`: `await check(queryable, { signal })`. It does not call `apply` ([ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
+A store calls neither `check` nor `apply`: it gives its declaration to the `provision()` of the `@zukhruf/database` it takes, which applies it, or with `migrate: false` only checks it, at the store's first operation ([root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md), which supersedes [ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md)).
 
 ## Apply a declaration
 
