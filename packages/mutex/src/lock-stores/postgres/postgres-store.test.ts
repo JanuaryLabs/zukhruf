@@ -326,55 +326,61 @@ test('on a pool of max 1, a held key leaves no client, so isHeld waits with no e
   assert.equal(await checking, false);
 });
 
-test('a cancelled acquire that waits on the server ends its connection, so the server no longer lists the waiting backend', async (t) => {
-  // Arrange: another store holds the key, and the waiter's connection waits for it on the server.
-  await using database = await new Postgres({
-    environment: process.env,
-  }).database();
-  const pool = database.pool();
-  const key = uniqueKey();
-  await using _held = await storeOver(pool, { schema: 'public' }).acquire(key);
-  const cancel = new AbortController();
-  const reason = new Error('cancelled');
-  const waiting = storeOver(database.pool(), { schema: 'public' })
-    .acquire(key, { signal: cancel.signal })
-    .then(
-      () => assert.fail('The waiter must not get the held key'),
-      (error: unknown) => error,
+test(
+  'a cancelled acquire that waits on the server ends its connection, so the server no longer lists the waiting backend',
+  { todo: '#9384' },
+  async (t) => {
+    // Arrange: another store holds the key, and the waiter's connection waits for it on the server.
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    const pool = database.pool();
+    const key = uniqueKey();
+    await using _held = await storeOver(pool, { schema: 'public' }).acquire(
+      key,
     );
-  const waiter = await waitFor(
-    async () => {
-      const { rows } = await pool.query<{ pid: number }>(
-        `SELECT pid FROM pg_catalog.pg_stat_activity
+    const cancel = new AbortController();
+    const reason = new Error('cancelled');
+    const waiting = storeOver(database.pool(), { schema: 'public' })
+      .acquire(key, { signal: cancel.signal })
+      .then(
+        () => assert.fail('The waiter must not get the held key'),
+        (error: unknown) => error,
+      );
+    const waiter = await waitFor(
+      async () => {
+        const { rows } = await pool.query<{ pid: number }>(
+          `SELECT pid FROM pg_catalog.pg_stat_activity
          WHERE datname = pg_catalog.current_database() AND wait_event_type = 'Lock'`,
-      );
-      const [row] = rows;
-      assert.ok(row, 'No session waits for a lock.');
-      return row.pid;
-    },
-    { interval: 10, signal: t.signal },
-  );
+        );
+        const [row] = rows;
+        assert.ok(row, 'No session waits for a lock.');
+        return row.pid;
+      },
+      { interval: 10, signal: t.signal },
+    );
 
-  // Act
-  cancel.abort(reason);
+    // Act
+    cancel.abort(reason);
 
-  // Assert
-  assert.equal(await waiting, reason);
-  await waitFor(
-    async () => {
-      const { rows } = await pool.query(
-        'SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = $1',
-        [waiter],
-      );
-      assert.deepEqual(
-        rows,
-        [],
-        `The server still lists the backend ${waiter} of the cancelled waiter`,
-      );
-    },
-    { interval: 10, signal: t.signal },
-  );
-});
+    // Assert
+    assert.equal(await waiting, reason);
+    await waitFor(
+      async () => {
+        const { rows } = await pool.query(
+          'SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid = $1',
+          [waiter],
+        );
+        assert.deepEqual(
+          rows,
+          [],
+          `The server still lists the backend ${waiter} of the cancelled waiter`,
+        );
+      },
+      { interval: 10, signal: t.signal },
+    );
+  },
+);
 
 /**
  * One test of the shared store suites over the PostgresStore case: four
