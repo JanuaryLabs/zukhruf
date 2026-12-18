@@ -83,8 +83,9 @@ type Measured = {
   readonly ties: number;
 };
 
-// The ratio of sums of the measure over each experiment, and change −
-// baseline, the observed statistic of the bootstrap.
+// The ratio of sums of the measure over each experiment's paired tests, the
+// tested verdict's means, and change − baseline, the observed statistic of the
+// bootstrap.
 type Means = {
   readonly baseline: number;
   readonly change: number;
@@ -340,19 +341,11 @@ export class RiskAwareDecision {
         paired: verdict.tests,
         ties: verdict.ties,
       };
-      const baselineMean = baseline.experiment.total(measure).ratio.quotient;
-      const changeMean = change.experiment.total(measure).ratio.quotient;
-      if (
-        !('cut' in draw) ||
-        baselineMean === undefined ||
-        changeMean === undefined
-      )
-        return { measured };
+      if (!('cut' in draw)) return { measured };
       const tested = {
         cut: draw.cut,
         means: {
-          baseline: baselineMean,
-          change: changeMean,
+          ...draw.verdict.means,
           difference: draw.verdict.difference.observed,
         },
       };

@@ -1,3 +1,5 @@
+import type { QuantileMethodName } from '@zukhruf/statistics';
+
 import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
 import type { ChangeVerdicts } from '../scoring/many-to-one-verdicts.ts';
 
@@ -47,13 +49,34 @@ export type Coverage = {
   readonly unjudged: Readonly<Record<string, number>>;
 };
 
-export type ManyToOneResult = Declared & {
+/**
+ * The marginal interval of each tested verdict, as `scipy.stats.bootstrap`
+ * names it: its `method`, `'percentile'`, its `confidence_level`, and the
+ * `method=` of `numpy.quantile` that reads its two quantiles.
+ */
+export type MarginalInterval = {
+  readonly method: 'percentile';
+  readonly level: number;
+  readonly quantile: QuantileMethodName;
+};
+
+/**
+ * The test of a comparison's verdicts: the declared resamples and seed, and the
+ * marginal interval that `compareRuns` gives each tested verdict.
+ */
+export type ComparisonTest = Declared['test'] & {
+  readonly interval: MarginalInterval;
+};
+
+export type ManyToOneResult = Omit<Declared, 'test'> & {
+  readonly test: ComparisonTest;
   readonly design: ManyToOneDesign;
   readonly coverage: Coverage;
   readonly verdicts: readonly [ChangeVerdicts, ...ChangeVerdicts[]];
 };
 
-export type AllPairsResult = Declared & {
+export type AllPairsResult = Omit<Declared, 'test'> & {
+  readonly test: ComparisonTest;
   readonly design: AllPairsDesign;
   readonly coverage: Coverage;
   readonly families: readonly {

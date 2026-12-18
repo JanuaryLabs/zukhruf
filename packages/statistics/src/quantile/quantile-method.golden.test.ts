@@ -37,6 +37,12 @@ void test.each(methods, ([name, method]) =>
 );
 
 void test.each(methods, ([name, method]) =>
+  test(`${name} carries the method= of numpy.quantile whose values it gives`, () => {
+    assert.equal(method.name, name);
+  }),
+);
+
+void test.each(methods, ([name, method]) =>
   test(`${name} refuses a q out of 0 to 1 and refuses no values, as NumPy does`, () => {
     for (const q of [-0.01, 1.01, Number.NaN])
       assert.throws(() => method.of([1, 2, 3], q), {

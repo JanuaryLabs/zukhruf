@@ -29,6 +29,7 @@ export {
 export {
   type Compared,
   type Drawn,
+  type EffectSize,
   type IdentifiedExperiment,
   PairedComparison,
   type TestedVerdict,

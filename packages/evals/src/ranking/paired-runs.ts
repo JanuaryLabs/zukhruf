@@ -7,15 +7,33 @@ import {
   type IdentifiedExperiment,
   PairedComparison,
 } from '../scoring/paired-comparison.ts';
-import type { Declared } from './comparison-result.ts';
+import type { Declared, MarginalInterval } from './comparison-result.ts';
 import { RunScorecards } from './run-scorecards.ts';
 import type { RunScores } from './run-scores.ts';
+
+// The marginal interval of every paired test of runs: the percentile interval
+// at 0.025 and 0.975, its quantiles read as numpy.quantile's linear method.
+const quantile = new Linear();
+const interval = new PercentileInterval({
+  low: 0.025,
+  high: 0.975,
+  method: quantile,
+});
+
+// That interval as a comparison names it in its test, as
+// scipy.stats.bootstrap names it. compareRuns reads it; the package does not
+// export it.
+export const marginalInterval: MarginalInterval = {
+  method: 'percentile',
+  level: interval.level,
+  quantile: quantile.name,
+};
 
 // The paired test of runs that a declaration's test gives: the resamples, and
 // for each verdict its own NumPy generator, default_rng of the SHA-256 of the
 // JSON [seed, baseline, change, measure] read as a big-endian integer (#8224),
-// with the percentile interval at 0.025 and 0.975. compareRuns and decideRuns
-// compare through it; the package does not export it.
+// with the marginal interval. compareRuns and decideRuns compare through it;
+// the package does not export it.
 export function seededComparison(test: Declared['test']): PairedComparison {
   return new PairedComparison({
     nResamples: test.resamples,
@@ -32,11 +50,7 @@ export function seededComparison(test: Declared['test']): PairedComparison {
         return index;
       };
     },
-    interval: new PercentileInterval({
-      low: 0.025,
-      high: 0.975,
-      method: new Linear(),
-    }),
+    interval,
   });
 }
 

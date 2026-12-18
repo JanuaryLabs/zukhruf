@@ -8,6 +8,7 @@ import { ConfidenceInterval } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
 import { FileSystem } from '@zukhruf/fs';
 import { PercentileInterval } from '@zukhruf/statistics';
+import type { QuantileMethodName } from '@zukhruf/statistics';
 import type { SchemaElement } from 'hyparquet';
 
 // @public
@@ -18,7 +19,8 @@ export type AllPairsDesign<System = string, Measure extends string = string> = {
 };
 
 // @public (undocumented)
-export type AllPairsResult = Declared & {
+export type AllPairsResult = Omit<Declared, 'test'> & {
+    readonly test: ComparisonTest;
     readonly design: AllPairsDesign;
     readonly coverage: Coverage;
     readonly families: readonly {
@@ -120,6 +122,11 @@ export const ComparisonDesign: {
 
 // @public
 export type ComparisonResult = ManyToOneResult | AllPairsResult;
+
+// @public
+export type ComparisonTest = Declared['test'] & {
+    readonly interval: MarginalInterval;
+};
 
 // @public (undocumented)
 export function confidenceScores(scores: readonly number[]): {
@@ -337,10 +344,18 @@ export type ManyToOneDesign<System = string, Measure extends string = string> = 
 };
 
 // @public (undocumented)
-export type ManyToOneResult = Declared & {
+export type ManyToOneResult = Omit<Declared, 'test'> & {
+    readonly test: ComparisonTest;
     readonly design: ManyToOneDesign;
     readonly coverage: Coverage;
     readonly verdicts: readonly [ChangeVerdicts, ...ChangeVerdicts[]];
+};
+
+// @public
+export type MarginalInterval = {
+    readonly method: 'percentile';
+    readonly level: number;
+    readonly quantile: QuantileMethodName;
 };
 
 // Warning: (ae-forgotten-export) The symbol "Scorer" needs to be exported by the entry point index.d.ts
@@ -714,8 +729,8 @@ export type UnjudgedOptions = {
 
 // Warnings were encountered during analysis:
 //
-// src/ranking/comparison-result.ts:53:3 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
-// src/ranking/comparison-result.ts:61:5 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
+// src/ranking/comparison-result.ts:75:3 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
+// src/ranking/comparison-result.ts:84:5 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
 // src/ranking/decision-result.ts:15:3 - (ae-forgotten-export) The symbol "DecisionRule" needs to be exported by the entry point index.d.ts
 // src/ranking/designs.ts:23:3 - (ae-forgotten-export) The symbol "IdentifiedExperiment" needs to be exported by the entry point index.d.ts
 // src/ranking/designs.ts:138:3 - (ae-forgotten-export) The symbol "ManyToOneOwned" needs to be exported by the entry point index.d.ts

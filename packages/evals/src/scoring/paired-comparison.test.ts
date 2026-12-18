@@ -7,6 +7,8 @@ import {
   Linear,
   PairedPermutation,
   PercentileInterval,
+  mean,
+  std,
 } from '@zukhruf/statistics';
 
 import {
@@ -189,6 +191,241 @@ test('the difference of a paired comparison weighs each test by the weight of it
   assert.ok(verdict.result !== 'untested');
   assert.equal(verdict.difference.observed, 0.125);
 });
+
+test("a tested verdict's means are the two experiments' ratios of sums over the paired tests, and change − baseline is its observed difference to the last bit", () => {
+  const recall = (ratio: Ratio) => ({ ratios: new Map([['recall', ratio]]) });
+  const baseline = new Experiment();
+  const change = new Experiment();
+  baseline.add('t1', recall(new Ratio(1, 2)), 3);
+  change.add('t1', recall(new Ratio(2, 2)), 3);
+  baseline.add('t2', recall(new Ratio(2, 2)), 1);
+  change.add('t2', recall(new Ratio(0, 2)), 1);
+  baseline.add('t3', recall(new Ratio(1, 3)), 2);
+  change.add('t3', recall(new Ratio(2, 3)), 2);
+
+  const verdict = paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter: true },
+  );
+
+  assert.ok(verdict.result !== 'untested');
+  assert.deepEqual(verdict.means, {
+    baseline: baseline.total('recall').ratio.quotient,
+    change: change.total('recall').ratio.quotient,
+  });
+  assert.equal(
+    verdict.means.change - verdict.means.baseline,
+    verdict.difference.observed,
+  );
+});
+
+// Tests of weight 1 and whole 1 that move by 0.25, 0, 0.5 and 0.75 (change −
+// baseline), so the delta-method terms are the differences less their mean.
+const moved = (higherIsBetter: boolean, swapped: boolean) => {
+  const recall = (value: number) => ({
+    ratios: new Map([['recall', new Ratio(value, 1)]]),
+  });
+  const before = new Experiment();
+  const after = new Experiment();
+  for (const [id, from, to] of [
+    ['t1', 0, 0.25],
+    ['t2', 0.25, 0.25],
+    ['t3', 0.5, 1],
+    ['t4', 0.25, 1],
+  ] as const) {
+    before.add(id, recall(from), 1);
+    after.add(id, recall(to), 1);
+  }
+  const [baseline, change] = swapped ? [after, before] : [before, after];
+  return paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter },
+  );
+};
+
+void test.each(
+  [
+    { case: 'higher is better', higherIsBetter: true, swapped: false, sign: 1 },
+    { case: 'lower is better', higherIsBetter: false, swapped: false, sign: 1 },
+    { case: 'the runs swapped', higherIsBetter: true, swapped: true, sign: -1 },
+  ],
+  ({ case: name, higherIsBetter, swapped, sign }) =>
+    test(`a tested verdict whose tests all have weight 1 and whole 1 has Sakai's paired effect size, the mean of the tests' differences over their sample standard deviation (ddof 1), whatever the direction: ${name}`, () => {
+      const differences = [0.25, 0, 0.5, 0.75].map((each) => sign * each);
+
+      const verdict = moved(higherIsBetter, swapped);
+
+      assert.ok(verdict.result !== 'untested');
+      assert.ok(verdict.effectSize.kind === 'standardized');
+      const sakai = mean(differences) / std(differences, { ddof: 1 });
+      assert.ok(
+        Math.abs(verdict.effectSize.value - sakai) <= 1e-12,
+        `${verdict.effectSize.value} is not ${sakai}`,
+      );
+    }),
+);
+
+test("a tested verdict's effect size standardizes its own ratio-of-sums difference, so with unequal weights it has the sign of the observed difference and of the result", () => {
+  const recall = (part: number) => ({
+    ratios: new Map([['recall', new Ratio(part, 10)]]),
+  });
+  const baseline = new Experiment();
+  const change = new Experiment();
+  for (let at = 0; at < 60; at += 1) {
+    baseline.add(`heavy-${at}`, recall(6), 10);
+    change.add(`heavy-${at}`, recall(5), 10);
+    baseline.add(`light-${at}`, recall(0), 1);
+    change.add(`light-${at}`, recall(5), 1);
+  }
+  const generator = defaultRng(11);
+  const comparison = new PairedComparison({
+    nResamples: 999,
+    stream: () => (n) => generator.integers(0, n, 1)[0] ?? Number.NaN,
+    interval: new PercentileInterval({
+      low: 0.025,
+      high: 0.975,
+      method: new Linear(),
+    }),
+  });
+
+  const verdict = comparison.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter: true },
+  );
+
+  assert.ok(verdict.result !== 'untested');
+  assert.equal(verdict.result, 'worse');
+  assert.ok(verdict.difference.observed < 0);
+  assert.ok(verdict.effectSize.kind === 'standardized');
+  assert.ok(verdict.effectSize.value < 0);
+});
+
+test("a tested verdict's effect size is the observed difference over the sample standard deviation of the tests' delta-method terms, (n − R·d) / d̄ of the change minus that of the baseline", () => {
+  const recall = (part: number, whole: number) => ({
+    ratios: new Map([['recall', new Ratio(part, whole)]]),
+  });
+  const baseline = new Experiment();
+  const change = new Experiment();
+  baseline.add('t1', recall(1, 2), 2);
+  change.add('t1', recall(2, 2), 2);
+  baseline.add('t2', recall(1, 1), 1);
+  change.add('t2', recall(0, 1), 1);
+  baseline.add('t3', recall(0, 1), 1);
+  change.add('t3', recall(0, 1), 1);
+  // Units (part, whole): baseline (2, 4), (1, 1), (0, 1), so R = 3 / 6 and
+  // d̄ = 2, terms 0, 1/4, −1/4; change (4, 4), (0, 1), (0, 1), so R = 4 / 6
+  // and d̄ = 2, terms 2/3, −1/3, −1/3. The tests' terms are 2/3, −7/12 and
+  // −1/12, whose squares add to 114/144, and observed is 2/3 − 1/2 = 1/6.
+  const expected = 1 / 6 / Math.sqrt(114 / 144 / 2);
+
+  const verdict = paired.verdict(
+    { id: 'baseline', experiment: baseline },
+    { id: 'change', experiment: change },
+    'recall',
+    { higherIsBetter: true },
+  );
+
+  assert.ok(verdict.result !== 'untested');
+  assert.ok(verdict.effectSize.kind === 'standardized');
+  assert.ok(
+    Math.abs(verdict.effectSize.value - expected) <= 1e-12,
+    `${verdict.effectSize.value} is not ${expected}`,
+  );
+});
+
+void test.each(
+  [
+    {
+      case: 'every test moved by 0.25',
+      whole: 4,
+      from: [1, 2, 0],
+      to: [2, 3, 1],
+    },
+    {
+      case: 'every test tied',
+      whole: 4,
+      from: [1, 2, 0],
+      to: [1, 2, 0],
+    },
+    {
+      // 0.2 − 0.1 is 0.1 and 0.3 − 0.2 is 0.09999999999999998: equal up to
+      // floating-point noise, as MLflow's numpy.allclose reads them.
+      case: 'every test moved by 0.1, up to floating-point noise',
+      whole: 10,
+      from: [1, 2],
+      to: [2, 3],
+    },
+  ],
+  ({ case: name, whole, from, to }) =>
+    test(`a tested verdict whose tests of one weight all moved by one difference has the constant effect size of its observed difference, since the deviation of its terms is 0: ${name}`, () => {
+      const recall = (part: number) => ({
+        ratios: new Map([['recall', new Ratio(part, whole)]]),
+      });
+      const baseline = new Experiment();
+      const change = new Experiment();
+      for (const [index, part] of from.entries()) {
+        baseline.add(`t${index}`, recall(part), 1);
+        change.add(`t${index}`, recall(to[index] ?? Number.NaN), 1);
+      }
+
+      const verdict = paired.verdict(
+        { id: 'baseline', experiment: baseline },
+        { id: 'change', experiment: change },
+        'recall',
+        { higherIsBetter: true },
+      );
+
+      assert.ok(verdict.result !== 'untested');
+      assert.deepEqual(verdict.effectSize, {
+        kind: 'constant',
+        difference: verdict.difference.observed,
+      });
+    }),
+);
+
+void test.each(
+  [
+    {
+      case: 'a spread of 0.9e-12, inside atol 1e-12, is constant',
+      by: 0.9e-12,
+      kind: 'constant',
+    },
+    {
+      case: 'a spread of 1.1e-12, outside atol 1e-12, is standardized',
+      by: 1.1e-12,
+      kind: 'standardized',
+    },
+  ],
+  ({ case: name, by, kind }) =>
+    test(`a tested verdict's terms are constant when each is numpy.allclose to the first, rtol 1e-9 and atol 1e-12: ${name}`, () => {
+      const recall = (value: number) => ({
+        ratios: new Map([['recall', new Ratio(value, 1)]]),
+      });
+      const baseline = new Experiment();
+      const change = new Experiment();
+      // The terms are by / 2 and −by / 2, so they are by apart.
+      baseline.add('t1', recall(0), 1);
+      change.add('t1', recall(by), 1);
+      baseline.add('t2', recall(0), 1);
+      change.add('t2', recall(0), 1);
+
+      const verdict = paired.verdict(
+        { id: 'baseline', experiment: baseline },
+        { id: 'change', experiment: change },
+        'recall',
+        { higherIsBetter: true },
+      );
+
+      assert.ok(verdict.result !== 'untested');
+      assert.equal(verdict.effectSize.kind, kind);
+    }),
+);
 
 test('a bootstrap resample where an experiment has no whole is left out, and the interval comes from the resamples that are left', () => {
   const recall = (part: number, whole: number) => ({

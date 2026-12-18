@@ -106,20 +106,30 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
       );
     const baseline = pair.baseline.experiment();
     const change = pair.change.experiment();
+    // A tested row shows the means its verdict carries, whose difference is
+    // its observed one; an untested verdict has none, so its row shows the
+    // runs' totals.
     const row = (entry: AdjustedVerdict | UntestedScore): Cell[] => {
       const { name } = entry.verdict;
       return [
         plain(name),
-        plain(total(baseline, name)),
-        plain(total(change, name)),
         ...('adjusted' in entry
           ? [
+              plain(fixed(entry.verdict.means.baseline)),
+              plain(fixed(entry.verdict.means.change)),
               plain(`${difference(entry.verdict)}${kept(entry.verdict)}`),
               plain(fixed(entry.verdict.p)),
               plain(fixed(entry.adjusted)),
               plain(simultaneousNotation(entry.simultaneous)),
             ]
-          : [plain('—'), plain('—'), plain('—'), plain('—')]),
+          : [
+              plain(total(baseline, name)),
+              plain(total(change, name)),
+              plain('—'),
+              plain('—'),
+              plain('—'),
+              plain('—'),
+            ]),
         verdictCells[entry.result],
       ];
     };

@@ -23,6 +23,8 @@ const tested = {
   smallestP: 0.002,
   resamples: 100,
   nResamples: 100,
+  means: { baseline: 0.1, change: 0.2 },
+  effectSize: { kind: 'standardized', value: 0.8 },
 } as const;
 
 const untested = {
@@ -58,7 +60,11 @@ const manyToOne: ManyToOneResult = {
     primary: 'nDCG@10',
     secondaries: ['MRR'],
   },
-  test: { resamples: 100, seed: 42 },
+  test: {
+    resamples: 100,
+    seed: 42,
+    interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+  },
   coverage: { k: 10, unjudged: { bm25: 0, dense: 0.05 } },
   verdicts: [openGate],
 };
@@ -71,7 +77,11 @@ const allPairs: AllPairsResult = {
     systems: ['bm25', 'dense', 'sparse'],
     measures: ['nDCG@10'],
   },
-  test: { resamples: 100, seed: 42 },
+  test: {
+    resamples: 100,
+    seed: 42,
+    interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+  },
   coverage: { k: 10, unjudged: { bm25: 0, dense: 0.05, sparse: 0.1 } },
   families: [
     {
@@ -125,6 +135,8 @@ const closedGate: ManyToOneResult = {
           ...tested,
           result: 'worse',
           difference: new DifferenceInterval(-0.2, -0.01, -0.1),
+          means: { baseline: 0.2, change: 0.1 },
+          effectSize: { kind: 'constant', difference: -0.1 },
         },
         adjusted: 0.01,
         result: 'worse',
@@ -199,7 +211,12 @@ test('jsonVerdicts.stringify writes the settings, then the coverage, then the ve
   },
   "test": {
     "resamples": 100,
-    "seed": 42
+    "seed": 42,
+    "interval": {
+      "method": "percentile",
+      "level": 0.95,
+      "quantile": "linear"
+    }
   },
   "coverage": {
     "k": 10,
@@ -442,6 +459,103 @@ void test.each(
       }),
       message: `$.families[0].pairs[0].simultaneous.level of the verdicts JSON is a level above 0 and below 1, not ${level}`,
     })),
+    {
+      refusal:
+        'a tested verdict with no means, as a file written before verdicts had them',
+      text: onePair({
+        verdict: { ...tested, means: undefined },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.means of the verdicts JSON is missing: the file was written before a verdict carried the means of its runs; compare the runs again',
+    },
+    {
+      refusal:
+        'a tested verdict with no effect size, as a file written before verdicts had one',
+      text: onePair({
+        verdict: { ...tested, effectSize: undefined },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.effectSize of the verdicts JSON is missing: the file was written before a verdict carried its effect size; compare the runs again',
+    },
+    {
+      refusal:
+        'a test with no marginal interval, as a file written before comparisons named it',
+      text: JSON.stringify({
+        ...allPairs,
+        test: { resamples: 100, seed: 42 },
+      }),
+      message:
+        '$.test.interval of the verdicts JSON is missing: the file was written before a comparison named its marginal interval; compare the runs again',
+    },
+    {
+      refusal: 'a tested verdict whose means differ by another difference',
+      text: onePair({
+        verdict: { ...tested, means: { baseline: 0.1, change: 0.3 } },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.means of the verdicts JSON is means whose difference is the observed difference (0.1), not {"baseline":0.1,"change":0.3}',
+    },
+    {
+      refusal: 'a tested verdict whose effect size is of another kind',
+      text: onePair({
+        verdict: { ...tested, effectSize: { kind: 'cohen', value: 0.8 } },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.effectSize.kind of the verdicts JSON is one of "standardized", "constant", not "cohen"',
+    },
+    {
+      refusal: 'a constant effect size with no difference',
+      text: onePair({
+        verdict: { ...tested, effectSize: { kind: 'constant', value: 0.8 } },
+        result: 'better',
+        simultaneous: { bounds: 'low', low: 0 },
+      }),
+      message:
+        '$.families[0].pairs[0].verdict.effectSize.difference of the verdicts JSON is a number, not undefined',
+    },
+    {
+      refusal: 'a marginal interval of another method',
+      text: JSON.stringify({
+        ...allPairs,
+        test: {
+          ...allPairs.test,
+          interval: { ...allPairs.test.interval, method: 'bca' },
+        },
+      }),
+      message:
+        '$.test.interval.method of the verdicts JSON is one of "percentile", not "bca"',
+    },
+    ...[0, 1].map((level) => ({
+      refusal: `a marginal interval at the level ${level}`,
+      text: JSON.stringify({
+        ...allPairs,
+        test: {
+          ...allPairs.test,
+          interval: { ...allPairs.test.interval, level },
+        },
+      }),
+      message: `$.test.interval.level of the verdicts JSON is a level above 0 and below 1, not ${level}`,
+    })),
+    {
+      refusal: 'a marginal interval whose quantile method NumPy does not name',
+      text: JSON.stringify({
+        ...allPairs,
+        test: {
+          ...allPairs.test,
+          interval: { ...allPairs.test.interval, quantile: 'type7' },
+        },
+      }),
+      message:
+        '$.test.interval.quantile of the verdicts JSON is one of "inverted_cdf", "averaged_inverted_cdf", "closest_observation", "interpolated_inverted_cdf", "hazen", "weibull", "linear", "median_unbiased", "normal_unbiased", "lower", "higher", "midpoint", "nearest", not "type7"',
+    },
     {
       refusal: 'a coverage that is not a number',
       text: JSON.stringify({

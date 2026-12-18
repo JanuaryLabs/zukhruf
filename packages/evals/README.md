@@ -266,7 +266,16 @@ export type TestedVerdict = Counts & {
   /** The bootstrap resamples where both experiments have a whole, of the nResamples drawn. */
   readonly resamples: number;
   readonly nResamples: number;
+  /** The ratio of sums of the name on each experiment over the paired tests (MLflow's baseline_mean and candidate_mean): change − baseline is difference.observed to the last bit. */
+  readonly means: { readonly baseline: number; readonly change: number };
+  /** difference.observed over the deviation of the tests' delta-method terms (Deng et al. 2018), so it has observed's sign; Sakai's paired effect size (MLflow's effect_size) when every test has weight 1 and whole 1, ADR 0022. */
+  readonly effectSize: EffectSize;
 };
+
+/** The observed ratio-of-sums difference, change − baseline, over the sample standard deviation (ddof 1) of the tests' delta-method terms, (n − R·d) / d̄ of each side's unit, the change's minus the baseline's; the constant kind, with the observed difference, when every term is the same, where that deviation is 0. */
+export type EffectSize =
+  | { readonly kind: 'standardized'; readonly value: number }
+  | { readonly kind: 'constant'; readonly difference: number };
 
 /** Fewer than two tests, or no resample, or not the two experiments themselves, gave the name a whole in both experiments: no difference, no interval, no p. */
 export type UntestedVerdict = Counts & { readonly result: 'untested' };
@@ -953,7 +962,7 @@ const evidence = new TestCollection({
 | `new RunScorecards(scores).experiment()` / `.samples(run)`                                                                | one scorecard for each query of the scores, in the order the measures first give it, each measure a `Ratio(value, 1)` and each query a test of weight 1: an `Experiment`, or one answered sample for each query with `run.ranked(query)` (`[]` for a query the run lacks); `samples` of a run of another name is a `TypeError`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `compareRuns(declared, scores, measures, coverage)`                                                                       | the design's runs found by `RunScores.run`, cut to the design's measures, each in the direction of the score of `measures` that has its name (`{ name, higherIsBetter }`, such as a `Measure`); one `PairedComparison` of `declared.test.resamples` (paired bootstrap, 0.025 to 0.975 percentile interval; paired permutation p), each verdict from its own generator of `declared.test.seed` and its baseline, change and measure; a many-to-one design is one `ManyToOneVerdicts` call, an all-pairs design one `AllPairsVerdicts` call for each measure; the result echoes `declared` and the coverage of the design's runs in its order; a run with no scores or no coverage, a measure that no score of `measures` names, a run that lacks a design measure, and runs over other queries for a measure are each a `TypeError` that names them, and `measures` naming one twice a `RangeError`                                                                                                                                                                                                                                                                                                                                                   |
 | `ComparisonDesign.from(design)`                                                                                           | `.systems`: a many-to-one design's baseline, then its changes, or an all-pairs design's runs, by the declaration's own names; `.measures`: the primary, then the secondaries, or the all-pairs measures; `.verdicts(comparison, experiments)`: the design's verdicts by that paired test                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `new JsonVerdicts().stringify(result)` / `.parse(text)`                                                                   | `{ comparison, evaluation, design, test, coverage, verdicts }` or `{ …, families }`, JSON with a 2-space indent and a newline; `parse` gives each difference back as a `DifferenceInterval`, leaves out unknown keys, and refuses another shape, the gate's rules included, with a `SyntaxError` that names the JSON path; a tested verdict with no `simultaneous` interval, from a file written before ADR 0019, is refused with a `SyntaxError` that says to compare the runs again; so is a better or worse verdict with no half-line from 0, an inconclusive one with one, a low above its high, or a level outside (0, 1); a tested verdict with no `smallestP` is refused the same way as one with no interval, and one outside (0, 1] or above its `p` is refused; so is a coverage with no entry for a run of the design, or with one for a run outside it, which `compareRuns` never gives                                                                                                                                                                                                                                                                                                                                                  |
+| `new JsonVerdicts().stringify(result)` / `.parse(text)`                                                                   | `{ comparison, evaluation, design, test, coverage, verdicts }` or `{ …, families }`, JSON with a 2-space indent and a newline; `parse` gives each difference back as a `DifferenceInterval`, leaves out unknown keys, and refuses another shape, the gate's rules included, with a `SyntaxError` that names the JSON path; a tested verdict with no `simultaneous` interval, from a file written before ADR 0019, is refused with a `SyntaxError` that says to compare the runs again; so is a better or worse verdict with no half-line from 0, an inconclusive one with one, a low above its high, or a level outside (0, 1); a tested verdict with no `smallestP` is refused the same way as one with no interval, and one outside (0, 1] or above its `p` is refused; so are a `test` with no `interval` and a tested verdict with no `means` or no `effectSize` (ADR 0022), and means whose difference is not the observed one; so is a coverage with no entry for a run of the design, or with one for a run outside it, which `compareRuns` never gives                                                                                                                                                                                       |
 | `decideRuns(declared, scores, measures)`                                                                                  | the baseline and the change found by `RunScores.run`, cut to the rule's measures, each in the direction of the score of `measures` that has its name (`{ name, higherIsBetter }`, such as a `Measure`); one `RiskAwareDecision` with the `PairedComparison` of `compareRuns` (each measure from its own generator of `declared.test.seed`, its two runs and its name); the result echoes the declaration; a run with no scores, a measure that no score of `measures` names, a run that lacks a measure of the rule and runs over other queries are each a `TypeError`, a baseline and a change that name one run, a measure named twice in the rule or in `measures`, a margin that is not a finite number above 0 and a relative margin of a baseline mean not above 0 a `RangeError`                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `new JsonDecision().stringify(result)` / `.parse(text)`                                                                   | `{ name, evaluation, baseline, change, rule, test, decision, measures }`, JSON with a 2-space indent and a newline; `parse` leaves out unknown keys and refuses another shape with a `SyntaxError` that names the JSON path, and so a rule with no success measure and no guardrail, a margin that is not a finite number above 0, measures that are not the rule's in its order, counts, a difference or two bounds that contradict each other, a bound on another side, level or threshold than the rule gives, a status that its bounds do not give and a decision that the statuses do not give                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
@@ -2151,12 +2160,25 @@ export type Coverage = {
   readonly k: number;
   readonly unjudged: Readonly<Record<string, number>>;
 };
-export type ManyToOneResult = Declared & {
+/** The marginal interval of each tested verdict, as scipy.stats.bootstrap names it (ADR 0022): compareRuns gives { method: 'percentile', level: 0.95, quantile: 'linear' }. */
+export type MarginalInterval = {
+  readonly method: 'percentile';
+  readonly level: number;
+  /** The method= of numpy.quantile (QuantileMethod#name of @zukhruf/statistics). */
+  readonly quantile: QuantileMethodName;
+};
+/** The declared resamples and seed, and the marginal interval of the verdicts. */
+export type ComparisonTest = Declared['test'] & {
+  readonly interval: MarginalInterval;
+};
+export type ManyToOneResult = Omit<Declared, 'test'> & {
+  readonly test: ComparisonTest;
   readonly design: ManyToOneDesign;
   readonly coverage: Coverage;
   readonly verdicts: readonly [ChangeVerdicts, ...ChangeVerdicts[]];
 };
-export type AllPairsResult = Declared & {
+export type AllPairsResult = Omit<Declared, 'test'> & {
+  readonly test: ComparisonTest;
   readonly design: AllPairsDesign;
   readonly coverage: Coverage;
   readonly families: readonly {
@@ -2209,7 +2231,7 @@ export function compareRuns(
   measures: readonly Score[],
   coverage: Coverage,
 ): ComparisonResult;
-/** The verdicts JSON (ranx Report.save): settings, coverage, then verdicts, a 2-space indent; parse refuses another shape, a verdict with no simultaneous interval, a result paired with another result's interval, and a coverage that lacks a run of the design or holds another, with a SyntaxError naming its path. */
+/** The verdicts JSON (ranx Report.save): settings, coverage, then verdicts, a 2-space indent; parse refuses another shape, a file with no marginal interval in its test or a verdict with no means or effect size (ADR 0022), a verdict with no simultaneous interval, a result paired with another result's interval, and a coverage that lacks a run of the design or holds another, with a SyntaxError naming its path. */
 export class JsonVerdicts {
   parse(text: string): ComparisonResult;
   stringify(result: ComparisonResult): string;
@@ -2555,6 +2577,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0019: a verdict carries a simultaneous interval compatible with its graph](docs/adr/0019-a-verdict-carries-a-simultaneous-interval-compatible-with-its-graph.md)
 - [ADR 0020: a decision ships a change only when its success measures win and its guardrails hold](docs/adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)
 - [ADR 0021: a Hugging Face dataset card is a subpath that ranking imports](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) (superseded in part by ranking ADR 0023)
+- [ADR 0022: a verdicts record carries its means, its effect size and its interval's method](docs/adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md)
 
 **Decisions of `./ranking`**
 

@@ -4,6 +4,7 @@ import {
   IidBootstrap,
   PairedPermutation,
   type PercentileInterval,
+  std,
 } from '@zukhruf/statistics';
 
 import { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
@@ -47,7 +48,25 @@ export type TestedVerdict = Counts & {
   // experiments have a value, of the nResamples drawn.
   readonly resamples: number;
   readonly nResamples: number;
+  // The value of the name on each experiment over the paired tests: the
+  // ratios of sums whose difference is difference.observed, so change −
+  // baseline is observed to the last bit (MLflow's baseline_mean and
+  // candidate_mean).
+  readonly means: { readonly baseline: number; readonly change: number };
+  readonly effectSize: EffectSize;
 };
+
+// The paired effect size of the verdict's statistic, the ratio-of-sums
+// difference: difference.observed over the sample standard deviation (ddof 1)
+// of the tests' delta-method terms (Deng, Knoblich and Lu 2018), so it has the
+// sign of observed. When every test has weight 1 and whole 1 it is Sakai
+// 2014's ES_paired (§3.1.2), MLflow's effect_size: the mean of the tests'
+// differences over their deviation. When every term is the same the deviation
+// is 0 and the ratio has no value: the effect size is the observed difference
+// (ADR 0022).
+export type EffectSize =
+  | { readonly kind: 'standardized'; readonly value: number }
+  | { readonly kind: 'constant'; readonly difference: number };
 
 export type UntestedVerdict = Counts & { readonly result: 'untested' };
 
@@ -130,24 +149,90 @@ type Pair = {
   readonly change: Ratio;
 };
 
+// The ratio of sums of each side: the means of a tested verdict. No value
+// when either has no whole.
+const ratioMeans = (
+  baseline: readonly Ratio[],
+  change: readonly Ratio[],
+): TestedVerdict['means'] | undefined => {
+  const baselineQuotient = RatioOfSums.of(baseline).ratio.quotient;
+  const changeQuotient = RatioOfSums.of(change).ratio.quotient;
+  return baselineQuotient === undefined || changeQuotient === undefined
+    ? undefined
+    : { baseline: baselineQuotient, change: changeQuotient };
+};
+
+// The change's mean minus the baseline's, when both means have a value.
+const observedOf = (
+  means: TestedVerdict['means'] | undefined,
+): number | undefined =>
+  means === undefined ? undefined : means.change - means.baseline;
+
 // The ratio of sums of the change minus that of the baseline. No value when
 // either has no whole.
 const differenceOf = (
   baseline: readonly Ratio[],
   change: readonly Ratio[],
 ): number | undefined => {
-  const changeQuotient = RatioOfSums.of(change).ratio.quotient;
-  const baselineQuotient = RatioOfSums.of(baseline).ratio.quotient;
-  return changeQuotient === undefined || baselineQuotient === undefined
-    ? undefined
-    : changeQuotient - baselineQuotient;
+  return observedOf(ratioMeans(baseline, change));
 };
 
-const pairDifference = (pairs: readonly Pair[]): number | undefined =>
-  differenceOf(
+const pairMeans = (
+  pairs: readonly Pair[],
+): TestedVerdict['means'] | undefined =>
+  ratioMeans(
     pairs.map((pair) => pair.baseline),
     pairs.map((pair) => pair.change),
   );
+
+const pairDifference = (pairs: readonly Pair[]): number | undefined =>
+  observedOf(pairMeans(pairs));
+
+// The delta-method term of each test in a side's ratio of sums R = Σn / Σd
+// (Deng, Knoblich and Lu 2018, "Applying the Delta Method in Metric
+// Analytics", KDD): (n − R·d) / d̄, where n and d are the part and the whole of
+// the test's unit and d̄ = Σd / tests. A test with no whole adds its part only,
+// as it does to the sums.
+const linearized = (
+  units: readonly Ratio[],
+  quotient: number,
+): ((unit: Ratio) => number) => {
+  const average = RatioOfSums.of(units).ratio.whole / units.length;
+  return (unit) => (unit.part - quotient * unit.whole) / average;
+};
+
+// The effect size of a tested verdict (EffectSize), from its paired tests (two
+// or more) and its means. Each test's term is its change term minus its
+// baseline term (linearized): terms equal up to floating-point noise, as
+// MLflow's paired comparison reads a constant difference (numpy.allclose of
+// each and the first, rtol 1e-9 and atol 1e-12), are the constant kind with
+// the observed difference; read before the deviation, which noise would leave
+// just above 0.
+const pairedEffectSize = (
+  pairs: readonly Pair[],
+  means: TestedVerdict['means'],
+): EffectSize => {
+  const observed = means.change - means.baseline;
+  const change = linearized(
+    pairs.map((pair) => pair.change),
+    means.change,
+  );
+  const baseline = linearized(
+    pairs.map((pair) => pair.baseline),
+    means.baseline,
+  );
+  const terms = pairs.map(
+    (pair) => change(pair.change) - baseline(pair.baseline),
+  );
+  const [first = 0] = terms;
+  if (
+    terms.every(
+      (each) => Math.abs(each - first) <= 1e-12 + 1e-9 * Math.abs(first),
+    )
+  )
+    return { kind: 'constant', difference: observed };
+  return { kind: 'standardized', value: observed / std(terms, { ddof: 1 }) };
+};
 
 // The tests of the two experiments, paired by test id in the order of the
 // baseline's first adds (pairTests).
@@ -236,12 +321,10 @@ export class PairedComparison {
       change: testUnit(test.change, name),
     }));
     const direction = higherIsBetter ? 1 : -1;
-    const signs = joined.map((test) =>
-      Math.sign(
-        (test.change.mean(name).value - test.baseline.mean(name).value) *
-          direction,
-      ),
+    const differences = joined.map(
+      (test) => test.change.mean(name).value - test.baseline.mean(name).value,
     );
+    const signs = differences.map((each) => Math.sign(each * direction));
     const counts: Counts = {
       name,
       improvements: signs.filter((sign) => sign > 0).length,
@@ -263,8 +346,9 @@ export class PairedComparison {
       nResamples,
       randomIndex,
     }).distribution(pairs, pairDifference);
-    const observed = pairDifference(pairs);
-    if (observed === undefined || distribution.length === 0) return untested;
+    const means = pairMeans(pairs);
+    if (means === undefined || distribution.length === 0) return untested;
+    const observed = means.change - means.baseline;
     const permutation = new PairedPermutation({ nResamples, randomIndex }).test(
       pairs.map((pair) => pair.baseline),
       pairs.map((pair) => pair.change),
@@ -285,6 +369,8 @@ export class PairedComparison {
         smallestP: permutation.smallestP,
         resamples: distribution.length,
         nResamples,
+        means,
+        effectSize: pairedEffectSize(pairs, means),
       },
       cut: (alpha) => this.#interval.atAlpha(alpha).of(distribution),
     };

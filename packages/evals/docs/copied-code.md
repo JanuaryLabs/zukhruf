@@ -50,7 +50,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
 - Same: `refused`, `object`, `string`, `number`, `oneOf`, `array` and `readTest`: a `SyntaxError` "`<path>` of the … JSON is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
-- Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`.
+- Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`. The source's `readTest` also reads the comparison's marginal interval, which a decision's test does not carry, and the source has `written`, the refusal of a key that files written before it lack ([ADR 0022](adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md)).
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
 **The check that a coverage holds each run of the design (source code).**

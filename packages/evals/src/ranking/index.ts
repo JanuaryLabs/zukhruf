@@ -12,10 +12,12 @@ export type {
   AllPairsDesign,
   AllPairsResult,
   ComparisonResult,
+  ComparisonTest,
   Coverage,
   Declared,
   ManyToOneDesign,
   ManyToOneResult,
+  MarginalInterval,
 } from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
 export { type Corpus, type Document, MemoryCorpus } from './corpus.ts';

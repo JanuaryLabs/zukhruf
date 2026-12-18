@@ -39,7 +39,17 @@
 # - the result: inconclusive when p is above 0.05, else better or worse by the
 #   sign of the observed statistic in the direction of the name (#6367);
 # - the counts by the sign of (change value - baseline value), with the
-#   direction.
+#   direction;
+# - means: the ratio of sums of each run, whose difference is the statistic;
+# - effectSize: the statistic over the numpy.std with ddof=1 of the tests'
+#   delta-method terms (Deng, Knoblich and Lu 2018, "Applying the Delta Method
+#   in Metric Analytics"): for each run, with the part n and the whole d of each
+#   test's unit (times its weight), R its ratio of sums and dbar = sum(d) / n
+#   tests, a test's term is (n - R * d) / dbar, and the test's term is the
+#   change's minus the baseline's. When every test has weight 1 and whole 1 it
+#   is Sakai 2014's ES_paired (section 3.1.2; MLflow's effect_size). The
+#   constant kind, with the statistic, when the terms are numpy.allclose to the
+#   first, rtol=1e-9 and atol=1e-12, as MLflow reads a constant difference.
 # Never edit expected.json by hand: run this script again.
 import json
 import platform
@@ -80,6 +90,19 @@ def statistic(pairs):
     return None if change is None or baseline is None else change - baseline
 
 
+# The delta-method term of each pair: the change's (n - R * d) / dbar minus
+# the baseline's, over the units (part * weight, whole * weight).
+def linearized(pairs):
+    def side(units):
+        quotient = ratio_of_sums(units)
+        average = sum(whole for _, whole in units) / len(units)
+        return [(part - quotient * whole) / average for part, whole in units]
+
+    change = side([(part * weight, whole * weight) for _, (part, whole), weight in pairs])
+    baseline = side([(part * weight, whole * weight) for (part, whole), _, weight in pairs])
+    return [c - b for c, b in zip(change, baseline)]
+
+
 def verdict(case, baseline_adds, change_adds, name, higher_is_better, seed):
     order = list(dict.fromkeys(test_id for test_id, _, _ in baseline_adds))
     weights = {test_id: weight for test_id, _, weight in baseline_adds}
@@ -117,7 +140,13 @@ def verdict(case, baseline_adds, change_adds, name, higher_is_better, seed):
     greater = (sum(1 for item in null if item >= observed - gamma) + 1) / (len(null) + 1)
     p = min(min(less, greater) * 2, 1.0)
     direction = 1 if higher_is_better else -1
-    signs = [(value(*c) - value(*b)) * direction for b, c, _ in pairs]
+    differences = [value(*c) - value(*b) for b, c, _ in pairs]
+    signs = [difference * direction for difference in differences]
+    terms = linearized(pairs)
+    if np.allclose(terms, terms[0], rtol=1e-9, atol=1e-12):
+        effect_size = {"kind": "constant", "difference": observed}
+    else:
+        effect_size = {"kind": "standardized", "value": float(observed / np.std(terms, ddof=1))}
     return {
         "case": case,
         "name": name,
@@ -134,6 +163,11 @@ def verdict(case, baseline_adds, change_adds, name, higher_is_better, seed):
             "smallestP": min(2 / (len(null) + 1), 1.0),
             "resamples": len(distribution),
             "nResamples": N_RESAMPLES,
+            "means": {
+                "baseline": ratio_of_sums([(part * weight, whole * weight) for (part, whole), _, weight in pairs]),
+                "change": ratio_of_sums([(part * weight, whole * weight) for _, (part, whole), weight in pairs]),
+            },
+            "effectSize": effect_size,
             "improvements": sum(1 for sign in signs if sign > 0),
             "regressions": sum(1 for sign in signs if sign < 0),
             "ties": sum(1 for sign in signs if sign == 0),

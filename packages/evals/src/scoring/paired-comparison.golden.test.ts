@@ -42,6 +42,10 @@ type Case = {
       readonly high: number;
     };
     readonly p: number;
+    readonly means: { readonly baseline: number; readonly change: number };
+    readonly effectSize:
+      | { readonly kind: 'standardized'; readonly value: number }
+      | { readonly kind: 'constant'; readonly difference: number };
     readonly improvements: number;
     readonly regressions: number;
     readonly ties: number;

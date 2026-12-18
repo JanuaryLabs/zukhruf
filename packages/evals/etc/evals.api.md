@@ -221,6 +221,15 @@ export type Drawn = {
 };
 
 // @public (undocumented)
+export type EffectSize = {
+    readonly kind: 'standardized';
+    readonly value: number;
+} | {
+    readonly kind: 'constant';
+    readonly difference: number;
+};
+
+// @public (undocumented)
 export type Ends = {
     readonly low: number;
     readonly high: number;
@@ -769,6 +778,11 @@ export type TestedVerdict = Counts_2 & {
     readonly smallestP: number;
     readonly resamples: number;
     readonly nResamples: number;
+    readonly means: {
+        readonly baseline: number;
+        readonly change: number;
+    };
+    readonly effectSize: EffectSize;
 };
 
 // @public (undocumented)

@@ -5,6 +5,8 @@ import { QuantileMethod } from './quantile-method.ts';
 // middle on, _lerp goes back from the upper value, so a fraction of 0.5 or
 // more gives other bits than a + (b - a)t.
 export class Linear extends QuantileMethod {
+  readonly name = 'linear';
+
   protected valueAt(sorted: readonly number[], q: number): number {
     const position = (sorted.length - 1) * q;
     const below = Math.floor(position);

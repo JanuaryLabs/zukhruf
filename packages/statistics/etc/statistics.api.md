@@ -84,6 +84,8 @@ export class GraphicalBonferroni implements MultipleTestCorrection {
 // @public (undocumented)
 export class Higher extends QuantileMethod {
     // (undocumented)
+    readonly name = "higher";
+    // (undocumented)
     protected valueAt(sorted: readonly number[], q: number): number;
 }
 
@@ -115,6 +117,8 @@ export class IntervalMetric implements DistanceMetric<number> {
 
 // @public (undocumented)
 export class InvertedCdf extends QuantileMethod {
+    // (undocumented)
+    readonly name = "inverted_cdf";
     // (undocumented)
     protected valueAt(sorted: readonly number[], q: number): number;
 }
@@ -162,6 +166,8 @@ export class LeastSquares {
 // @public (undocumented)
 export class Linear extends QuantileMethod {
     // (undocumented)
+    readonly name = "linear";
+    // (undocumented)
     protected valueAt(sorted: readonly number[], q: number): number;
 }
 
@@ -173,6 +179,8 @@ export class LinearWeights implements KappaWeights {
 
 // @public (undocumented)
 export class Lower extends QuantileMethod {
+    // (undocumented)
+    readonly name = "lower";
     // (undocumented)
     protected valueAt(sorted: readonly number[], q: number): number;
 }
@@ -239,12 +247,20 @@ export class QuadraticWeights implements KappaWeights {
 // @public (undocumented)
 export abstract class QuantileMethod {
     // (undocumented)
+    abstract readonly name: QuantileMethodName;
+    // (undocumented)
     of(sorted: readonly number[], q: number): number;
     // (undocumented)
     protected static value(sorted: readonly number[], index: number): number;
     // (undocumented)
     protected abstract valueAt(sorted: readonly number[], q: number): number;
 }
+
+// @public (undocumented)
+export type QuantileMethodName = (typeof quantileMethodNames)[number];
+
+// @public (undocumented)
+export const quantileMethodNames: readonly ['inverted_cdf', 'averaged_inverted_cdf', 'closest_observation', 'interpolated_inverted_cdf', 'hazen', 'weibull', 'linear', 'median_unbiased', 'normal_unbiased', 'lower', 'higher', 'midpoint', 'nearest'];
 
 // @public (undocumented)
 export class RankDeficientError extends RangeError {

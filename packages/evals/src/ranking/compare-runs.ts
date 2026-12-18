@@ -8,7 +8,11 @@ import type {
   ManyToOneDesign,
 } from './comparison-result.ts';
 import { ComparisonDesign } from './designs.ts';
-import { runExperiments, seededComparison } from './paired-runs.ts';
+import {
+  marginalInterval,
+  runExperiments,
+  seededComparison,
+} from './paired-runs.ts';
 import type { RunScores } from './run-scores.ts';
 
 /**
@@ -81,6 +85,7 @@ export function compareRuns(
   };
   return {
     ...declared,
+    test: { ...declared.test, interval: marginalInterval },
     coverage: covered,
     ...design.verdicts(comparison, { experiment: identified, score }),
   };

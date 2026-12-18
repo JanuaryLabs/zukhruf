@@ -1,4 +1,4 @@
-import { DifferenceInterval } from '@zukhruf/statistics';
+import { DifferenceInterval, quantileMethodNames } from '@zukhruf/statistics';
 
 import { isJsonObject } from '../json/is-json-object.ts';
 import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
@@ -8,6 +8,7 @@ import type {
   UntestedScore,
 } from '../scoring/many-to-one-verdicts.ts';
 import type {
+  EffectSize,
   TestedVerdict,
   UntestedVerdict,
 } from '../scoring/paired-comparison.ts';
@@ -19,10 +20,11 @@ import type {
   AllPairsDesign,
   AllPairsResult,
   ComparisonResult,
+  ComparisonTest,
   Coverage,
-  Declared,
   ManyToOneDesign,
   ManyToOneResult,
+  MarginalInterval,
 } from './comparison-result.ts';
 import { ComparisonDesign } from './designs.ts';
 
@@ -45,9 +47,11 @@ export class JsonVerdicts {
    * is a SyntaxError that names its path, such as `$.verdicts[0].primary`. A
    * tested verdict with no simultaneous interval is a file written before
    * verdicts had one (ADR 0019): a SyntaxError that says to compare the runs
-   * again. A better or worse verdict takes a half-line from 0, and an
-   * inconclusive one two bounds, low at most high, at a level in (0, 1), or
-   * none: another pairing is a SyntaxError. A coverage that has no entry for
+   * again; so is a test with no marginal interval and a tested verdict with no
+   * means or no effect size (ADR 0022), whose means must differ by its
+   * observed difference. A better or worse verdict takes a half-line from 0,
+   * and an inconclusive one two bounds, low at most high, at a level in (0, 1),
+   * or none: another pairing is a SyntaxError. A coverage that has no entry for
    * a run of the design, or has one for a run outside it, which `compareRuns`
    * never gives, is a SyntaxError that names the comparison and each such
    * run.
@@ -55,7 +59,7 @@ export class JsonVerdicts {
   parse(text: string): ComparisonResult {
     const root = object(JSON.parse(text), '$');
     const design = object(root.design, '$.design');
-    const declared: Declared = {
+    const declared = {
       comparison: string(root.comparison, '$.comparison'),
       evaluation: string(root.evaluation, '$.evaluation'),
       test: readTest(root.test),
@@ -180,11 +184,30 @@ function atLeastTwo<T>(
   return [one, two, ...more];
 }
 
-function readTest(value: unknown): Declared['test'] {
+function readTest(value: unknown): ComparisonTest {
   const test = object(value, '$.test');
   return {
     resamples: number(test.resamples, '$.test.resamples'),
     seed: number(test.seed, '$.test.seed'),
+    interval: marginalInterval(test.interval, '$.test.interval'),
+  };
+}
+
+// The marginal interval of a comparison's verdicts: the percentile method at
+// a level above 0 and below 1, its quantiles read by a method of
+// numpy.quantile.
+function marginalInterval(value: unknown, at: string): MarginalInterval {
+  const read = object(
+    written(value, at, 'a comparison named its marginal interval'),
+    at,
+  );
+  const level = number(read.level, `${at}.level`);
+  if (!(level > 0 && level < 1))
+    throw refused(`${at}.level`, 'a level above 0 and below 1', level);
+  return {
+    method: oneOf(read.method, `${at}.method`, ['percentile']),
+    level,
+    quantile: oneOf(read.quantile, `${at}.quantile`, quantileMethodNames),
   };
 }
 
@@ -236,6 +259,7 @@ function counts(
 function tested(value: unknown, at: string): TestedVerdict {
   const verdict = object(value, at);
   const difference = object(verdict.difference, `${at}.difference`);
+  const observed = number(difference.observed, `${at}.difference.observed`);
   const p = number(verdict.p, `${at}.p`);
   return {
     ...counts(verdict, at),
@@ -247,22 +271,67 @@ function tested(value: unknown, at: string): TestedVerdict {
     difference: new DifferenceInterval(
       number(difference.low, `${at}.difference.low`),
       number(difference.high, `${at}.difference.high`),
-      number(difference.observed, `${at}.difference.observed`),
+      observed,
     ),
     p,
     smallestP: smallestP(verdict.smallestP, `${at}.smallestP`, p),
     resamples: number(verdict.resamples, `${at}.resamples`),
     nResamples: number(verdict.nResamples, `${at}.nResamples`),
+    means: means(verdict.means, `${at}.means`, observed),
+    effectSize: effectSize(verdict.effectSize, `${at}.effectSize`),
   };
+}
+
+// A key that files written before a verdict carried it lack: a SyntaxError
+// that says to compare the runs again.
+function written(value: unknown, at: string, carried: string): unknown {
+  if (value === undefined)
+    throw new SyntaxError(
+      `${at} of the verdicts JSON is missing: the file was written before ${carried}; compare the runs again`,
+    );
+  return value;
+}
+
+// The means of a tested verdict: two numbers whose difference, change −
+// baseline, is the observed difference, as compareRuns writes them.
+function means(
+  value: unknown,
+  at: string,
+  observed: number,
+): TestedVerdict['means'] {
+  const read = object(
+    written(value, at, 'a verdict carried the means of its runs'),
+    at,
+  );
+  const baseline = number(read.baseline, `${at}.baseline`);
+  const change = number(read.change, `${at}.change`);
+  if (change - baseline !== observed)
+    throw refused(
+      at,
+      `means whose difference is the observed difference (${observed})`,
+      read,
+    );
+  return { baseline, change };
+}
+
+// The effect size of a tested verdict, by its kind.
+function effectSize(value: unknown, at: string): EffectSize {
+  const read = object(
+    written(value, at, 'a verdict carried its effect size'),
+    at,
+  );
+  const kind = oneOf(read.kind, `${at}.kind`, ['standardized', 'constant']);
+  if (kind === 'standardized')
+    return { kind, value: number(read.value, `${at}.value`) };
+  return { kind, difference: number(read.difference, `${at}.difference`) };
 }
 
 // The smallest p of a tested verdict: above 0, at most 1 and at most its p.
 function smallestP(value: unknown, at: string, p: number): number {
-  if (value === undefined)
-    throw new SyntaxError(
-      `${at} of the verdicts JSON is missing: the file was written before a verdict carried its smallest p; compare the runs again`,
-    );
-  const read = number(value, at);
+  const read = number(
+    written(value, at, 'a verdict carried its smallest p'),
+    at,
+  );
   if (!(read > 0 && read <= 1))
     throw refused(at, 'a p above 0 and at most 1', read);
   if (!(read <= p)) throw refused(at, `a number at most p (${p})`, read);
@@ -337,11 +406,10 @@ function adjusted<const R extends Decided>(
 }
 
 function interval(value: unknown, at: string) {
-  if (value === undefined)
-    throw new SyntaxError(
-      `${at} of the verdicts JSON is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again`,
-    );
-  return object(value, at);
+  return object(
+    written(value, at, 'a verdict carried its simultaneous interval'),
+    at,
+  );
 }
 
 // The interval of an inconclusive score: two bounds, low at most high, at a

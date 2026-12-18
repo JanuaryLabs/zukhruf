@@ -245,7 +245,7 @@ test("compareRuns gives every pair of an all-pairs design a verdict on each meas
   );
 });
 
-test("compareRuns echoes the declaration and gives the coverage of the design's runs only, in the design's order", () => {
+test("compareRuns echoes the declaration, names its marginal interval and gives the coverage of the design's runs only, in the design's order", () => {
   const declared = {
     comparison: 'sparse-vs-bm25',
     evaluation: 'toy',
@@ -273,7 +273,13 @@ test("compareRuns echoes the declaration and gives the coverage of the design's 
       design: result.design,
       test: result.test,
     },
-    declared,
+    {
+      ...declared,
+      test: {
+        ...declared.test,
+        interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+      },
+    },
   );
   assert.deepEqual(Object.entries(result.coverage.unjudged), [
     ['sparse', 0.2],
@@ -361,7 +367,7 @@ void test.each(
     }),
 );
 
-test("compareRuns echoes an all-pairs declaration and gives the coverage of the design's runs only, in the design's order", () => {
+test("compareRuns echoes an all-pairs declaration, names its marginal interval and gives the coverage of the design's runs only, in the design's order", () => {
   const declared = {
     comparison: 'sparse-and-dense',
     evaluation: 'toy',
@@ -387,7 +393,13 @@ test("compareRuns echoes an all-pairs declaration and gives the coverage of the 
       design: result.design,
       test: result.test,
     },
-    declared,
+    {
+      ...declared,
+      test: {
+        ...declared.test,
+        interval: { method: 'percentile', level: 0.95, quantile: 'linear' },
+      },
+    },
   );
   assert.deepEqual(Object.entries(result.coverage.unjudged), [
     ['sparse', 0.2],
