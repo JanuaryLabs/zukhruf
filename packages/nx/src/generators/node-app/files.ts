@@ -180,13 +180,6 @@ declare global {
 export function loggingTs(name: string): string {
   return `import { FileSink, serverPreset } from '@zukhruf/evlog';
 import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
-import type { EvlogVariables } from 'evlog/hono';
-
-declare module 'hono' {
-  interface ContextVariableMap {
-    log: EvlogVariables['Variables']['log'];
-  }
-}
 
 // This module is imported by env.ts (to report validation failures), so it
 // runs before the environment is validated and reads the raw variables. The
