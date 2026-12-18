@@ -113,6 +113,18 @@ The store keeps a session for each key that this process holds or waits for (#49
 
 A session that holds nothing goes back to the pool with `release()`, and the store first stops listening to its `ended` signal. A session whose lock state is not known is destroyed with `destroy()`, because a plain release keeps the lock on the session. The next caller that borrows that session would then get the key at once (see [Evidence](#evidence)).
 
+### Pool size
+
+Each key that this process holds or waits for takes one client of the pool for as long as it is held or waited for. A second caller of the same key in this process waits in memory and takes no client. `isHeld` and the provision of the first operation each borrow one more client for one statement, and give it back after it ([ADR 0049](../adr/0049-a-postgres-lock-store-takes-the-session-of-each-key-from-its-database.md), amendment of 2026-12-18). Thus a pool of `max: N` holds at most N - 1 keys while a holder check or a provision runs:
+
+| Pool     | Held keys | `isHeld`                                                  |
+| -------- | --------- | --------------------------------------------------------- |
+| `max: 2` | 1         | Answers at once on the free client.                       |
+| `max: 2` | 2         | Waits for a client until a key is released, then answers. |
+| `max: 1` | 1         | Waits until the key is released, then answers `false`.    |
+
+A wait for a client has no end of its own: node-postgres waits as long as `connectionTimeoutMillis` allows, and its default `0` waits forever. A holder that calls `isHeld`, or runs its own queries on the same pool, while every client holds a key thus waits for itself. Give the store a pool of its own, with `max` at least the number of keys that this process holds or waits for at one time, plus one. A host that shares its pool with the store adds that number to the pool's own need.
+
 ## Acquire modes
 
 `tryAcquire` gives up at once if another caller in this process holds or waits for the key. Otherwise it gets a session and runs `SELECT pg_try_advisory_lock($1::bigint)` once. If the result is `false`, the session holds nothing, so the store gives it back with `release()`. A waiter that gives up closes its session as a cancel does, or leaves the in-process queue. See [acquire modes](../concepts/acquire-modes.md).
