@@ -282,19 +282,24 @@ jobs:
           tofu_wrapper: false
 
       # The differential test of @zukhruf/shell runs each row in real bash 5.3,
-      # zsh 5.9 and dash (packages/shell/docs/adr/0015). The runner's Ubuntu
-      # 26.04 has bash 5.3 and dash; only a machine that tests shell installs
-      # zsh 5.9 from apt, beside the SQL Server image. matrix.projects is a
-      # comma list.
+      # zsh 5.9 and dash, and some rows run real wrappers whose owner the walk's
+      # grammar reads: GNU coreutils, util-linux, findutils, GNU Time, procps-ng
+      # watch and npm 12 (packages/shell/docs/adr/0015). The runner's Ubuntu
+      # 26.04 has bash 5.3 and dash but ships uutils as its coreutils, so only a
+      # machine that tests shell installs zsh, GNU coreutils (Ubuntu's own
+      # coreutils-from-gnu switch) and GNU time from apt, beside the SQL Server
+      # image. matrix.projects is a comma list.
       - name: Set up the shells
         if: contains(format(',{0},', matrix.projects), ',shell,')
         background: true
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends zsh
+          sudo apt-get install --yes --no-install-recommends zsh coreutils-from-gnu time
           bash -c 'echo "bash $BASH_VERSION"'
           zsh -f -c 'echo "zsh $ZSH_VERSION"'
           command -v dash
+          timeout --version | head -1
+          /usr/bin/time --version 2>&1 | head -1
 
       # The tofu tests of @zukhruf/nx share OpenTofu's plugin cache in
       # os.tmpdir(), which is /tmp on the runner. On a fresh runner it is empty,
@@ -409,8 +414,8 @@ jobs:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
           NX_PROFILE: .nx/nx-profile.json
-          # A shell that is missing, or at another version, fails its rows
-          # instead of skipping them, as in mvdan/sh's CI.
+          # A shell or a real wrapper that is missing, or at another version or
+          # owner, fails its rows instead of skipping them, as in mvdan/sh's CI.
           REQUIRE_SHELLS: '1'
 
       # Only a machine whose tests passed ran each tofu init to its end, and

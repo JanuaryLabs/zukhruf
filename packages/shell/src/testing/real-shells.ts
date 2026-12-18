@@ -121,6 +121,17 @@ interface MissingProgram {
   readonly reason: string;
 }
 
+/** A real program that this platform never ships under that name, and why. */
+interface ElsewhereProgram {
+  readonly kind: 'elsewhere';
+  readonly reason: string;
+}
+
+// gtimeout is Homebrew's name for GNU timeout on macOS; Linux names it timeout.
+const PLATFORM_OF: Partial<Record<string, NodeJS.Platform>> = {
+  gtimeout: 'darwin',
+};
+
 const ALL_STUBS: FoundPrograms = { kind: 'found', programs: [] };
 
 /**
@@ -131,10 +142,16 @@ const ALL_STUBS: FoundPrograms = { kind: 'found', programs: [] };
 export async function findPrograms(
   real: RealPrograms,
   signal: AbortSignal,
-): Promise<FoundPrograms | MissingProgram> {
+): Promise<FoundPrograms | MissingProgram | ElsewhereProgram> {
   const programs: RealStart[] = [];
   for (const [name, owner] of Object.entries(real)) {
     if (owner === undefined || !isRealProgram(name)) continue;
+    const platform = PLATFORM_OF[name];
+    if (platform !== undefined && platform !== process.platform)
+      return {
+        kind: 'elsewhere',
+        reason: `${name} is a name of ${platform}, not of ${process.platform}`,
+      };
     const path = await onPath(name);
     if (path === undefined)
       return { kind: 'missing', reason: `${name} is not installed` };
@@ -398,23 +415,49 @@ function isRecord(value: unknown): value is StubRecord {
 
 /**
  * What a stub does after it records its start: exit with a status; start the real program
- * in its place (execve), with the same words, folder and environment. Real watch is started
- * the same way with TERM=dumb, since ncurses refuses to start it with no TERM; it ends by
- * itself after its first run, because its stdin is at EOF (procps-ng 4.0.6: getchar fails,
- * probed in #9189 step 2a).
+ * in its place (execve), with the same words, folder and environment; or start real watch
+ * and end it once the first program it started has recorded its start, since watch runs its
+ * command until it is killed (or after 10 s, where its command starts no recorded program).
+ * procps-ng 4.0.6 on NixOS stops after one run when its stdin is at EOF, but Ubuntu 26.04's
+ * watch ran on for 300 s in CI 50305182749, so the bound stays. ncurses refuses to start
+ * watch with no TERM, so watch gets TERM=dumb.
  */
 type AfterRecord =
   | { readonly kind: 'exit'; readonly status: number }
   | { readonly kind: 'exec' | 'watch'; readonly start: RealStart };
 
-function afterRecord(after: AfterRecord): string {
+function afterRecord(log: string, after: AfterRecord): string {
   switch (after.kind) {
     case 'exit':
       return `process.exitCode = ${after.status};`;
     case 'exec':
       return `process.execve(${JSON.stringify(after.start.file)}, [...${JSON.stringify(after.start.argv)}, ...process.argv.slice(2)], process.env);`;
     case 'watch':
-      return `process.execve(${JSON.stringify(after.start.file)}, [...${JSON.stringify(after.start.argv)}, ...process.argv.slice(2)], { ...process.env, TERM: 'dumb' });`;
+      return `const { spawn } = require('node:child_process');
+const { statSync } = require('node:fs');
+const recorded = statSync(${JSON.stringify(log)}).size;
+const child = spawn(${JSON.stringify(after.start.file)}, process.argv.slice(2), {
+  argv0: 'watch',
+  stdio: 'inherit',
+  detached: true,
+  env: { ...process.env, TERM: 'dumb' },
+});
+let ended = false;
+const end = () => {
+  ended = true;
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {}
+};
+const poll = setInterval(() => {
+  if (statSync(${JSON.stringify(log)}).size > recorded) end();
+}, 10);
+const cap = setTimeout(end, 10_000);
+child.on('exit', (code) => {
+  clearInterval(poll);
+  clearTimeout(cap);
+  process.exitCode = ended ? 0 : (code ?? 1);
+});`;
   }
 }
 
@@ -473,7 +516,7 @@ appendFileSync(${JSON.stringify(log)}, JSON.stringify({
   cwd: pwd,
   variables: ${JSON.stringify(variables)}.map((name) => process.env[name] ?? null),
 }) + '\\n');
-${afterRecord(after)}
+${afterRecord(log, after)}
 `;
 }
 

@@ -149,6 +149,7 @@ void test.each([...BASH_ROWS, ...WRAPPER_ROWS], ([line, start, programs]) =>
     if (shell.kind === 'missing') return skip(t, shell.reason);
     const real = await findPrograms(programs ?? {}, t.signal);
     if (real.kind === 'missing') return skip(t, real.reason);
+    if (real.kind === 'elsewhere') return t.skip(real.reason);
 
     // Act
     const ran = await runIn(shell, line, start, t.signal, real);
@@ -351,6 +352,7 @@ void test.each(
       if (shell.kind === 'missing') return skip(t, shell.reason);
       const real = await findPrograms(programs, t.signal);
       if (real.kind === 'missing') return skip(t, real.reason);
+      if (real.kind === 'elsewhere') return t.skip(real.reason);
       const ran = await runIn(shell, run, {}, t.signal, real);
       const reached = await walked(walk, shell.name, {});
 
@@ -371,6 +373,7 @@ void test('real watch ends after the first program it starts', async (t) => {
   if (shell.kind === 'missing') return skip(t, shell.reason);
   const real = await findPrograms({ watch: 'procps-ng' }, t.signal);
   if (real.kind === 'missing') return skip(t, real.reason);
+  if (real.kind === 'elsewhere') return t.skip(real.reason);
 
   // Act
   const ran = await runIn(shell, 'watch -n 1 -x git push', {}, t.signal, real);
@@ -388,6 +391,7 @@ void test('real npm runs offline, with its config, cache and temporary folder in
   if (shell.kind === 'missing') return skip(t, shell.reason);
   const real = await findPrograms({ npx: 'npm 12' }, t.signal);
   if (real.kind === 'missing') return skip(t, real.reason);
+  if (real.kind === 'elsewhere') return t.skip(real.reason);
   const variables = [
     'npm_config_offline',
     'npm_config_registry',
