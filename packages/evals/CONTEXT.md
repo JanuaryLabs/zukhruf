@@ -514,7 +514,7 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 
 ### Hugging Face cards
 
-The words of `./hugging-face` (ADR 0021), which `HfDatasetLayout` of `./ranking` reads and writes.
+The words of `./hugging-face` (ADR 0021), which `HfDatasetLayout` of `./ranking` reads and writes, and of its dataset check (ADR 0024).
 
 **Dataset card**:
 The `README.md` of a Hugging Face dataset repository: YAML front matter between its first two `---` lines, then text. Its `configs` name the files of each config. `DatasetCard` holds one, and its `withSplit` gives a new card. It declares no column types: each parquet file carries them in its schema (ranking ADR 0023).
@@ -523,6 +523,14 @@ _Avoid_: README (any repository has one), metadata (the Hub's word for the front
 **Config**:
 One named table of a dataset repository, the Hub's "subset": an entry of the card's `configs` with its `config_name` and the `data_files` of each split, datasets' `MetadataConfigs`. All splits of a config share its column types, which datasets takes from the parquet schema of the config's first file. A `QueryFormat` gives the parquet schema of the fields it writes as its `fields`.
 _Avoid_: subset (a Hugging Face subset of `./ranking` is three configs), table
+
+**Data file**:
+A file of a dataset folder that datasets' builders read as a table or text: `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.geoparquet`, `.gpq`, `.arrow` or `.txt`. A hidden folder, a `__` folder, `node_modules`, and the code and manifests at the folder's top (`src`, `dist`, `package.json`, `project.json`, `tsconfig*.json`) hold none (ADR 0024).
+_Avoid_: asset, fixture
+
+**Dataset problem**:
+What `validateDataset` finds when a dataset folder and its card disagree: a missing card, a card that `DatasetCard` refuses, a split path that matches no data file (a folder alone does not count), or a data file that no config and split declares (ADR 0024).
+_Avoid_: error (only the refused card carries one), violation
 
 ### Reports
 
