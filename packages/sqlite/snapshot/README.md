@@ -67,7 +67,7 @@ true
 - `requireColumns(columns)` checks the columns that the reader needs, as `{ table: [column, ...] }`. When one is missing, it disposes the snapshot and throws `MissingColumnsError`.
 - `missingColumns(columns)` gives the missing columns as `table.column`, and keeps the snapshot open. A reader whose queries use different tables checks each query with it.
 - The package throws its own errors: `UnavailableError` and `MissingColumnsError`. `UnavailableError` is the class of `@zukhruf/sqlite-open`, which opens the connection. The package exports it, so a catch with `instanceof` works with either package. A host that needs its own error translates the error of the package at its boundary, and keeps the error of the package as `cause`. [ADR 0002](./docs/adr/0002-the-package-throws-its-own-errors.md) tells why.
-- Dispose commits the read transaction and closes the connection. A second dispose does nothing.
+- Dispose ends the read transaction with `ROLLBACK`, closes the connection and removes the private copy of an exclusive owner, also when ending the read fails, so a read that hit a corrupt page reaches the caller as its own error. A second dispose does nothing.
 
 ## An owner that lets no reader in
 
