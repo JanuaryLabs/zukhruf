@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/nx",
   "version": "0.8.70",
-  "description": "The Nx part of the monorepo standard: inference plugins for format, test, lint, API report, opentofu, prisma and Claude Code mod targets, and generators for root files, apps, UI and Node libraries, a db package, delivery, and library CI and npm release.",
+  "description": "The Nx part of the monorepo standard: inferred format, test, lint, API report, dataset, opentofu, prisma and Claude Code mod targets, and generators for root files, apps, UI and Node libraries, datasets, a db package, delivery, library CI and npm release.",
   "license": "MIT",
   "repository": {
     "type": "git",
