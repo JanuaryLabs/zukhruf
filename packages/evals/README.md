@@ -13,7 +13,7 @@ The answers of evals have different shapes: a structured record, a label, a rank
 | `@zukhruf/evals/structured`         | Compares a structured value with the value that a person labelled.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `@zukhruf/evals/classification`     | Compares the actual labels of an answer with its expected labels, as scikit-learn's `sklearn.metrics` does (ADR 0003).                                                                                                                                                                                                                                                                                                                                                                                               |
 | `@zukhruf/evals/ranking`            | Compares a ranked list with the qrels of its query, as trec_eval 10.0 does through pytrec_eval 0.5.11 (ranking ADRs 0001, 0002 and 0004), and reads and writes TREC qrels and runs, ranx's qrels JSON, JSON Lines qrels and runs (ranking ADR 0024) and BEIR folders and the texts of their parts (ranking ADRs 0006 to 0012), reads Hugging Face retrieval datasets in JSON Lines or parquet with a corpus that stays on disk (ranking ADR 0022), and compares runs from their per-query scores (ranking ADR 0017). |
-| `@zukhruf/evals/hugging-face`       | The `README.md` card of a Hugging Face dataset repository: the files of each config (`configs`), read and written as datasets' `MetadataConfigs` does (ADR 0021, ranking ADR 0023).                                                                                                                                                                                                                                                                                                                                  |
+| `@zukhruf/evals/hugging-face`       | The `README.md` card of a Hugging Face dataset repository: the files of each config (`configs`), read and written as datasets' `MetadataConfigs` does (ADR 0021, ranking ADR 0023), and a check that a folder's card names every data file (ADR 0024).                                                                                                                                                                                                                                                               |
 | `@zukhruf/evals/clustering` (later) | Compares a partition with a labelled partition, as the CoNLL reference scorer does.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `@zukhruf/evals/report`             | Pages that a host composes from building blocks over one run, a run pair or many runs, and their renderers: `Page`, `HtmlRenderer`, `MarkdownRenderer`, `Summary`, `Slices`, `ValidityGap`, `RepeatSpread`, `Latency`, `Cost`, `Build`, `Throughput`, `Verdicts`, `AllPairs`, `TestsMoved`, `Trend`, `Influence`, `Cutoffs` and `TestScores` are built ([docs/report.md](docs/report.md), #6108).                                                                                                                    |
 
@@ -1241,6 +1241,42 @@ configs:
   'test' => [ 'item-history/test-00000-of-00001.parquet' ]
 }
 TypeError: Each config of README.md has a config_name, not {"data_files":"x.parquet"}
+```
+
+## Check a dataset folder
+
+`validateDataset` of `./hugging-face` checks that a folder is a Hugging Face dataset whose card names every data file ([ADR 0024](docs/adr/0024-a-dataset-folder-is-checked-against-its-card-by-the-subpath-that-owns-the-card.md)). It reads the folder through a `FileSystem` of `@zukhruf/fs` and gives back a list of `DatasetProblem`s; an empty list means the folder passes. It prints nothing and exits nothing, so a task runner decides what a problem costs.
+
+| `kind`            | When                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `missing-card`    | The folder has no `README.md`.                                                                                             |
+| `refused-card`    | `DatasetCard` refuses the card or the `data_files` of a config; `error` is its `SyntaxError`, `TypeError` or `RangeError`. |
+| `unmatched-path`  | A path or glob of a split matches no file, so `load_dataset` would fail.                                                   |
+| `undeclared-file` | A data file that no split of any config names.                                                                             |
+
+A data file is a file whose extension datasets reads as a table or text: `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.geoparquet`, `.gpq`, `.arrow` and `.txt`. A dataset project also holds code, so these are no data: hidden entries and `__` folders (datasets ignores them too), every `node_modules`, and at the root `src`, `dist`, `package.json`, `project.json` and `tsconfig*.json`.
+
+```ts title="check.ts"
+import { validateDataset } from '@zukhruf/evals/hugging-face';
+import { DirFileSystem } from '@zukhruf/fs';
+
+// README.md names data/train-*.jsonl as train and data/test.jsonl as test;
+// the folder holds data/train-0.jsonl, data/dev.jsonl, package.json and src/index.ts.
+console.log(await validateDataset(new DirFileSystem('packages/dataset')));
+```
+
+Output (Node 26.14.0):
+
+```
+[
+  {
+    kind: 'unmatched-path',
+    config: 'pages',
+    split: 'test',
+    path: 'data/test.jsonl'
+  },
+  { kind: 'undeclared-file', path: 'data/dev.jsonl' }
+]
 ```
 
 ## Use it with promptfoo
@@ -2503,6 +2539,24 @@ export class DatasetCard {
   withSplit(config: string, split: string, path: string): DatasetCard;
   toString(): string;
 }
+/** Why a folder is not a Hugging Face dataset whose card names every data file. */
+export type DatasetProblem =
+  | { readonly kind: 'missing-card' }
+  | {
+      readonly kind: 'refused-card';
+      readonly error: SyntaxError | TypeError | RangeError;
+    }
+  | {
+      readonly kind: 'unmatched-path';
+      readonly config: string;
+      readonly split: string;
+      readonly path: string;
+    }
+  | { readonly kind: 'undeclared-file'; readonly path: string };
+/** The problems of the dataset in the folder; none is the empty list. */
+export function validateDataset(
+  fileSystem: FileSystem,
+): Promise<DatasetProblem[]>;
 ```
 
 ## Who uses each part
@@ -2579,6 +2633,7 @@ The test-collection files replace these copies, each in its own repo after the r
 - [ADR 0021: a Hugging Face dataset card is a subpath that ranking imports](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) (superseded in part by ranking ADR 0023)
 - [ADR 0022: a verdicts record carries its means, its effect size and its interval's method](docs/adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md)
 - [ADR 0023: the marginal and the simultaneous interval of a verdict is BCa](docs/adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)
+- [ADR 0024: a dataset folder is checked against its card by the subpath that owns the card](docs/adr/0024-a-dataset-folder-is-checked-against-its-card-by-the-subpath-that-owns-the-card.md)
 
 **Decisions of `./ranking`**
 

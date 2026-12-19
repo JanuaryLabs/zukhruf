@@ -4,6 +4,8 @@
 
 ```ts
 
+import { FileSystem } from '@zukhruf/fs';
+
 // @public
 export type DataFiles = ReadonlyMap<string, readonly string[]>;
 
@@ -15,6 +17,33 @@ export class DatasetCard {
     toString(): string;
     withSplit(config: string, split: string, path: string): DatasetCard;
 }
+
+// @public
+export type DatasetProblem =
+/** The folder has no `README.md`. */
+    {
+    readonly kind: 'missing-card';
+}
+/** `DatasetCard` refuses the card or the data files of one of its configs. */
+| {
+    readonly kind: 'refused-card';
+    readonly error: SyntaxError | TypeError | RangeError;
+}
+/** A path of a split matches no file, as `load_dataset` then fails. */
+| {
+    readonly kind: 'unmatched-path';
+    readonly config: string;
+    readonly split: string;
+    readonly path: string;
+}
+/** A data file that no split of any config names. */
+| {
+    readonly kind: 'undeclared-file';
+    readonly path: string;
+};
+
+// @public
+export function validateDataset(fileSystem: FileSystem): Promise<DatasetProblem[]>;
 
 // (No @packageDocumentation comment for this package)
 
