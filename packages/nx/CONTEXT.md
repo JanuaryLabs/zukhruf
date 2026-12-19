@@ -109,7 +109,7 @@ The target `generate` that writes code that is not committed. The `prisma` area'
 _Avoid_: Codegen target, prisma target (text2sql has a different target with that name)
 
 **Generator**:
-An Nx generator of this package, in `generators.json`. It writes files through a `Tree`, and Nx writes the changes to disk after it ends. `preset` and `init` write the root files (#3337), the app generators write projects (#3338), `prisma`, `auth` and `dokploy` add a db package, better-auth and the infra project to a node-app, and `npm-release` writes the CI and the npm release of a library repo (#7081).
+An Nx generator of this package, in `generators.json`. It writes files through a `Tree`, and Nx writes the changes to disk after it ends. `preset` and `init` write the root files (#3337), the app generators write projects (#3338), `prisma`, `auth` and `dokploy` add a db package, better-auth and the infra project to a node-app, `npm-release` writes the CI and the npm release of a library repo (#7081), and `dataset` writes a dataset project that is a Hugging Face dataset from its first commit (#9426).
 _Avoid_: Schematic, template, scaffold
 
 **Nx migration**:
