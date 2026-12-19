@@ -95,10 +95,11 @@ export class Snapshot implements Disposable {
   }
 
   [Symbol.dispose](): void {
-    if (this.#database.isOpen) {
-      if (this.#database.isTransaction) this.#database.exec('COMMIT');
-      this.#database.close();
-    }
-    this.#copy[Symbol.dispose]();
+    using stack = new DisposableStack();
+    stack.use(this.#copy);
+    if (!this.#database.isOpen) return;
+    stack.defer(() => this.#database.close());
+    // A read wrote nothing, and ROLLBACK ends it also after SQLITE_CORRUPT.
+    if (this.#database.isTransaction) this.#database.exec('ROLLBACK');
   }
 }

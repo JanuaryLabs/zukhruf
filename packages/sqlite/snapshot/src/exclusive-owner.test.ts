@@ -4,7 +4,7 @@ import { hash } from 'node:crypto';
 // The default export is the module object itself; syncBuiltinESMExports copies
 // a function replaced on it to the named export that @zukhruf/fs imports.
 import fs, { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, stat } from 'node:fs/promises';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
@@ -304,6 +304,42 @@ test('a disposed snapshot of an exclusive owner leaves no copy', async () => {
     assert.equal(copies(made).length, 1);
   }
 
+  assert.deepEqual(copies(made), []);
+});
+
+test('a snapshot of an exclusive owner whose read hits a corrupt page leaves no copy', async () => {
+  await using dir = await new TemporaryFiles().directory('exclusive-');
+  const path = join(dir.path, 'History');
+  created(path);
+  const database = open(path, { journal: new RollbackJournal() });
+  const size = Number(database.prepare('PRAGMA page_size').get()?.page_size);
+  const root = Number(
+    database
+      .prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'visits'")
+      .get()?.rootpage,
+  );
+  database.close();
+  // Fills the b-tree page of visits with 0xff, so a scan of it is SQLITE_CORRUPT.
+  const bytes = await readFile(path);
+  bytes.fill(0xff, (root - 1) * size, root * size);
+  await writeFile(path, bytes);
+  const made: string[] = [];
+
+  const snapshot = await makingCopies(made, () =>
+    Snapshot.ofExclusiveOwner(path),
+  );
+
+  assert.throws(
+    () => {
+      using read = snapshot;
+      urls(read);
+    },
+    (error: unknown) => {
+      assert.ok(Error.isError(error) && 'errcode' in error);
+      assert.equal(error.errcode, 11);
+      return true;
+    },
+  );
   assert.deepEqual(copies(made), []);
 });
 

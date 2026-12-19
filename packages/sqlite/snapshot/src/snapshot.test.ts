@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -101,4 +101,41 @@ test('a missing file is the UnavailableError of @zukhruf/sqlite-open, and a file
       return true;
     },
   );
+});
+
+test('a read that hits a corrupt page reaches the caller as it is, and the snapshot still closes', async () => {
+  await using dir = await new TemporaryFiles().directory('snapshot-');
+  const path = join(dir.path, 'source.sqlite');
+  const owner = sqliteOpen.open(path, {
+    journal: new sqliteOpen.RollbackJournal(),
+  });
+  owner.exec(`
+    CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
+    INSERT INTO notes (title) VALUES ('first'), ('second');
+  `);
+  const size = Number(owner.prepare('PRAGMA page_size').get()?.page_size);
+  const root = Number(
+    owner
+      .prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'notes'")
+      .get()?.rootpage,
+  );
+  owner.close();
+  // Fills the b-tree page of notes with 0xff, so a scan of it is SQLITE_CORRUPT.
+  const bytes = await readFile(path);
+  bytes.fill(0xff, (root - 1) * size, root * size);
+  await writeFile(path, bytes);
+  const snapshot = new Snapshot(path);
+
+  assert.throws(
+    () => {
+      using read = snapshot;
+      read.all('SELECT title FROM notes');
+    },
+    (error: unknown) => {
+      assert.ok(Error.isError(error) && 'errcode' in error);
+      assert.equal(error.errcode, 11);
+      return true;
+    },
+  );
+  assert.throws(() => snapshot.all('SELECT 1'), /not open/);
 });
