@@ -532,20 +532,20 @@ The name of the target is the `targetName` of each `@nx/eslint/plugin` entry. An
 
 The plugin keeps them, and it adds the packages of `@zukhruf/eslint` and the `test.json` of `@zukhruf/nx`, which `zukhruf/no-short-test-timeout` reads. For `test.json` it adds `{ "externalDependencies": ["@zukhruf/nx"] }` when `@zukhruf/nx` is installed, and `{workspaceRoot}/packages/nx/test.json` when the workspace holds `@zukhruf/nx` as source (zukhruf). It finds `@zukhruf/eslint` from the workspace root, in one of two forms:
 
-| Form of `@zukhruf/eslint`                                           | Inputs that the plugin adds                                                                                         |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| an installed package in `node_modules` (each workspace but zukhruf) | `{ "externalDependencies": ["@zukhruf/eslint"] }`                                                                   |
-| a package of the workspace (zukhruf)                                | the files of its `src` folder, and `externalDependencies` on each name in its `dependencies` and `peerDependencies` |
+| Form of `@zukhruf/eslint`                                           | Inputs that the plugin adds                                                                                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| an installed package in `node_modules` (each workspace but zukhruf) | `{ "externalDependencies": ["@zukhruf/eslint"] }`                                                                                                                         |
+| a package of the workspace (zukhruf)                                | the files of its `src` folder and of the `src` folder of each package of the workspace that it loads, and `externalDependencies` on each installed package that they name |
 
 One entry is sufficient for an installed package. Nx makes a node for each package of the lockfile, with an edge for each name in `dependencies`, `peerDependencies` and `optionalDependencies` (`nx/dist/src/plugins/js/lock-file/npm-parser.js:155-170`). An input on `@zukhruf/eslint` hashes all the packages that these edges reach. Thus the hash includes each peer of `@zukhruf/eslint`, each dependency, and the packages that they load in turn. A peer that is not installed has no node, so it is not an input, and it gives no error. The hash of a package is its `integrity` in the lockfile, or its version (`npm-parser.js:103`).
 
-A package of the workspace has no node in the lockfile. An `externalDependencies` entry with no node stops the run with an error: `The externalDependency '<name>' for '<project>:lint' could not be found`. Thus, for zukhruf, the plugin reads the names from the `package.json` of `@zukhruf/eslint`.
+A package of the workspace has no node in the lockfile. An `externalDependencies` entry with no node stops the run with an error: `The externalDependency '<name>' for '<project>:lint' could not be found`. Thus, for zukhruf, the plugin reads the names in the `dependencies` and `peerDependencies` of the `package.json` of `@zukhruf/eslint`, and finds the folder of each name as Node finds it. A name whose real folder is in `node_modules` is an installed package: it goes into `externalDependencies`. A name whose real folder is in the workspace, such as `@zukhruf/evals`, is a package of the workspace: it has no node either, so the plugin adds the files of its `src` folder and reads its `package.json` in the same way, until each package of the workspace is read once. A name that no folder holds stays in `externalDependencies`, and Nx stops with its own error, which names it. A name whose folder is outside the workspace and outside `node_modules` stops the plugin, as it does for `@zukhruf/eslint`.
 
 The plugin stops with an error in these cases. It does not give `lint` without the inputs:
 
 - An `@nx/eslint/plugin` entry is not before the plugin in `plugins`, or `plugins` has no `@nx/eslint/plugin` entry.
 - `@zukhruf/eslint` does not resolve from the workspace root.
-- `@zukhruf/eslint` resolves to a folder outside the workspace and outside `node_modules`, for example after `npm link`. Nx has no node in the lockfile for such a package, so no input can hash it.
+- `@zukhruf/eslint`, or a package that a workspace `@zukhruf/eslint` loads, resolves to a folder outside the workspace and outside `node_modules`, for example after `npm link`. Nx has no node in the lockfile for such a package, so no input can hash it.
 
 The plugin gives inputs only to a project root (see [ADR 0003](./docs/adr/0003-which-roots-get-targets.md)) that `@nx/eslint/plugin` lints. A project with no `lint` from `@nx/eslint/plugin` gets no `lint` and no `lint:overrides`. The workspace root is the one exception (see [Lint the files that no project holds](#lint-the-files-that-no-project-holds)).
 

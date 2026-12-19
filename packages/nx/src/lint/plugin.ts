@@ -42,7 +42,7 @@ export const createNodes: CreateNodes = [
   async (configFiles, options, context) => {
     const eslint = eslintPackage(context.workspaceRoot);
     const ours = [
-      ...eslintPackageInputs(eslint),
+      ...eslintPackageInputs(eslint, context.workspaceRoot),
       ...testDefaultsInputs(context.workspaceRoot),
     ];
     const entries = eslintEntries(context);
@@ -407,25 +407,70 @@ function resolvesTo(spec: string, paths: string[], self: string) {
 
 // An installed package has a node in the lockfile, and its edges reach each
 // peer and dependency (`npm-parser.js:155-170`). A package of the workspace
-// has no node (`"link": true`), so its source and its names are the inputs.
-function eslintPackageInputs(eslint: EslintPackage) {
+// has no node (`"link": true`), so its source is the input and its
+// dependencies and peers are walked: one of the workspace gives its source
+// and is walked in turn, an installed one gives its name. A name that is not
+// installed stays a name, and Nx stops with its own message.
+function eslintPackageInputs(eslint: EslintPackage, workspaceRoot: string) {
   if (eslint.kind === 'installed') {
     return [{ externalDependencies: ['@zukhruf/eslint'] }];
   }
-  const { manifest, input } = eslint;
-  const { dependencies, peerDependencies } = readJsonFile<{
-    dependencies: Record<string, string>;
-    peerDependencies: Record<string, string>;
-  }>(manifest);
+  const sources = new Set<string>();
+  const external = new Set<string>();
+  const walk = (manifest: string, input: string) => {
+    if (sources.has(input)) {
+      return;
+    }
+    sources.add(input);
+    const { dependencies = {}, peerDependencies = {} } = readJsonFile<{
+      dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+    }>(manifest);
+    for (const name of [
+      ...Object.keys(dependencies),
+      ...Object.keys(peerDependencies),
+    ]) {
+      const folder = packageFolder(name, manifest);
+      if (folder === undefined) {
+        external.add(name);
+        continue;
+      }
+      const place = workspaceInput(workspaceRoot, folder);
+      if (place.kind === 'outside') {
+        throw new Error(
+          `${name}, a package that @zukhruf/eslint loads, resolves to ${folder}, outside the workspace and outside node_modules, for example through npm link. Nx has no lockfile node for such a package, so @zukhruf/nx/lint cannot hash it. Install ${name} from the registry.`,
+        );
+      }
+      if (place.kind === 'installed') {
+        external.add(name);
+      } else {
+        walk(join(folder, 'package.json'), place.input);
+      }
+    }
+  };
+  walk(eslint.manifest, eslint.input);
   return [
-    `${input}/src/**/*`,
-    {
-      externalDependencies: [
-        ...Object.keys(dependencies),
-        ...Object.keys(peerDependencies),
-      ],
-    },
+    ...[...sources].map((source) => `${source}/src/**/*`),
+    { externalDependencies: [...external] },
   ];
+}
+
+// The real folder of a package, found in the folders that Node's lookup
+// walks from `from`, or nothing when no folder holds it. Resolving
+// `<name>/package.json` fails for a package whose exports leave that path
+// out (ts-api-utils).
+function packageFolder(name: string, from: string) {
+  for (const folder of createRequire(from).resolve.paths(name) ?? []) {
+    try {
+      return realpathSync(join(folder, name));
+    } catch (error) {
+      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return undefined;
 }
 
 // `zukhruf/no-short-test-timeout` reads the defaults of the test plugin from

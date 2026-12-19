@@ -244,6 +244,78 @@ test('a workspace package @zukhruf/eslint gives its src files and the names of i
   ]);
 });
 
+test('a workspace package that a workspace @zukhruf/eslint loads gives its src files, and so does each workspace package it loads in turn; only installed packages give their names', async (t) => {
+  const { 'node_modules/@zukhruf/eslint/package.json': _, ...files } = linted;
+  const manifest = (name: string, fields: object) =>
+    `${JSON.stringify({ name, version: '0.0.0', ...fields })}\n`;
+  await using probe = await workspace(
+    t.signal,
+    {
+      ...files,
+      'packages/lint-rules/package.json': manifest('@zukhruf/eslint', {
+        dependencies: { '@zukhruf/evals': '^0.0.0', globals: '^17.13.0' },
+        peerDependencies: { 'typescript-eslint': '^8.47.0' },
+      }),
+      'packages/evals/package.json': manifest('@zukhruf/evals', {
+        dependencies: { '@zukhruf/fs': '^0.0.0', yaml: '^2.9.1' },
+      }),
+      // A peer back to the package that loads it: the walk ends.
+      'packages/fs/package.json': manifest('@zukhruf/fs', {
+        peerDependencies: { '@zukhruf/evals': '^0.0.0' },
+      }),
+      'node_modules/globals/package.json': manifest('globals', {}),
+      'node_modules/typescript-eslint/package.json': manifest(
+        'typescript-eslint',
+        {},
+      ),
+      'node_modules/yaml/package.json': manifest('yaml', {}),
+    },
+    [eslintEntry, pluginEntry],
+    {
+      'node_modules/@zukhruf/eslint': {
+        resolved: 'packages/lint-rules',
+        link: true,
+      },
+      'node_modules/@zukhruf/evals': { resolved: 'packages/evals', link: true },
+      'node_modules/@zukhruf/fs': { resolved: 'packages/fs', link: true },
+      'node_modules/globals': installed['node_modules/globals'],
+      'node_modules/typescript-eslint':
+        installed['node_modules/typescript-eslint'],
+      'node_modules/yaml': { version: '2.9.1', license: 'ISC' },
+    },
+  );
+  await mkdir(join(probe.path, 'node_modules/@zukhruf'));
+  for (const [name, folder] of Object.entries({
+    eslint: 'lint-rules',
+    evals: 'evals',
+    fs: 'fs',
+  })) {
+    await symlink(
+      `../../packages/${folder}`,
+      join(probe.path, 'node_modules/@zukhruf', name),
+    );
+  }
+
+  const [targets, external] = await Promise.all([
+    probe.targets('a'),
+    externalInputs(probe, 'a:lint'),
+  ]);
+
+  assert.deepEqual(targets['lint']?.inputs.slice(-4), [
+    '{workspaceRoot}/packages/lint-rules/src/**/*',
+    '{workspaceRoot}/packages/evals/src/**/*',
+    '{workspaceRoot}/packages/fs/src/**/*',
+    { externalDependencies: ['yaml', 'globals', 'typescript-eslint'] },
+  ]);
+  assert.deepEqual(external.sort(), [
+    'npm:eslint',
+    'npm:globals',
+    'npm:nx',
+    'npm:typescript-eslint',
+    'npm:yaml',
+  ]);
+});
+
 test('a project that @nx/eslint/plugin gives no lint gets no lint, and a custom target name gets the inputs', async (t) => {
   await using probe = await workspace(
     t.signal,
