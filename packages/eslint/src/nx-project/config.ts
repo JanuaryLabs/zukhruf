@@ -11,6 +11,7 @@ import noMissingDependencyBuild from './no-missing-dependency-build.ts';
 import noMissingTestTimeout from './no-missing-test-timeout.ts';
 import noSerialTarget from './no-serial-target.ts';
 import noUnpinnedHfDownload from './no-unpinned-hf-download.ts';
+import noUntaggedDataset from './no-untagged-dataset.ts';
 
 /** Rules of a target, wherever Nx reads it: project.json or the `nx` key of package.json. */
 const targetRules = {
@@ -28,6 +29,15 @@ const targetDefaultRules = {
   'no-unpinned-hf-download': noUnpinnedHfDownload,
 };
 
+/**
+ * Rules of a project, which run on its project.json, or on its package.json
+ * when the folder has no project.json. A warning until the dataset repos are
+ * tagged (ADR 0025).
+ */
+const projectRules = {
+  'no-untagged-dataset': noUntaggedDataset,
+};
+
 const rules = {
   'no-missing-asset-input': noMissingAssetInput,
   'no-missing-dependency-build': noMissingDependencyBuild,
@@ -43,20 +53,20 @@ const rules = {
 export const nxProjectJson: Concept = {
   name: 'nx-project-json',
   applies: 'everywhere',
-  rules,
+  rules: { ...rules, ...projectRules },
   config: (plugins) => [
     { name: 'zukhruf/nx-project-json/plugins', plugins },
     {
       name: 'zukhruf/nx-project-json',
       files: PROJECT_JSON,
       languageOptions: { parser: jsonc },
-      rules: enable(rules),
+      rules: { ...enable(rules), ...enable(projectRules, 'warn') },
     },
     {
       name: 'zukhruf/nx-project-json/package-json',
       files: PACKAGE_JSON,
       languageOptions: { parser: jsonc },
-      rules: enable(targetRules),
+      rules: { ...enable(targetRules), ...enable(projectRules, 'warn') },
     },
     {
       name: 'zukhruf/nx-project-json/nx-json',
