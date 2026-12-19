@@ -56,6 +56,7 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 - `workspace` of `src/test/plugin.test.ts` and of `src/format/plugin.test.ts`: the plugin's own target type and the packages it links (`vite` or `prettier`).
 - `workspace` of `src/migrations/update-0-8-70/move-peers-in-project-manifests.test.ts` and of `src/migrations/update-0-8-116/type-check-config-files.test.ts`: the generators that make the projects each migration reads (a React app, or a Prisma package).
 - `workspace` of `src/migrations/update-0-8-60/add-generated-source-defaults.test.ts` and of `src/migrations/update-0-8-40/node-env-production.test.ts`: the generators each migration reads (one more Dokploy generator).
+- `workspace` of `src/api-report/plugin.test.ts` and of `src/dataset/plugin.test.ts`: the plugin's own target type and the lockfile entries it needs (`@microsoft/api-extractor`, or none).
 
 **`packageJson`, the text of a package.json with a name and version 0.0.0 (test helper).**
 

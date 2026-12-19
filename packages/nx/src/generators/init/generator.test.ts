@@ -123,6 +123,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
       '@zukhruf/nx/format',
       '@zukhruf/nx/test',
       '@zukhruf/nx/api-report',
+      '@zukhruf/nx/dataset',
     ],
   );
   const generatedCode = { dependentTasksOutputFiles: '**/*.ts' };
@@ -369,6 +370,7 @@ test('the target defaults and lines that are there stay', async () => {
       '@zukhruf/nx/format',
       '@zukhruf/nx/test',
       '@zukhruf/nx/api-report',
+      '@zukhruf/nx/dataset',
     ],
   );
   const gitignore = tree.read('.gitignore', 'utf-8') ?? '';

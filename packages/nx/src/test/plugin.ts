@@ -1,5 +1,4 @@
-import { readFileSync, realpathSync } from 'node:fs';
-import { createRequire, findPackageJSON } from 'node:module';
+import { createRequire } from 'node:module';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -11,7 +10,7 @@ import {
 import { getNamedInputs } from '@nx/devkit/internal';
 
 import test from '../../test.json' with { type: 'json' };
-import { workspaceInput } from '../inputs/workspace-input.ts';
+import { scriptInputs } from '../inputs/workspace-input.ts';
 import { modFiles, mods } from '../mod/mods.ts';
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 import { documentation } from './documentation.ts';
@@ -56,12 +55,10 @@ const fileInputs = (namedInputs: Record<string, unknown>) =>
     : ['default', '^default'];
 
 // The files that a test target runs to run its tests: the runner's own files
-// and the packages of the workspace that its package needs at run time, which
-// the runner loads by their source. In a workspace that holds them as its own
-// source, as zukhruf holds this package and @zukhruf/process, no project of a
-// test depends on them, so they join the key of each test target. In
-// node_modules the lockfile keys them already, and Nx hashes no file outside
-// the workspace (#7054).
+// and the packages that its package needs at run time, which the runner loads
+// by their source in a workspace that holds them as its own source, as zukhruf
+// holds this package and @zukhruf/process. No project of a test depends on
+// them, so they join the key of each test target.
 const runnerFiles = [
   run,
   ...['scripts/concurrent-tests', 'concurrent-node-test', 'test-file'].map(
@@ -69,66 +66,7 @@ const runnerFiles = [
       join(import.meta.dirname, `${name}${extname(import.meta.filename)}`),
   ),
   join(import.meta.dirname, '..', '..', 'test.json'),
-];
-// createNodes runs in every Nx command of the workspace, so an unreadable
-// manifest or a dependency that does not resolve is left out instead of
-// failing the graph.
-function resolveManifest(name: string, from: string) {
-  try {
-    const found = findPackageJSON(name, pathToFileURL(from));
-    return found === undefined ? undefined : realpathSync(found);
-  } catch {
-    return undefined;
-  }
-}
-function runtimeWorkspacePackages(workspaceRoot: string) {
-  const own = findPackageJSON(pathToFileURL(import.meta.filename));
-  if (own === undefined) {
-    return [];
-  }
-  const ownManifest = realpathSync(own);
-  const seen = new Set([dirname(ownManifest)]);
-  const folders: string[] = [];
-  const walk = (manifest: string) => {
-    let dependencies: Record<string, string>;
-    try {
-      ({ dependencies = {} } = JSON.parse(readFileSync(manifest, 'utf8')));
-    } catch {
-      return;
-    }
-    for (const name of Object.keys(dependencies)) {
-      const dependencyManifest = resolveManifest(name, manifest);
-      if (dependencyManifest === undefined) {
-        continue;
-      }
-      const root = dirname(dependencyManifest);
-      const folder = workspaceInput(workspaceRoot, root);
-      if (folder.kind === 'source' && !seen.has(root)) {
-        seen.add(root);
-        folders.push(folder.input);
-        walk(dependencyManifest);
-      }
-    }
-  };
-  walk(ownManifest);
-  return folders;
-}
-function runnerInputs(workspaceRoot: string) {
-  if (workspaceInput(workspaceRoot, import.meta.dirname).kind !== 'source') {
-    return [];
-  }
-  return [
-    ...runnerFiles.flatMap((file) => {
-      const located = workspaceInput(workspaceRoot, file);
-      return located.kind === 'source' ? [located.input] : [];
-    }),
-    // A test file of a dependency is no part of what the runner loads.
-    ...runtimeWorkspacePackages(workspaceRoot).flatMap((folder) => [
-      `${folder}/**/*`,
-      `!${folder}/**/*.test.{ts,mts,cts,js,mjs}`,
-    ]),
-  ];
-}
+] as const;
 
 /**
  * Gives the `test` target, a `node --test` run, to each project root that
@@ -179,7 +117,11 @@ export const createNodes: CreateNodes<TestOptions> = [
         owned.set(root, [...(owned.get(root) ?? []), relative(root, file)]);
       }
     }
-    const runner = runnerInputs(context.workspaceRoot);
+    // A test target keeps run-commands' default hash of every external
+    // dependency: a test can spawn an npm tool that it does not import.
+    const runner = scriptInputs(context.workspaceRoot, runnerFiles).filter(
+      (input) => typeof input === 'string',
+    );
     const vitestRoots = new Set(
       files
         .filter((file) => vitestConfig.test(basename(file)))

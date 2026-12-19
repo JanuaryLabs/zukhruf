@@ -54,6 +54,7 @@ const plugins = [
   '@zukhruf/nx/format',
   '@zukhruf/nx/test',
   '@zukhruf/nx/api-report',
+  '@zukhruf/nx/dataset',
 ] as const satisfies readonly PluginConfiguration[];
 
 /** A plugin entry of the standard, in the order that nx.json lists them. */

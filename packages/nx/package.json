@@ -30,6 +30,8 @@
     "terraform",
     "prisma",
     "claude-code",
+    "hugging-face",
+    "dataset",
     "generator",
     "preset",
     "dokploy"
@@ -80,6 +82,12 @@
       "types": "./dist/mod/plugin.d.ts",
       "import": "./dist/mod/plugin.js",
       "default": "./dist/mod/plugin.js"
+    },
+    "./dataset": {
+      "@zukhruf/source": "./src/dataset/plugin.ts",
+      "types": "./dist/dataset/plugin.d.ts",
+      "import": "./dist/dataset/plugin.js",
+      "default": "./dist/dataset/plugin.js"
     }
   },
   "generators": "./generators.json",
@@ -192,6 +200,8 @@
   "dependencies": {
     "@eslint/config-helpers": "^0.7.0",
     "@microsoft/api-extractor": "7.61.0",
+    "@zukhruf/evals": "^0.8.70",
+    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/mutex": "^0.8.70",
     "@zukhruf/pipes": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
@@ -204,7 +214,6 @@
     "@sdk-it/hono": "0.53.17",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/evlog": "^0.8.70",
-    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "evlog": "2.40.1",
