@@ -1,25 +1,25 @@
 # @zukhruf/nx
 
-This package is the Nx part of the monorepo standard. Each workspace copied the same Nx configuration into each project. This package gives that configuration one time, in areas. Each area has its own import path, and the package has no root entry point. Two [generators](#generators) write the root files of a workspace, four [app generators](#app-generators) add its projects, the [prisma generator](#prisma-generator) adds a db package, the [auth generator](#auth-generator) adds sign-in to a backend, the [dokploy generator](#dokploy-generator) adds the delivery of a backend, and the [npm-release generator](#npm-release-generator) adds the CI and the npm release of a library repo. The [release configuration](#release) gives the release policy that `nx.json` extends. The lint rules stay in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`. [Monorepo standard](#monorepo-standard) says where each rule of the standard lives, and why.
+This package is the Nx part of the monorepo standard. Each workspace copied the same Nx configuration into each project. This package gives that configuration one time, in areas. Each area has its own import path, and the package has no root entry point. Two [generators](#generators) write the root files of a workspace, four [app generators](#app-generators) add its projects, the [prisma generator](#prisma-generator) adds a db package, the [auth generator](#auth-generator) adds sign-in to a backend, the [dokploy generator](#dokploy-generator) adds the delivery of a backend, and the [npm-release generator](#npm-release-generator) adds the CI and the npm release of a library repo, and the [dataset generator](#dataset-generator) adds a dataset project that is a Hugging Face dataset. The [release configuration](#release) gives the release policy that `nx.json` extends. The lint rules stay in `@zukhruf/eslint`, and the Git hooks stay in `@zukhruf/git-hooks`. [Monorepo standard](#monorepo-standard) says where each rule of the standard lives, and why.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
 ## Areas
 
-| Area             | Import path                | Status                                                                                                                                                                                         |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| format           | `@zukhruf/nx/format`       | This README                                                                                                                                                                                    |
-| test             | `@zukhruf/nx/test`         | This README                                                                                                                                                                                    |
-| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                                                    |
-| api-report       | `@zukhruf/nx/api-report`   | This README (#8368)                                                                                                                                                                            |
-| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                                                      |
-| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                                            |
-| mod              | `@zukhruf/nx/mod`          | This README (#8921)                                                                                                                                                                            |
-| dataset          | `@zukhruf/nx/dataset`      | This README (#9426)                                                                                                                                                                            |
-| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081) |
-| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                                            |
-| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                            |
-| test defaults    | `@zukhruf/nx/test.json`    | This README (#8509)                                                                                                                                                                            |
+| Area             | Import path                | Status                                                                                                                                                                                                            |
+| ---------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| format           | `@zukhruf/nx/format`       | This README                                                                                                                                                                                                       |
+| test             | `@zukhruf/nx/test`         | This README                                                                                                                                                                                                       |
+| lint             | `@zukhruf/nx/lint`         | This README                                                                                                                                                                                                       |
+| api-report       | `@zukhruf/nx/api-report`   | This README (#8368)                                                                                                                                                                                               |
+| portless         | `@zukhruf/nx/portless`     | Candidate (#3336): 14 projects in 3 repos                                                                                                                                                                         |
+| opentofu, prisma | `@zukhruf/nx/<area>`       | This README (#3339)                                                                                                                                                                                               |
+| mod              | `@zukhruf/nx/mod`          | This README (#8921)                                                                                                                                                                                               |
+| dataset          | `@zukhruf/nx/dataset`      | This README (#9426)                                                                                                                                                                                               |
+| generators       | `@zukhruf/nx:<name>`       | This README: `preset` and `init` (#3337); `node-app`, `react-app`, `pair`, `ui-package` (#3338); `library` (#7184); `dokploy` (#4603); `prisma` (#4604); `auth` (#4719); `npm-release` (#7081); `dataset` (#9426) |
+| migrations       | `nx migrate`               | This README (#4818)                                                                                                                                                                                               |
+| release          | `@zukhruf/nx/release.json` | This README (#4677)                                                                                                                                                                                               |
+| test defaults    | `@zukhruf/nx/test.json`    | This README (#8509)                                                                                                                                                                                               |
 
 The lint rules stay in `@zukhruf/eslint`. The `lint` area gives the inputs of the `lint` target (#3335), and a `lint:overrides` target that `lint` depends on (#7445).
 
@@ -1050,7 +1050,7 @@ The backlog item of the area is #8921.
 
 > Status: shipped (#9426).
 
-Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `validateDataset` of `@zukhruf/evals/hugging-face` ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag.
+Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `validateDataset` of `@zukhruf/evals/hugging-face` ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag, and the [dataset generator](#dataset-generator) writes a new dataset project that passes both.
 
 ### Use the dataset area
 
@@ -1964,6 +1964,72 @@ When `ci.yml` is there, for example from `dokploy`, the generator keeps it and w
 | `nx.json has "extends": "…", and Nx extends one file …` | `nx.json` extends another file                                                                                   |
 
 Remove the key and run the generator again. An `extends` of `@zukhruf/nx/release.json` is no error.
+
+## dataset generator
+
+`dataset` writes a dataset project that is a Hugging Face dataset from its first commit: the tag `type:dataset`, so the [dataset area](#dataset) checks it, and a card whose one config names a data file for each split, so the check passes before the first row (#9426, [ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The project is named `<name>-dataset`, the form that `no-untagged-dataset` of `@zukhruf/eslint` reads as a dataset.
+
+### Add a dataset project
+
+```sh
+npx nx g @zukhruf/nx:dataset pages
+npx nx run pages-dataset:dataset
+```
+
+The target exits 0 on the new folder. Append rows to `data/<split>.jsonl`, one JSON object per line. `load_dataset` of Hugging Face datasets reads the folder once every split has a row: it takes the columns from the rows, so an empty split stops it (datasets 5.2.0).
+
+### Signature of the dataset generator
+
+```ts
+// @zukhruf/nx:dataset
+interface DatasetOptions {
+  name: string; // the short name, for example pages; the project is pages-dataset
+  directory?: string; // packages/<name>-dataset
+  config?: string; // <name>: the config_name of the one config
+  splits?: string; // train,validation,test: the split names of datasets.Split
+  tags?: string; // more Nx tags, separated by commas; type:dataset is always written
+}
+```
+
+The schema sets `additionalProperties: false`. The default splits are the names that datasets gives them; `dev` is only a file-name alias of `validation` there.
+
+### What the dataset generator writes
+
+| File                 | Content                                                                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `project.json`       | the name `<name>-dataset`, `projectType: library` and the tags, `type:dataset` first                                                     |
+| `README.md`          | the card, written by `DatasetCard` of `@zukhruf/evals/hugging-face`: one config with `data_files` of `data/<split>.jsonl` for each split |
+| `data/<split>.jsonl` | empty. JSONL, because datasets' json builder reads it with no schema declared, a row is one line to append, and Git diffs it by row      |
+
+The card for `pages`:
+
+```md
+---
+configs:
+  - config_name: pages
+    data_files:
+      - split: train
+        path: data/train.jsonl
+      - split: validation
+        path: data/validation.jsonl
+      - split: test
+        path: data/test.jsonl
+---
+
+# pages-dataset
+```
+
+It runs `init` first, which registers the dataset area in `nx.json`. A second run keeps the project as it is.
+
+### Errors of the dataset generator
+
+| Error                                                         | When                                                  |
+| ------------------------------------------------------------- | ----------------------------------------------------- |
+| `The name "Pages" is not lowercase words joined by dashes, …` | `name` is not lowercase words joined by dashes        |
+| `The name "pages-dataset" already ends in dataset; …`         | `name` already holds the suffix that the project gets |
+| `The split "train" is given twice.`                           | `splits` names a split twice                          |
+| `… has the split "held-out", which is not a split name of …`  | a split name that datasets refuses: no dash           |
+| `packages/pages-dataset already belongs to other.`            | `directory` holds another project                     |
 
 ## Documentation
 

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "ZukhrufNxDataset",
+  "title": "Add a dataset project that is a Hugging Face dataset",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "The short name of the dataset, for example pages. The project is <name>-dataset.",
+      "$default": { "$source": "argv", "index": 0 },
+      "x-prompt": "What is the short name of the dataset?"
+    },
+    "directory": {
+      "type": "string",
+      "description": "The project folder. Defaults to packages/<name>-dataset.",
+      "alias": "dir"
+    },
+    "config": {
+      "type": "string",
+      "description": "The config_name of the one config of the card. Defaults to the name."
+    },
+    "splits": {
+      "type": "string",
+      "description": "The splits of the config, separated by commas. Defaults to train,validation,test, the split names of Hugging Face datasets."
+    },
+    "tags": {
+      "type": "string",
+      "description": "More Nx project tags, separated by commas. type:dataset is always written."
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}

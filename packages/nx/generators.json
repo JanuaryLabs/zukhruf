@@ -54,6 +54,11 @@
       "implementation": "./dist/generators/npm-release/generator.js",
       "schema": "./src/generators/npm-release/schema.json",
       "description": "Release a library repo to npm: a release workflow that calls zukhruf's release actions on each push to main, a CI workflow, the zizmor config, and nx.json extending @zukhruf/nx/release.json."
+    },
+    "dataset": {
+      "implementation": "./dist/generators/dataset/generator.js",
+      "schema": "./src/generators/dataset/schema.json",
+      "description": "Add a dataset project that is a Hugging Face dataset: the tag type:dataset, a README.md card whose one config names a JSONL file for each split, and those files, so the dataset target passes."
     }
   }
 }

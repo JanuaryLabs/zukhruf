@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { type Tree, readJson, writeJson } from '@nx/devkit';
+
+import { DatasetCard, validateDataset } from '@zukhruf/evals/hugging-face';
+import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
+
+import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import datasetGenerator from './generator.ts';
+
+// The project folder that the generator wrote into the Tree, on disk, as
+// the dataset target reads it.
+function onDisk(tree: Tree, projectRoot: string) {
+  const files = Object.fromEntries(
+    [...changes(tree)].flatMap(([path, content]) =>
+      content === undefined || !path.startsWith(`${projectRoot}/`)
+        ? []
+        : [[path.slice(projectRoot.length + 1), content]],
+    ),
+  );
+  return new TemporaryFiles().directory('dataset-', { files });
+}
+
+test('a dataset project tagged type:dataset whose card names an empty JSONL file for each of the train, validation and test splits', async () => {
+  const tree = generatorTree();
+
+  await datasetGenerator(tree, { name: 'pages' });
+
+  assert.deepEqual(readJson(tree, 'packages/pages-dataset/project.json'), {
+    name: 'pages-dataset',
+    $schema: '../../node_modules/nx/schemas/project-schema.json',
+    projectType: 'library',
+    tags: ['type:dataset'],
+  });
+  const card = DatasetCard.parse(
+    'README.md',
+    tree.read('packages/pages-dataset/README.md', 'utf-8') ?? '',
+  );
+  assert.deepEqual(card.names(), ['pages']);
+  assert.deepEqual(
+    card.dataFiles('pages'),
+    new Map([
+      ['train', ['data/train.jsonl']],
+      ['validation', ['data/validation.jsonl']],
+      ['test', ['data/test.jsonl']],
+    ]),
+  );
+  for (const split of ['train', 'validation', 'test']) {
+    assert.equal(
+      tree.read(`packages/pages-dataset/data/${split}.jsonl`, 'utf-8'),
+      '',
+    );
+  }
+  assert.ok(readJson(tree, 'nx.json').plugins.includes('@zukhruf/nx/dataset'));
+});
+
+test('the folder it writes has no problem for validateDataset', async () => {
+  const tree = generatorTree();
+
+  await datasetGenerator(tree, { name: 'pages' });
+  await using folder = await onDisk(tree, 'packages/pages-dataset');
+
+  assert.deepEqual(await validateDataset(new DirFileSystem(folder.path)), []);
+});
+
+test('the splits, the config, the folder and more tags come from the options', async () => {
+  const tree = generatorTree();
+
+  await datasetGenerator(tree, {
+    name: 'offers',
+    directory: 'datasets/offers',
+    config: 'held_out',
+    splits: 'tune, confirm',
+    tags: 'scope:evals, type:dataset',
+  });
+  await using folder = await onDisk(tree, 'datasets/offers');
+
+  assert.deepEqual(readJson(tree, 'datasets/offers/project.json').tags, [
+    'type:dataset',
+    'scope:evals',
+  ]);
+  const card = DatasetCard.parse(
+    'README.md',
+    tree.read('datasets/offers/README.md', 'utf-8') ?? '',
+  );
+  assert.deepEqual(
+    card.dataFiles('held_out'),
+    new Map([
+      ['tune', ['data/tune.jsonl']],
+      ['confirm', ['data/confirm.jsonl']],
+    ]),
+  );
+  assert.deepEqual(await validateDataset(new DirFileSystem(folder.path)), []);
+});
+
+test('a second run keeps the project as it is', async () => {
+  const tree = generatorTree();
+  await datasetGenerator(tree, { name: 'pages' });
+  tree.write('packages/pages-dataset/data/train.jsonl', '{"id":1}\n');
+
+  await datasetGenerator(tree, { name: 'pages', splits: 'train' });
+
+  assert.equal(
+    tree.read('packages/pages-dataset/data/train.jsonl', 'utf-8'),
+    '{"id":1}\n',
+  );
+  assert.ok(tree.exists('packages/pages-dataset/data/test.jsonl'));
+});
+
+test('it refuses a folder that holds another project', async () => {
+  const tree = generatorTree();
+  writeJson(tree, 'packages/pages-dataset/project.json', { name: 'other' });
+
+  await assert.rejects(datasetGenerator(tree, { name: 'pages' }), {
+    message: 'packages/pages-dataset already belongs to other.',
+  });
+});
+
+test('it refuses a split name that Hugging Face datasets refuses', async () => {
+  const tree = generatorTree();
+
+  await assert.rejects(
+    datasetGenerator(tree, { name: 'pages', splits: 'train,held-out' }),
+    { name: 'TypeError', message: /"held-out", which is not a split name/ },
+  );
+});
+
+test('it refuses a name that already ends in dataset', async () => {
+  const tree = generatorTree();
+
+  await assert.rejects(datasetGenerator(tree, { name: 'pages-dataset' }), {
+    message: /already ends in dataset; .* give "pages"/,
+  });
+});

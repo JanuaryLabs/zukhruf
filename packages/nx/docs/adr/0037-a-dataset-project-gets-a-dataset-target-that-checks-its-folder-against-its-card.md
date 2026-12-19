@@ -37,3 +37,4 @@ The check is no lint rule. Zukhruf lints with eslint's source imported by path, 
 - A data file that no split names, a split path that matches nothing, a card that `DatasetCard` refuses or a missing card fails `nx run <project>:dataset`, and so `nx affected -t dataset` and `run-many -t dataset` in a repo's gate.
 - `@zukhruf/nx` depends on `@zukhruf/evals`, and moves `@zukhruf/fs` from its dev dependencies to its dependencies, since the script imports both at run time.
 - An edit of a data file, of the card or of the checker runs the target again; an edit of a test file of `@zukhruf/evals` does not.
+- A new dataset project starts from the `dataset` generator (`nx g @zukhruf/nx:dataset <name>`), which writes the tag, a card from `DatasetCard` and an empty JSONL file for each split, so the target passes on its first run.
