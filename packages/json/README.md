@@ -88,13 +88,13 @@ for await (const event of events) handle(event);
 
 These are the copies that move to the package (count of 2026-12-21, backlog #9490).
 
-| Consumer                                                        | How                                                                                         | Record                    |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------- |
-| `@zukhruf/docker` events and build progress                     | `JsonLinesDecoder` in place of its private `NdjsonDecoder` and `ndjson()` (`src/ndjson.ts`) | #9490                     |
-| `@zukhruf/model-discovery` disk walk                            | in place of `Process#lines()` and `JSON.parse` (`src/disk-walk.ts:93-101`)                  | #9490                     |
-| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | in place of `readline` and `JSON.parse` (`socket-connection.ts:40-47`)                      | #9490, #2496              |
-| elt `@eltjs/eventkit` store                                     | in place of `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                        | an item in elt            |
-| semantic-layer server tests                                     | in place of `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                 | an item in semantic-layer |
+| Consumer                                                        | How                                                                                                       | Record                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `@zukhruf/docker` events and build progress                     | `JsonLinesDecoder` in place of its private `NdjsonDecoder` and `ndjson()` (`src/ndjson.ts`)               | #9490                     |
+| `@zukhruf/model-discovery` disk walk                            | in place of `Process#lines()` and `JSON.parse` (`DiskWalk#discover` in `src/disk-walk.ts`)                | #9490                     |
+| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | in place of `readline` and `JSON.parse` (the constructor of `SocketConnection` in `socket-connection.ts`) | #9490, #2496              |
+| elt `@eltjs/eventkit` store                                     | in place of `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                      | an item in elt            |
+| semantic-layer server tests                                     | in place of `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                               | an item in semantic-layer |
 
 ## The same concepts in other systems
 

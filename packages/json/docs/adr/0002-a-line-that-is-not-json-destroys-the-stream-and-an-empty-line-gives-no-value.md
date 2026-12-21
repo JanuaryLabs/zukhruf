@@ -1,10 +1,10 @@
 # A line that is not JSON destroys the stream, and an empty line gives no value
 
-Status: Proposed 2026-12-21 (backlog #9490).
+Status: Accepted 2026-12-21 (backlog #9490). Ezz approved the paper on 2026-12-21 ("Approve (Recommended)").
 
 Decision-makers: the zukhruf session of 2026-12-21 (JSON Lines count), from the leading tools below; Ezz ruled that the semantic-layer server tests take this rule too ("Strict, like the leaders (Recommended)").
 
-The copies have four rules for a bad line. Docker, the mutex socket, model-discovery, elt, trashbot and WindTunnel fail the whole stream. `Coprocess` of `@zukhruf/process` fails only the one `receive()` that read the line (process ADR 0007). The hello of the mutex socket reads a bad first line as "no hello" (`handshake.ts:67-74`). The semantic-layer server tests keep the line as `{ line }`. For an empty line, docker and trashbot give no value, and the sites that call `JSON.parse` on each line of `readline` throw, because `JSON.parse('')` is a `SyntaxError`.
+The copies have four rules for a bad line. Docker, the mutex socket, model-discovery, elt, trashbot and WindTunnel fail the whole stream. `Coprocess` of `@zukhruf/process` fails only the one `receive()` that read the line (process ADR 0007). The hello of the mutex socket reads a bad first line as "no hello" (`parse` in `handshake.ts`). The semantic-layer server tests keep the line as `{ line }`. For an empty line, docker and trashbot give no value, and the sites that call `JSON.parse` on each line of `readline` throw, because `JSON.parse('')` is a `SyntaxError`.
 
 ## Decision
 

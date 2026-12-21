@@ -1,10 +1,10 @@
 # The decoder is a Node.js Transform with an object-mode readable side
 
-Status: Proposed 2026-12-21 (backlog #9490).
+Status: Accepted 2026-12-21 (backlog #9490). Ezz approved the paper on 2026-12-21 ("Approve (Recommended)") and the name `JsonLinesDecoder`.
 
 Decision-makers: the zukhruf session of 2026-12-21 (JSON Lines count), from the count of the copies and the probes below; Ezz chose a package of ours over an adoption of `@discoveryjs/json-ext` ("Build @zukhruf/json (Recommended)") and the home `@zukhruf/json` ("New @zukhruf/json (Recommended)").
 
-Seven places of shipped code decode JSON Lines from a live stream with the same rule, in four repositories: `@zukhruf/docker` (`src/ndjson.ts`, private), `@zukhruf/mutex` and its copy in `@zukhruf/single-flight` (`socket-connection.ts:40-47`), `@zukhruf/model-discovery` (`src/disk-walk.ts:93-101`), elt (`eventkit-store.ts`), trashbot (`src/claude/supervisor.ts:150-172`) and WindTunnel (`arm.mjs:254-258`). About 25 tests do it by hand too, and the semantic-layer server tests read the log of their server this way. That is past the third place of the Rule of Three. Node.js 26 has no JSON Lines decoder.
+Seven places of shipped code decode JSON Lines from a live stream with the same rule, in four repositories: `@zukhruf/docker` (`src/ndjson.ts`, private), `@zukhruf/mutex` and its copy in `@zukhruf/single-flight` (`SocketConnection` in `socket-connection.ts`), `@zukhruf/model-discovery` (`DiskWalk#discover` in `src/disk-walk.ts`), elt (`eventkit-store.ts`), trashbot (`src/claude/supervisor.ts:150-172`) and WindTunnel (`arm.mjs:254-258`). About 25 tests do it by hand too, and the semantic-layer server tests read the log of their server this way. That is past the third place of the Rule of Three. Node.js 26 has no JSON Lines decoder.
 
 Docker chose a `Transform` for its events: `Readable.from()` of an async generator did not end at a destroy, because the destroy waits for the generator, and the generator waits for the next chunk of a quiet stream ([docker ADR 0017](../../../docker/docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md), line 50).
 
