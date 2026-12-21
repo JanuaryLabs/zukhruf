@@ -5,7 +5,6 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import moveBackendsToHono5, {
   answeringRouteImport,
   answeringRouteStep,
@@ -67,23 +66,20 @@ test('a backend that node-app wrote for hono 4 gets the pins and the route step 
   await nodeAppGenerator(today, { directory: 'apps/backend' });
   const tree = await hono4Backend();
 
-  const logs = await captureLogs(() => moveBackendsToHono5(tree));
+  const { nextSteps } = await moveBackendsToHono5(tree);
 
   assert.deepEqual(
     readJson<Manifest>(tree, manifestPath),
     readJson<Manifest>(today, manifestPath),
   );
   assert.equal(tree.read(loggingPath, 'utf-8'), hono5Logging);
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.3`,
-      `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.40.1`,
-      `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.17`,
-      `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.1.13`,
-      `move-backends-to-hono-5: ${loggingPath} stamps the route that answered, not its own, on Hono 5`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.3`,
+    `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.40.1`,
+    `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.43`,
+    `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.1.13`,
+    `move-backends-to-hono-5: ${loggingPath} stamps the route that answered, not its own, on Hono 5`,
+  ]);
 });
 
 test('a pin above node-app’s stays, a range below it moves, and a hono package the backend does not declare is not added', async () => {
@@ -98,7 +94,7 @@ test('a pin above node-app’s stays, a range below it moves, and a hono package
     };
   });
 
-  await captureLogs(() => moveBackendsToHono5(tree));
+  await moveBackendsToHono5(tree);
 
   const { dependencies, devDependencies } = readJson<Manifest>(
     tree,
@@ -110,7 +106,7 @@ test('a pin above node-app’s stays, a range below it moves, and a hono package
   assert.deepEqual(devDependencies, { hono: '5.0.3' });
 });
 
-test('a logging.ts that calls routePath() in another form stays, and each call is logged with its line', async () => {
+test('a logging.ts that calls routePath() in another form stays, and each call is a next step with its line', async () => {
   const tree = await hono4Backend();
   const edited = (tree.read(loggingPath, 'utf-8') ?? '').replace(
     'const matchedPath = routePath(context);',
@@ -120,26 +116,26 @@ test('a logging.ts that calls routePath() in another form stays, and each call i
   const line =
     edited.split('\n').findIndex((text) => text.includes('= routePath(')) + 1;
 
-  const logs = await captureLogs(() => moveBackendsToHono5(tree));
+  const { nextSteps } = await moveBackendsToHono5(tree);
 
   assert.equal(tree.read(loggingPath, 'utf-8'), edited);
   assert.ok(
-    logs.info.some(
-      ([message]) =>
-        message ===
+    nextSteps.some(
+      (step) =>
+        step ===
         `move-backends-to-hono-5: ${loggingPath}:${line} calls routePath(); after await next(), Hono 5 gives it the route of the middleware that calls it`,
     ),
-    JSON.stringify(logs.info),
+    JSON.stringify(nextSteps),
   );
 });
 
-test('a backend that node-app wrote for Hono 5 stays, with nothing logged', async () => {
+test('a backend that node-app wrote for Hono 5 stays, and there is no next step', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const before = changes(tree);
 
-  const logs = await captureLogs(() => moveBackendsToHono5(tree));
+  const { nextSteps } = await moveBackendsToHono5(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });

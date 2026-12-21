@@ -77,7 +77,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
   });
   assert.equal(
     packageJson.devDependencies['@typescript/native'],
-    'npm:typescript@7.0.2',
+    'npm:typescript@7.1.2',
   );
   assert.equal(
     packageJson.devDependencies['typescript'],

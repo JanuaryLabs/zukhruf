@@ -210,8 +210,8 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@sdk-it/cli": "0.53.17",
-    "@sdk-it/hono": "0.53.17",
+    "@sdk-it/cli": "0.53.43",
+    "@sdk-it/hono": "0.53.43",
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/evlog": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",

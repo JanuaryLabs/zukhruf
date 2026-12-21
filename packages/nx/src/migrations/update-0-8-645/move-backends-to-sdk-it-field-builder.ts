@@ -1,17 +1,11 @@
-import { type Tree, formatFiles, joinPathFragments, logger } from '@nx/devkit';
-import { lt, minVersion, validRange } from 'semver';
+import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
 
 import { appPackageVersions } from '../../generators/versions.ts';
-import { projectRootsWith, updateJsonIfChanged } from '../workspace.ts';
+import { projectRootsWith, raiseDeclaredPins } from '../workspace.ts';
 
 const name = 'move-backends-to-sdk-it-field-builder';
 
 const sdkItHono = '@sdk-it/hono';
-
-interface Manifest {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}
 
 /**
  * #9136: node-app writes @sdk-it/* 0.53.17, whose validate() is a field
@@ -29,35 +23,26 @@ interface Manifest {
  * migration for such a backend: it collects a package's migrations only for a
  * package the root package.json declares (nx 24.1.1 migrate.js
  * filterPackageJsonUpdates, shouldApplyPackageUpdate), so a moved backend is
- * logged with the rewrite its own routes need.
- *
- * Copy: the pin move is the one of move-backends-to-hono-5 (update-0-8-639,
- * movePins) for @sdk-it/hono alone (#9136, strike 2).
+ * given the rewrite its own routes need as a next step.
  */
 export default async function moveBackendsToSdkItFieldBuilder(
   tree: Tree,
-): Promise<void> {
-  const target = appPackageVersions[sdkItHono];
-  for (const root of projectRootsWith(tree, 'sdk-it.config.ts')) {
-    const path = joinPathFragments(root, 'package.json');
-    const moves: string[] = [];
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      for (const section of ['dependencies', 'devDependencies'] as const) {
-        const version = manifest[section]?.[sdkItHono];
-        // A version or range whose lowest version is at or above node-app's
-        // pin stays, as does one that is not semver (a path, an alias).
-        if (version === undefined || validRange(version) === null) continue;
-        const lowest = minVersion(version);
-        if (lowest === null || !lt(lowest, target)) continue;
-        manifest[section] = { ...manifest[section], [sdkItHono]: target };
-        moves.push(`${path} ${sdkItHono} ${version} -> ${target}`);
-      }
-    });
-    for (const move of moves) logger.info(`${name}: ${move}`);
-    if (moves.length > 0)
-      logger.info(
-        `${name}: ${root} rewrite each { select: payload.<source>.<name>, against: schema } field of validate() in its routes as payload.<source>('<name>', schema), and { select: payload.body, against: schema } as payload.body(schema): sdk-it's analysis fails on the old form since @sdk-it/hono 0.53.15 (its README, "Migrating to the field builder")`,
-      );
-  }
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps = projectRootsWith(tree, 'sdk-it.config.ts').flatMap(
+    (root) => {
+      const moves = raiseDeclaredPins(
+        tree,
+        joinPathFragments(root, 'package.json'),
+        { [sdkItHono]: appPackageVersions[sdkItHono] },
+      ).map((move) => `${name}: ${move}`);
+      return moves.length > 0
+        ? [
+            ...moves,
+            `${name}: ${root} rewrite each { select: payload.<source>.<name>, against: schema } field of validate() in its routes as payload.<source>('<name>', schema), and { select: payload.body, against: schema } as payload.body(schema): sdk-it's analysis fails on the old form since @sdk-it/hono 0.53.15 (its README, "Migrating to the field builder")`,
+          ]
+        : [];
+    },
+  );
   await formatFiles(tree);
+  return { nextSteps };
 }

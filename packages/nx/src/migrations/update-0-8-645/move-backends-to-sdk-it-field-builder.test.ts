@@ -5,7 +5,6 @@ import { readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import moveBackendsToSdkItFieldBuilder from './move-backends-to-sdk-it-field-builder.ts';
 
 const manifestPath = 'apps/backend/package.json';
@@ -17,7 +16,7 @@ interface Manifest {
 
 const fieldBuilderStep = `move-backends-to-sdk-it-field-builder: apps/backend rewrite each { select: payload.<source>.<name>, against: schema } field of validate() in its routes as payload.<source>('<name>', schema), and { select: payload.body, against: schema } as payload.body(schema): sdk-it's analysis fails on the old form since @sdk-it/hono 0.53.15 (its README, "Migrating to the field builder")`;
 
-test('a backend that node-app wrote with @sdk-it/hono 0.53.14 gets the manifest node-app writes now, and the log names the move and the rewrite its routes need', async () => {
+test('a backend that node-app wrote with @sdk-it/hono 0.53.14 gets the manifest node-app writes now, and the next steps name the move and the rewrite its routes need', async () => {
   const today = generatorTree();
   await nodeAppGenerator(today, { directory: 'apps/backend' });
   const tree = generatorTree();
@@ -27,19 +26,16 @@ test('a backend that node-app wrote with @sdk-it/hono 0.53.14 gets the manifest 
     dependencies: { ...manifest.dependencies, '@sdk-it/hono': '0.53.14' },
   }));
 
-  const logs = await captureLogs(() => moveBackendsToSdkItFieldBuilder(tree));
+  const { nextSteps } = await moveBackendsToSdkItFieldBuilder(tree);
 
   assert.deepEqual(
     readJson<Manifest>(tree, manifestPath),
     readJson<Manifest>(today, manifestPath),
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `move-backends-to-sdk-it-field-builder: ${manifestPath} @sdk-it/hono 0.53.14 -> 0.53.17`,
-      fieldBuilderStep,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `move-backends-to-sdk-it-field-builder: ${manifestPath} @sdk-it/hono 0.53.14 -> 0.53.43`,
+    fieldBuilderStep,
+  ]);
 });
 
 test('a pin above node-app’s and one that is not semver stay, a range below it moves in its section, and a backend that does not declare @sdk-it/hono is not given it', async () => {
@@ -68,7 +64,7 @@ test('a pin above node-app’s and one that is not semver stay, a range below it
   pin('apps/range', { devDependencies: { '@sdk-it/hono': '^0.53.10' } });
   pin('apps/without', {});
 
-  await captureLogs(() => moveBackendsToSdkItFieldBuilder(tree));
+  await moveBackendsToSdkItFieldBuilder(tree);
 
   const sdkItHono = (directory: string) => {
     const { dependencies, devDependencies } = readJson<Manifest>(
@@ -90,7 +86,7 @@ test('a pin above node-app’s and one that is not semver stay, a range below it
   });
   assert.deepEqual(sdkItHono('apps/range'), {
     dependencies: undefined,
-    devDependencies: '0.53.17',
+    devDependencies: '0.53.43',
   });
   assert.deepEqual(sdkItHono('apps/without'), {
     dependencies: undefined,
@@ -98,13 +94,13 @@ test('a pin above node-app’s and one that is not semver stay, a range below it
   });
 });
 
-test('a backend that node-app wrote with @sdk-it/hono 0.53.17 stays, with nothing logged', async () => {
+test('a backend as node-app writes it today stays, and there is no next step', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const before = changes(tree);
 
-  const logs = await captureLogs(() => moveBackendsToSdkItFieldBuilder(tree));
+  const { nextSteps } = await moveBackendsToSdkItFieldBuilder(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });

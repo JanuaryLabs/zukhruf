@@ -10,7 +10,6 @@ import {
   rootToolVersions,
 } from '../../generators/versions.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import movePeersInProjectManifests from './move-peers-in-project-manifests.ts';
 
 const rootPath = 'package.json';
@@ -87,7 +86,7 @@ test('a project that pins a peer above the version nx migrate writes keeps its p
     return manifest;
   });
 
-  await captureLogs(() => movePeersInProjectManifests(tree));
+  await movePeersInProjectManifests(tree);
 
   assert.equal(
     readJson<Manifest>(tree, webPath).dependencies['react'],
@@ -99,7 +98,7 @@ test('a project that does not declare a peer another project moves does not get 
   const today = await workspace();
   const tree = await oldWorkspace();
 
-  await captureLogs(() => movePeersInProjectManifests(tree));
+  await movePeersInProjectManifests(tree);
 
   assert.deepEqual(readJson(tree, backendPath), readJson(today, backendPath));
 });
@@ -111,7 +110,7 @@ test('a peer that a project declares as a devDependency moves there and stays ou
     return manifest;
   });
 
-  await captureLogs(() => movePeersInProjectManifests(tree));
+  await movePeersInProjectManifests(tree);
 
   const manifest = readJson<Manifest>(tree, webPath);
   assert.equal(
@@ -121,53 +120,50 @@ test('a peer that a project declares as a devDependency moves there and stays ou
   assert.equal(manifest.dependencies['prettier'], undefined);
 });
 
-test('a web from before 0.8.60 with React 19.2.8 gets the React that nx migrate writes in the root, so npm installs one React, and each move is logged with the install it needs (#5296, #5689)', async () => {
+test('a web from before 0.8.60 with React 19.2.8 gets the React that nx migrate writes in the root, so npm installs one React, and each move is a next step with the install it needs (#5296, #5689)', async () => {
   const today = await workspace();
   const tree = await oldWorkspace();
 
-  const logs = await captureLogs(() => movePeersInProjectManifests(tree));
+  const { nextSteps } = await movePeersInProjectManifests(tree);
 
   assert.deepEqual(readJson(tree, webPath), readJson(today, webPath));
-  assert.deepEqual(
-    logs.info.map(([message]) => String(message)),
-    [
-      `move-peers-in-project-manifests: apps/web/package.json react 19.2.8 -> ${appPackageVersions.react} (#5296)`,
-      `move-peers-in-project-manifests: apps/web/package.json react-dom 19.2.8 -> ${appPackageVersions['react-dom']} (#5296)`,
-      'move-peers-in-project-manifests: run npm install; nx migrate reinstalls only when the root package.json changes (#5689)',
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `move-peers-in-project-manifests: apps/web/package.json react 19.2.8 -> ${appPackageVersions.react} (#5296)`,
+    `move-peers-in-project-manifests: apps/web/package.json react-dom 19.2.8 -> ${appPackageVersions['react-dom']} (#5296)`,
+    'move-peers-in-project-manifests: run npm install; nx migrate reinstalls only when the root package.json changes (#5689)',
+  ]);
 });
 
 test('a project does not move a package that the root package.json does not declare, as Meddit on 0.8.61 kept its backend on hono 4.13.19 (#5689)', async () => {
   const tree = await backendOnOldHono();
 
-  const logs = await captureLogs(() => movePeersInProjectManifests(tree));
+  const { nextSteps } = await movePeersInProjectManifests(tree);
 
   assert.equal(
     readJson<Manifest>(tree, backendPath).dependencies['hono'],
     '4.13.19',
   );
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a project does not move a package that nx migrate left older in the root package.json, because the entry is older than the installed @zukhruf/nx (#5689)', async () => {
   const tree = await backendOnOldHono();
   declareInRoot(tree, { hono: '4.13.19' });
 
-  const logs = await captureLogs(() => movePeersInProjectManifests(tree));
+  const { nextSteps } = await movePeersInProjectManifests(tree);
 
   assert.equal(
     readJson<Manifest>(tree, backendPath).dependencies['hono'],
     '4.13.19',
   );
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a project moves a package to the version that nx migrate wrote in the root package.json (#5689)', async () => {
   const tree = await backendOnOldHono();
   declareInRoot(tree, { hono: appPackageVersions.hono });
 
-  await captureLogs(() => movePeersInProjectManifests(tree));
+  await movePeersInProjectManifests(tree);
 
   assert.equal(
     readJson<Manifest>(tree, backendPath).dependencies['hono'],
@@ -175,13 +171,13 @@ test('a project moves a package to the version that nx migrate wrote in the root
   );
 });
 
-test('a second run writes and logs nothing', async () => {
+test('a second run writes nothing and gives no next step', async () => {
   const tree = await oldWorkspace();
-  await captureLogs(() => movePeersInProjectManifests(tree));
+  await movePeersInProjectManifests(tree);
   const first = new Map(changes(tree));
 
-  const logs = await captureLogs(() => movePeersInProjectManifests(tree));
+  const { nextSteps } = await movePeersInProjectManifests(tree);
 
   assert.deepEqual(new Map(changes(tree)), first);
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });

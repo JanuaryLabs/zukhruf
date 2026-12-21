@@ -423,7 +423,7 @@ node_modules
 `;
 
 /**
- * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.17) writes
+ * The OpenAPI definition of the backend, as \`sdk-it init\` (0.53.43) writes
  * it: sdk-it analyzes the Hono routes that the tsconfig reaches.
  */
 export function openapiTs(name: string): string {
@@ -442,7 +442,7 @@ export default defineOpenApi({
 }
 
 /**
- * The sdk-it config, as \`sdk-it init\` (0.53.17) writes it. \`name\` is the
+ * The sdk-it config, as \`sdk-it init\` (0.53.43) writes it. \`name\` is the
  * client's name (\`backend\` exports \`createBackend\`), and the client goes to
  * the default output, ./.sdk-it.
  */
@@ -474,7 +474,7 @@ export default defineConfig({
 export const buildDepsTarget = { dependsOn: ['^build'] };
 
 /**
- * The committed stub of the generated client. \`sdk-it generate\` (0.53.17,
+ * The committed stub of the generated client. \`sdk-it generate\` (0.53.43,
  * project mode) keeps an existing package.json and assigns only its own
  * fields into it: name, version 0.0.1, type, main, module, types,
  * \`publishConfig.access\`, the two \`exports\` entries, and the dependencies

@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 
 import {
   type Tree,
-  addDependenciesToPackageJson,
   formatFiles,
   getProjects,
   joinPathFragments,
-  logger,
   readJson,
 } from '@nx/devkit';
+
+import { raiseDeclaredPins } from '../workspace.ts';
 
 interface Manifest {
   dependencies?: Record<string, string>;
@@ -51,45 +51,40 @@ function packageJsonUpdates(): Record<string, string>[] {
  * migrate writes an entry's version in the root only for a package the root
  * declares and an entry no older than the installed @zukhruf/nx (migrate.js
  * filterPackageJsonUpdates, shouldApplyPackageUpdate), so an entry older than
- * the repo leaves the root on its own version and moves no project. Nx's
- * addDependenciesToPackageJson moves a package in the section that declares it
- * and never moves a version down.
+ * the repo leaves the root on its own version and moves no project.
  */
 export default async function movePeersInProjectManifests(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   const root = readJson<Manifest>(tree, 'package.json');
-  const updates = packageJsonUpdates().map((update) =>
-    writtenInRoot(root, update),
+  // An entry keeps only the versions the root declares, so each package has
+  // one version across the entries.
+  const pins: Record<string, string> = Object.assign(
+    {},
+    ...packageJsonUpdates().map((update) => writtenInRoot(root, update)),
   );
   const moves = [...getProjects(tree).values()].flatMap(
     ({ root: projectRoot }) => {
       const path = joinPathFragments(projectRoot, 'package.json');
       if (!tree.exists(path)) return [];
-      const before = readJson<Manifest>(tree, path);
-      for (const update of updates)
-        addDependenciesToPackageJson(tree, declared(before, update), {}, path);
-      const after = readJson<Manifest>(tree, path);
-      return sections.flatMap((section) =>
-        Object.entries(before[section] ?? {})
-          .filter(([name, version]) => after[section]?.[name] !== version)
-          .map(
-            ([name, version]) =>
-              `${path} ${name} ${version} -> ${after[section]?.[name]}`,
-          ),
-      );
+      return raiseDeclaredPins(tree, path, pins);
     },
   );
-  for (const move of moves)
-    logger.info(`move-peers-in-project-manifests: ${move} (#5296)`);
+  await formatFiles(tree);
   // nx migrate reinstalls after a migration only when the root package.json
   // changed (nx 24.0.6 execute-migration.js installDepsIfChanged,
   // readPackageJsonDeps), so node_modules lags each project this moved.
-  if (moves.length > 0)
-    logger.info(
-      'move-peers-in-project-manifests: run npm install; nx migrate reinstalls only when the root package.json changes (#5689)',
-    );
-  await formatFiles(tree);
+  return {
+    nextSteps:
+      moves.length > 0
+        ? [
+            ...moves.map(
+              (move) => `move-peers-in-project-manifests: ${move} (#5296)`,
+            ),
+            'move-peers-in-project-manifests: run npm install; nx migrate reinstalls only when the root package.json changes (#5689)',
+          ]
+        : [],
+  };
 }
 
 /** The packages of `update` that the root package.json declares at the entry's version, in either section. */
@@ -100,18 +95,6 @@ function writtenInRoot(
   return Object.fromEntries(
     Object.entries(update).filter(([name, version]) =>
       sections.some((section) => root[section]?.[name] === version),
-    ),
-  );
-}
-
-/** The packages of `update` that a manifest declares, in either section. */
-function declared(
-  manifest: Manifest,
-  update: Record<string, string>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(update).filter(([name]) =>
-      sections.some((section) => manifest[section]?.[name] !== undefined),
     ),
   );
 }
