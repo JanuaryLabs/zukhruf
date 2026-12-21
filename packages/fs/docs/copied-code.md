@@ -12,6 +12,18 @@ The tests of `createExclusive`, of `atomicWrite` and `durableWrite`, and of `ass
 
 `interpose(...names)` returns `real`, the real functions, and `fakes`, the `AsyncLocalStorage`. A test runs its code with `fakes.run({ name: fake }, scope)`; the one-line `onDisk` and `onStatfs` wrappers are gone. The same replacement is still copied in the tests of election, fencing, mutex, pool, single-flight and sqlite-snapshot: root ADR 0001 (rule 2) keeps the test helpers of different packages as copies, and Ezz ruled on 2026-12-02 that no API that replaces a function of a builtin module goes into `@zukhruf/testing` (#6308). [The ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records those places.
 
+## Copied: the same replacement on other targets (#8550)
+
+Five more places replace a function that the whole process shares, once at load, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
+
+- `captureLogs` in `packages/nx/src/testing/logger.ts`: the methods of the logger of `@nx/devkit` (35fce55a).
+- `onNative` in `packages/testing/src/databases/duckdb.integration.test.ts`: `connect` and `closeSync` on the prototypes of `DuckDBInstance` and `DuckDBConnection`.
+- `onQueue` in `packages/pool/src/pool-workers.test.ts`: the methods on the prototype of `SqliteJobQueueThread` (e9122aa0).
+- `DateFollowsClock` in `packages/sqlite/queue/src/testing/date-follows-clock.ts`: `Date.now`.
+- `DateFollowsClock` in `packages/context/test/helpers/date-follows-clock.ts` of deepagents: `Date.now` and `new Date()`.
+
+Each target is in one place, so only the replacement is copied, and the knowledge is in two repositories. Thus no domain-free primitive goes in. ADR 0016 of `@zukhruf/testing` asks for three repositories. The ruling of 2026-12-02 (above) keeps such a replacement out of `@zukhruf/testing`. And the tests of this package cannot import `@zukhruf/testing`, because it depends on this package. A fix to the replacement goes into each place, and the commit names each file.
+
 ## Copied: the UTF-8 byte order of names (#8979)
 
 `byName` in `src/file-system.ts` sorts the entries of a listing by the UTF-8 bytes of their names, as Go's `ReadDir` sorts them (ADR 0017). `src/directory-hash.ts` sorts the names of a snapshot by the same bytes, as Go's `dirhash` does (ADR 0015).

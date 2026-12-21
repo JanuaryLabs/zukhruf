@@ -68,6 +68,10 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 
 **`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.** This package no longer has them. Their source, `src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448), when the tests of the `PGBOSS_DEP_FETCH_SORT` warning, its only users, went with that warning ([ADR 0011](./adr/0011-fetch-and-work-take-no-sort-options.md)). The four copies stay in `@zukhruf/election` (backlog #6918) and `@zukhruf/mutex` (#7089), and their ledgers record them.
 
+## The replacement of a function that the whole process shares, for one test
+
+`DateFollowsClock` in `src/testing/date-follows-clock.ts` replaces `Date.now` as `src/testing/interpose.ts` of `@zukhruf/fs` replaces functions of `node:fs/promises`. `packages/context/test/helpers/date-follows-clock.ts` of deepagents copies it and also replaces `new Date()`. [The ledger of fs](../../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records each place and why it stays a copy (#8550).
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                                                                                                  | Source                                                          | What changed                                               |

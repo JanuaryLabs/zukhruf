@@ -49,6 +49,8 @@ Both drop a statement that calls the static `install` of a store only when its a
 
 **The PATH of a hermetic test environment (test helper).** `toolFolders` and the `PATH` of `workspace` in `src/testing/workspace.ts` are copied in `packages/git-hooks/src/testing/hooked-repository.ts` (its ledger has the entry): the folder of each named program, found with `command -v`, after node's and before /usr/bin and /bin. Until a third place needs it, a fix in one copy goes into the other.
 
+**The replacement of a function that the whole process shares, for one test (test helper).** `captureLogs` in `src/testing/logger.ts` replaces the methods of the logger of `@nx/devkit` as `src/testing/interpose.ts` of `@zukhruf/fs` replaces functions of `node:fs/promises`. [The ledger of fs](../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records each place and why it stays a copy (#8550).
+
 ## Test helpers of one name that build other workspaces
 
 copy-check's near-copy check finds these pairs alike (#6122). Each builds the workspace that its test needs, so each stays in its test file:
