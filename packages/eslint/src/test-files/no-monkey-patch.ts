@@ -202,6 +202,19 @@ function isTopLevelStatement(node: Rule.Node): boolean {
   );
 }
 
+/**
+ * `process.exitCode = …`: a program sets how its own process ends, as Node
+ * documents it, and a test-support program run as a child process does so.
+ * It installs no fake, so no test beside it reads a changed behaviour.
+ */
+function isExitCode(target: unknown): boolean {
+  return (
+    isType(target, 'MemberExpression') &&
+    identifierName(unwrap(target['object'])) === 'process' &&
+    memberName(target['property'], target['computed'] === true) === 'exitCode'
+  );
+}
+
 /** A write of a member of a shared object, kept until the file is read to its end. */
 interface SharedWrite {
   readonly node: Rule.Node;
@@ -225,8 +238,9 @@ interface SharedWrite {
  * never does, so it is reported on a shared object whatever it installs. A
  * value that is no function (a process setting such as Error.stackTraceLimit)
  * is the same for every test only when the module sets it once, at its top
- * level, and never writes it again. No inline directive switches the rule
- * off (zukhruf/base sets noInlineConfig, #3530).
+ * level, and never writes it again. An assignment to process.exitCode sets how
+ * the process ends and fakes nothing, so it passes anywhere. No inline
+ * directive switches the rule off (zukhruf/base sets noInlineConfig, #3530).
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -271,7 +285,7 @@ const rule: Rule.RuleModule = {
     return {
       AssignmentExpression(node) {
         const target = unwrap(node.left);
-        if (!isType(target, 'MemberExpression')) return;
+        if (!isType(target, 'MemberExpression') || isExitCode(target)) return;
         record(node, {
           object: target['object'],
           member: memberName(target['property'], target['computed'] === true),

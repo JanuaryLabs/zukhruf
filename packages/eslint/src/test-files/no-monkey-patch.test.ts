@@ -70,7 +70,6 @@ test('no-monkey-patch reports a replacement of a member of a module, a global or
       `test('x', () => { Object.defineProperty(process.versions, 'node', { value: '20.0.0' }); });`,
       `test('x', () => { Object.defineProperty(process, 'platform', { value: 'win32' }); });`,
       `test('x', () => { process.versions.bun = '1.0.0'; });`,
-      `test('x', () => { process.exitCode = 0; });`,
       `console.log = () => {};`,
       `Date.now = () => 0;`,
       `globalThis.fetch = fake;`,
@@ -119,7 +118,6 @@ test('no-monkey-patch allows a setting that is no function, set once at the top 
       `Error.stackTraceLimit = Infinity;\ntest('x', () => {});`,
       `Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);`,
       `Object.defineProperty(process, 'platform', { value: 'win32' });`,
-      `process.exitCode = 0;`,
       // A read of the setting is no write.
       `Error.stackTraceLimit = Infinity;\nconst limit = Error.stackTraceLimit;`,
     ].map((code) => ({ code })),
@@ -127,11 +125,9 @@ test('no-monkey-patch allows a setting that is no function, set once at the top 
       // Inside a test, a function or a hook: it changes while the others run.
       `test('x', () => { Error.stackTraceLimit = Infinity; });`,
       `export function setUp() { Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true); }`,
-      `before(() => { process.exitCode = 0; });`,
       // A function is a fake, not a setting.
       `Date.now = () => 0;`,
       `Reflect.set(globalThis, 'fetch', fake);`,
-      `process.exitCode = code;`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
   typescriptRuleTester().run('no-monkey-patch', rule, {
@@ -151,5 +147,24 @@ test('no-monkey-patch allows a setting that is no function, set once at the top 
         errors: 2,
       },
     ],
+  });
+});
+
+test('no-monkey-patch allows an assignment to process.exitCode anywhere, and no other change of process', () => {
+  typescriptRuleTester().run('no-monkey-patch', rule, {
+    valid: [
+      `process.exitCode = 0;`,
+      `test('x', () => { process.exitCode = 0; });`,
+      `before(() => { process.exitCode = 0; });`,
+      `const { code, signal } = await ended.promise;\nif (signal === null) process.exitCode = code ?? 1;`,
+      `process['exitCode'] = 1;\nprocess.exitCode = 0;`,
+    ].map((code) => ({ code })),
+    invalid: [
+      `test('x', () => { Object.defineProperty(process, 'platform', { value: 'win32' }); });`,
+      `test('x', () => { process.platform = 'win32'; });`,
+      `test('x', () => { Object.defineProperty(process, 'exitCode', { value: 1 }); });`,
+      `test('x', () => { delete process.exitCode; });`,
+      `import { test } from 'node:test';\ntest('x', (t) => { t.mock.setter(process, 'exitCode'); });`,
+    ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });
