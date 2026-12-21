@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { test } from 'node:test';
 
 import { act, createElement, createRef } from 'react';
@@ -13,23 +14,27 @@ test('inside a Base UI Dialog, Escape and an unchanged Enter leave focus on fina
   const { Dialog } = await import('@base-ui/react/dialog');
   const { Editable } = await import('@zukhruf/ui');
   // Chrome blurs the focused element when it is removed, so focusout reaches
-  // the dialog with focus on the body. happy-dom 21 does not, so the test
-  // does what Chrome does.
+  // the dialog with focus on the body. happy-dom 21 does not, so removeChild
+  // does what Chrome does for the calls of the blurs scope, and stays the
+  // real one outside it.
   const removeChild = Node.prototype.removeChild;
-  const setRemoveChild = (value: (this: Node, child: Node) => Node) =>
-    Object.defineProperty(Node.prototype, 'removeChild', {
-      configurable: true,
-      writable: true,
-      value,
-    });
-  setRemoveChild(function (this: Node, child: Node): Node {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && child.contains(active)) {
-      active.blur();
-    }
-    return removeChild.call(this, child);
+  const blurs = new AsyncLocalStorage<true>();
+  Object.defineProperty(Node.prototype, 'removeChild', {
+    configurable: true,
+    writable: true,
+    value(this: Node, child: Node): Node {
+      const active = document.activeElement;
+      if (
+        blurs.getStore() &&
+        active instanceof HTMLElement &&
+        child.contains(active)
+      ) {
+        active.blur();
+      }
+      return removeChild.call(this, child);
+    },
   });
-  try {
+  await blurs.run(true, async () => {
     await using root = dom.createRoot();
     const finalFocus = createRef<HTMLAnchorElement>();
     const where = () => {
@@ -99,7 +104,5 @@ test('inside a Base UI Dialog, Escape and an unchanged Enter leave focus on fina
         afterUnchangedEnter: { beforeFrame: 'row', settled: 'row' },
       },
     );
-  } finally {
-    setRemoveChild(removeChild);
-  }
+  });
 });

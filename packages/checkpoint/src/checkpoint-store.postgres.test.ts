@@ -20,6 +20,10 @@ import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts'
 import { position, text } from './testing/formats.ts';
 import { inSmallHeap } from './testing/small-heap.ts';
 
+// A test below reads the depth of the stack, which V8 cuts at 10 frames by
+// default: the limit is off for every test of the file, set once here.
+Error.stackTraceLimit = Infinity;
+
 checkpointStoreContract({
   name: 'CheckpointStore over Postgres',
   open: async () => {
@@ -643,8 +647,6 @@ test('a scan of many pages sends the query of each page after the first from the
     { stream: 'messages', partition: 'inbox' },
     position,
   );
-  const limit = Error.stackTraceLimit;
-  Error.stackTraceLimit = Infinity;
   recording = true;
   try {
     const read = await Array.fromAsync(reader.state('seen', text).entries());
@@ -655,6 +657,5 @@ test('a scan of many pages sends the query of each page after the first from the
     assert.deepEqual(new Set(later), new Set([later[0]]));
   } finally {
     recording = false;
-    Error.stackTraceLimit = limit;
   }
 });

@@ -5,6 +5,10 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 
 import { buildAppStylesheet } from './testing/build-app-stylesheet.ts';
 
+// React reads whether it runs in a test from this global, and its docs set
+// it once in the setup of the tests: one value for every test of the file.
+Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+
 /** The innermost `@layer` that encloses `index` (see styles.test.ts). */
 function layerAt(css: string, index: number) {
   const enclosing: string[] = [];
@@ -65,7 +69,6 @@ test('the open mobile sidebar takes --sidebar-width, and the 3/4 width of the Sh
   ];
   GlobalRegistrator.register({ width: 390, height: 844 });
   try {
-    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
     const { act, createElement } = await import('react');
     const { createRoot } = await import('react-dom/client');
     const { Sidebar, SidebarProvider, SidebarTrigger } =
@@ -125,7 +128,6 @@ test('the open mobile sidebar takes --sidebar-width, and the 3/4 width of the Sh
       await act(async () => root.unmount());
     }
   } finally {
-    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     await GlobalRegistrator.unregister();
   }
 });

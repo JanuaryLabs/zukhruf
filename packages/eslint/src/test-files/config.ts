@@ -4,6 +4,7 @@ import noAssertInRetryUntilReady from './no-assert-in-retry-until-ready.ts';
 import noCatchAllMswHandler from './no-catch-all-msw-handler.ts';
 import noDirectMswServer from './no-direct-msw-server.ts';
 import noGlobalTestMock from './no-global-test-mock.ts';
+import noMonkeyPatch from './no-monkey-patch.ts';
 import noOwnModuleMock from './no-own-module-mock.ts';
 import noOwnWaitLimit from './no-own-wait-limit.ts';
 import noProcessEnvWrite from './no-process-env-write.ts';
@@ -29,6 +30,7 @@ const testFileRules = {
   'no-short-test-timeout': noShortTestTimeout,
   'no-own-wait-limit': noOwnWaitLimit,
   'no-global-test-mock': noGlobalTestMock,
+  'no-monkey-patch': noMonkeyPatch,
   'no-assert-in-retry-until-ready': noAssertInRetryUntilReady,
   'no-own-module-mock': noOwnModuleMock,
   'one-test-runner': oneTestRunner,
