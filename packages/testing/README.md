@@ -631,7 +631,7 @@ A call with no name does not compile. [ADR 0018](./docs/adr/0018-a-preload-is-a-
 
 ## Intercepted requests
 
-`new Msw().intercept(...handlers)` adds the handlers to the msw network of this process, and returns an interception. The handle has `server`, `requests` and `cleanup`. Disposal removes the handlers, and then waits until the client has closed each connection that the close closed. Write `await using`, or `await interception.cleanup()`: the handle has no `Symbol.dispose`, so `using` does not compile.
+`new Msw().intercept(...handlers)` adds the handlers to the msw network of this process, and returns an interception. The handle has `server`, `requests` and `cleanup`. Disposal removes the handlers, and then waits until the client has closed each connection that the close closed. The disposal of the last open interception of the process first waits until each socket of the process that is connecting has connected or closed, so a request that starts in the same turn gets its answer or its error ([ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md)). Write `await using`, or `await interception.cleanup()`: the handle has no `Symbol.dispose`, so `using` does not compile.
 
 ```ts
 import { HttpResponse, http } from 'msw';
@@ -1132,6 +1132,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0054](./docs/adr/0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md): a SQL Server database creates a login with no permission, and the login's disposal ends its sessions before it drops it.
 - [ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md): a test clock moves on its own only while its test is idle, and only to its next timer (superseded by ADR 0056).
 - [ADR 0056](./docs/adr/0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md): a test clock moves only when its test steps it, and settles its attached targets before each move.
+- [ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md): the last interception's disposal waits until each socket of the process has connected or closed.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

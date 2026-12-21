@@ -30,7 +30,7 @@ export interface MswInterception extends AsyncDisposable {
   server: MswServer;
   /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception to a host that is not a loopback host or a published port of a testbed of this process (#6881, #7116, #7333). */
   requests: Request[];
-  /** Close the interception, and wait until each connection that the close closed has closed. Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
+  /** Close the interception, and wait until each connection that the close closed has closed. The close of the last open interception of the process first waits until no socket of the process is connecting (ADR 0057). Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;
 }
 
@@ -149,6 +149,17 @@ class OpenHandlers extends HandlersController {
   protected setState(): void {}
 }
 
+/** Settles once the socket has emitted `connect` or `close`. */
+function connectedOrClosed(socket: Socket): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const settle = () => {
+    socket.off('connect', settle).off('close', settle);
+    resolve();
+  };
+  socket.once('connect', settle).once('close', settle);
+  return promise;
+}
+
 /** The open interceptions of the process, and the one msw network that answers with their handlers. */
 class Interceptions {
   static #process: Interceptions | undefined;
@@ -161,6 +172,8 @@ class Interceptions {
 
   readonly #open: Open[] = [];
   readonly #network: MswNetwork;
+  /** Each socket of the process, from the first acquisition on, that has not emitted `close` yet. */
+  readonly #sockets = new Set<Socket>();
 
   private constructor() {
     this.#network = defineNetwork({
@@ -194,10 +207,27 @@ class Interceptions {
     }
   }
 
+  /**
+   * The close of the last open interception disables the network only once no
+   * socket of the process is connecting: since @mswjs/interceptors 0.45.13,
+   * the disable destroys with no error each socket that the interceptor has
+   * not decided yet, and a fetch on such a socket never settles (ADR 0057).
+   * A socket can start to connect during the wait, so the check runs again
+   * until it finds none, and the disable follows it in the same turn.
+   */
   async remove(interception: Open) {
     this.#open.splice(this.#open.indexOf(interception), 1);
-    if (this.#open.length === 0) {
-      await this.#network.disable();
+    while (this.#open.length === 0) {
+      const connecting = [...this.#sockets].filter(
+        (socket) => socket.connecting && !socket.destroyed,
+      );
+      if (connecting.length === 0) {
+        if (this.#network.readyState === NetworkReadyState.ENABLED) {
+          this.#network.disable();
+        }
+        return;
+      }
+      await Promise.all(connecting.map(connectedOrClosed));
     }
   }
 
@@ -243,7 +273,10 @@ class Interceptions {
         }
       },
     );
-    for (const { sockets } of this.#open) {
+    for (const sockets of [
+      this.#sockets,
+      ...this.#open.map((open) => open.sockets),
+    ]) {
       sockets.add(socket);
       socket.once('close', () => {
         sockets.delete(socket);

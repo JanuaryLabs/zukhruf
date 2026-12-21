@@ -4,7 +4,6 @@ import * as nodeHttp from 'node:http';
 import { connect, createServer } from 'node:net';
 import { basename, join } from 'node:path';
 import { text } from 'node:stream/consumers';
-import { test } from 'node:test';
 import * as tls from 'node:tls';
 
 import { HttpResponse, http, passthrough } from 'msw';
@@ -12,6 +11,7 @@ import { HttpResponse, http, passthrough } from 'msw';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
+import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Postgres } from '../databases/postgres.ts';
@@ -929,6 +929,113 @@ test('a connection to an address that is not a loopback address, started in the 
     const [error] = await once(later, 'error');
 
     assert.equal(error.code, 'ERR_IP_BLOCKED');
+  `);
+});
+
+void test.each(
+  [
+    {
+      client: 'fetch',
+      send: 'fetch(url).then((response) => response.text())',
+    },
+    {
+      client: 'http.get',
+      send: "new Promise((resolve, reject) => { get(url, (response) => { resolve(text(response)); }).once('error', reject); })",
+    },
+  ],
+  ({ client, send }) =>
+    test(`a request of ${client} to a loopback server, started in the same turn as the disposal of the last open interception, gets the answer of the server`, async () => {
+      await inChild(`
+    const { get } = await import('node:http');
+    const { text } = await import('node:stream/consumers');
+    const { TcpEndpoint } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net'))});
+    const { HttpServer } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net/http'))});
+    await using local = await new HttpServer((request, response) => {
+      response.end('local ' + request.url);
+    }).serve(new TcpEndpoint());
+    const url = local.origin + '/health';
+    const interception = new Msw().intercept(
+      http.all(local.origin + '/*', () => passthrough()),
+    );
+
+    const sent = ${send};
+    await interception.cleanup();
+
+    assert.equal(await sent, 'local /health');
+  `);
+    }),
+);
+
+test('a request started while the disposal of the last open interception waits for a connect gets the answer of the server', async () => {
+  await inChild(`
+    const { get } = await import('node:http');
+    const { text } = await import('node:stream/consumers');
+    const { TcpEndpoint } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net'))});
+    const { HttpServer } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net/http'))});
+    await using local = await new HttpServer((request, response) => {
+      response.end('local ' + request.url);
+    }).serve(new TcpEndpoint());
+    const interception = new Msw().intercept(
+      http.all(local.origin + '/*', () => passthrough()),
+    );
+    const during = Promise.withResolvers();
+    const before = new Promise((resolve, reject) => {
+      get(local.origin + '/before', (response) => { resolve(text(response)); })
+        .once('socket', (socket) => {
+          socket.once('connect', () => {
+            during.resolve(fetch(local.origin + '/during').then((response) => response.text()));
+          });
+        })
+        .once('error', reject);
+    });
+
+    await interception.cleanup();
+
+    assert.deepEqual(await Promise.all([before, during.promise]), ['local /before', 'local /during']);
+  `);
+});
+
+test('an interception opened while the disposal of the last one waits for a connect keeps the network intercepted, so its handler answers', async () => {
+  await inChild(`
+    const { TcpEndpoint } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net'))});
+    const { HttpServer } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net/http'))});
+    await using local = await new HttpServer((request, response) => {
+      response.end('local ' + request.url);
+    }).serve(new TcpEndpoint());
+    const first = new Msw().intercept(
+      http.all(local.origin + '/*', () => passthrough()),
+    );
+    const sent = fetch(local.origin + '/health').then((response) => response.text());
+    const closed = first.cleanup();
+
+    await using _second = new Msw().intercept(
+      http.get('https://api.example.invalid/user', () => HttpResponse.json({ id: 1 })),
+    );
+    await closed;
+    const response = await fetch('https://api.example.invalid/user');
+
+    assert.deepEqual(await response.json(), { id: 1 });
+    assert.equal(await sent, 'local /health');
+  `);
+});
+
+test('two disposals that wait for the same connect both settle, and the request gets the answer of the server', async () => {
+  await inChild(`
+    const { TcpEndpoint } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net'))});
+    const { HttpServer } = await import(${JSON.stringify(import.meta.resolve('@zukhruf/net/http'))});
+    await using local = await new HttpServer((request, response) => {
+      response.end('local ' + request.url);
+    }).serve(new TcpEndpoint());
+    const first = new Msw().intercept(
+      http.all(local.origin + '/*', () => passthrough()),
+    );
+    const sent = fetch(local.origin + '/health').then((response) => response.text());
+    const closed = first.cleanup();
+
+    const second = new Msw().intercept();
+    await Promise.all([closed, second.cleanup()]);
+
+    assert.equal(await sent, 'local /health');
   `);
 });
 
