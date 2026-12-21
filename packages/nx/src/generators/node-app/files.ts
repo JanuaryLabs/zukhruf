@@ -241,6 +241,24 @@ export default function (router: Hono): void {
 }
 `;
 
+/**
+ * The lines of server.ts that record a crash, above createTerminus. The
+ * generator writes them, and a migration adds them to a server.ts that has
+ * none.
+ */
+export const crashRecord = `// A crash ends the process through the drain of SIGTERM. useExit0 makes
+// terminus exit 0 after the drain, which a supervisor reads as a clean stop,
+// so onShutdown throws the crash and terminus exits 1. useExit0 stays: the
+// image runs node as PID 1, which ignores a SIGTERM that terminus re-raises.
+const crashed = new AbortController();
+`;
+
+/** The terminus option that turns a recorded crash into exit 1. */
+export const onShutdownOption = `async onShutdown() {
+    crashed.signal.throwIfAborted();
+  },
+`;
+
 export const serverTs = `#!/usr/bin/env tsx
 // @nx-target-name: serve
 import './startup.ts';
@@ -265,6 +283,7 @@ const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   });
 });
 
+${crashRecord}
 // terminus answers /healthz before Hono sees the request and turns SIGTERM
 // into a drained shutdown.
 createTerminus(server, {
@@ -273,16 +292,18 @@ createTerminus(server, {
     log.info({ event: 'server.shutdown.started' });
     await flushLogs();
   },
-  useExit0: true,
+  ${onShutdownOption}  useExit0: true,
 });
 
 process.on('uncaughtException', (error) => {
   log.error({ event: 'server.uncaught-exception', error });
+  crashed.abort(error);
   process.kill(process.pid, 'SIGTERM');
 });
 
 process.on('unhandledRejection', (reason) => {
   log.error({ event: 'server.unhandled-rejection', error: reason });
+  crashed.abort(reason);
   process.kill(process.pid, 'SIGTERM');
 });
 `;

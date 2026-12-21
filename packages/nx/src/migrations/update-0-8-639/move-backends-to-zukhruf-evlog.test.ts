@@ -11,6 +11,7 @@ import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { captureLogs } from '../../testing/logger.ts';
+import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import {
   answeringRouteImport,
   answeringRouteStep,
@@ -98,6 +99,8 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   const tree = await beforeEvlog(backendAlone);
 
   const logs = await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  // The migration of 0.8.680 then brings the crash record of server.ts.
+  await captureLogs(() => exit1AfterACrash(tree));
 
   for (const path of [
     ...sources,
@@ -121,6 +124,8 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
   const tree = await beforeEvlog(fullStack);
 
   await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  // The migration of 0.8.680 then brings the crash record of server.ts.
+  await captureLogs(() => exit1AfterACrash(tree));
 
   for (const path of [...sources, uiRoutePath]) {
     assert.equal(read(tree, path), read(expected, path), path);

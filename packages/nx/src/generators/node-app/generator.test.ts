@@ -48,6 +48,27 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
   assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
 });
 
+test('a crash ends the server through the drain of terminus and exits 1: each crash handler records it, and onShutdown throws it', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
+  assert.match(server, /^const crashed = new AbortController\(\);$/m);
+  assert.match(
+    server,
+    /async onShutdown\(\) \{\n {4}crashed\.signal\.throwIfAborted\(\);\n {2}\},\n {2}useExit0: true,/,
+  );
+  assert.match(
+    server,
+    /process\.on\('uncaughtException', \(error\) => \{\n.*\n {2}crashed\.abort\(error\);\n {2}process\.kill\(process\.pid, 'SIGTERM'\);/,
+  );
+  assert.match(
+    server,
+    /process\.on\('unhandledRejection', \(reason\) => \{\n.*\n {2}crashed\.abort\(reason\);\n {2}process\.kill\(process\.pid, 'SIGTERM'\);/,
+  );
+});
+
 test('the app sends no Server-Timing header: app.ts has no timing() of hono/timing (#6008)', async () => {
   const tree = generatorTree();
 

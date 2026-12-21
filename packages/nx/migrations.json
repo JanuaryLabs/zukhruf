@@ -224,6 +224,11 @@
       "version": "0.8.676",
       "description": "A repo whose nx.json init wrote registers @zukhruf/nx/dataset, as init does now: each project tagged type:dataset gets the dataset target, which checks its folder against its Hugging Face card (#9426, ADR 0037). The entry goes right after the standard plugins before it, as init places it, so the plugins that generators added stay after it; a repo that registers it already keeps its entry where it is.",
       "implementation": "./dist/migrations/update-0-8-676/add-dataset-plugin.js"
+    },
+    "exit-1-after-a-crash": {
+      "version": "0.8.680",
+      "description": "The server.ts of node-app set useExit0: true on terminus and its crash handlers sent SIGTERM to the process, so after an uncaught exception or an unhandled rejection terminus drained and called process.exit(0), and a supervisor (Docker's restart on-failure) saw a clean stop. In each backend that node-app wrote (a project with sdk-it.config.ts), a src/server.ts whose top-level createTerminus(server, { …, useExit0: true }) has no onShutdown gets what node-app writes now: const crashed = new AbortController() above it, an onShutdown option that calls crashed.signal.throwIfAborted(), so terminus exits 1 after the drain, and crashed.abort(<error>) before the process.kill(process.pid, 'SIGTERM') of the uncaughtException and unhandledRejection handlers. useExit0 stays, since the image runs node as PID 1, which ignores a re-raised SIGTERM. A file with an onShutdown of its own, or one that lost the shape node-app wrote (a crash handler without that kill, a second createTerminus, a name crashed already), stays as it is and is logged with its line.",
+      "implementation": "./dist/migrations/update-0-8-680/exit-1-after-a-crash.js"
     }
   },
   "packageJsonUpdates": {
