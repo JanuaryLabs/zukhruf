@@ -211,6 +211,24 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
+  // A migration returns what the user must do as { nextSteps }, which Nx
+  // prints after the whole run; the logger of @nx/devkit prints in the middle
+  // of it, and a test reads it only through a fake of the process-wide logger
+  // (#8550).
+  {
+    files: ['packages/nx/src/migrations/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "ImportDeclaration[source.value='@nx/devkit'] > ImportSpecifier[imported.name='logger']",
+          message:
+            'Return the message as { nextSteps } from the migration: Nx prints it after the run, and its test asserts the returned value (#8550).',
+        },
+      ],
+    },
+  },
   // pg-pool's end() resolves before the sockets of its clients close, so the
   // FORCE drop of a test database can end a session the pool still owns
   // (#3305). A pool of a Postgres handle of @zukhruf/testing, or of its
