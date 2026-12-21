@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.681",
+      "version": "0.8.682",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -231,14 +231,14 @@
       "implementation": "./dist/migrations/update-0-8-680/exit-1-after-a-crash.js"
     },
     "move-backends-to-sdk-it-0-53-43": {
-      "version": "0.8.681",
-      "description": "node-app writes @sdk-it/* 0.53.43, whose packages peer on @typescript/native ~7.1.2 (#9477), and the packageJsonUpdates entry of 0.8.681 moves @sdk-it/cli, @sdk-it/hono and @sdk-it/openapi in the root package.json. node-app pins @sdk-it/hono in the backend alone, so in each backend that node-app wrote (a project with sdk-it.config.ts) a declared @sdk-it/hono below node-app's pin moves to it, in its section and never down; a value that names no version, such as workspace:*, stays. sdk-it ships no migration after 0.53.15, so no route changes. Each move is logged.",
-      "implementation": "./dist/migrations/update-0-8-681/move-backends-to-sdk-it-0-53-43.js"
+      "version": "0.8.682",
+      "description": "node-app writes @sdk-it/* 0.53.43, whose packages peer on @typescript/native ~7.1.2 (#9477), and the packageJsonUpdates entry of 0.8.682 moves @sdk-it/cli, @sdk-it/hono and @sdk-it/openapi in the root package.json. node-app pins @sdk-it/hono in the backend alone, so in each backend that node-app wrote (a project with sdk-it.config.ts) a declared @sdk-it/hono below node-app's pin moves to it, in its section and never down; a value that names no version, such as workspace:*, stays. sdk-it ships no migration after 0.53.15, so no route changes. Each move is logged.",
+      "implementation": "./dist/migrations/update-0-8-682/move-backends-to-sdk-it-0-53-43.js"
     },
     "move-typescript-native-to-7-1": {
-      "version": "0.8.681",
+      "version": "0.8.682",
       "description": "init writes TypeScript 7.1, @typescript/native npm:typescript@7.1.2, which the @sdk-it packages of node-app peer on (#9477). A packageJsonUpdates entry cannot move the alias: nx migrate writes its plain version, and npm cannot fetch @typescript/native@7.1.2 (ADR 0017 decision 9). In the root package.json and in each project's package.json that declares @typescript/native, a version below npm:typescript@7.1.2 moves to it, in its section and never down (npm:typescript@7.0.2 and npm:typescript@7.1.1-rc move; npm:typescript@~7.1.2 stays); a manifest that does not declare it is not given it. The typescript alias (npm:@typescript/typescript6@6.0.2, the TypeScript 6 API of typescript-eslint and Nx) stays: 6.0.2 is its newest. 7.1 removes no tsconfig option. Each move is logged, with the steps after it: npm install, then what TypeScript 7.1 reports, such as an exported destructuring, which 7.1 keeps as a binding pattern in the .d.ts and API Extractor fails on.",
-      "implementation": "./dist/migrations/update-0-8-681/move-typescript-native-to-7-1.js"
+      "implementation": "./dist/migrations/update-0-8-682/move-typescript-native-to-7-1.js"
     }
   },
   "packageJsonUpdates": {
@@ -438,8 +438,8 @@
         }
       }
     },
-    "0.8.681": {
-      "version": "0.8.681",
+    "0.8.682": {
+      "version": "0.8.682",
       "packages": {
         "@sdk-it/cli": {
           "version": "0.53.43",
