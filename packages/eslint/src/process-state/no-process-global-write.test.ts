@@ -11,7 +11,7 @@ const RULE: RuleUnderTest = {
   configs: ['zukhruf/base'],
   lib: ['dom', 'es2024'],
   message:
-    /^console is one object for the whole process: .* in a test, use t\.mock\.method\(console, …\)/,
+    /^(?!.*t\.mock\.method)console is one object for the whole process: .* in a test, run the code in a child process and read its real stdout or stderr, or give the code a logger/,
 };
 
 // Each test starts processes of its own over a workspace of its own, so the

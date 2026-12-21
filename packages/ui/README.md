@@ -315,13 +315,16 @@ import { test } from 'node:test';
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { createClock } from '@sinonjs/fake-timers';
+import { act, createElement } from 'react';
+
+// React reads whether it runs in a test from this global: set once, for every
+// test of the module.
+Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
 test('while loading, the spinner shows only after the delay, and each new load waits for the delay again', async () => {
   // Arrange
   GlobalRegistrator.register();
   try {
-    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-    const { act, createElement } = await import('react');
     const { createRoot } = await import('react-dom/client');
     const { ClockProvider, TheButton } = await import('@zukhruf/ui');
     const clock = createClock();
@@ -375,7 +378,6 @@ test('while loading, the spinner shows only after the delay, and each new load w
       await act(async () => root.unmount());
     }
   } finally {
-    Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     await GlobalRegistrator.unregister();
   }
 });
