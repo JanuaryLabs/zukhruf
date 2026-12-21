@@ -17,6 +17,7 @@ export class Msw {
 // @public (undocumented)
 export interface MswInterception extends AsyncDisposable {
     cleanup: () => Promise<void>;
+    readonly preload: URL;
     requests: Request[];
     server: MswServer;
 }

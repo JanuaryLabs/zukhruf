@@ -16,6 +16,7 @@ import {
 } from 'msw/experimental';
 
 import { engineEndpoints, publishedPorts } from '../docker/published-ports.ts';
+import { ChannelSource } from './channel.ts';
 
 type MswNetwork = NetworkApi<[InterceptorSource]>;
 
@@ -30,6 +31,8 @@ export interface MswInterception extends AsyncDisposable {
   server: MswServer;
   /** A clone of each request of its scope while it is open, in the order of arrival: the requests of the async context that opened it, and of a context made before any interception to a host that is not a loopback host or a published port of a testbed of this process (#6881, #7116, #7333). */
   requests: Request[];
+  /** The URL of a preload for a child process. Give `preload.href` to the `--import` flag of a Node.js child, or put it in its `NODE_OPTIONS`. In the child, each HTTP request of `fetch`, `node:http`, `node:https` and undici goes to this interception: only its handlers answer it, `requests` records it, and a request that no handler answers fails in the child with a network error. A response body comes to the child chunk by chunk. After the close of the interception, each request of the child fails with a network error. The child gets no WebSocket connection (ADR 0058). */
+  readonly preload: URL;
   /** Close the interception, and wait until each connection that the close closed has closed. The close of the last open interception of the process first waits until no socket of the process is connecting (ADR 0057). Rejects with a `NetConnectNotAllowedError` when the interception refused a connection. */
   cleanup: () => Promise<void>;
 }
@@ -291,14 +294,19 @@ class Interceptions {
   }
 }
 
-/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host, or to a `host:port` that a `DockerTestbed` of this process published, from a context that opened none (#7116, #7333). Each connection to an address that is not a loopback address fails from the first acquisition on, except to a port that a `DockerTestbed` of this process published there for a server, and to the SSH endpoint of the engine of such a testbed. */
+/** Each acquisition adds its handlers to the msw network of the process. The network answers a request with the handlers of the open interceptions of its async context and fails each request that none of them answers; a request whose own interceptions are all closed passes through (#6881), and so does a request to a loopback host, or to a `host:port` that a `DockerTestbed` of this process published, from a context that opened none (#7116, #7333). Each connection to an address that is not a loopback address fails from the first acquisition on, except to a port that a `DockerTestbed` of this process published there for a server, and to the SSH endpoint of the engine of such a testbed. A child process that loads the `preload` of an interception sends each of its requests to that interception, and only the handlers of that interception answer them (ADR 0058). */
 export class Msw {
   intercept(...initialHandlers: AnyHandler[]): MswInterception {
     const handlers = new InMemoryHandlersController(initialHandlers);
+    // The requests of this process come from the network of the process; the requests of a child process come over the channel (ADR 0058).
+    const channel = new ChannelSource();
     const server = defineNetwork({
-      sources: [new InterceptorSource({ interceptors: [] })],
+      sources: [channel],
       handlers,
+      onUnhandledFrame: 'error',
+      context: { quiet: true },
     });
+    server.enable();
     const requests: Request[] = [];
     server.events.on('request:start', ({ request }) => {
       requests.push(request.clone());
@@ -318,7 +326,7 @@ export class Msw {
         (socket) => !socket.destroyed,
       );
       await interceptions.remove(interception);
-      await handlers.dispose();
+      await server.disable();
       await Promise.all(
         live
           .filter(
@@ -337,6 +345,12 @@ export class Msw {
     });
     const cleanup = () => owned.disposeAsync();
 
-    return { server, requests, cleanup, [Symbol.asyncDispose]: cleanup };
+    return {
+      server,
+      requests,
+      preload: channel.preload,
+      cleanup,
+      [Symbol.asyncDispose]: cleanup,
+    };
   }
 }

@@ -1,0 +1,81 @@
+/** The head of a request of a child process: the first line of the body of its channel request. The body of the request follows the line. */
+export interface RequestHead {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: [string, string][];
+  /** `false` when the request has no body, as a `GET` has none. */
+  readonly body: boolean;
+}
+
+/** The answer of the interception to a request of a child process: the first line of the body of the channel response. The body of the response follows the line. */
+export type AnswerHead =
+  | {
+      readonly kind: 'response';
+      readonly status: number;
+      readonly statusText: string;
+      readonly headers: [string, string][];
+      /** `false` when the response has no body, as a 204 has none: a `Response` with a null-body status cannot take a stream. */
+      readonly body: boolean;
+    }
+  | {
+      /** A handler gave `passthrough()`: the child sends the request to the network itself. */
+      readonly kind: 'passthrough';
+    };
+
+/** The channel response status that refuses a request: the child fails the request with a network error. */
+export const refusal = 502;
+
+const newline = 0x0a;
+
+/** The bytes of the head line. */
+export function headLine(head: RequestHead | AnswerHead): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(head)}\n`);
+}
+
+/** The bytes of the head line, then each chunk of the body as it arrives. */
+export async function* withHead(
+  head: RequestHead | AnswerHead,
+  body: AsyncIterable<Uint8Array> | null,
+): AsyncGenerator<Uint8Array> {
+  yield headLine(head);
+  if (body !== null) yield* body;
+}
+
+/** Reads the head line of a channel body. Gives the head, and a stream of the body after the line that gives each chunk as it arrives. */
+export async function readHead<Head extends RequestHead | AnswerHead>(
+  body: AsyncIterable<Uint8Array>,
+): Promise<[Head, ReadableStream<Uint8Array>]> {
+  const chunks = body[Symbol.asyncIterator]();
+  let read = new Uint8Array();
+  for (;;) {
+    const end = read.indexOf(newline);
+    if (end !== -1) {
+      const head: Head = JSON.parse(
+        new TextDecoder().decode(read.subarray(0, end)),
+      );
+      const after = read.subarray(end + 1);
+      const rest = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (after.length > 0) controller.enqueue(after);
+        },
+        async pull(controller) {
+          const chunk = await chunks.next();
+          if (chunk.done === true) controller.close();
+          else controller.enqueue(chunk.value);
+        },
+        // A cancel before the first read also ends the channel body, so its connection does not stay busy.
+        async cancel() {
+          await chunks.return?.();
+        },
+      });
+      return [head, rest];
+    }
+    const chunk = await chunks.next();
+    if (chunk.done === true) {
+      throw new Error(
+        'The channel body ended before the end of its head line.',
+      );
+    }
+    read = Buffer.concat([read, chunk.value]);
+  }
+}

@@ -631,7 +631,7 @@ A call with no name does not compile. [ADR 0018](./docs/adr/0018-a-preload-is-a-
 
 ## Intercepted requests
 
-`new Msw().intercept(...handlers)` adds the handlers to the msw network of this process, and returns an interception. The handle has `server`, `requests` and `cleanup`. Disposal removes the handlers, and then waits until the client has closed each connection that the close closed. The disposal of the last open interception of the process first waits until each socket of the process that is connecting has connected or closed, so a request that starts in the same turn gets its answer or its error ([ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md)). Write `await using`, or `await interception.cleanup()`: the handle has no `Symbol.dispose`, so `using` does not compile.
+`new Msw().intercept(...handlers)` adds the handlers to the msw network of this process, and returns an interception. The handle has `server`, `requests`, `preload` and `cleanup`. Disposal removes the handlers, and then waits until the client has closed each connection that the close closed. The disposal of the last open interception of the process first waits until each socket of the process that is connecting has connected or closed, so a request that starts in the same turn gets its answer or its error ([ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md)). Write `await using`, or `await interception.cleanup()`: the handle has no `Symbol.dispose`, so `using` does not compile.
 
 ```ts
 import { HttpResponse, http } from 'msw';
@@ -684,6 +684,47 @@ await using interception = msw.intercept(
 Do not use a catch-all handler, such as `http.all('*', …)`, that returns nothing for some requests. msw then sends each of those requests to the network, and the strict strategy has no effect. msw 3.0.2 does this.
 
 `fetch` keeps each connection in its pool and clears the timer of the connection only when the connection emits `close`, a few turns after the network stops. In a test that fakes `setTimeout` with `t.mock.timers`, that timer comes from the fake. If the clear runs after node:test resets the fake timers, Node 26 removes a timer of the next test that fakes them. Thus the disposal waits for those `close` events ([ADR 0028](./docs/adr/0028-an-interceptions-disposal-waits-until-the-client-has-closed-each-connection-that-the-server-closed.md)). It does not close a passthrough connection, which the local server closes.
+
+### Intercept the requests of a child process
+
+The network of an interception sees only the requests of the test process. A test that starts the app in a Node.js child process gives the child `interception.preload` with `--import`. The preload sends each HTTP request of the child to the interception: `fetch`, `node:http`, `node:https` and npm undici.
+
+```ts
+import { HttpResponse, http } from 'msw';
+
+import { Command } from '@zukhruf/process';
+import { Msw } from '@zukhruf/testing/msw';
+
+test('the app sends the token', async (t) => {
+  await using interception = new Msw().intercept(
+    http.get('https://api.example.com/user', () =>
+      HttpResponse.json({ id: 1 }),
+    ),
+  );
+  const run = await new Command(
+    process.execPath,
+    ['--import', interception.preload.href, 'app.ts'],
+    { env: process.env, clock: globalThis },
+  ).run();
+  t.assert.equal(run.exitCode, 0);
+  t.assert.equal(
+    interception.requests[0].headers.get('authorization'),
+    'Bearer token',
+  );
+});
+```
+
+- Only the handlers of this interception answer a request of the child. Another interception that is open at the same time does not answer it.
+- `requests` and `server.events` record each request of the child, as they record a request of the test.
+- The interception is strict for the child too. A request of the child that no handler answers fails in the child with a network error (`fetch` rejects with `TypeError: fetch failed`). The test process prints the msw error and emits `request:unhandled`.
+- A handler that throws also fails the request of the child with a network error. In the test process, the same handler gives a 500 response.
+- The child gets the body of a response chunk by chunk, as the handler writes it. Thus a stream of server-sent events reaches the child event by event.
+- After the disposal of the interception, each request of the child fails with a network error. The disposal closes each connection of the channel, also one that still streams a body.
+- The child gets no WebSocket connection: each one fails.
+- The guard of this process does not reach the child. A passthrough handler sends a request of the child to the network from the child.
+- The preload URL holds the path of a socket and a token. Give it to one child, or put `--import=<preload URL>` in `NODE_OPTIONS` to reach each Node.js process that the child starts with its environment.
+
+The preload sends each request over a Unix socket (a named pipe on Windows) of the interception, as an HTTP request ([ADR 0058](./docs/adr/0058-an-interception-gives-a-child-process-a-preload-that-sends-each-request-of-the-child-to-the-interception.md)).
 
 The driver is msw 3 (`msw ^3.0.7`, with its experimental `msw/experimental` API) and `@mswjs/interceptors` `^0.45.12`. msw needs Node.js 22.12 or later. Install both next to this package.
 
@@ -1035,6 +1076,7 @@ type MswServer = Pick<
 interface MswInterception extends AsyncDisposable {
   server: MswServer;
   requests: Request[];
+  readonly preload: URL;
   cleanup: () => Promise<void>;
 }
 class NetConnectNotAllowedError extends Error {
@@ -1072,10 +1114,6 @@ function notInstalled(...packages: [string, ...string[]]): string;
 ```
 
 ## Documentation
-
-**Recipes**
-
-- [Intercept the requests of a child process](./docs/recipes/intercept-the-requests-of-a-child-process.md)
 
 **Decisions**: the [architecture decision records](./docs/adr) tell why the design is as it is.
 
@@ -1133,6 +1171,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0055](./docs/adr/0055-a-test-clock-moves-on-its-own-only-while-its-test-is-idle-and-only-to-its-next-timer.md): a test clock moves on its own only while its test is idle, and only to its next timer (superseded by ADR 0056).
 - [ADR 0056](./docs/adr/0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md): a test clock moves only when its test steps it, and settles its attached targets before each move.
 - [ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md): the last interception's disposal waits until each socket of the process has connected or closed.
+- [ADR 0058](./docs/adr/0058-an-interception-gives-a-child-process-a-preload-that-sends-each-request-of-the-child-to-the-interception.md): an interception gives a child process a preload that sends each request of the child to the interception.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 
