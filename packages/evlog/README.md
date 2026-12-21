@@ -256,15 +256,15 @@ Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 u
 
 ## Who uses it
 
-| Consumer                                                      | How                                                                                                             | Record                            |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines                        | #6701                             |
-| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                           | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                                     | text2sql #6707                    |
-| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`; `createSentryIssuesDrain()` next | semantic-layer #9519              |
-| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                                     | virtual-care #6713                |
-| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()`            | #6702, #6704, #6714, #6715, #6703 |
-| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                                  | agent-plugin #9019                |
+| Consumer                                                      | How                                                                                                        | Record                            |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines                   | #6701                             |
+| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                      | meddit #9017                      |
+| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                                | text2sql #6707                    |
+| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`, `createSentryIssuesDrain()` | semantic-layer #9519              |
+| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                                | virtual-care #6713                |
+| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()`       | #6702, #6704, #6714, #6715, #6703 |
+| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                             | agent-plugin #9019                |
 
 datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
