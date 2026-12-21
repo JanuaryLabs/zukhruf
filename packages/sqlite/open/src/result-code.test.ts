@@ -7,6 +7,9 @@ import { test } from 'node:test';
 
 import {
   SQLITE_BUSY,
+  SQLITE_CONSTRAINT,
+  SQLITE_CONSTRAINT_CHECK,
+  SQLITE_CONSTRAINT_DATATYPE,
   SQLITE_CONSTRAINT_FOREIGNKEY,
   SQLITE_CONSTRAINT_NOTNULL,
   SQLITE_CONSTRAINT_TRIGGER,
@@ -14,9 +17,6 @@ import {
   SQLITE_ERROR,
   sqliteResultCode,
 } from './index.ts';
-
-// SQLite's primary code for every constraint variant.
-const SQLITE_CONSTRAINT = 19;
 
 function thrownBy(run: () => unknown): unknown {
   try {
@@ -57,6 +57,38 @@ test('a UNIQUE index violation reads as the constraint code with its UNIQUE vari
   assert.deepStrictEqual(sqliteResultCode(error), {
     code: SQLITE_CONSTRAINT,
     extendedCode: SQLITE_CONSTRAINT_UNIQUE,
+  });
+});
+
+test('a CHECK constraint violation reads as the constraint code with its CHECK variant', () => {
+  // Arrange
+  using database = new DatabaseSync(':memory:');
+  database.exec('CREATE TABLE item (size INTEGER CHECK (size > 0))');
+
+  // Act
+  const error = thrownBy(() => database.exec('INSERT INTO item VALUES (0)'));
+
+  // Assert
+  assert.deepStrictEqual(sqliteResultCode(error), {
+    code: SQLITE_CONSTRAINT,
+    extendedCode: SQLITE_CONSTRAINT_CHECK,
+  });
+});
+
+test('a STRICT table refusing a value of the wrong type reads as the constraint code with its DATATYPE variant', () => {
+  // Arrange
+  using database = new DatabaseSync(':memory:');
+  database.exec('CREATE TABLE item (size INTEGER) STRICT');
+
+  // Act
+  const error = thrownBy(() =>
+    database.exec("INSERT INTO item VALUES ('large')"),
+  );
+
+  // Assert
+  assert.deepStrictEqual(sqliteResultCode(error), {
+    code: SQLITE_CONSTRAINT,
+    extendedCode: SQLITE_CONSTRAINT_DATATYPE,
   });
 });
 

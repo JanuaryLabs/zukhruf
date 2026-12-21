@@ -66,6 +66,15 @@ export const SQLITE_BUSY = 5;
 export const SQLITE_CANTOPEN = 14;
 
 // @public (undocumented)
+export const SQLITE_CONSTRAINT = 19;
+
+// @public (undocumented)
+export const SQLITE_CONSTRAINT_CHECK = 275;
+
+// @public
+export const SQLITE_CONSTRAINT_DATATYPE = 3091;
+
+// @public (undocumented)
 export const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 
 // @public (undocumented)

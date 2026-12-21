@@ -5,7 +5,9 @@ export const SQLITE_ERROR = 1;
 export const SQLITE_BUSY = 5;
 export const SQLITE_READONLY = 8;
 export const SQLITE_CANTOPEN = 14;
+export const SQLITE_CONSTRAINT = 19;
 export const SQLITE_NOTADB = 26;
+export const SQLITE_CONSTRAINT_CHECK = 275;
 export const SQLITE_CONSTRAINT_FOREIGNKEY = 787;
 export const SQLITE_CONSTRAINT_NOTNULL = 1299;
 export const SQLITE_READONLY_DIRECTORY = 1544;
@@ -17,6 +19,8 @@ export const SQLITE_READONLY_DIRECTORY = 1544;
  */
 export const SQLITE_CONSTRAINT_TRIGGER = 1811;
 export const SQLITE_CONSTRAINT_UNIQUE = 2067;
+/** A STRICT table refused a value of the wrong type for its column. */
+export const SQLITE_CONSTRAINT_DATATYPE = 3091;
 
 /**
  * The result code of a SQLite error in its two parts, as go-sqlite3 names
