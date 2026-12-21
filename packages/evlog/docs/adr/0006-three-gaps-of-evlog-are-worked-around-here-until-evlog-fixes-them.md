@@ -1,5 +1,7 @@
 # Three gaps of evlog are worked around here until evlog fixes them
 
+Superseded in part on 2026-12-21 for a fourth gap. evlog's Sentry adapter cannot send issues without sending every event as a log too, so `createSentryIssuesDrain()` of `@zukhruf/evlog/sentry` sends them alone ([ADR 0011](./0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md)).
+
 Superseded in part on 2026-12-21 (#9489) for gap 2. The plugin `error-fields` copies each own scalar field of any error and of its causes, not a list of Node keys, on request events and `withWideEvent()` events; a bare event still loses them ([ADR 0010](./0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md)).
 
 Superseded in part on 2026-12-17 (#6717) for gap 1. `eventFields()` sets the fields on request events and `withWideEvent()` events. No workaround gives them to a bare event: it waits for backlog #9041 ([ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).

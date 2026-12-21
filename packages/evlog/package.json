@@ -55,6 +55,12 @@
       "types": "./dist/opentelemetry/index.d.ts",
       "import": "./dist/opentelemetry/index.js",
       "default": "./dist/opentelemetry/index.js"
+    },
+    "./sentry": {
+      "@zukhruf/source": "./src/sentry/index.ts",
+      "types": "./dist/sentry/index.d.ts",
+      "import": "./dist/sentry/index.js",
+      "default": "./dist/sentry/index.js"
     }
   },
   "files": [
@@ -64,6 +70,7 @@
     "!**/*.test.*"
   ],
   "dependencies": {
+    "@sentry/core": "^11.29.0",
     "@zukhruf/async": "*"
   },
   "devDependencies": {

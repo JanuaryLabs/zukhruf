@@ -62,6 +62,10 @@ _Avoid_: Cloud sink
 The dotted keys of a wide event that may leave the machine through one remote sink. `AllowedFields`, the `allowedFields` option of `RemoteSink`.
 _Avoid_: Allow-list, keep keys (the collector's word for the same list)
 
+**Issue**:
+An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol error tracker as one Sentry error event, which the tracker groups with the same errors. `createSentryIssuesDrain()` sends issues and nothing else. Sentry's term. ADR 0011.
+_Avoid_: Error log (the event is not a log line), exception (Sentry's word for the error inside the event)
+
 **Dropped batch**:
 A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. Each sink reports its own with `LogsDroppedWarning`. A `RemoteSink` with `recordDropsIn` also writes it into a `FileSink` (`recordDrop()`).
 _Avoid_: Lost logs, undelivered

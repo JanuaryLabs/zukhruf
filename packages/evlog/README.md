@@ -103,12 +103,11 @@ An app adds its own paths in its config. evlog concatenates `redact.paths` and `
 
 ## Send events to a log store
 
-Each sink is one evlog drain plugin: `FileSink` for the file on the machine, and `RemoteSink` for one of evlog's own adapters. The package writes no adapter of its own, except the one that evlog does not have ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
+Each sink is one evlog drain plugin: `FileSink` for the file on the machine, and `RemoteSink` for one of evlog's own adapters. The package writes no adapter of its own, except where evlog has none or its own cannot do the job ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
 
 ```ts
 import { createBetterStackDrain } from 'evlog/better-stack';
 import { createOTLPDrain } from 'evlog/otlp';
-import { createSentryDrain } from 'evlog/sentry';
 
 import {
   AllowedFields,
@@ -116,6 +115,7 @@ import {
   RemoteSink,
   eventFields,
 } from '@zukhruf/evlog';
+import { createSentryIssuesDrain } from '@zukhruf/evlog/sentry';
 
 const file = new FileSink({
   directory: process.env.LOG_DIR,
@@ -136,7 +136,10 @@ const otlp = new RemoteSink(
   },
 );
 const betterStack = new RemoteSink('better-stack', createBetterStackDrain());
-const sentry = new RemoteSink('sentry', createSentryDrain({ issues: true }));
+const sentry = new RemoteSink(
+  'sentry-issues',
+  createSentryIssuesDrain({ dsn: process.env.SENTRY_DSN }),
+);
 
 const plugins = [
   eventFields({ component: 'api' }),
@@ -146,6 +149,8 @@ const plugins = [
   sentry.plugin(),
 ];
 ```
+
+The logs go to Better Stack through `evlog/better-stack`, and the issues to a Sentry-protocol error tracker, such as Better Stack error tracking, through `createSentryIssuesDrain()`: it sends each `error` or `fatal` event without a 4xx status as one Sentry error event, and no log ([ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md)). An event that Sentry refuses or rate-limits, or whose request fails, is not sent again, as in Sentry's SDKs: the sink reports it as dropped.
 
 `eventFields(fields)` is the enricher plugin `event-fields`. It sets the fields on each request event and each `withWideEvent()` event. A bare `log.info()` event does not get them until evlog fixes that upstream (backlog #9041). No sink adds them, because a sink does not know the content of an event.
 
@@ -225,13 +230,14 @@ A library that logs declares `evlog` as a peer dependency of the host's major ve
 
 ## Workarounds until evlog fixes them
 
-Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
+Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 until the upstream work is merged ([ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md)); the fourth row was added on 2026-12-21 ([ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md)). When evlog ships a fix, the package removes its workaround and keeps its own API.
 
 | Gap in evlog 2.40.1                                                                                                                                                                                                                                                                                                                             | Evidence                                              | Workaround here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An event of a bare `log.info()` runs no plugin, and `env` holds only 5 fixed fields. A field such as `component` cannot reach every event.                                                                                                                                                                                                      | `audit-*.mjs:769-780, 872-913`                        | `eventFields(fields)` sets the fields in an enricher, on request events and `withWideEvent()` events. A bare `log.*` event gets no workaround: it waits for the fix in evlog (backlog #9041; [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).                                                                                                                                                                                                                                                                              |
 | The error serializer keeps a fixed list of keys, so the own fields of an error (`errno` and `syscall` of Node, `number` and `state` of SQL Server, an app's own) and the members of an `AggregateError` are lost. A bare `log.*` event runs no `extendLogger`, and `redact.transform` sees only the serialized error; evlog 2.41.0 is the same. | `serialize-error-*.mjs:5-16`, `audit-*.mjs:1322-1323` | `serverPreset()` holds the `extendLogger` plugin `error-fields`, which copies each own field of the error whose value is a scalar or an array of scalars, the members of an `AggregateError`, and the same fields of up to 5 causes, before evlog serializes the error. Redaction runs over them. A bare `log.error()` still loses them: it waits for the fix in evlog (backlog #9041; [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md)).                                                                                                            |
 | evlog has no adapter for Google Cloud Logging.                                                                                                                                                                                                                                                                                                  | `dist/adapters/` lists no such adapter                | `createCloudLoggingDrain({ projectId, stream? })` of `@zukhruf/evlog/google-cloud` writes Cloud Logging's structured JSON lines (`severity`, `time` from evlog's `timestamp`, `logging.googleapis.com/trace`, `logging.googleapis.com/spanId`) to `stream`, `process.stdout` by default. `projectId` is required: Cloud Logging links a line to its trace only through the trace's resource name, `projects/<projectId>/traces/<trace id>`. Set evlog's `silent: true` with it, as evlog documents for platforms that read stdout, so evlog's own console line does not write each event twice. |
+| `createSentryDrain({ issues: true })` sends every event as a Sentry log item before it sends the issues, and has no option to send the issues alone. A Sentry-protocol tracker beside a log store stores each log twice; on Better Stack, even when the application is linked to the log source (probed 2026-12-21).                            | `sentry.mjs:439-471`                                  | `createSentryIssuesDrain({ dsn })` of `@zukhruf/evlog/sentry` sends each issue as one envelope with one `event` item, made by evlog's `toSentryErrorEvent()`, through `@sentry/core`'s envelope and transport, and no log.                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## Errors
 
@@ -241,7 +247,7 @@ Ezz ruled on 2026-12-17 that the package works around these three gaps of evlog 
 
 ## What the package does not do
 
-- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them.
+- **It has no adapter for a service that evlog covers.** Better Stack, Sentry, OTLP, Axiom, Datadog, Loki and the others are evlog's adapters, and `RemoteSink` takes them. `createSentryIssuesDrain()` stays only until evlog's Sentry adapter can send issues without logs.
 - **It does not set up OpenTelemetry tracing.** The NodeSDK and its instrumentations are traces, not logs; each app starts them.
 - **It has no browser logger.** The browser side is `evlog/browser`.
 - **It does not choose an app's fields that leave the machine.** Each app lists them in its own `AllowedFields`. The package adds only `timestamp`, `level`, `service` and `environment`, and lets an object leave only through its listed scalar keys.
@@ -366,6 +372,10 @@ export function createCloudLoggingDrain(options: {
   projectId: string; // Cloud Logging links a line to its trace only through projects/<projectId>/traces/<trace id>
   stream?: Writable; // process.stdout by default
 }): DrainFn;
+
+// @zukhruf/evlog/sentry: until evlog's Sentry adapter can send issues without logs (ADR 0011);
+// @sentry/core is a dependency; an invalid DSN throws a TypeError
+export function createSentryIssuesDrain(options: { dsn: string }): DrainFn;
 ```
 
 ## Documentation
@@ -382,3 +392,4 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks` (superseded by ADR 0009).
 - [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): each sink is its own drain plugin, and the fields of every event are their own plugin.
 - [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md): an error keeps its own scalar fields and those of its causes.
+- [ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md): errors go to a Sentry-protocol tracker as issues only, until evlog has the option.
