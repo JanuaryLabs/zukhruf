@@ -1,3 +1,4 @@
+import type { RulesConfig } from '@eslint/core';
 import type { ESLint, Linter } from 'eslint';
 import packageJson from 'eslint-plugin-package-json';
 import * as jsonc from 'jsonc-eslint-parser';
@@ -13,7 +14,7 @@ import noTruncatedDescription from './no-truncated-description.ts';
 import nxFamilyPinned from './nx-family-pinned.ts';
 import requireRepositoryDirectory from './require-repository-directory.ts';
 
-const configs: Record<string, Linter.Config[]> = {};
+const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
 
 /**
  * Manifests: every project's package.json declares the npm packages its

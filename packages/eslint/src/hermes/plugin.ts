@@ -1,3 +1,4 @@
+import type { RulesConfig } from '@eslint/core';
 import type { ESLint, Linter } from 'eslint';
 import esx from 'eslint-plugin-es-x';
 import importX from 'eslint-plugin-import-x';
@@ -18,7 +19,7 @@ const rules = {
   'no-missing-console': noMissingConsole,
 };
 
-const configs: Record<string, Linter.Config[]> = {};
+const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
 
 /**
  * Hermes: the JavaScript engine of React Native. Code that ships in the app

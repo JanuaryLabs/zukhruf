@@ -1,4 +1,5 @@
 import e18e from '@e18e/eslint-plugin';
+import type { RulesConfig } from '@eslint/core';
 import type { ESLint, Linter } from 'eslint';
 import unicorn from 'eslint-plugin-unicorn';
 import { defineConfig } from 'eslint/config';
@@ -15,7 +16,7 @@ const rules = {
   'timers-promises-set-immediate': timersPromisesSetImmediate,
 };
 
-const configs: Record<string, Linter.Config[]> = {};
+const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
 
 /**
  * Modern Node: checks that report code a newer Node or JavaScript API can

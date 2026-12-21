@@ -77,6 +77,8 @@
     "access": "public"
   },
   "dependencies": {
+    "@eslint/config-helpers": "^0.7.0",
+    "@eslint/core": "^1.2.1",
     "@eslint/markdown": "^9.0.0",
     "@typescript-eslint/utils": "^8.74.0",
     "globals": "^17.15.0",

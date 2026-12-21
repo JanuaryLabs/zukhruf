@@ -1,3 +1,4 @@
+import type { RulesConfig } from '@eslint/core';
 import type { ESLint, Linter } from 'eslint';
 import * as jsonc from 'jsonc-eslint-parser';
 import tseslint from 'typescript-eslint';
@@ -43,7 +44,7 @@ const rules = {
   'no-runtime-ddl': scopedRule(noRuntimeDdl, inLibrary),
 };
 
-const configs: Record<string, Linter.Config[]> = {};
+const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
 
 /**
  * Islands: Nx projects tagged `layer:island`, written as if published to npm.

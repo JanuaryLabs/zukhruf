@@ -9,7 +9,7 @@ import type { ProjectFileMap } from '@nx/devkit';
 import type { ProjectGraph } from '@nx/devkit';
 import type { ProjectGraphProjectNode } from '@nx/devkit';
 import { Rule } from 'eslint';
-import { RulesConfig } from '@eslint/core';
+import type { RulesConfig } from '@eslint/core';
 
 // @public (undocumented)
 export interface DepConstraint {

@@ -1,3 +1,4 @@
+import type { RulesConfig } from '@eslint/core';
 import type { ESLint, Linter } from 'eslint';
 
 import manifest from '../package.json' with { type: 'json' };
@@ -37,7 +38,7 @@ export const concepts: readonly Concept[] = [
   markdownDocs,
 ];
 
-const configs: Record<string, Linter.Config[]> = {};
+const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
 
 const plugin = {
   meta: {

@@ -6,7 +6,7 @@
 
 import type { Linter } from 'eslint';
 import { Rule } from 'eslint';
-import { RulesConfig } from '@eslint/core';
+import type { RulesConfig } from '@eslint/core';
 
 // @public
 export function noFloatingPromises(): {
