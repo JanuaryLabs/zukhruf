@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage, createHook } from 'node:async_hooks';
+import { createHook } from 'node:async_hooks';
 import { subscribe } from 'node:diagnostics_channel';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { describe } from 'node:test';
+import {
+  type SuiteContext,
+  type TestContext,
+  describe,
+  getTestContext,
+} from 'node:test';
 import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
@@ -99,32 +104,40 @@ function seen(thrown: unknown) {
   };
 }
 
-const threadsOfTest = new AsyncLocalStorage<Worker[]>();
+const threadsOfTest = new WeakMap<SuiteContext | TestContext, Worker[]>();
 subscribe('worker_threads', (message) => {
   const worker = Reflect.get(Object(message), 'worker');
-  if (worker instanceof Worker) threadsOfTest.getStore()?.push(worker);
+  const t = getTestContext();
+  if (!(worker instanceof Worker) || !t) return;
+  const workers = threadsOfTest.get(t) ?? [];
+  threadsOfTest.set(t, workers);
+  workers.push(worker);
 });
 
 /**
- * The worker threads that its own test starts from here on. The channel is
- * the whole process's, and the tests of this file run at the same time
- * (@zukhruf/nx ADR 0026), so a thread belongs to the test in whose async
- * context it starts, as a restart after a lost thread does too. Nothing a
- * caller does ends a thread, so a test that needs a lost thread ends it with
- * `Worker.terminate()`, as a crash of the thread would end it.
+ * The worker threads that the code of test `t` starts. The channel is the
+ * whole process's, and the tests of this file run at the same time
+ * (@zukhruf/nx ADR 0026), so a thread belongs to the test that
+ * getTestContext() names where it starts, as a restart after a lost thread
+ * does too. Nothing a caller does ends a thread, so a test that needs a lost
+ * thread ends it with `Worker.terminate()`, as a crash of the thread would
+ * end it.
  */
-function watchThreads(): { readonly workers: Worker[] } {
-  const workers: Worker[] = [];
-  threadsOfTest.enterWith(workers);
+function watchThreads(t: TestContext): { readonly workers: Worker[] } {
+  const workers = threadsOfTest.get(t) ?? [];
+  threadsOfTest.set(t, workers);
   return { workers };
 }
 
-const timeoutsOfTest = new AsyncLocalStorage<Set<number>>();
+const timeoutsOfTest = new WeakMap<SuiteContext | TestContext, Set<number>>();
 const ownerOfTimeout = new Map<number, Set<number>>();
 createHook({
   init(asyncId, type) {
-    const timeouts = timeoutsOfTest.getStore();
-    if (type !== 'Timeout' || !timeouts) return;
+    if (type !== 'Timeout') return;
+    const t = getTestContext();
+    if (!t) return;
+    const timeouts = timeoutsOfTest.get(t) ?? new Set<number>();
+    timeoutsOfTest.set(t, timeouts);
     timeouts.add(asyncId);
     ownerOfTimeout.set(asyncId, timeouts);
   },
@@ -135,19 +148,18 @@ createHook({
 }).enable();
 
 /**
- * The timers of the host that its own test's code arms from here on and that
- * still wait. The process's count would hold the timers of the tests that run
- * beside it (@zukhruf/nx ADR 0026), so a timer belongs to the test in whose
- * async context it is armed. A timer that fired or was cleared leaves at its
- * destroy, which comes a turn later, so `live()` waits one turn first.
+ * The timers of the host that the code of test `t` arms and that still wait.
+ * The process's count would hold the timers of the tests that run beside it
+ * (@zukhruf/nx ADR 0026), so a timer belongs to the test that
+ * getTestContext() names where it is armed. A timer that fired or was
+ * cleared leaves at its destroy, which comes a turn later, so `live()` waits
+ * one turn first.
  */
-function watchTimeouts(): { live(): Promise<number> } {
-  const timeouts = new Set<number>();
-  timeoutsOfTest.enterWith(timeouts);
+function watchTimeouts(t: TestContext): { live(): Promise<number> } {
   return {
     async live() {
       await setImmediate();
-      return timeouts.size;
+      return timeoutsOfTest.get(t)?.size ?? 0;
     },
   };
 }
@@ -341,7 +353,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
         clock,
@@ -392,7 +404,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
         clock,
@@ -439,7 +451,7 @@ describe('NotificationsThread', () => {
       await mkdir(dir);
       const path = join(dir, 'app.sqlite');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
         clock,
@@ -498,7 +510,7 @@ describe('NotificationsThread', () => {
       const dir = join(folder.path, 'db');
       await mkdir(dir);
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path: join(dir, 'app.sqlite'),
         clock,
@@ -537,7 +549,7 @@ describe('NotificationsThread', () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('notify-');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path: join(folder.path, 'app.sqlite'),
         clock,
@@ -577,7 +589,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
         clock,
@@ -754,7 +766,7 @@ describe('NotificationsThread', () => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
       const clock = createClock();
-      const threads = watchThreads();
+      const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
         clock,
@@ -900,10 +912,10 @@ describe('NotificationsThread', () => {
   });
 
   describe('on a clock', () => {
-    it('of globalThis, leaves the timers in its thread', async () => {
+    it('of globalThis, leaves the timers in its thread', async (t) => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('notify-');
-      const timeouts = watchTimeouts();
+      const timeouts = watchTimeouts(t);
       const before = await timeouts.live();
       await using notifications = new NotificationsThread({
         path: join(folder.path, 'app.sqlite'),
@@ -1071,7 +1083,7 @@ describe('NotificationsThread', () => {
         // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const clock = attachable(createClock());
-        const threads = watchThreads();
+        const threads = watchThreads(t);
         await using notifications = new NotificationsThread({
           path: join(folder.path, 'app.sqlite'),
           clock,

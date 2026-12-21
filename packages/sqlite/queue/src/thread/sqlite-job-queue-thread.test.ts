@@ -1,9 +1,14 @@
 import { AssertionError } from 'node:assert';
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage, createHook } from 'node:async_hooks';
+import { createHook } from 'node:async_hooks';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe } from 'node:test';
+import {
+  type SuiteContext,
+  type TestContext,
+  describe,
+  getTestContext,
+} from 'node:test';
 import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 
 import { type Clock, TestClock, systemClock } from 'pg-boss';
@@ -34,12 +39,15 @@ import { SqliteJobQueueThread } from './index.ts';
 /** What an attachable clock is given: pg-boss names the type but does not export it. */
 type Target = Parameters<TestClock['attach']>[0];
 
-const timeoutsOfTest = new AsyncLocalStorage<Set<number>>();
+const timeoutsOfTest = new WeakMap<SuiteContext | TestContext, Set<number>>();
 const ownerOfTimeout = new Map<number, Set<number>>();
 createHook({
   init(asyncId, type) {
-    const timeouts = timeoutsOfTest.getStore();
-    if (type !== 'Timeout' || !timeouts) return;
+    if (type !== 'Timeout') return;
+    const t = getTestContext();
+    if (!t) return;
+    const timeouts = timeoutsOfTest.get(t) ?? new Set<number>();
+    timeoutsOfTest.set(t, timeouts);
     timeouts.add(asyncId);
     ownerOfTimeout.set(asyncId, timeouts);
   },
@@ -50,19 +58,18 @@ createHook({
 }).enable();
 
 /**
- * The timers of the host that its own test's code arms from here on and that
- * still wait. The process's count would hold the timers of the tests that run
- * beside it (@zukhruf/nx ADR 0026), so a timer belongs to the test in whose
- * async context it is armed. A timer that fired or was cleared leaves at its
- * destroy, which comes a turn later, so `live()` waits one turn first.
+ * The timers of the host that the code of test `t` arms and that still wait.
+ * The process's count would hold the timers of the tests that run beside it
+ * (@zukhruf/nx ADR 0026), so a timer belongs to the test that
+ * getTestContext() names where it is armed. A timer that fired or was
+ * cleared leaves at its destroy, which comes a turn later, so `live()` waits
+ * one turn first.
  */
-function watchTimeouts(): { live(): Promise<number> } {
-  const timeouts = new Set<number>();
-  timeoutsOfTest.enterWith(timeouts);
+function watchTimeouts(t: TestContext): { live(): Promise<number> } {
   return {
     async live() {
       await setImmediate();
-      return timeouts.size;
+      return timeoutsOfTest.get(t)?.size ?? 0;
     },
   };
 }
@@ -804,10 +811,10 @@ describe('SqliteJobQueueThread', () => {
       assert.equal(armed.size, 0);
     });
 
-    it("of systemClock, leaves the engine's timers in its thread", async () => {
+    it("of systemClock, leaves the engine's timers in its thread", async (t) => {
       // Arrange
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
-      const timeouts = watchTimeouts();
+      const timeouts = watchTimeouts(t);
       const before = await timeouts.live();
       await using queue = new SqliteJobQueueThread({
         path: join(dir.path, 'queue.db'),

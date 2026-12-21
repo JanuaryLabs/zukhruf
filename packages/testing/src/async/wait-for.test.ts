@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage, createHook } from 'node:async_hooks';
-import { test } from 'node:test';
+import { createHook } from 'node:async_hooks';
+import {
+  type SuiteContext,
+  type TestContext,
+  getTestContext,
+  test,
+} from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { waitFor } from './index.ts';
 
-const timeoutsOfTest = new AsyncLocalStorage<Set<number>>();
+const timeoutsOfTest = new WeakMap<SuiteContext | TestContext, Set<number>>();
 const ownerOfTimeout = new Map<number, Set<number>>();
 createHook({
   init(asyncId, type) {
-    const timeouts = timeoutsOfTest.getStore();
-    if (type !== 'Timeout' || !timeouts) return;
+    if (type !== 'Timeout') return;
+    const t = getTestContext();
+    if (!t) return;
+    const timeouts = timeoutsOfTest.get(t) ?? new Set<number>();
+    timeoutsOfTest.set(t, timeouts);
     timeouts.add(asyncId);
     ownerOfTimeout.set(asyncId, timeouts);
   },
@@ -21,27 +29,26 @@ createHook({
 }).enable();
 
 /**
- * The timers of the host that its own test's code arms from here on and that
- * still wait. The process's count would hold the timers of the tests that run
- * beside it (@zukhruf/nx ADR 0026), so a timer belongs to the test in whose
- * async context it is armed. A timer that fired or was cleared leaves at its
- * destroy, which comes a turn later, so `live()` waits one turn first.
+ * The timers of the host that the code of test `t` arms and that still wait.
+ * The process's count would hold the timers of the tests that run beside it
+ * (@zukhruf/nx ADR 0026), so a timer belongs to the test that
+ * getTestContext() names where it is armed. A timer that fired or was
+ * cleared leaves at its destroy, which comes a turn later, so `live()` waits
+ * one turn first.
  */
-function watchTimeouts(): { live(): Promise<number> } {
-  const timeouts = new Set<number>();
-  timeoutsOfTest.enterWith(timeouts);
+function watchTimeouts(t: TestContext): { live(): Promise<number> } {
   return {
     async live() {
       await nextTurn();
-      return timeouts.size;
+      return timeoutsOfTest.get(t)?.size ?? 0;
     },
   };
 }
 
-test('waitFor rejects with the reason of the signal and the last failure of the check as its cause', async () => {
+test('waitFor rejects with the reason of the signal and the last failure of the check as its cause', async (t) => {
   // Arrange: the limit aborts after the third failed check.
   const limit = new AbortController();
-  const timeouts = watchTimeouts();
+  const timeouts = watchTimeouts(t);
   const before = await timeouts.live();
   let calls = 0;
   const check = () => {
@@ -68,10 +75,10 @@ test('waitFor rejects with the reason of the signal and the last failure of the 
   );
 });
 
-test('waitFor resolves with the value of the first check that passes', async () => {
+test('waitFor resolves with the value of the first check that passes', async (t) => {
   // Arrange: the check fails twice, then passes.
   const limit = new AbortController();
-  const timeouts = watchTimeouts();
+  const timeouts = watchTimeouts(t);
   const before = await timeouts.live();
   let calls = 0;
   const check = async () => {
