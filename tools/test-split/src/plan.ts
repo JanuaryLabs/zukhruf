@@ -76,11 +76,20 @@ export interface Run {
   readonly reports: ReadonlyMap<string, readonly string[]>;
 }
 
+/** The Nx statuses of a task that ran or restored its report. */
+const reported = new Set([
+  'success',
+  'local-cache',
+  'local-cache-kept-existing',
+  'remote-cache',
+]);
+
 /**
  * The work of each project's test task, in milliseconds, from the newest run
- * that executed it. A result that came from the cache is no measurement: the
- * task of a run counts only when each of its events is a 'success'. The
- * reports of its shards add up.
+ * that has its reports. A result from the cache counts: Nx restores the report
+ * of the run that made it, with that run's times, and only CI on main writes
+ * the remote cache. A task that failed or was skipped does not. The reports of
+ * its shards add up.
  */
 export function measured(
   runs: readonly Run[],
@@ -103,7 +112,7 @@ export function measured(
       if (
         !works.has(project) &&
         xml.length > 0 &&
-        tasks.every((event) => event.args?.status === 'success')
+        tasks.every((event) => reported.has(event.args?.status ?? ''))
       ) {
         works.set(
           project,

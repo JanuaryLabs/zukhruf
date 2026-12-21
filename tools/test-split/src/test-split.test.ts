@@ -348,18 +348,19 @@ test('a task that Nx runs alone adds its own time to its machine', async () => {
   ]);
 });
 
-test('the newest run that executed a task gives its work, the reports of its shards add up, and a result from the cache is no measurement', async () => {
-  // Arrange: in the newest run nx came from the cache, with the report of an
-  // older run. Before it, nx ran in two shards of 4 minutes, and before that
-  // whole in 2 minutes.
+test('the newest run with the reports of a task gives its work, the reports of its shards add up, a result from the cache counts and a failure does not', async () => {
+  // Arrange: in the newest run nx failed after 30 minutes. Before it, its two
+  // shards of 4 minutes came from the local and the remote cache, and before
+  // that it ran whole in 2 minutes. 8 minutes take two shards; 30 would take
+  // more, and 2 would take one machine.
   await using folder = await new TemporaryFiles().directory('test-split-', {
     files: artifacts({
       '103': {
-        'test-1': [{ project: 'nx', work: 30, at: 3, status: 'local-cache' }],
+        'test-1': [{ project: 'nx', work: 30, at: 3, status: 'failure' }],
       },
       '102': {
-        'test-1': [{ project: 'nx', work: 4, at: 2 }],
-        'test-2': [{ project: 'nx', work: 4, at: 2 }],
+        'test-1': [{ project: 'nx', work: 4, at: 2, status: 'local-cache' }],
+        'test-2': [{ project: 'nx', work: 4, at: 2, status: 'remote-cache' }],
       },
       '101': { 'test-1': [{ project: 'nx', work: 2, at: 1 }] },
     }),
