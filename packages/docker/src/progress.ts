@@ -1,5 +1,3 @@
-import { compose } from 'node:stream';
-
 import { JsonLinesDecoder } from '@zukhruf/json';
 
 import { DockerEngineError } from './errors.ts';
@@ -23,7 +21,9 @@ export async function readProgress(
   chunks: AsyncIterable<Uint8Array>,
   request: { method: string; path: string },
 ): Promise<void> {
-  for await (const message of compose(chunks, new JsonLinesDecoder())) {
+  for await (const message of ReadableStream.from(chunks).pipeThrough(
+    new JsonLinesDecoder(),
+  )) {
     if (!isProgressMessage(message)) continue;
     const text = message.errorDetail?.message ?? message.error;
     if (text !== undefined) {

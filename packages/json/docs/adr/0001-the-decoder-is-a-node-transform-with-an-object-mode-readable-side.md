@@ -1,5 +1,7 @@
 # The decoder is a Node.js Transform with an object-mode readable side
 
+Superseded in part on 2026-12-21 (#9490) for the kind of stream. `JsonLinesDecoder` is a Web `TransformStream`, because `push(null)` ends a Node.js `Readable` and a JSON line can hold `null`; the rules of a line stay ([ADR 0003](./0003-the-decoder-is-a-web-transformstream-so-that-a-null-line-is-a-value.md)).
+
 Status: Accepted 2026-12-21 (backlog #9490). Ezz approved the paper on 2026-12-21 ("Approve (Recommended)") and the name `JsonLinesDecoder`.
 
 Decision-makers: the zukhruf session of 2026-12-21 (JSON Lines count), from the count of the copies and the probes below; Ezz chose a package of ours over an adoption of `@discoveryjs/json-ext` ("Build @zukhruf/json (Recommended)") and the home `@zukhruf/json` ("New @zukhruf/json (Recommended)").

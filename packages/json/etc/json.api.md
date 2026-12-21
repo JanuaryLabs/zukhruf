@@ -4,16 +4,9 @@
 
 ```ts
 
-import { Transform } from 'node:stream';
-import { TransformCallback } from 'node:stream';
-
 // @public
-export class JsonLinesDecoder extends Transform {
+export class JsonLinesDecoder extends TransformStream<Uint8Array | string, unknown> {
     constructor();
-    // (undocumented)
-    _flush(callback: TransformCallback): void;
-    // (undocumented)
-    _transform(chunk: Uint8Array, _encoding: BufferEncoding, callback: TransformCallback): void;
 }
 
 // (No @packageDocumentation comment for this package)

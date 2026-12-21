@@ -1,5 +1,3 @@
-import { compose } from 'node:stream';
-
 import { JsonLinesDecoder } from '@zukhruf/json';
 
 import { buildkitTrace } from './buildkit-trace.ts';
@@ -56,7 +54,9 @@ export async function readBuildProgress(
 ): Promise<EngineApi.ImageID> {
   const steps = new Map<string, Step>();
   let image: EngineApi.ImageID | undefined;
-  for await (const message of compose(chunks, new JsonLinesDecoder())) {
+  for await (const message of ReadableStream.from(chunks).pipeThrough(
+    new JsonLinesDecoder(),
+  )) {
     if (!isBuildMessage(message)) continue;
     const text = message.errorDetail?.message ?? message.error;
     if (text !== undefined) {

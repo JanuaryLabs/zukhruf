@@ -1,4 +1,4 @@
-import { type Readable, compose, pipeline } from 'node:stream';
+import { PassThrough, Readable, pipeline } from 'node:stream';
 
 import type { WallClock } from '@zukhruf/async';
 import { JsonLinesDecoder } from '@zukhruf/json';
@@ -141,7 +141,9 @@ export class Docker implements AsyncDisposable {
       query: { since, filters },
       signal,
     });
-    for await (const event of compose(response, new JsonLinesDecoder())) {
+    for await (const event of Readable.toWeb(response).pipeThrough(
+      new JsonLinesDecoder(),
+    )) {
       if (isEventMessage(event)) yield event;
     }
   }
@@ -162,9 +164,18 @@ export class Docker implements AsyncDisposable {
       query: { since, filters },
       signal,
     });
-    const events = new JsonLinesDecoder();
-    // A destroy of either stream destroys the other, and the response's error goes to the events.
-    pipeline(response, events, () => {});
+    // A destroy of the events reaches the response through pipeline(), and a
+    // read that waits rejects with ERR_STREAM_PREMATURE_CLOSE; the stream of
+    // Readable.fromWeb alone would end the read with no value instead.
+    const events = new PassThrough({ objectMode: true });
+    pipeline(
+      Readable.fromWeb(
+        Readable.toWeb(response).pipeThrough(new JsonLinesDecoder()),
+        { objectMode: true },
+      ),
+      events,
+      () => {},
+    );
     return events;
   }
 

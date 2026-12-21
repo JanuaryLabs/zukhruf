@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { PassThrough, Readable, getDefaultHighWaterMark } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { PassThrough, Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -8,38 +7,40 @@ import { test } from '@zukhruf/parameterized-test';
 import { JsonLinesDecoder } from './index.ts';
 
 async function decoded(chunks: (string | Uint8Array)[]): Promise<unknown[]> {
-  const decoder = new JsonLinesDecoder();
   let values: unknown[] = [];
   await assert.doesNotReject(async () => {
-    [values] = await Promise.all([
-      decoder.toArray(),
-      pipeline(Readable.from(chunks), decoder),
-    ]);
+    values = await Array.fromAsync(
+      ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder()),
+    );
   });
   return values;
 }
 
-// Lets the streams move every chunk they can move: Node.js passes a chunk on
-// in process.nextTick and microtasks, which all run before the next turn of
-// the event loop.
+// Lets the streams move every chunk they can move: a Web stream passes a
+// chunk on in microtasks, which all run before the next turn of the event
+// loop.
 async function settled(): Promise<void> {
   await setImmediate();
 }
 
 void test('a complete line gives its value while the source is still open', async () => {
   const source = new PassThrough();
-  const decoder = new JsonLinesDecoder();
-  const done = pipeline(source, decoder);
+  const reader = Readable.toWeb(source)
+    .pipeThrough(new JsonLinesDecoder())
+    .getReader();
 
   source.write('{"a":1}\n{"b":');
-  await settled();
-  const first: unknown = decoder.read();
+  const first = await Promise.race([
+    reader.read(),
+    settled().then(() => 'no value after the streams settled'),
+  ]);
   source.end('2}\n');
-  const rest = await decoder.toArray();
-  await done;
+  const second = await reader.read();
+  const end = await reader.read();
 
-  assert.deepEqual(first, { a: 1 });
-  assert.deepEqual(rest, [{ b: 2 }]);
+  assert.deepEqual(first, { done: false, value: { a: 1 } });
+  assert.deepEqual(second, { done: false, value: { b: 2 } });
+  assert.equal(end.done, true);
 });
 
 const utf8 = new TextEncoder().encode('{"s":"é😀"}\n');
@@ -84,6 +85,28 @@ void test.each(
     }),
 );
 
+void test('a null line between two values gives all three values', async () => {
+  const values = await decoded(['{"a":1}\nnull\n{"b":2}\n']);
+
+  assert.deepEqual(values, [{ a: 1 }, null, { b: 2 }]);
+});
+
+void test.each(
+  [
+    { line: '7', value: 7 },
+    { line: '"text"', value: 'text' },
+    { line: 'true', value: true },
+    { line: 'false', value: false },
+    { line: 'null', value: null },
+  ],
+  ({ line, value }) =>
+    test(`a line of the JSON scalar ${line} gives its value`, async () => {
+      const values = await decoded([`${line}\n`]);
+
+      assert.deepEqual(values, [value]);
+    }),
+);
+
 void test('a line that ends with \\r\\n gives one value', async () => {
   const values = await decoded(['{"a":1}\r\n"b"\r\n']);
 
@@ -117,17 +140,17 @@ void test.each(
     { name: 'a cut last line with no \\n', line: '{"a":', after: '' },
   ],
   ({ name, line, after }) =>
-    test(`${name} destroys the stream with the SyntaxError of JSON.parse after the values before it`, async () => {
+    test(`${name} errors the stream with the SyntaxError of JSON.parse after the values before it, and destroys the source`, async () => {
       const source = new PassThrough();
-      const decoder = new JsonLinesDecoder();
-      const done = pipeline(source, decoder);
-      const values = decoder.iterator({ destroyOnReturn: false });
+      const reader = Readable.toWeb(source)
+        .pipeThrough(new JsonLinesDecoder())
+        .getReader();
       source.write('{"before":1}\n[2]\n');
-      const before = [(await values.next()).value, (await values.next()).value];
+      const before = [(await reader.read()).value, (await reader.read()).value];
 
       source.end(line + after);
 
-      await assert.rejects(values.next(), (error) => {
+      await assert.rejects(reader.read(), (error) => {
         assert.ok(error instanceof SyntaxError);
         assert.throws(() => JSON.parse(line), {
           name: 'SyntaxError',
@@ -135,61 +158,61 @@ void test.each(
         });
         return true;
       });
-      await assert.rejects(done, (error) => error === decoder.errored);
+      for (let turn = 0; turn < 10 && !source.destroyed; turn += 1) {
+        await settled();
+      }
       assert.deepEqual(before, [{ before: 1 }, [2]]);
-      assert.ok(decoder.destroyed);
+      assert.ok(source.destroyed);
     }),
 );
 
-void test('a destroy of a quiet source ends the decoder under pipeline', async () => {
+void test('a reader that stops reading destroys the Node.js source', async () => {
   const source = new PassThrough();
-  const decoder = new JsonLinesDecoder();
-  const done = pipeline(source, decoder);
-  const values = decoder.iterator({ destroyOnReturn: false });
+  const values = Readable.toWeb(source).pipeThrough(new JsonLinesDecoder());
   source.write('{"a":1}\n');
-  await values.next();
 
-  source.destroy();
-  const ended = assert.rejects(done, { code: 'ERR_STREAM_PREMATURE_CLOSE' });
-  for (let turn = 0; turn < 10 && !decoder.closed; turn += 1) await settled();
+  let first: unknown;
+  for await (const value of values) {
+    first = value;
+    break;
+  }
+  for (let turn = 0; turn < 10 && !source.destroyed; turn += 1) {
+    await settled();
+  }
 
-  assert.ok(decoder.closed);
-  await ended;
+  assert.deepEqual(first, { a: 1 });
+  assert.ok(source.destroyed);
 });
 
 void test('the decoder stops pulling from the source while its reader is slow', async () => {
   const lines = 100_000;
-  let reads = 0;
-  let bytesRead = 0;
-  const source = new Readable({
-    read() {
-      reads += 1;
-      if (reads > lines) {
-        this.push(null);
-        return;
-      }
-      const line = `{"n":${reads}}\n`;
-      bytesRead += line.length;
-      this.push(line);
+  let pulls = 0;
+  const source = new ReadableStream<string>(
+    {
+      pull(controller) {
+        pulls += 1;
+        if (pulls > lines) controller.close();
+        else controller.enqueue(`{"n":${pulls}}\n`);
+      },
     },
-  });
-  const decoder = new JsonLinesDecoder();
-  const done = pipeline(source, decoder);
+    new CountQueuingStrategy({ highWaterMark: 1 }),
+  );
+  const values = source.pipeThrough(new JsonLinesDecoder());
 
   let before;
   do {
-    before = reads;
+    before = pulls;
     await settled();
-  } while (reads !== before);
-  const bytesReadWhileNobodyReads = bytesRead;
-  const values = await decoder.toArray();
-  await done;
+  } while (pulls !== before);
+  const pullsWhileNobodyReads = pulls;
+  const all = await Array.fromAsync(values);
 
-  // The buffer of the source and the writable buffer of the decoder each fill
-  // to the default highWaterMark of a byte stream and pass it by one chunk.
+  // One line in the queue of the source (its highWaterMark of 1), one in the
+  // writable side of the decoder (the highWaterMark of 1 of a TransformStream)
+  // and one that the pipe holds.
   assert.ok(
-    bytesReadWhileNobodyReads < 4 * getDefaultHighWaterMark(false),
-    `the decoder pulled ${bytesReadWhileNobodyReads} bytes before its reader read`,
+    pullsWhileNobodyReads <= 3,
+    `the decoder pulled ${pullsWhileNobodyReads} lines before its reader read`,
   );
-  assert.equal(values.length, lines);
+  assert.equal(all.length, lines);
 });

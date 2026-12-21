@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/json",
   "version": "0.8.70",
-  "description": "Decodes a stream of JSON Lines into one value for each line: a Node.js Transform with an object-mode readable side that waits for a line or a UTF-8 character that a chunk cuts, and fails at a bad line with the SyntaxError of JSON.parse.",
+  "description": "Decodes a stream of JSON Lines into one value for each line: a Web TransformStream that gives null as a value, waits for a line or a UTF-8 character that a chunk cuts, and fails at a bad line with the SyntaxError of JSON.parse.",
   "license": "MIT",
   "repository": {
     "type": "git",

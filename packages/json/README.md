@@ -1,8 +1,8 @@
 # @zukhruf/json
 
-Decode a stream of [JSON Lines](https://jsonlines.org/) into one JSON value for each line. A child process, a socket or an HTTP response gives bytes in chunks, and a chunk can end in the middle of a line or in the middle of a UTF-8 character. `JsonLinesDecoder` keeps the part of a line until the rest arrives, and gives each value as soon as its line is complete. A line that is not JSON stops the stream with the `SyntaxError` of `JSON.parse`.
+Decode a stream of [JSON Lines](https://jsonlines.org/) into one JSON value for each line. A child process, a socket or an HTTP response gives bytes in chunks, and a chunk can end in the middle of a line or in the middle of a UTF-8 character. `JsonLinesDecoder` keeps the part of a line until the rest arrives, and gives each value as soon as its line is complete, `null` too. A line that is not JSON stops the stream with the `SyntaxError` of `JSON.parse`.
 
-`JsonLinesDecoder` is a Node.js `Transform`. Its readable side is in object mode, so the caller reads it with `for await`, `pipeline()` and the operators of `Readable`, such as `find()` and `filter()`. It waits for a slow reader (backpressure), and a destroy of the source or of the decoder ends both at once.
+`JsonLinesDecoder` is a Web `TransformStream`: bytes or text in, values out. The caller pipes a `ReadableStream` through it and reads it with `for await`, `getReader()` or `Array.fromAsync()`. A Node.js stream joins it with `Readable.toWeb()`. It waits for a slow reader (backpressure), and a reader that stops reading cancels the source.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -13,23 +13,25 @@ npm install @zukhruf/json
 ```
 
 ```ts
-import { Readable } from 'node:stream';
-
 import { JsonLinesDecoder } from '@zukhruf/json';
 
-const values = Readable.from(['{"a":1}\n{"b":', '2}\n']).pipe(
-  new JsonLinesDecoder(),
-);
+const values = ReadableStream.from([
+  '{"a":1}\nnull\n{"b":',
+  '2}\n',
+]).pipeThrough(new JsonLinesDecoder());
 for await (const value of values) console.log(value);
 // { a: 1 }
+// null
 // { b: 2 }
 ```
 
 ## Read the JSON log of a child process
 
-A server logs one JSON event for each line. The test waits for the event that says the server listens, and keeps every event.
+A server logs one JSON event for each line. The test waits for the event that says the server listens.
 
 ```ts
+import { Readable } from 'node:stream';
+
 import { JsonLinesDecoder } from '@zukhruf/json';
 import { Command } from '@zukhruf/process';
 
@@ -38,35 +40,41 @@ const server = await new Command(process.execPath, ['src/server.ts'], {
   clock: globalThis,
 }).start({ stdin: 'ignore', stdout: 'stream', stderr: 'stream' });
 
-const events = server.stdout.pipe(new JsonLinesDecoder());
-const started = await events.find((event) => event.event === 'server.started');
+const events = Readable.toWeb(server.stdout).pipeThrough(
+  new JsonLinesDecoder(),
+);
+for await (const event of events) {
+  if ((event as { event?: string } | null)?.event === 'server.started') break;
+}
 ```
 
-`find()` resolves with `undefined` when the stream ends before a value matches, and rejects with the `SyntaxError` when a line is not JSON.
+The `break` cancels the pipe, and `Readable.toWeb()` destroys `server.stdout`. A line that is not JSON rejects the loop with the `SyntaxError`.
 
 ## Decode the body of an HTTP response
 
-```ts
-import { pipeline } from 'node:stream/promises';
+The body of a `fetch()` response is a `ReadableStream` of bytes already:
 
-const events = new JsonLinesDecoder();
-void pipeline(response, events);
-for await (const event of events) handle(event);
+```ts
+const response = await fetch(url);
+for await (const event of response.body!.pipeThrough(new JsonLinesDecoder())) {
+  handle(event);
+}
 ```
 
-`pipeline()` joins the two streams: a destroy of either one destroys the other. The Docker Engine API gives its events and its build progress this way ([docker ADR 0017](../docker/docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md)).
+An `http.IncomingMessage` joins with `Readable.toWeb(response)`, and an async iterable of chunks with `ReadableStream.from(chunks)`. The Docker Engine API gives its events and its build progress this way ([docker ADR 0017](../docker/docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md)). A consumer that needs a Node.js `Readable` in object mode converts back with `Readable.fromWeb(stream, { objectMode: true })`, as `docker.watch()` does; that `Readable` ends at a `null` value, as each Node.js `Readable` does.
 
 ## How a line is decoded
 
-| Input                                                     | What happens                                                                                                                                                                 |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A complete line (`{"a":1}\n`)                             | One value                                                                                                                                                                    |
-| A chunk that ends in a line or in a UTF-8 character       | The part waits for the next chunk                                                                                                                                            |
-| An empty line, or a line of only whitespace               | No value                                                                                                                                                                     |
-| A line that ends with `\r\n`                              | One value: `JSON.parse` reads `\r` as whitespace                                                                                                                             |
-| A last line with no `\n` at the end of the stream         | One value                                                                                                                                                                    |
-| A line that is not JSON (`(node:1) Warning: …`, `{"a":1`) | The stream is destroyed with the `SyntaxError` of `JSON.parse` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)) |
-| A string chunk (a source with `setEncoding`)              | The same as its UTF-8 bytes                                                                                                                                                  |
+| Input                                                                 | What happens                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A complete line (`{"a":1}\n`)                                         | One value                                                                                                                                                                                           |
+| A line that holds `null`, or another JSON scalar (`7`, `"s"`, `true`) | One value: `null` is a value like any other ([ADR 0003](./docs/adr/0003-the-decoder-is-a-web-transformstream-so-that-a-null-line-is-a-value.md))                                                    |
+| A chunk that ends in a line or in a UTF-8 character                   | The part waits for the next chunk                                                                                                                                                                   |
+| An empty line, or a line of only whitespace                           | No value                                                                                                                                                                                            |
+| A line that ends with `\r\n`                                          | One value: `JSON.parse` reads `\r` as whitespace                                                                                                                                                    |
+| A last line with no `\n` at the end of the stream                     | One value                                                                                                                                                                                           |
+| A line that is not JSON (`(node:1) Warning: …`, `{"a":1`)             | The stream errors with the `SyntaxError` of `JSON.parse`, and the source is cancelled ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)) |
+| A string chunk (a source with `setEncoding`, or text)                 | The same as its UTF-8 bytes                                                                                                                                                                         |
 
 ## Errors
 
@@ -74,7 +82,7 @@ for await (const event of events) handle(event);
 | ------------- | ------------------------------------------------------------------------------------------- |
 | `SyntaxError` | A line is not JSON. It is the error of `JSON.parse`, unchanged; its message quotes the text |
 
-The destroy drops the values that wait in the decoder and that the reader has not read yet, as a destroy of any Node.js stream does. A reader that keeps up gets each value before the bad line, and then the `SyntaxError`.
+The error drops the values that wait in the queue of the decoder and that the reader has not read yet, as `controller.error` of any Web stream does. A reader that keeps up gets each value of the chunks before the bad line, and then the `SyntaxError`. Of the chunk that holds the bad line, it gets only the value that its waiting read took.
 
 ## What the package does not do
 
@@ -82,21 +90,21 @@ The destroy drops the values that wait in the decoder and that the reader has no
 - **It does not encode.** A writer writes `JSON.stringify(value) + '\n'`. That is one line, and the root ADR 0001 keeps a tiny helper copied.
 - **It does not parse one large JSON document in chunks.** `@discoveryjs/json-ext` `parseChunked()` does that.
 - **It does not read Server-Sent Events.** SSE frames an event with `data:` lines and a blank line, not one value for each line.
-- **It does not keep the values before a bad line for a slow reader.** The destroy drops each value that the reader has not read yet, as a Web stream does at `controller.error`. So `DiskWalk` of `@zukhruf/model-discovery`, which keeps every line before a last line that a SIGKILL cut, keeps its own read of `Process#lines()` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
+- **It does not keep the values before a bad line for a slow reader.** The error drops each value that the reader has not read yet, as a Web stream does at `controller.error` (probed on Node.js 26.14.0: a reader that starts after the chunk `1\n2\n3\nnope\n` came gets `1`, then the `SyntaxError`). So `DiskWalk` of `@zukhruf/model-discovery`, which keeps every line before a last line that a SIGKILL cut, keeps its own read of `Process#lines()` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
 - **It does not limit the length of a line.** A source that never writes `\n` grows the pending part. No consumer needs a limit today; split2's `maxLength` is the precedent if one does.
 
 ## Who uses it
 
 Each consumer and the copy that it replaces (count of 2026-12-21, backlog #9490).
 
-| Consumer                                                        | How                                                                                                                                                                                                                           | Record               |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| `@zukhruf/docker` events, watch and progress                    | `compose(chunks, new JsonLinesDecoder())` in `Docker#events`, `readProgress` and `readBuildProgress`, and `pipeline(response, new JsonLinesDecoder())` in `Docker#watch`; its private `NdjsonDecoder` and `ndjson()` are gone | #9490 (d0b882f9)     |
-| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | to replace `readline` and `JSON.parse` in the constructor of `SocketConnection` (`socket-connection.ts`)                                                                                                                      | #9490, #2496         |
-| elt `@eltjs/eventkit` store                                     | to replace `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                                                                                                                                           | elt #9496            |
-| semantic-layer server tests                                     | to replace `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                                                                                                                                                    | semantic-layer #9495 |
-| trashbot Claude supervisor                                      | to replace its own buffer and `indexOf('\n')` (`src/claude/supervisor.ts`)                                                                                                                                                    | trashbot #9497       |
-| WindTunnel Python bridge                                        | to replace `readline` and `JSON.parse` (`jev/ultrafast/arm.mjs`)                                                                                                                                                              | WindTunnel #9498     |
+| Consumer                                                        | How                                                                                                                                                                                                                                                                                                                         | Record               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `@zukhruf/docker` events, watch and progress                    | `Readable.toWeb(response).pipeThrough(new JsonLinesDecoder())` in `Docker#events` and `Docker#watch` (back to a `Readable` with `Readable.fromWeb()`), and `ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder())` in `readProgress` and `readBuildProgress`; its private `NdjsonDecoder` and `ndjson()` are gone | #9490 (d0b882f9)     |
+| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | to replace `readline` and `JSON.parse` in the constructor of `SocketConnection` (`socket-connection.ts`)                                                                                                                                                                                                                    | #9490, #2496         |
+| elt `@eltjs/eventkit` store                                     | to replace `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                                                                                                                                                                                                                                         | elt #9496            |
+| semantic-layer server tests                                     | to replace `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                                                                                                                                                                                                                                                  | semantic-layer #9495 |
+| trashbot Claude supervisor                                      | to replace its own buffer and `indexOf('\n')` (`src/claude/supervisor.ts`)                                                                                                                                                                                                                                                  | trashbot #9497       |
+| WindTunnel Python bridge                                        | to replace `readline` and `JSON.parse` (`jev/ultrafast/arm.mjs`)                                                                                                                                                                                                                                                            | WindTunnel #9498     |
 
 ## The same concepts in other systems
 
@@ -121,12 +129,15 @@ Node.js 26 has no JSON Lines decoder and no `TextLineStream` (probed: no export 
 
 ```ts
 /**
- * Decodes JSON Lines: bytes or text in, one value out for each line. A chunk
- * can end inside a line or inside a UTF-8 character: the part waits for the
- * next chunk. An empty line gives no value. A line that is not JSON destroys
- * the stream with the SyntaxError of JSON.parse.
+ * Decodes JSON Lines: bytes or text in, one value out for each line, `null`
+ * too. A chunk can end inside a line or inside a UTF-8 character: the part
+ * waits for the next chunk. An empty line gives no value. A line that is not
+ * JSON errors the stream with the SyntaxError of JSON.parse.
  */
-export class JsonLinesDecoder extends Transform {
+export class JsonLinesDecoder extends TransformStream<
+  Uint8Array | string,
+  unknown
+> {
   constructor();
 }
 ```
@@ -135,5 +146,6 @@ export class JsonLinesDecoder extends Transform {
 
 **Decisions**
 
-- [ADR 0001](./docs/adr/0001-the-decoder-is-a-node-transform-with-an-object-mode-readable-side.md): the decoder is a Node.js Transform with an object-mode readable side.
+- [ADR 0001](./docs/adr/0001-the-decoder-is-a-node-transform-with-an-object-mode-readable-side.md): the decoder is a Node.js Transform with an object-mode readable side (superseded in part by ADR 0003).
 - [ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md): a line that is not JSON destroys the stream, and an empty line gives no value.
+- [ADR 0003](./docs/adr/0003-the-decoder-is-a-web-transformstream-so-that-a-null-line-is-a-value.md): the decoder is a Web TransformStream, so that a null line is a value.
