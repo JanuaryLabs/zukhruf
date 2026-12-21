@@ -8,8 +8,9 @@
 // A run's folder holds a folder for each artifact, as gh run download lays
 // them out, with the Nx profile `.nx/nx-profile.json` and the JUnit report
 // `<project root>/test-results.xml` of each project that its machine tested.
-// The profile tells which tasks ran rather than came from the cache, and the
-// reports give the work of their tests (plan.ts, packages/nx ADR 0030).
+// The profile tells which tasks ran or came from the cache, and so have their
+// reports, and which failed or were skipped; the reports give the work of
+// their tests (plan.ts, packages/nx ADR 0030).
 //
 // It prints `matrix=<json>` and `machines=<count>` for GITHUB_OUTPUT, and the
 // plan to stderr. Each entry of the matrix has `projects`, for

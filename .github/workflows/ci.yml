@@ -177,12 +177,13 @@ jobs:
           persist-credentials: false
 
       # The task profiles and test results of the last five green runs, one
-      # folder per run: the plan takes each task's work from the newest run
-      # that executed it instead of reading it from the cache. The test machines upload theirs as
-      # test-<machine>; a run from before the split ran the tests in the ci job,
-      # which uploaded its profile under the action's default name, artifact.
-      # Without them, every task counts as the target, and the plan still runs
-      # every test.
+      # folder per run: the plan takes each task's work from the reports of
+      # the newest run that ran it or restored it from the cache, which holds
+      # the report of the CI run that made it. The test machines upload theirs
+      # as test-<machine>; a run from before the split ran the tests in the ci
+      # job, which uploaded its profile under the action's default name,
+      # artifact. Without them, every task counts as the target, and the plan
+      # still runs every test.
       - name: Download the task profiles of the last green runs
         id: profiles
         background: true
