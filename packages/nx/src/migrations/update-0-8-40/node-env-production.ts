@@ -3,7 +3,6 @@ import {
   type Tree,
   formatFiles,
   joinPathFragments,
-  logger,
 } from '@nx/devkit';
 
 import { envMarker, infraRoot } from '../../generators/dokploy/files.ts';
@@ -27,10 +26,13 @@ const envComment =
  * web's two exceptions, NODE_ENV in each .env.example, the workflow env, and
  * ALLOWED_ORIGINS in the production env of dokploy. A value that is there
  * stays, except the development that the backend's generated targets set
- * before. Source code is not rewritten: each NODE_ENV read is logged with its
+ * before. Source code is not rewritten: each NODE_ENV read is a next step with its
  * file and line, and zukhruf/no-node-env refuses it.
  */
-export default async function nodeEnvProduction(tree: Tree): Promise<void> {
+export default async function nodeEnvProduction(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   const backends = projectRootsWith(tree, 'sdk-it.config.ts');
   const dbPackages = projectRootsWith(tree, 'prisma.config.ts');
   // A react-app has an index.html beside its vite.config.ts; a ui-package, a
@@ -40,7 +42,8 @@ export default async function nodeEnvProduction(tree: Tree): Promise<void> {
         tree.exists(joinPathFragments(root, 'index.html')),
       )
     : [];
-  if (backends.length + dbPackages.length + webs.length === 0) return;
+  if (backends.length + dbPackages.length + webs.length === 0)
+    return { nextSteps };
 
   if (tree.exists('nx.json')) {
     updateJsonIfChanged<NxJsonConfiguration>(
@@ -66,11 +69,16 @@ export default async function nodeEnvProduction(tree: Tree): Promise<void> {
   for (const root of webs) addWebExceptions(tree, root);
   addNodeEnvLine(tree, infraRoot);
   for (const workflow of ['ci.yml', 'deploy.yml']) {
-    addWorkflowEnv(tree, joinPathFragments('.github/workflows', workflow));
+    addWorkflowEnv(
+      tree,
+      joinPathFragments('.github/workflows', workflow),
+      nextSteps,
+    );
   }
-  addAllowedOrigins(tree);
-  logNodeEnvReads(tree);
+  addAllowedOrigins(tree, nextSteps);
+  addNodeEnvReads(tree, nextSteps);
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /**
@@ -142,7 +150,7 @@ function addNodeEnvLine(tree: Tree, root: string): void {
  * of a workflow that dokploy writes. npm omits devDependencies under
  * NODE_ENV=production, and CI needs them.
  */
-function addWorkflowEnv(tree: Tree, path: string): void {
+function addWorkflowEnv(tree: Tree, path: string, nextSteps: string[]): void {
   const content = tree.read(path, 'utf-8');
   if (content === null) return;
   const lines = [
@@ -171,7 +179,7 @@ function addWorkflowEnv(tree: Tree, path: string): void {
       content.replace(/^jobs:/m, `env:\n${lines.join('\n')}\n\njobs:`),
     );
   } else {
-    logger.warn(
+    nextSteps.push(
       `node-env-production: ${path} has no workflow-level env and no jobs key, so it got no edit. Add "env: { NODE_ENV: production, npm_config_include: dev }" at its top level (ADR 0016 of @zukhruf/nx).`,
     );
   }
@@ -183,7 +191,7 @@ function addWorkflowEnv(tree: Tree, path: string): void {
  * better-auth refuses an empty list. The comment line ends the alignment
  * group of tofu fmt, as the auth generator's lines do.
  */
-function addAllowedOrigins(tree: Tree): void {
+function addAllowedOrigins(tree: Tree, nextSteps: string[]): void {
   const path = joinPathFragments(
     infraRoot,
     'src/environments/production/main.tf',
@@ -192,7 +200,7 @@ function addAllowedOrigins(tree: Tree): void {
   if (content === null || /^\s+ALLOWED_ORIGINS\s*=/m.test(content)) return;
   const marker = new RegExp(`^( +)${escape(envMarker)}$`, 'm');
   if (!marker.test(content)) {
-    logger.warn(
+    nextSteps.push(
       `node-env-production: ${path} has no "${envMarker}" line, so it got no ALLOWED_ORIGINS. Add ALLOWED_ORIGINS = "https://\${local.host}" to the env map of module "stack": the backend derives the better-auth baseURL from it (ADR 0016 of @zukhruf/nx).`,
     );
     return;
@@ -212,8 +220,8 @@ function addAllowedOrigins(tree: Tree): void {
 const nodeEnvRead =
   /process\.env(?:\.NODE_ENV|\[\s*['"`]NODE_ENV['"`]\s*\])(?!\s*=[^=])|import\.meta\.env\.NODE_ENV|\{[^}]*\bNODE_ENV\b[^}]*\}\s*=\s*process\.env/;
 
-/** Logs each NODE_ENV read in source, which the code change must replace by hand. */
-function logNodeEnvReads(tree: Tree): void {
+/** Adds a next step that lists each NODE_ENV read in source, which the code change must replace by hand. */
+function addNodeEnvReads(tree: Tree, nextSteps: string[]): void {
   const reads: string[] = [];
   for (const path of sourceFiles(tree)) {
     if (path.includes('/node_modules/') || path.endsWith('.d.ts')) continue;
@@ -223,7 +231,7 @@ function logNodeEnvReads(tree: Tree): void {
     });
   }
   if (reads.length === 0) return;
-  logger.warn(
+  nextSteps.push(
     `node-env-production: ${reads.length} NODE_ENV reads in source, which zukhruf/no-node-env refuses. Give each behavior its own setting (ALLOWED_ORIGINS, HOST, LOG_DIR, LOG_PRETTY, UI_ROOT), as ADR 0016 of @zukhruf/nx lists:\n${reads.join('\n')}`,
   );
 }

@@ -10,7 +10,6 @@ import {
 } from '@nx/devkit';
 
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import useNoUnusedFlags from './use-no-unused-flags.ts';
 
 test('a repo that ran init before the flags gets the tsconfig.base.json that init writes now', async () => {
@@ -74,7 +73,7 @@ test('a tsconfig.base.json with comments and trailing commas keeps them and gain
   );
 });
 
-test('a false that is there stays and is logged, and the other flag is added', async () => {
+test('a false that is there stays and is named in a next step, and the other flag is added', async () => {
   const tree = await initializedTree();
   updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
     tsconfig.compilerOptions.noUnusedParameters = false;
@@ -82,14 +81,14 @@ test('a false that is there stays and is logged, and the other flag is added', a
     return tsconfig;
   });
 
-  const logs = await captureLogs(() => useNoUnusedFlags(tree));
+  const { nextSteps } = useNoUnusedFlags(tree);
 
   const { compilerOptions } = readJson(tree, 'tsconfig.base.json');
   assert.equal(compilerOptions.noUnusedParameters, false);
   assert.equal(compilerOptions.noUnusedLocals, true);
-  assert.equal(logs.warn.length, 1);
+  assert.equal(nextSteps.length, 1);
   assert.match(
-    String(logs.warn[0]?.[0]),
+    nextSteps[0] ?? '',
     /tsconfig\.base\.json sets "noUnusedParameters": false/,
   );
 });
@@ -117,27 +116,27 @@ test('a repo whose nx.json init did not write gets no change', async () => {
   assert.deepEqual(changes(tree), before);
 });
 
-test('a repo that ran init and has no tsconfig.base.json gets none, and nothing is logged', async () => {
+test('a repo that ran init and has no tsconfig.base.json gets none, and there is no next step', async () => {
   const tree = await initializedTree();
   tree.delete('tsconfig.base.json');
 
-  const logs = await captureLogs(() => useNoUnusedFlags(tree));
+  const { nextSteps } = useNoUnusedFlags(tree);
 
   assert.equal(tree.exists('tsconfig.base.json'), false);
-  assert.equal(logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a tsconfig.base.json that Nx cannot parse is left as it is and logged, and the migration does not throw', async () => {
+test('a tsconfig.base.json that Nx cannot parse is left as it is and named in a next step, and the migration does not throw', async () => {
   const tree = await initializedTree();
   const broken = '{ "compilerOptions": { "strict": true \n';
   tree.write('tsconfig.base.json', broken);
 
-  const logs = await captureLogs(() => useNoUnusedFlags(tree));
+  const { nextSteps } = useNoUnusedFlags(tree);
 
   assert.equal(tree.read('tsconfig.base.json', 'utf8'), broken);
-  assert.equal(logs.warn.length, 1);
+  assert.equal(nextSteps.length, 1);
   assert.match(
-    String(logs.warn[0]?.[0]),
+    nextSteps[0] ?? '',
     /tsconfig\.base\.json is not JSON that Nx reads/,
   );
 });

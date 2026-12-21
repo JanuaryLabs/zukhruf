@@ -5,7 +5,6 @@ import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import moveCheckpointToDatabase from './move-checkpoint-stores-to-database.ts';
 
 const prefix = 'move-checkpoint-stores-to-database:';
@@ -41,7 +40,7 @@ export const group = new ConsumerGroup('feed', new SqliteCheckpointStore({ datab
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -60,15 +59,11 @@ export const group = new ConsumerGroup('feed', new CheckpointStore(new SqliteDat
       '@zukhruf/database': '^0.8.70',
     },
   });
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 drops SqliteCheckpointStore.declaration.apply(…): CheckpointStore provisions its own tables at its first operation`,
-      `${prefix} ${path}:7 new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))`,
-      `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
-    ],
-  );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 drops SqliteCheckpointStore.declaration.apply(…): CheckpointStore provisions its own tables at its first operation`,
+    `${prefix} ${path}:7 new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
 test('an awaited PostgresCheckpointStore.open becomes a CheckpointStore over a PostgresDatabase in its schema, the awaited apply of its declaration goes, and PostgresWrite as the engine of PartitionContext becomes postgres', async () => {
@@ -86,7 +81,7 @@ export async function run(pool: Pool, context: PartitionContext<string, Postgres
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -98,16 +93,12 @@ export async function run(pool: Pool, context: PartitionContext<string, 'postgre
 }
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:4 PartitionContext<P, PostgresWrite> becomes PartitionContext<P, 'postgres'>`,
-      `${prefix} ${path}:5 drops PostgresCheckpointStore.declaration(…).apply(…): CheckpointStore provisions its own tables at its first operation`,
-      `${prefix} ${path}:6 await PostgresCheckpointStore.open({ queryable, schema }) becomes new CheckpointStore(new PostgresDatabase(queryable, { schema }))`,
-      manifestLine,
-    ],
-  );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:4 PartitionContext<P, PostgresWrite> becomes PartitionContext<P, 'postgres'>`,
+    `${prefix} ${path}:5 drops PostgresCheckpointStore.declaration(…).apply(…): CheckpointStore provisions its own tables at its first operation`,
+    `${prefix} ${path}:6 await PostgresCheckpointStore.open({ queryable, schema }) becomes new CheckpointStore(new PostgresDatabase(queryable, { schema }))`,
+    manifestLine,
+  ]);
 });
 
 void test.each(
@@ -137,7 +128,7 @@ export const store = await ${store}.open({ queryable: pool });
 `,
       );
 
-      const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+      const { nextSteps } = await moveCheckpointToDatabase(tree);
 
       assert.equal(
         tree.read(path, 'utf8'),
@@ -147,12 +138,10 @@ import { ${database} } from '@zukhruf/database/${engine}';
 export const store = new CheckpointStore(new ${database}(pool, { schema: '${schema}' }));
 `,
       );
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [
-          `${prefix} ${path}:3 await ${store}.open({ queryable }) becomes new CheckpointStore(new ${database}(queryable, { schema: '${schema}' }))`,
-        ],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:3 await ${store}.open({ queryable }) becomes new CheckpointStore(new ${database}(queryable, { schema: '${schema}' }))`,
+        `${prefix} ${path} imports @zukhruf/database, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
+      ]);
     }),
 );
 
@@ -167,7 +156,7 @@ const group = new ConsumerGroup('test', new MemoryCheckpointStore());
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -186,15 +175,11 @@ const group = new ConsumerGroup('test', new CheckpointStore(new SqliteDatabase(o
       '@zukhruf/sqlite-open': '^0.8.70',
     },
   });
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))`,
-      manifestLine,
-      `${prefix} package.json gets @zukhruf/sqlite-open ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
-    ],
-  );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))`,
+    manifestLine,
+    `${prefix} package.json gets @zukhruf/sqlite-open ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
 test('a type-only import of the port becomes a value import when the file then builds a CheckpointStore, and CheckpointStore<never> names sqlite', async () => {
@@ -209,7 +194,7 @@ export const store: CheckpointStore<never> = new MemoryCheckpointStore();
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -220,16 +205,15 @@ import { open } from '@zukhruf/sqlite-open';
 export const store: CheckpointStore<'sqlite'> = new CheckpointStore(new SqliteDatabase(open(':memory:')));
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:4 CheckpointStore<never> becomes CheckpointStore<'sqlite'>, the engine of the SQLite store in memory that replaces MemoryCheckpointStore`,
-      `${prefix} ${path}:4 new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:4 CheckpointStore<never> becomes CheckpointStore<'sqlite'>, the engine of the SQLite store in memory that replaces MemoryCheckpointStore`,
+    `${prefix} ${path}:4 new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))`,
+    `${prefix} ${path} imports @zukhruf/database, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
+    `${prefix} ${path} imports @zukhruf/sqlite-open, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/sqlite-open to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
+  ]);
 });
 
-test("a spread of a store's statements in a host's declaration goes, and the apply with rows 'replace' it needs is logged", async () => {
+test("a spread of a store's statements in a host's declaration goes, and the apply with rows 'replace' it needs is named in a next step", async () => {
   const tree = generatorTree();
   const path = 'libs/warehouse/src/tables.ts';
   tree.write(
@@ -250,7 +234,7 @@ export const tables = [...SqliteCheckpointStore.declaration.statements];
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -267,22 +251,14 @@ export const tables = [];
   );
   const step = (declaration: string) =>
     `the declaration that held ...${declaration}.statements no longer declares the checkpoint tables, and an apply with rows 'keep' refuses to drop them while they hold rows; apply it once with rows: 'replace' by hand, which drops the two tables and their checkpoints, so the store makes its own at its first operation and each partition starts with no checkpoint.`;
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 drops ...SqliteCheckpointStore.declaration.statements: CheckpointStore provisions its own tables at its first operation`,
-      `${prefix} ${path}:11 drops ...PostgresCheckpointStore.declaration(…).statements: CheckpointStore provisions its own tables at its first operation`,
-      `${prefix} ${path}:13 drops ...SqliteCheckpointStore.declaration.statements: CheckpointStore provisions its own tables at its first operation`,
-    ],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 ${step('SqliteCheckpointStore.declaration')}`,
-      `${prefix} ${path}:11 ${step('PostgresCheckpointStore.declaration(…)')}`,
-      `${prefix} ${path}:13 ${step('SqliteCheckpointStore.declaration')}`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 drops ...SqliteCheckpointStore.declaration.statements: CheckpointStore provisions its own tables at its first operation`,
+    `${prefix} ${path}:6 ${step('SqliteCheckpointStore.declaration')}`,
+    `${prefix} ${path}:11 drops ...PostgresCheckpointStore.declaration(…).statements: CheckpointStore provisions its own tables at its first operation`,
+    `${prefix} ${path}:11 ${step('PostgresCheckpointStore.declaration(…)')}`,
+    `${prefix} ${path}:13 drops ...SqliteCheckpointStore.declaration.statements: CheckpointStore provisions its own tables at its first operation`,
+    `${prefix} ${path}:13 ${step('SqliteCheckpointStore.declaration')}`,
+  ]);
 });
 
 test('a write type as the engine of ConsumerGroup or of new ConsumerGroup becomes the name of its engine', async () => {
@@ -299,7 +275,7 @@ export const loads = new ConsumerGroup<SqlServerWrite>('loads', store);
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -309,17 +285,13 @@ export function feed(group: ConsumerGroup<'sqlite'>): void {}
 export const loads = new ConsumerGroup<'sqlserver'>('loads', store);
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:5 ConsumerGroup<SqliteWrite> becomes ConsumerGroup<'sqlite'>`,
-      `${prefix} ${path}:6 ConsumerGroup<SqlServerWrite> becomes ConsumerGroup<'sqlserver'>`,
-    ],
-  );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:5 ConsumerGroup<SqliteWrite> becomes ConsumerGroup<'sqlite'>`,
+    `${prefix} ${path}:6 ConsumerGroup<SqlServerWrite> becomes ConsumerGroup<'sqlserver'>`,
+  ]);
 });
 
-test("a write type in any other type becomes Write of its engine and its function is logged, and a store's class as a type becomes CheckpointStore of its engine", async () => {
+test("a write type in any other type becomes Write of its engine and its function is named in a next step, and a store's class as a type becomes CheckpointStore of its engine", async () => {
   const tree = generatorTree();
   const path = 'libs/destination/src/destination.ts';
   tree.write(
@@ -331,7 +303,7 @@ export let checkpoints: PostgresCheckpointStore;
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -341,22 +313,14 @@ export type Stage = { readonly write: Write<'postgres'> };
 export let checkpoints: CheckpointStore<'postgres'>;
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 PostgresWrite becomes Write<'postgres'>`,
-      `${prefix} ${path}:4 the type PostgresCheckpointStore becomes CheckpointStore<'postgres'>`,
-    ],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 Write<'postgres'> gets a PostgresDatabase, no longer a PostgresQueryable, so the function it types stays; in its body, read the PostgresQueryable from .queryable by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 PostgresWrite becomes Write<'postgres'>`,
+    `${prefix} ${path}:3 Write<'postgres'> gets a PostgresDatabase, no longer a PostgresQueryable, so the function it types stays; in its body, read the PostgresQueryable from .queryable by hand.`,
+    `${prefix} ${path}:4 the type PostgresCheckpointStore becomes CheckpointStore<'postgres'>`,
+  ]);
 });
 
-test('a write type in the type of a SQLite function becomes Write<sqlite>, and the read of its DatabaseSync is logged', async () => {
+test('a write type in the type of a SQLite function becomes Write<sqlite>, and the read of its DatabaseSync is named in a next step', async () => {
   const tree = generatorTree();
   const path = 'libs/destination/src/writer.ts';
   tree.write(
@@ -370,7 +334,7 @@ export const write: SqliteWrite = (database) => {
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -382,15 +346,13 @@ export const write: Write<'sqlite'> = (database) => {
 };
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 Write<'sqlite'> gets a SqliteDatabase, no longer a DatabaseSync, so the function it types stays; in its body, read the DatabaseSync from .connection by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 SqliteWrite becomes Write<'sqlite'>`,
+    `${prefix} ${path}:3 Write<'sqlite'> gets a SqliteDatabase, no longer a DatabaseSync, so the function it types stays; in its body, read the DatabaseSync from .connection by hand.`,
+  ]);
 });
 
-test("the write of a commit is logged with the database of the file's one engine", async () => {
+test("the write of a commit is named in a next step with the database of the file's one engine", async () => {
   const tree = checkpointTree();
   const path = 'apps/api/src/load.ts';
   tree.write(
@@ -402,7 +364,7 @@ await context.commit(position, { write: (transaction) => save(transaction) });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -413,15 +375,14 @@ export const store = new CheckpointStore(new SqlServerDatabase(pool, { schema: '
 await context.commit(position, { write: (transaction) => save(transaction) });
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:4 passes a write, which gets a SqlServerDatabase now, no longer a SqlServerQueryable, so it stays; in its body, read the SqlServerQueryable from .queryable by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 await SqlServerCheckpointStore.open({ queryable, schema }) becomes new CheckpointStore(new SqlServerDatabase(queryable, { schema }))`,
+    `${prefix} ${path}:4 passes a write, which gets a SqlServerDatabase now, no longer a SqlServerQueryable, so it stays; in its body, read the SqlServerQueryable from .queryable by hand.`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
-test('the write of a commit in a file of two engines is logged with each database', async () => {
+test('the write of a commit in a file of two engines is named in a next step with each database', async () => {
   const tree = checkpointTree();
   const path = 'apps/api/src/load.ts';
   tree.write(
@@ -435,17 +396,19 @@ await context.commit(position, { write });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 passes a write, which gets the database of its store now (a SqliteDatabase, PostgresDatabase or SqlServerDatabase), so it stays; in its body, read the DatabaseSync from .connection or the queryable from .queryable by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:4 new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))`,
+    `${prefix} ${path}:5 await PostgresCheckpointStore.open({ queryable, schema }) becomes new CheckpointStore(new PostgresDatabase(queryable, { schema }))`,
+    `${prefix} ${path}:6 passes a write, which gets the database of its store now (a SqliteDatabase, PostgresDatabase or SqlServerDatabase), so it stays; in its body, read the DatabaseSync from .connection or the queryable from .queryable by hand.`,
+    `${prefix} ${path} imports open of '@zukhruf/sqlite-open' as zukhrufOpen, since the file names open already`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+    `${prefix} package.json gets @zukhruf/sqlite-open ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
-test('a type parameter as the engine of ConsumerGroup is logged with the engine of the file', async () => {
+test('a type parameter as the engine of ConsumerGroup is named in a next step with the engine of the file', async () => {
   const tree = checkpointTree();
   const path = 'libs/feed/src/feed.ts';
   tree.write(
@@ -458,7 +421,7 @@ export const store = new SqliteCheckpointStore({ database });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -470,15 +433,14 @@ export function claim<W>(group: ConsumerGroup<W>): void {}
 export const store = new CheckpointStore(new SqliteDatabase(database));
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:4 ConsumerGroup<W> names no engine, so it stays; a store is invariant in its engine: name it, as ConsumerGroup<'sqlite'>, or take a type parameter E extends Engine of '@zukhruf/checkpoint' and write ConsumerGroup<E> by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:4 ConsumerGroup<W> names no engine, so it stays; a store is invariant in its engine: name it, as ConsumerGroup<'sqlite'>, or take a type parameter E extends Engine of '@zukhruf/checkpoint' and write ConsumerGroup<E> by hand.`,
+    `${prefix} ${path}:5 new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
-test('a connection that the file already wraps in a SqliteDatabase is logged where the store wraps it again', async () => {
+test('a connection that the file already wraps in a SqliteDatabase is named in a next step where the store wraps it again', async () => {
   const tree = checkpointTree();
   const path = 'libs/feed/src/feed.ts';
   tree.write(
@@ -492,7 +454,7 @@ const store = new SqliteCheckpointStore({ database });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -504,12 +466,11 @@ const cache = new ModelCacheStore(new SqliteDatabase(database), { table: 'model_
 const store = new CheckpointStore(new SqliteDatabase(database));
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 wraps database in a SqliteDatabase, which this file does 2 times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))`,
+    `${prefix} ${path}:6 wraps database in a SqliteDatabase, which this file does 2 times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
+  ]);
 });
 
 const everyEngine = (shape: (engine: string) => string) =>
@@ -605,19 +566,15 @@ export const isServer = (store: unknown) => store instanceof SqlServerCheckpoint
     },
   ],
   ({ code, warning }) =>
-    test(`${warning.slice(2, 90)}… stays and is logged with the step to take by hand`, async () => {
+    test(`${warning.slice(2, 90)}… stays, and a next step says what to do by hand`, async () => {
       const tree = generatorTree();
       const path = 'apps/api/src/checkpoints.ts';
       tree.write(path, code);
 
-      const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+      const { nextSteps } = await moveCheckpointToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), code);
-      assert.deepEqual(logs.info, []);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [`${prefix} ${path}:${warning}`],
-      );
+      assert.deepEqual(nextSteps, [`${prefix} ${path}:${warning}`]);
     }),
 );
 
@@ -646,7 +603,7 @@ export const store = new SqliteCheckpointStore({ database });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.deepEqual(readJson(tree, 'libs/feed/package.json'), {
     name: '@acme/feed',
@@ -665,9 +622,7 @@ export const store = new SqliteCheckpointStore({ database });
     },
   });
   assert.deepEqual(
-    logs.info
-      .map(([message]) => message)
-      .filter((message) => message.includes('package.json')),
+    nextSteps.filter((message) => message.includes('package.json')),
     [
       `${prefix} libs/feed/package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
       `${prefix} libs/feed/package.json gets @zukhruf/sqlite-open ^0.8.70 in dependencies, the range of its @zukhruf/checkpoint; run npm install`,
@@ -676,7 +631,7 @@ export const store = new SqliteCheckpointStore({ database });
   );
 });
 
-test('a file that imports @zukhruf/database under no package.json that declares @zukhruf/checkpoint is logged', async () => {
+test('a file that imports @zukhruf/database under no package.json that declares @zukhruf/checkpoint is named in a next step', async () => {
   const tree = generatorTree();
   const path = 'tools/seed.ts';
   tree.write(
@@ -687,22 +642,20 @@ export const store = new SqliteCheckpointStore({ database });
 `,
   );
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.deepEqual(readJson(tree, 'package.json'), {
     name: '@acme/source',
     dependencies: {},
     devDependencies: {},
   });
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path} imports @zukhruf/database, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))`,
+    `${prefix} ${path} imports @zukhruf/database, and no package.json up from it declares @zukhruf/checkpoint or @zukhruf/database; add @zukhruf/database to its package.json at the version of @zukhruf/checkpoint it installs by hand.`,
+  ]);
 });
 
-test('a second run changes nothing and logs nothing', async () => {
+test('a second run changes nothing and gives no next step', async () => {
   const tree = generatorTree();
   writeJson(tree, 'libs/feed/package.json', {
     name: '@acme/feed',
@@ -730,16 +683,16 @@ export async function load(context: PartitionContext<string, PostgresWrite>): Pr
 `,
   );
   const before = tree.read(path, 'utf8');
-  await captureLogs(() => moveCheckpointToDatabase(tree));
+  await moveCheckpointToDatabase(tree);
   const once = tree.read(path, 'utf8');
   assert.notEqual(once, before);
   const manifest = tree.read('libs/feed/package.json', 'utf8');
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), once);
   assert.equal(tree.read('libs/feed/package.json', 'utf8'), manifest);
-  assert.equal(logs.info.length + logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a file of the new API, and a file with its own store of the same name, stay as they are', async () => {
@@ -760,11 +713,11 @@ export const store = new MemoryCheckpointStore();
 `;
   tree.write(own, ownText);
 
-  const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+  const { nextSteps } = await moveCheckpointToDatabase(tree);
 
   assert.equal(tree.read(current, 'utf8'), currentText);
   assert.equal(tree.read(own, 'utf8'), ownText);
-  assert.equal(logs.info.length + logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 void test.each(
@@ -905,18 +858,16 @@ export const store = new CheckpointStore(new SqliteDatabase(openSqlite(':memory:
       const path = 'libs/feed/src/feed.ts';
       tree.write(path, before);
 
-      const logs = await captureLogs(() => moveCheckpointToDatabase(tree));
+      const { nextSteps } = await moveCheckpointToDatabase(tree);
       const once = tree.read(path, 'utf8');
-      const again = await captureLogs(() => moveCheckpointToDatabase(tree));
+      const { nextSteps: again } = await moveCheckpointToDatabase(tree);
 
       assert.equal(once, after);
       assert.equal(tree.read(path, 'utf8'), after);
       assert.deepEqual(
-        logs.info
-          .map(([message]) => message)
-          .filter((message) => message.startsWith(`${prefix} ${path} `)),
+        nextSteps.filter((message) => message.startsWith(`${prefix} ${path} `)),
         aliases.map((alias) => `${prefix} ${path} ${alias}`),
       );
-      assert.equal(again.info.length + again.warn.length, 0);
+      assert.deepEqual(again, []);
     }),
 );

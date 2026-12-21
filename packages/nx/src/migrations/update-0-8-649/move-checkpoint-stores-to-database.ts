@@ -132,7 +132,7 @@ const moduleOf: Readonly<Record<Needed, string>> = {
  * operation, and types a store, a consumer group and a partition by the name
  * of its engine (checkpoint ADRs 0018 to 0022). In each TypeScript file of the
  * repo: a statement that applies or checks the declaration of a store goes,
- * and a spread of its statements in a host's declaration goes and is logged;
+ * and a spread of its statements in a host's declaration goes and is a next step;
  * new SqliteCheckpointStore, an awaited PostgresCheckpointStore.open or
  * SqlServerCheckpointStore.open, and new MemoryCheckpointStore() become a
  * CheckpointStore over a SqliteDatabase, a PostgresDatabase or a
@@ -142,16 +142,16 @@ const moduleOf: Readonly<Record<Needed, string>> = {
  * PartitionContext or CheckpointStore becomes the engine's name, and in any
  * other type Write of that engine; a store's class as a type becomes
  * CheckpointStore of its engine; the imports follow, each under the name
- * ImportAdder gives it (an alias, logged, when the file binds that name
+ * ImportAdder gives it (an alias, a next step, when the file binds that name
  * otherwise), and the nearest
  * package.json that declares @zukhruf/checkpoint gets @zukhruf/database, and
- * @zukhruf/sqlite-open when the file opens one, at that range. A use this cannot rewrite for sure stays and is logged with its
- * file, its line and the step to take by hand. Each change is logged.
+ * @zukhruf/sqlite-open when the file opens one, at that range. A use this cannot rewrite for sure stays, and is a next step with its
+ * file, its line and the step to take by hand. Each change is a next step.
  */
 export default async function moveCheckpointToDatabase(
   tree: Tree,
-): Promise<void> {
-  await rewriteTypeScript(tree, {
+): Promise<{ nextSteps: string[] }> {
+  return rewriteTypeScript(tree, {
     name,
     reads: [checkpoint],
     imports: moduleOf,
@@ -207,7 +207,7 @@ class Rewrite {
     }
     const loaded = loadedModule(node);
     if (loaded !== undefined && goneModules.has(loaded)) {
-      this.#file.warn(
+      this.#file.nextStep(
         node,
         `names '${loaded}', a subpath that @zukhruf/checkpoint no longer has, so it stays; import CheckpointStore from '${checkpoint}' and build it over a Database of @zukhruf/database by hand.`,
       );
@@ -244,7 +244,7 @@ class Rewrite {
     const declaration = this.#declaration(receiver);
     if (declaration === undefined) return false;
     if (!this.#file.deleteStatement(statement)) return false;
-    this.#file.info(
+    this.#file.nextStep(
       statement,
       `drops ${declaration}.${method}(…): CheckpointStore provisions its own tables at its first operation`,
     );
@@ -284,24 +284,24 @@ class Rewrite {
       start,
       length: end - start,
     });
-    this.#file.info(
+    this.#file.nextStep(
       spread,
       `drops ...${declaration}.statements: CheckpointStore provisions its own tables at its first operation`,
     );
-    this.#file.warn(
+    this.#file.nextStep(
       spread,
       `the declaration that held ...${declaration}.statements no longer declares the checkpoint tables, and an apply with rows 'keep' refuses to drop them while they hold rows; apply it once with rows: 'replace' by hand, which drops the two tables and their checkpoints, so the store makes its own at its first operation and each partition starts with no checkpoint.`,
     );
     return true;
   }
 
-  /** Any other use of a declaration stays and is logged. */
+  /** Any other use of a declaration stays and is a next step. */
   #declarationUse(
     node: ts.PropertyAccessExpression | ts.CallExpression,
   ): boolean {
     const declaration = this.#declaration(node);
     if (declaration === undefined) return false;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `uses ${declaration}, which is gone since CheckpointStore provisions its own tables at its first operation, so it stays; delete this use by hand.`,
     );
@@ -312,7 +312,7 @@ class Rewrite {
 
   /**
    * `SqliteCheckpointStore.declaration`, `PostgresCheckpointStore.declaration(…)`
-   * or `SqlServerCheckpointStore.declaration(…)`, as the text a log names.
+   * or `SqlServerCheckpointStore.declaration(…)`, as the text a next step names.
    */
   #declaration(node: ts.Expression): string | undefined {
     if (ts.isCallExpression(node)) {
@@ -359,7 +359,7 @@ class Rewrite {
         `new ${this.#file.imports.value('CheckpointStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.text(database)}))`,
       );
       this.#wraps.add(database, node);
-      this.#file.info(
+      this.#file.nextStep(
         node,
         'new SqliteCheckpointStore({ database }) becomes new CheckpointStore(new SqliteDatabase(database))',
       );
@@ -378,7 +378,7 @@ class Rewrite {
         node,
         `new ${this.#file.imports.value('CheckpointStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.imports.value('open')}(':memory:')))`,
       );
-      this.#file.info(
+      this.#file.nextStep(
         node,
         "new MemoryCheckpointStore() becomes new CheckpointStore(new SqliteDatabase(open(':memory:')))",
       );
@@ -443,7 +443,7 @@ class Rewrite {
       node,
       `new ${this.#file.imports.value('CheckpointStore')}(new ${this.#file.imports.value(database)}(${this.#file.text(queryable)}, { ${schemaText} }))`,
     );
-    this.#file.info(
+    this.#file.nextStep(
       node,
       `await ${store}.open({ ${schema === undefined ? 'queryable' : 'queryable, schema'} }) becomes new CheckpointStore(new ${database}(queryable, { ${schema === undefined ? `schema: '${fallback}'` : 'schema'} }))`,
     );
@@ -497,14 +497,14 @@ class Rewrite {
   /** The `write` of a commit: its argument is a database now. */
   #write(write: ts.ObjectLiteralElementLike): void {
     if (this.#engine === undefined) {
-      this.#file.warn(
+      this.#file.nextStep(
         write,
         'passes a write, which gets the database of its store now (a SqliteDatabase, PostgresDatabase or SqlServerDatabase), so it stays; in its body, read the DatabaseSync from .connection or the queryable from .queryable by hand.',
       );
       return;
     }
     const { database, argument, member } = engines[this.#engine];
-    this.#file.warn(
+    this.#file.nextStep(
       write,
       `passes a write, which gets a ${database} now, no longer a ${argument}, so it stays; in its body, read the ${argument} from .${member} by hand.`,
     );
@@ -518,7 +518,7 @@ class Rewrite {
       this.#file.handled.add(type);
       const owner = clause.parent;
       const named = owner.name === undefined ? 'a class' : owner.name.text;
-      this.#file.warn(
+      this.#file.nextStep(
         type,
         `${named} implements CheckpointStore, which is a class now and no port, so it stays; keep the checkpoints in a CheckpointStore over a Database of @zukhruf/database, and read the effect of a commit in the database (SELECT total_changes(), the rows of zukhruf_checkpoint_states, a trigger RAISE(ABORT, …) for a refusal) by hand.`,
       );
@@ -536,7 +536,7 @@ class Rewrite {
         node,
         `${this.#file.imports.type('CheckpointStore')}<'${engine}'>`,
       );
-      this.#file.info(
+      this.#file.nextStep(
         node,
         `the type ${exported} becomes CheckpointStore<'${engine}'>`,
       );
@@ -549,8 +549,8 @@ class Rewrite {
         node,
         `${this.#file.imports.type('Write')}<'${engine}'>`,
       );
-      this.#file.info(node, `${exported} becomes Write<'${engine}'>`);
-      this.#file.warn(
+      this.#file.nextStep(node, `${exported} becomes Write<'${engine}'>`);
+      this.#file.nextStep(
         node,
         `Write<'${engine}'> gets a ${database}, no longer a ${argument}, so the function it types stays; in its body, read the ${argument} from .${member} by hand.`,
       );
@@ -580,7 +580,7 @@ class Rewrite {
   #engineArgument(generic: Generic, argument: ts.TypeNode): void {
     if (argument.kind === ts.SyntaxKind.NeverKeyword) {
       this.#file.replace(argument, "'sqlite'");
-      this.#file.info(
+      this.#file.nextStep(
         argument,
         `${shape(generic, 'never')} becomes ${shape(generic, "'sqlite'")}, the engine of the SQLite store in memory that replaces MemoryCheckpointStore`,
       );
@@ -595,7 +595,7 @@ class Rewrite {
       if (isWrite(exported)) {
         const engine = engineOf[exported];
         this.#file.replace(argument, `'${engine}'`);
-        this.#file.info(
+        this.#file.nextStep(
           argument,
           `${shape(generic, exported)} becomes ${shape(generic, `'${engine}'`)}`,
         );
@@ -614,7 +614,7 @@ class Rewrite {
       this.#engine === undefined
         ? `${shape(generic, "'sqlite'")}, ${shape(generic, "'postgres'")} or ${shape(generic, "'sqlserver'")}`
         : shape(generic, `'${this.#engine}'`);
-    this.#file.warn(
+    this.#file.nextStep(
       argument,
       `${shape(generic, this.#file.text(argument))} names no engine, so it stays; a store is invariant in its engine: name it, as ${example}, or take a type parameter E extends Engine of '${checkpoint}' and write ${shape(generic, 'E')} by hand.`,
     );
@@ -645,7 +645,7 @@ class Rewrite {
     const step = isWrite(gone)
       ? `use Write<'${engine}'> of '${checkpoint}'`
       : `use CheckpointStore of '${checkpoint}' over a ${engines[engine].database} of '${moduleOf[engines[engine].database]}'`;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `uses ${gone}, which @zukhruf/checkpoint no longer exports, so it stays; ${step} by hand.`,
     );
@@ -660,7 +660,7 @@ class Rewrite {
       !ts.isNamespaceImport(bindings)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `imports ${moduleName(node)} as a namespace, a subpath that @zukhruf/checkpoint no longer has, so it stays; import CheckpointStore from '${checkpoint}' and build it over a Database of @zukhruf/database by hand.`,
     );

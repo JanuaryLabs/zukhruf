@@ -8,7 +8,6 @@ import { test } from '@zukhruf/parameterized-test';
 import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import addNxRemoteCache from './add-nx-remote-cache.ts';
 
 const ciYml = '.github/workflows/ci.yml';
@@ -30,10 +29,6 @@ function workspace(text: string): Tree {
 
 const read = (tree: Tree) => tree.read(ciYml, 'utf-8');
 
-function warnings(calls: unknown[][]): string[] {
-  return calls.map(([line]) => String(line));
-}
-
 /** A ci.yml whose one job sets up the workspace and runs `run`. */
 const oneJob = (run: string) => `name: CI
 
@@ -47,7 +42,7 @@ jobs:
       - run: ${run}
 `;
 
-test('a ci.yml that the dokploy generator wrote before the cache gets the ci.yml it writes now, and nothing is logged', async () => {
+test('a ci.yml that the dokploy generator wrote before the cache gets the ci.yml it writes now, and there is no next step', async () => {
   const today = await dokployWorkspace();
   const tree = await dokployWorkspace();
   const before = (read(today) ?? '')
@@ -70,10 +65,10 @@ test('a ci.yml that the dokploy generator wrote before the cache gets the ci.yml
   assert.doesNotMatch(before, /nx-cache/, 'the old ci.yml has no cache wiring');
   tree.write(ciYml, before);
 
-  const logs = await captureLogs(() => addNxRemoteCache(tree));
+  const { nextSteps } = await addNxRemoteCache(tree);
 
   assert.equal(read(tree), read(today));
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
 void test.each(
@@ -90,10 +85,10 @@ void test.each(
     },
   ],
   ({ run, wired }) =>
-    test(`a job that runs "${run}" ${wired ? 'gets' : 'does not get'} the cache, and nothing is logged`, async () => {
+    test(`a job that runs "${run}" ${wired ? 'gets' : 'does not get'} the cache, and nothing is nextSteps`, async () => {
       const tree = workspace(oneJob(run));
 
-      const logs = await captureLogs(() => addNxRemoteCache(tree));
+      const { nextSteps } = await addNxRemoteCache(tree);
 
       const text = read(tree) ?? '';
       assert.equal(/environment:/.test(text), wired);
@@ -110,7 +105,7 @@ void test.each(
         wired,
       );
       if (!wired) assert.equal(text, oneJob(run));
-      assert.deepEqual(warnings(logs.warn), []);
+      assert.deepEqual(nextSteps, []);
     }),
 );
 
@@ -144,13 +139,13 @@ test('a job that runs Nx tasks without the setup-workspace of zukhruf stays as i
 `;
   const tree = workspace(text);
 
-  const logs = await captureLogs(() => addNxRemoteCache(tree));
+  const { nextSteps } = await addNxRemoteCache(tree);
 
   assert.equal(read(tree), text);
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a job that names another environment stays as it was, and one log names the job and the fix', async () => {
+test('a job that names another environment stays as it was, and one next step names the job and the fix', async () => {
   const text = `jobs:
   ci:
     runs-on: ubuntu-latest
@@ -161,16 +156,15 @@ test('a job that names another environment stays as it was, and one log names th
 `;
   const tree = workspace(text);
 
-  const logs = await captureLogs(() => addNxRemoteCache(tree));
+  const { nextSteps } = await addNxRemoteCache(tree);
 
   assert.equal(read(tree), text);
-  const logged = warnings(logs.warn);
-  assert.equal(logged.length, 1);
-  assert.match(logged[0] ?? '', /job ci names another environment/);
-  assert.match(logged[0] ?? '', /nx-cache-token/);
+  assert.equal(nextSteps.length, 1);
+  assert.match(nextSteps[0] ?? '', /job ci names another environment/);
+  assert.match(nextSteps[0] ?? '', /nx-cache-token/);
 });
 
-test('a setup step whose inputs are an alias stays as it was, and one log names the job and the fix', async () => {
+test('a setup step whose inputs are an alias stays as it was, and one next step names the job and the fix', async () => {
   const text = `x-inputs: &inputs
   node-version: lts
 
@@ -184,16 +178,15 @@ jobs:
 `;
   const tree = workspace(text);
 
-  const logs = await captureLogs(() => addNxRemoteCache(tree));
+  const { nextSteps } = await addNxRemoteCache(tree);
 
   assert.equal(read(tree), text);
-  const logged = warnings(logs.warn);
-  assert.equal(logged.length, 1);
-  assert.match(logged[0] ?? '', /inputs of job ci are an alias/);
-  assert.match(logged[0] ?? '', /nx-cache-server/);
+  assert.equal(nextSteps.length, 1);
+  assert.match(nextSteps[0] ?? '', /inputs of job ci are an alias/);
+  assert.match(nextSteps[0] ?? '', /nx-cache-server/);
 });
 
-test('a setup step whose inputs are an alias of a map with both cache inputs gets the environment, nothing is logged, and a second run changes nothing', async () => {
+test('a setup step whose inputs are an alias of a map with both cache inputs gets the environment, there is no next step, and a second run changes nothing', async () => {
   const tree = workspace(`x-inputs: &inputs
   nx-cache-server: \${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
   nx-cache-token: \${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}
@@ -207,12 +200,9 @@ jobs:
       - run: npx nx affected -t test
 `);
 
-  let first: string | null = null;
-  const logs = await captureLogs(async () => {
-    await addNxRemoteCache(tree);
-    first = read(tree);
-    await addNxRemoteCache(tree);
-  });
+  const { nextSteps: firstSteps } = await addNxRemoteCache(tree);
+  const first = read(tree);
+  const { nextSteps: secondSteps } = await addNxRemoteCache(tree);
 
   assert.equal(
     first,
@@ -235,18 +225,18 @@ jobs:
 `,
   );
   assert.equal(read(tree), first);
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual([...firstSteps, ...secondSteps], []);
 });
 
-test('a second run writes and logs nothing', async () => {
+test('a second run writes nothing and gives no next step', async () => {
   const tree = workspace(oneJob('npx nx affected -t test'));
   await addNxRemoteCache(tree);
   const first = changes(tree);
 
-  const logs = await captureLogs(() => addNxRemoteCache(tree));
+  const { nextSteps } = await addNxRemoteCache(tree);
 
   assert.deepEqual(changes(tree), first);
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a repo with no ci.yml gets no change', async () => {

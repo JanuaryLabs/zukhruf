@@ -3,7 +3,6 @@ import {
   type StringChange,
   type Tree,
   applyChangesToString,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -23,10 +22,13 @@ const variant = 'mksh';
  * a `mksh` property fails TS2353 against the new type. In each TypeScript
  * file that imports @zukhruf/shell, the `mksh` property of such an object
  * goes, with the comments above it. Every other `'mksh'` or `mksh` property
- * of those files stays, logged with its file, its line and the step to take
- * by hand. Each removal is logged.
+ * of those files stays, and is a next step with its file, its line and the
+ * step to take by hand. Each removal is a next step.
  */
-export default function removeMkshShellVariant(tree: Tree): void {
+export default function removeMkshShellVariant(tree: Tree): {
+  nextSteps: string[];
+} {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
     if (
@@ -35,13 +37,21 @@ export default function removeMkshShellVariant(tree: Tree): void {
       return;
     const before = tree.read(path, 'utf8');
     if (before === null || !before.includes(variant)) return;
-    const after = removeVariant(path, before);
+    const after = removeVariant(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });
+  return { nextSteps };
 }
 
-/** The text of the file without the `mksh` properties of its records. */
-function removeVariant(path: string, before: string): string {
+/**
+ * The text of the file without the `mksh` properties of its records; each
+ * removal and each use that stays joins `nextSteps`.
+ */
+function removeVariant(
+  path: string,
+  before: string,
+  nextSteps: string[],
+): string {
   const source = ts.createSourceFile(
     path,
     before,
@@ -67,7 +77,7 @@ function removeVariant(path: string, before: string): string {
         if (!isVariantProperty(property)) continue;
         removed.add(property.name);
         changes.push(deletion(source, property, record.properties[at - 1]));
-        logger.info(
+        nextSteps.push(
           `${name}: ${where(property)} drops ${variant} from a Record<ShellVariant, …>, since ${shell}'s ShellVariant has no '${variant}'`,
         );
       }
@@ -79,7 +89,7 @@ function removeVariant(path: string, before: string): string {
       ts.isStringLiteralLike(node) ||
       (ts.isIdentifier(node) && isPropertyName(node));
     if (named && node.text === variant && !removed.has(node))
-      logger.warn(
+      nextSteps.push(
         `${name}: ${where(node)} names '${variant}', which ${shell}'s ShellVariant no longer has and its walk reads as a shell it does not read, so it stays; check it by hand.`,
       );
     ts.forEachChild(node, report);

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import renameMssqlClasses from './rename-mssql-classes.ts';
 
 const prefix = 'rename-mssql-classes:';
@@ -192,19 +191,18 @@ export type Borrowed = SqlServerConnection;
       const path = 'libs/store/src/store.ts';
       tree.write(path, before);
 
-      const logs = await captureLogs(() => renameMssqlClasses(tree));
+      const { nextSteps } = await renameMssqlClasses(tree);
 
       assert.equal(tree.read(path, 'utf8'), after);
       assert.deepEqual(
-        logs.info.map(([message]) => message),
+        nextSteps,
         info.map((line) => `${prefix} ${path}:${line}`),
       );
-      assert.deepEqual(logs.warn, []);
 
-      const again = await captureLogs(() => renameMssqlClasses(tree));
+      const { nextSteps: again } = await renameMssqlClasses(tree);
 
       assert.equal(tree.read(path, 'utf8'), after);
-      assert.equal(again.info.length + again.warn.length, 0);
+      assert.deepEqual(again, []);
     }),
 );
 
@@ -259,19 +257,15 @@ export type Borrowed = sql.SqlServerConnection;
     },
   ],
   ({ code, warning }) =>
-    test(`${warning.slice(2, 90)}… stays and is logged with the step to take by hand`, async () => {
+    test(`${warning.slice(2, 90)}… stays, and a next step says what to do by hand`, async () => {
       const tree = generatorTree();
       const path = 'apps/api/src/sql.ts';
       tree.write(path, code);
 
-      const logs = await captureLogs(() => renameMssqlClasses(tree));
+      const { nextSteps } = await renameMssqlClasses(tree);
 
       assert.equal(tree.read(path, 'utf8'), code);
-      assert.deepEqual(logs.info, []);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [`${prefix} ${path}:${warning}`],
-      );
+      assert.deepEqual(nextSteps, [`${prefix} ${path}:${warning}`]);
     }),
 );
 
@@ -303,8 +297,8 @@ export const Transaction = mssql.MssqlTransaction;
   ]);
   for (const [path, text] of files) tree.write(path, text);
 
-  const logs = await captureLogs(() => renameMssqlClasses(tree));
+  const { nextSteps } = await renameMssqlClasses(tree);
 
   for (const [path, text] of files) assert.equal(tree.read(path, 'utf8'), text);
-  assert.equal(logs.info.length + logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });

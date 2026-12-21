@@ -6,7 +6,6 @@ import {
   generatorTree,
   initializedTree,
 } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import mergeNewestReleaseScopes from './merge-newest-release-scopes.ts';
 
 const prePushPath = '.husky/pre-push.ts';
@@ -34,7 +33,7 @@ await prePush([
 `,
   );
 
-  const logs = await captureLogs(() => mergeNewestReleaseScopes(tree));
+  const { nextSteps } = await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -56,12 +55,9 @@ await prePush([
 ]);
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `merge-newest-release-scopes: ${prePushPath} runs new NewestRelease({ scopes: ['@zukhruf'] })`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `merge-newest-release-scopes: ${prePushPath} runs new NewestRelease({ scopes: ['@zukhruf'] })`,
+  ]);
 });
 
 test('NewestRelease steps next to each other become one step with their scopes in order, at the place of the first, with the comments above the later ones', async () => {
@@ -82,7 +78,7 @@ await prePush([
 `,
   );
 
-  const logs = await captureLogs(() => mergeNewestReleaseScopes(tree));
+  const { nextSteps } = await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -103,12 +99,9 @@ await prePush([
 ]);
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `merge-newest-release-scopes: ${prePushPath} runs new NewestRelease({ scopes: ['@zukhruf', '@eltjs'] })`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `merge-newest-release-scopes: ${prePushPath} runs new NewestRelease({ scopes: ['@zukhruf', '@eltjs'] })`,
+  ]);
 });
 
 test('NewestRelease steps with another step between them each get scopes and stay apart', async () => {
@@ -127,7 +120,7 @@ await prePush([
 `,
   );
 
-  await captureLogs(() => mergeNewestReleaseScopes(tree));
+  await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -143,7 +136,7 @@ await prePush([
   );
 });
 
-test('a pre-push without NewestRelease stays and is logged', async () => {
+test('a pre-push without NewestRelease stays and is named in a next step', async () => {
   const tree = await initializedTree();
   const hook = `#!/usr/bin/env node
 import { Build, prePush } from '@zukhruf/git-hooks';
@@ -152,15 +145,12 @@ await prePush([new Build()]);
 `;
   tree.write(prePushPath, hook);
 
-  const logs = await captureLogs(() => mergeNewestReleaseScopes(tree));
+  const { nextSteps } = await mergeNewestReleaseScopes(tree);
 
   assert.equal(tree.read(prePushPath, 'utf8'), hook);
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `merge-newest-release-scopes: ${prePushPath} has no new NewestRelease(…) of @zukhruf/git-hooks, so it stays.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `merge-newest-release-scopes: ${prePushPath} has no new NewestRelease(…) of @zukhruf/git-hooks, so it stays.`,
+  ]);
 });
 
 test('a shorthand scope and a quoted scope key each become scopes', async () => {
@@ -179,7 +169,7 @@ await prePush([
 `,
   );
 
-  await captureLogs(() => mergeNewestReleaseScopes(tree));
+  await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -212,7 +202,7 @@ await prePush([
 `,
   );
 
-  await captureLogs(() => mergeNewestReleaseScopes(tree));
+  await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -245,14 +235,11 @@ await prePush([
   tree.write(prePushPath, hook);
   const changed = changes(tree);
 
-  await assert.rejects(
-    captureLogs(() => mergeNewestReleaseScopes(tree)),
-    {
-      message: `merge-newest-release-scopes: write each NewestRelease below as new NewestRelease({ scopes: [<scope>, …] }) by hand, since NewestRelease of @zukhruf/git-hooks takes scopes in place of scope (git-hooks ADR 0007):
+  await assert.rejects(mergeNewestReleaseScopes(tree), {
+    message: `merge-newest-release-scopes: write each NewestRelease below as new NewestRelease({ scopes: [<scope>, …] }) by hand, since NewestRelease of @zukhruf/git-hooks takes scopes in place of scope (git-hooks ADR 0007):
   ${prePushPath}:7: new NewestRelease(options)
   ${prePushPath}:8: new NewestRelease({ ...options })`,
-    },
-  );
+  });
 
   assert.equal(tree.read(prePushPath, 'utf8'), hook);
   assert.deepEqual(changes(tree), changed);
@@ -271,16 +258,18 @@ await prePush([
 `;
   tree.write(prePushPath, hook);
 
-  const logs = await captureLogs(() => mergeNewestReleaseScopes(tree));
+  const { nextSteps } = await mergeNewestReleaseScopes(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
     hook.replace("({ scope: '@zukhruf' })", "({ scopes: ['@zukhruf'] })"),
   );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `merge-newest-release-scopes: ${prePushPath} runs new NewestRelease({ scopes: ['@zukhruf'] })`,
+  ]);
 });
 
-test('a second run changes nothing and logs nothing', async () => {
+test('a second run changes nothing and gives no next step', async () => {
   const tree = await initializedTree();
   tree.write(
     prePushPath,
@@ -293,14 +282,13 @@ await prePush([
 ]);
 `,
   );
-  await captureLogs(() => mergeNewestReleaseScopes(tree));
+  await mergeNewestReleaseScopes(tree);
   const once = tree.read(prePushPath, 'utf8');
 
-  const logs = await captureLogs(() => mergeNewestReleaseScopes(tree));
+  const { nextSteps } = await mergeNewestReleaseScopes(tree);
 
   assert.equal(tree.read(prePushPath, 'utf8'), once);
-  assert.deepEqual(logs.info, []);
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a repo with no pre-push gets none', async () => {

@@ -8,7 +8,6 @@ import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import addDeploymentEnvironmentToDokployStack from './add-deployment-environment-to-dokploy-stack.ts';
 
 const mainTf = 'infra/src/environments/production/main.tf';
@@ -87,7 +86,7 @@ test('a main.tf that sets DEPLOYMENT_ENVIRONMENT keeps its value, and a second r
   assert.equal(tree.read(mainTf, 'utf-8'), staging);
 });
 
-test('a main.tf without the marker stays as it is, and the key to add is logged', async () => {
+test('a main.tf without the marker stays as it is, and a next step names the key to add', async () => {
   const tree = await delivered();
   writtenBefore(tree);
   const unmarked = (tree.read(mainTf, 'utf-8') ?? '').replace(
@@ -96,13 +95,11 @@ test('a main.tf without the marker stays as it is, and the key to add is logged'
   );
   tree.write(mainTf, unmarked);
 
-  const logs = await captureLogs(async () => {
-    addDeploymentEnvironmentToDokployStack(tree);
-  });
+  const { nextSteps } = addDeploymentEnvironmentToDokployStack(tree);
 
   assert.equal(tree.read(mainTf, 'utf-8'), unmarked);
   assert.match(
-    logs.warn.map(([message]) => String(message)).join('\n'),
+    nextSteps.join('\n'),
     /infra\/src\/environments\/production\/main\.tf has no "# Generators add env keys above this line\." line[\s\S]*DEPLOYMENT_ENVIRONMENT = "production"/,
   );
 });

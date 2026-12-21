@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, logger } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 import {
   type Document,
   type YAMLMap,
@@ -30,14 +30,17 @@ const environmentComment = nxCacheEnvironmentComment
  * job names the nx-cache environment on a push, and setup-workspace gets the
  * cache's URL and token. A job that names another environment, or whose
  * setup-workspace inputs are an alias of a map that lacks the cache inputs,
- * stays as it is, and a log gives the fix.
+ * stays as it is, and a next step gives the fix.
  */
-export default async function addNxRemoteCache(tree: Tree): Promise<void> {
+export default async function addNxRemoteCache(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
   const text = tree.read(ciYml, 'utf-8');
-  if (text === null) return;
+  if (text === null) return { nextSteps: [] };
   const document = parseDocument(text);
   const jobs = document.get('jobs');
-  if (!isMap(jobs)) return;
+  if (!isMap(jobs)) return { nextSteps: [] };
+  const nextSteps: string[] = [];
 
   let changed = false;
   for (const { key, value: job } of jobs.items) {
@@ -57,25 +60,32 @@ export default async function addNxRemoteCache(tree: Tree): Promise<void> {
     ) {
       continue;
     }
-    changed = wire(document, name, job, setup) || changed;
+    changed = wire(document, name, job, setup, nextSteps) || changed;
   }
 
-  if (!changed) return;
+  if (!changed) return { nextSteps };
   tree.write(ciYml, document.toString({ lineWidth: 0 }));
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-/** Adds the environment and the inputs the job lacks. Returns whether it changed the job. */
+/**
+ * Adds the environment and the inputs the job lacks, or a next step when it
+ * cannot. Returns whether it changed the job.
+ */
 function wire(
   document: Document,
   name: string,
   job: YAMLMap,
   setup: YAMLMap,
+  nextSteps: string[],
 ): boolean {
   const named = job.get('environment', true);
   if (named !== undefined && !sameValue(document, named, environment)) {
-    warn(
-      `job ${name} names another environment, so it gets no Nx cache. Make it name environment ${JSON.stringify(environment)} when only main may write the cache, and give setup-workspace the inputs ${JSON.stringify(inputs)}`,
+    nextSteps.push(
+      nextStep(
+        `job ${name} names another environment, so it gets no Nx cache. Make it name environment ${JSON.stringify(environment)} when only main may write the cache, and give setup-workspace the inputs ${JSON.stringify(inputs)}`,
+      ),
     );
     return false;
   }
@@ -84,8 +94,10 @@ function wire(
     if (hasInputs(given.resolve(document))) {
       return addEnvironment(document, job, named);
     }
-    warn(
-      `the setup-workspace inputs of job ${name} are an alias, so it gets no Nx cache. Add ${JSON.stringify(inputs)} to the anchored map`,
+    nextSteps.push(
+      nextStep(
+        `the setup-workspace inputs of job ${name} are an alias, so it gets no Nx cache. Add ${JSON.stringify(inputs)} to the anchored map`,
+      ),
     );
     return false;
   }
@@ -155,6 +167,6 @@ function runsNxTasks(script: string): boolean {
     });
 }
 
-function warn(step: string): void {
-  logger.warn(`add-nx-remote-cache: ${ciYml}: ${step} (#6678).`);
+function nextStep(step: string): string {
+  return `add-nx-remote-cache: ${ciYml}: ${step} (#6678).`;
 }

@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, joinPathFragments, logger } from '@nx/devkit';
+import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
 
 import {
   deploymentEnvironmentEntry,
@@ -129,22 +129,25 @@ const serverEdits: Edits = [
  * generators write now, the package.json gets @zukhruf/evlog, and .env.example
  * and .env get DEPLOYMENT_ENVIRONMENT, which env.ts now requires. A file that
  * lost the shape a generator wrote, or another module that imports an export
- * that logging.ts loses, leaves the whole backend as it is, each file logged
+ * that logging.ts loses, leaves the whole backend as it is, each file a next
+ * step
  * (ADR 0017 decision 5).
  */
 export default async function moveBackendsToZukhrufEvlog(
   tree: Tree,
-): Promise<void> {
-  for (const root of projectRootsWith(tree, 'sdk-it.config.ts')) {
-    moveBackend(tree, root);
-  }
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps = projectRootsWith(tree, 'sdk-it.config.ts').flatMap((root) =>
+    moveBackend(tree, root),
+  );
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function moveBackend(tree: Tree, root: string): void {
+/** Moves one backend onto @zukhruf/evlog, and returns its next steps. */
+function moveBackend(tree: Tree, root: string): string[] {
   const path = (file: string) => joinPathFragments(root, file);
   const logging = tree.read(path('src/logging.ts'), 'utf-8');
-  if (logging === null || logging.includes("from '@zukhruf/evlog'")) return;
+  if (logging === null || logging.includes("from '@zukhruf/evlog'")) return [];
 
   const rewrites = new Map<string, string>();
   const byHand: string[] = [];
@@ -172,7 +175,7 @@ function moveBackend(tree: Tree, root: string): void {
   if (uiRoute === uiRouteTsBefore) {
     rewrites.set(path('src/routes/ui.route.ts'), uiRouteTs);
   }
-  // A file of node-app that lost its lines is logged above, as one.
+  // A file of node-app that lost its lines is a next step above, as one.
   const nodeAppFiles = [
     'src/logging.ts',
     'src/app.ts',
@@ -190,13 +193,11 @@ function moveBackend(tree: Tree, root: string): void {
     }
   }
 
-  if (byHand.length > 0) {
-    for (const reason of byHand) logger.info(`${name}: ${reason}`);
-    logger.info(
+  if (byHand.length > 0)
+    return [
+      ...byHand.map((reason) => `${name}: ${reason}`),
       `${name}: ${root} stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
-    );
-    return;
-  }
+    ];
   for (const [file, content] of rewrites) tree.write(file, content);
   updateJsonIfChanged<{ dependencies?: Record<string, string> }>(
     tree,
@@ -212,7 +213,7 @@ function moveBackend(tree: Tree, root: string): void {
   for (const file of ['.env.example', '.env']) {
     addDeploymentEnvironment(tree, path(file));
   }
-  logger.info(`${name}: ${root} imports @zukhruf/evlog`);
+  return [`${name}: ${root} imports @zukhruf/evlog`];
 }
 
 /**

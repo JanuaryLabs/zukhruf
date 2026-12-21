@@ -4,7 +4,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -63,22 +62,26 @@ interface Move {
  * stays, and a re-export keeps the name that the file exported. An import or
  * a re-export of SqlServerConnection moves to @zukhruf/sql/sqlserver. A use
  * of @zukhruf/sql/mssql whose names this cannot know (import(), a type
- * import(), a namespace import, export *, a string) stays and is logged with
- * its file, its line and the step to take by hand. Each change is logged.
+ * import(), a namespace import, export *, a string) stays, and is a next step with
+ * its file, its line and the step to take by hand. Each change is a next step.
  */
-export default async function renameMssqlClasses(tree: Tree): Promise<void> {
+export default async function renameMssqlClasses(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
     if (path.split('/').includes('dist')) return;
     const before = tree.read(path, 'utf8');
     if (before === null || !NAMED.test(before)) return;
-    const after = renameFile(path, before);
+    const after = renameFile(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function renameFile(path: string, text: string): string {
+function renameFile(path: string, text: string, nextSteps: string[]): string {
   const source = ts.createSourceFile(
     `/${path}`,
     text,
@@ -87,7 +90,7 @@ function renameFile(path: string, text: string): string {
   );
   const where = (node: ts.Node): string =>
     `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
-  warnUnfollowed(source, where);
+  warnUnfollowed(source, where, nextSteps);
   const declarations = source.statements.flatMap(readDeclaration);
   const checker = bindFile(source);
   const changes: StringChange[] = [];
@@ -111,14 +114,14 @@ function renameFile(path: string, text: string): string {
       if (to === undefined) continue;
       if (element.propertyName !== undefined) {
         replace(element.propertyName, to);
-        logger.info(
+        nextSteps.push(
           `${name}: ${where(element)} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${to} as ${element.name.text} from '${MSSQL}' in place of ${imported}`,
         );
         continue;
       }
       if (!ts.isImportSpecifier(element)) {
         replace(element.name, `${to} as ${imported}`);
-        logger.info(
+        nextSteps.push(
           `${name}: ${where(element)} re-exports ${to} of '${MSSQL}' as ${imported}, the name the file exported`,
         );
         continue;
@@ -141,12 +144,12 @@ function renameFile(path: string, text: string): string {
         renamedUses = ', and renames its 1 use in the file';
       else if (uses.length > 1)
         renamedUses = `, and renames its ${uses.length} uses in the file`;
-      logger.info(
+      nextSteps.push(
         `${name}: ${where(element)} imports ${to} from '${MSSQL}' in place of ${imported}${renamedUses}`,
       );
     }
   }
-  changes.push(...moveChanges(source, declarations, moves, where));
+  changes.push(...moveChanges(source, declarations, moves, where, nextSteps));
   return applyChangesToString(text, changes);
 }
 
@@ -262,6 +265,7 @@ function moveChanges(
   declarations: readonly Declaration[],
   moves: readonly Move[],
   where: (node: ts.Node) => string,
+  nextSteps: string[],
 ): StringChange[] {
   const changes: StringChange[] = [];
   const left = (declaration: Declaration): boolean =>
@@ -277,7 +281,7 @@ function moveChanges(
   for (const [form, group] of forms) {
     const verb = form === 'import' ? 'imports' : 're-exports';
     for (const { element } of group)
-      logger.info(
+      nextSteps.push(
         `${name}: ${where(element)} ${verb} ${MOVED} from '${SQLSERVER}', no longer from '${MSSQL}'`,
       );
     const target =
@@ -368,7 +372,7 @@ function removal(
 }
 
 /**
- * Logs each use of @zukhruf/sql/mssql whose names this cannot know: an
+ * Adds a next step for each use of @zukhruf/sql/mssql whose names this cannot know: an
  * import() of it, a type import() of the module or of a changed name, a
  * changed name read through a namespace import, an export *, and a string
  * that names it.
@@ -376,9 +380,10 @@ function removal(
 function warnUnfollowed(
   source: ts.SourceFile,
   where: (node: ts.Node) => string,
+  nextSteps: string[],
 ): void {
   const warn = (node: ts.Node, message: string): void => {
-    logger.warn(`${name}: ${where(node)} ${message}`);
+    nextSteps.push(`${name}: ${where(node)} ${message}`);
   };
   const old = [...renamed.keys(), MOVED];
   const steps = `${and.format([...renamed].map(([from, to]) => `${to} in place of ${from}`))}, and ${MOVED} from '${SQLSERVER}'`;

@@ -7,7 +7,6 @@ import { test } from '@zukhruf/parameterized-test';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import exit1AfterACrash from './exit-1-after-a-crash.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -97,40 +96,36 @@ void test.each(
       const expected = await today(stack);
       const tree = await beforeTheCrashRecord(stack);
 
-      const logs = await captureLogs(() => exit1AfterACrash(tree));
+      const { nextSteps } = await exit1AfterACrash(tree);
 
       assert.equal(
         tree.read(serverPath, 'utf-8'),
         expected.read(serverPath, 'utf-8'),
       );
-      assert.deepEqual(logs.info, [
-        [`exit-1-after-a-crash: ${serverPath} exits 1 after a crash`],
+      assert.deepEqual(nextSteps, [
+        `exit-1-after-a-crash: ${serverPath} exits 1 after a crash`,
       ]);
-      assert.deepEqual(logs.warn, []);
     }),
 );
 
 test('a server.ts that node-app writes now stays as it is, and a second run changes nothing', async () => {
   const tree = await beforeTheCrashRecord(backendAlone);
-  await captureLogs(() => exit1AfterACrash(tree));
+  await exit1AfterACrash(tree);
   const migrated = tree.read(serverPath, 'utf-8');
   const fresh = await today(backendAlone);
 
-  const logs = await captureLogs(async () => {
-    await exit1AfterACrash(tree);
-    await exit1AfterACrash(fresh);
-  });
+  const { nextSteps: again } = await exit1AfterACrash(tree);
+  const { nextSteps: onFresh } = await exit1AfterACrash(fresh);
 
   assert.equal(tree.read(serverPath, 'utf-8'), migrated);
   assert.equal(
     fresh.read(serverPath, 'utf-8'),
     (await today(backendAlone)).read(serverPath, 'utf-8'),
   );
-  assert.deepEqual(logs.info, []);
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual([...again, ...onFresh], []);
 });
 
-test('a server.ts with an onShutdown of its own stays as it is, logged with its line', async () => {
+test('a server.ts with an onShutdown of its own stays as it is, named in a next step with its line', async () => {
   const tree = await beforeTheCrashRecord(backendAlone);
   const own = serverTsBefore.replace(
     '  useExit0: true,',
@@ -138,17 +133,15 @@ test('a server.ts with an onShutdown of its own stays as it is, logged with its 
   );
   tree.write(serverPath, own);
 
-  const logs = await captureLogs(() => exit1AfterACrash(tree));
+  const { nextSteps } = await exit1AfterACrash(tree);
 
   assert.equal(tree.read(serverPath, 'utf-8'), own);
-  assert.deepEqual(logs.warn, [
-    [
-      `exit-1-after-a-crash: ${serverPath}:33 has an onShutdown of its own, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
-    ],
+  assert.deepEqual(nextSteps, [
+    `exit-1-after-a-crash: ${serverPath}:33 has an onShutdown of its own, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
   ]);
 });
 
-test('a server.ts whose crash handler does not send SIGTERM to the process stays as it is, logged', async () => {
+test('a server.ts whose crash handler does not send SIGTERM to the process stays as it is, named in a next step', async () => {
   const tree = await beforeTheCrashRecord(backendAlone);
   const changed = serverTsBefore.replace(
     "  log.error({ event: 'server.unhandled-rejection', error: reason });\n  process.kill(process.pid, 'SIGTERM');",
@@ -156,13 +149,11 @@ test('a server.ts whose crash handler does not send SIGTERM to the process stays
   );
   tree.write(serverPath, changed);
 
-  const logs = await captureLogs(() => exit1AfterACrash(tree));
+  const { nextSteps } = await exit1AfterACrash(tree);
 
   assert.equal(tree.read(serverPath, 'utf-8'), changed);
-  assert.deepEqual(logs.warn, [
-    [
-      `exit-1-after-a-crash: ${serverPath}:41 has a process.on('unhandledRejection') handler that does not take one parameter and run process.kill(process.pid, 'SIGTERM') in its body, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
-    ],
+  assert.deepEqual(nextSteps, [
+    `exit-1-after-a-crash: ${serverPath}:41 has a process.on('unhandledRejection') handler that does not take one parameter and run process.kill(process.pid, 'SIGTERM') in its body, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
   ]);
 });
 
@@ -172,14 +163,13 @@ test('a server.ts with no useExit0 changes nothing, since terminus then ends the
   tree.write(serverPath, changed);
   const before = changes(tree);
 
-  const logs = await captureLogs(() => exit1AfterACrash(tree));
+  const { nextSteps } = await exit1AfterACrash(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(logs.warn, []);
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a server.ts with no unhandledRejection handler stays as it is, logged at its createTerminus', async () => {
+test('a server.ts with no unhandledRejection handler stays as it is, named in a next step at its createTerminus', async () => {
   const tree = await beforeTheCrashRecord(backendAlone);
   const changed = serverTsBefore.slice(
     0,
@@ -187,12 +177,10 @@ test('a server.ts with no unhandledRejection handler stays as it is, logged at i
   );
   tree.write(serverPath, changed);
 
-  const logs = await captureLogs(() => exit1AfterACrash(tree));
+  const { nextSteps } = await exit1AfterACrash(tree);
 
   assert.equal(tree.read(serverPath, 'utf-8'), changed);
-  assert.deepEqual(logs.warn, [
-    [
-      `exit-1-after-a-crash: ${serverPath}:27 has no process.on('unhandledRejection') handler at the top of the file, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
-    ],
+  assert.deepEqual(nextSteps, [
+    `exit-1-after-a-crash: ${serverPath}:27 has no process.on('unhandledRejection') handler at the top of the file, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
   ]);
 });

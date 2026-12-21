@@ -4,7 +4,6 @@ import {
   type Tree,
   formatFiles,
   joinPathFragments,
-  logger,
   offsetFromRoot,
   readJson,
   visitNotIgnoredFiles,
@@ -109,10 +108,13 @@ interface ScriptsProject {
  * block that a generator wrote is deleted once a tsconfig covers its files.
  * typescript-eslint refuses a file that both a tsconfig and
  * `allowDefaultProject` cover, so a file named by a block that stays gets no
- * tsconfig, and one log names both edits (ADR 0017 decision 5). A block that
- * no generator wrote stays, and is logged.
+ * tsconfig, and one next step names both edits (ADR 0017 decision 5). A
+ * block that no generator wrote stays, and is a next step.
  */
-export default async function typeCheckConfigFiles(tree: Tree): Promise<void> {
+export default async function typeCheckConfigFiles(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   const generated: GeneratedBlock[] = [];
   const blockers: Blocker[] = [];
   const rootConfigs = tree
@@ -165,12 +167,12 @@ export default async function typeCheckConfigFiles(tree: Tree): Promise<void> {
   for (const project of projects) {
     const step = addScriptsTsconfig(tree, project, blockerOf);
     if (step === undefined) continue;
-    warn(step);
+    nextSteps.push(nextStep(step));
     logged.add(joinPathFragments(project.root, project.file));
   }
   const hooksStep = addHooksProject(tree, hooks, blockerOf);
   if (hooksStep !== undefined) {
-    warn(hooksStep);
+    nextSteps.push(nextStep(hooksStep));
     for (const file of [...hooks, ...rootConfigs]) logged.add(file);
   }
 
@@ -180,8 +182,10 @@ export default async function typeCheckConfigFiles(tree: Tree): Promise<void> {
     if (uncovered.length === 0) {
       deleted.push(block);
     } else if (uncovered.some((file) => !logged.has(file))) {
-      warn(
-        `the allowDefaultProject block of ${block.path}:${block.line} stays, because no tsconfig includes ${uncovered.join(', ')}. Give each a tsconfig that includes it (a tsconfig.scripts.json that its project's tsconfig.json references), then delete the block`,
+      nextSteps.push(
+        nextStep(
+          `the allowDefaultProject block of ${block.path}:${block.line} stays, because no tsconfig includes ${uncovered.join(', ')}. Give each a tsconfig that includes it (a tsconfig.scripts.json that its project's tsconfig.json references), then delete the block`,
+        ),
       );
     }
   }
@@ -200,15 +204,18 @@ export default async function typeCheckConfigFiles(tree: Tree): Promise<void> {
   }
   for (const { block } of blockers) {
     if (generated.some((each) => each.block === block)) continue;
-    warn(
-      `${block.path}:${block.line} has an allowDefaultProject block${patternsOf(block)} that no generator wrote, so it stays. For each file it names, a tsconfig.scripts.json that includes it, referenced from its project's tsconfig.json, lets you delete the entry; typed lint refuses a file that both cover`,
+    nextSteps.push(
+      nextStep(
+        `${block.path}:${block.line} has an allowDefaultProject block${patternsOf(block)} that no generator wrote, so it stays. For each file it names, a tsconfig.scripts.json that includes it, referenced from its project's tsconfig.json, lets you delete the entry; typed lint refuses a file that both cover`,
+      ),
     );
   }
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function warn(step: string): void {
-  logger.warn(`type-check-config-files: ${step} (#5649, ADR 0022).`);
+function nextStep(step: string): string {
+  return `type-check-config-files: ${step} (#5649, ADR 0022).`;
 }
 
 /** The tsconfig.scripts.json of a project that has none, and its reference. Returns the step by hand when it writes nothing. */

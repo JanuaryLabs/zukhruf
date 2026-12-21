@@ -4,7 +4,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
@@ -24,13 +23,14 @@ const STEPS = ['WorkflowChecks', 'MarkdownChecks'];
  * `new MarkdownChecks()` that is an element of an array, such as the steps of
  * `preCommit([…])`, leaves it, and its name leaves the import of
  * @zukhruf/git-hooks, which goes when it names nothing else. A hook with
- * neither step stays as it is.
+ * neither step stays as it is, and a hook that loses a step gets a next step
+ * for `nx migrate` to print.
  */
 export default async function removeRootLintHookSteps(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   const before = tree.read(PRE_COMMIT, 'utf8');
-  if (before === null) return;
+  if (before === null) return { nextSteps: [] };
   const source = ts.createSourceFile(
     PRE_COMMIT,
     before,
@@ -47,13 +47,15 @@ export default async function removeRootLintHookSteps(
     removed.push(...elements.map((element) => element.getText(source)));
     changes.push(deletion(imported.specifier));
   }
-  if (changes.length === 0) return;
+  if (changes.length === 0) return { nextSteps: [] };
   const edited = applyChangesToString(before, changes);
   tree.write(PRE_COMMIT, withoutEmptyImport(edited));
-  logger.info(
-    `${name}: ${PRE_COMMIT} no longer runs ${removed.join(', ')}; the root project's lint lints those files (ADR 0035)`,
-  );
   await formatFiles(tree);
+  return {
+    nextSteps: [
+      `${name}: ${PRE_COMMIT} no longer runs ${removed.join(', ')}; the root project's lint lints those files (ADR 0035)`,
+    ],
+  };
 }
 
 /** Each `new <local>(…)` that is an element of an array literal. */

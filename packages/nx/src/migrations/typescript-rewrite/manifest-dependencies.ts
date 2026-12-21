@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-import { type Tree, joinPathFragments, logger, readJson } from '@nx/devkit';
+import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
 
 import { updateJsonIfChanged } from '../workspace.ts';
 
@@ -34,15 +34,16 @@ export interface ManifestDependencies {
  * The nearest package.json up from each file, of those that declare a package
  * of `rangeOf` or `onto`, gets each package of `onto` and `alongside` that
  * the file's new code imports, at the range and in the section of the first
- * package of `rangeOf` it declares. Each addition is logged, and so is a file
- * that no package.json up from it declares one.
+ * package of `rangeOf` it declares. It returns a next step for each
+ * addition, and for each file that no package.json up from it declares one.
  */
 export function addDependencies(
   tree: Tree,
   migration: string,
   dependencies: ManifestDependencies,
   importers: ReadonlyMap<string, ReadonlySet<string>>,
-): void {
+): string[] {
+  const nextSteps: string[] = [];
   const { rangeOf, onto, alongside } = dependencies;
   const added = [onto, ...alongside];
   const manifests = new Map<string, Set<string>>();
@@ -50,7 +51,7 @@ export function addDependencies(
     const manifest = declaringManifest(tree, path, [...rangeOf, onto]);
     if (manifest === undefined) {
       for (const dependency of packages)
-        logger.warn(
+        nextSteps.push(
           `${migration}: ${path} imports ${dependency}, and no package.json up from it declares ${rangeOf.join(', ')} or ${onto}; add ${dependency} to its package.json at the version of ${rangeOf[0]} it installs by hand.`,
         );
       continue;
@@ -84,8 +85,9 @@ export function addDependencies(
       }
     });
     for (const each of logs)
-      logger.info(`${migration}: ${path} ${each}; run npm install`);
+      nextSteps.push(`${migration}: ${path} ${each}; run npm install`);
   }
+  return nextSteps;
 }
 
 /** The first package of `rangeOf` that a manifest declares, with its section and range. */

@@ -5,7 +5,6 @@ import { readJson, writeJson } from '@nx/devkit';
 
 import { rootToolVersions } from '../../generators/versions.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import usePackageJsonRepositoryRules from './use-package-json-repository-rules.ts';
 
 const path = 'eslint.config.mjs';
@@ -19,16 +18,14 @@ test('the old rule key in an eslint.config becomes manifest/require-repository-d
     `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended, { rules: { 'manifest/provenance-repository': 'warn', "manifest/provenance-repository-x": 'off' } }];\n`,
   );
 
-  const logs = await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
     `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended, { rules: { 'manifest/require-repository-directory': 'warn', "manifest/provenance-repository-x": 'off' } }];\n`,
   );
   assert.deepEqual(
-    logs.info
-      .map(([message]) => String(message))
-      .filter((message) => message.includes(path)),
+    nextSteps.filter((message) => message.includes(path)),
     [
       `use-package-json-repository-rules: ${path} "manifest/provenance-repository" -> "manifest/require-repository-directory"`,
     ],
@@ -48,7 +45,7 @@ test('each package.json that declares @zukhruf/eslint gets eslint-plugin-package
   writeJson(tree, 'apps/api/package.json', { name: 'api' });
   tree.write(path, nxConfig);
 
-  const logs = await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(readJson(tree, 'package.json').devDependencies, {
     '@zukhruf/eslint': '0.8.382',
@@ -58,7 +55,7 @@ test('each package.json that declares @zukhruf/eslint gets eslint-plugin-package
     'eslint-plugin-package-json': version,
   });
   assert.deepEqual(readJson(tree, 'apps/api/package.json'), { name: 'api' });
-  assert.deepEqual(logs.info.map(([message]) => String(message)).toSorted(), [
+  assert.deepEqual(nextSteps.toSorted(), [
     `use-package-json-repository-rules: apps/web/package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
     `use-package-json-repository-rules: package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
   ]);
@@ -76,7 +73,7 @@ test('a package.json that declares eslint-plugin-package-json keeps its version'
   writeJson(tree, 'package.json', manifest);
   tree.write(path, nxConfig);
 
-  await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(readJson(tree, 'package.json'), manifest);
 });
@@ -93,7 +90,7 @@ test('a repository that is a URL string becomes an object, with the folder as di
   });
   tree.write(path, nxConfig);
 
-  const logs = await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(readJson(tree, 'package.json').repository, {
     type: 'git',
@@ -104,7 +101,7 @@ test('a repository that is a URL string becomes an object, with the folder as di
     url: 'https://github.com/acme/repo',
     directory: 'libs/greet',
   });
-  assert.deepEqual(logs.info.map(([message]) => String(message)).toSorted(), [
+  assert.deepEqual(nextSteps.toSorted(), [
     `use-package-json-repository-rules: libs/greet/package.json repository "https://github.com/acme/repo" -> {"type":"git","url":"https://github.com/acme/repo","directory":"libs/greet"}`,
     `use-package-json-repository-rules: package.json repository "https://github.com/acme/repo" -> {"type":"git","url":"https://github.com/acme/repo"}`,
   ]);
@@ -116,7 +113,7 @@ test('a shorthand repository stays', async () => {
   writeJson(tree, 'package.json', manifest);
   tree.write(path, nxConfig);
 
-  await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(readJson(tree, 'package.json'), manifest);
 });
@@ -134,7 +131,7 @@ test('a repo whose eslint.config does not import @zukhruf/eslint/nx changes no p
   );
   const changed = changes(tree);
 
-  await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(changes(tree), changed);
 });
@@ -150,13 +147,13 @@ test('a second run changes nothing', async () => {
     path,
     `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended, { rules: { 'manifest/provenance-repository': 'warn' } }];\n`,
   );
-  await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  await usePackageJsonRepositoryRules(tree);
   const once = changes(tree);
 
-  const logs = await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(changes(tree), once);
-  assert.equal(logs.info.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('only files named eslint.config change', async () => {
@@ -165,7 +162,7 @@ test('only files named eslint.config change', async () => {
   tree.write('eslint.config.ts', text);
   tree.write('apps/web/lint.mjs', text);
 
-  await captureLogs(() => usePackageJsonRepositoryRules(tree));
+  await usePackageJsonRepositoryRules(tree);
 
   assert.equal(
     tree.read('eslint.config.ts', 'utf8'),

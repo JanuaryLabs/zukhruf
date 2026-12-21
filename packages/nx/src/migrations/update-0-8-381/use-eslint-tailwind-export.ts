@@ -6,7 +6,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -35,11 +34,12 @@ interface Manifest {
  * become the default import of the export; a default import of
  * `@zukhruf/eslint` that nothing reads then is removed. Each package.json that
  * declares @zukhruf/eslint gets the peer in devDependencies, at the version the
- * generators install. Each change is logged.
+ * generators install. Each change is a next step.
  */
 export default async function useEslintTailwindExport(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   let moved = false;
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
@@ -48,7 +48,7 @@ export default async function useEslintTailwindExport(
     const { reads, edits } = rewrites(path, before);
     if (reads.length === 0) return;
     if (COMMONJS.test(path)) {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${path} is CommonJS: import ${SUBPATH} and spread it in place of ${reads.map(({ from }) => from).join(', ')} by hand`,
       );
       return;
@@ -64,17 +64,18 @@ export default async function useEslintTailwindExport(
       ),
     );
     for (const { line, from, to } of edits) {
-      logger.info(
+      nextSteps.push(
         `${name}: ${path}:${line} ${JSON.stringify(from)} -> ${JSON.stringify(to)}`,
       );
     }
     moved = true;
   });
-  if (moved) addPeer(tree);
+  if (moved) addPeer(tree, nextSteps);
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function addPeer(tree: Tree): void {
+function addPeer(tree: Tree, nextSteps: string[]): void {
   const version = appPackageVersions[PLUGIN];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (posix.basename(path) !== 'package.json') return;
@@ -88,7 +89,7 @@ function addPeer(tree: Tree): void {
         ...manifest.devDependencies,
         [PLUGIN]: version,
       };
-      logger.info(
+      nextSteps.push(
         `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
       );
     });

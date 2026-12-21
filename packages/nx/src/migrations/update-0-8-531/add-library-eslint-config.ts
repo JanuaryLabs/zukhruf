@@ -2,7 +2,6 @@ import {
   type Tree,
   getProjects,
   joinPathFragments,
-  logger,
   offsetFromRoot,
   parseJson,
 } from '@nx/devkit';
@@ -33,26 +32,30 @@ interface Tsconfig {
  * own. A `tsconfig.lib.json` that names the DOM or JSX compiles browser code,
  * which Modern Node must not reach, so that project gets none. A root config
  * that exports no `modernNodeRecommended` lost the shape of `init`: nothing is
- * written, and the step to take by hand is logged. A second run writes
+ * written, and the step to take by hand is a next step. A second run writes
  * nothing.
  */
-export default function addLibraryEslintConfig(tree: Tree): void {
+export default function addLibraryEslintConfig(tree: Tree): {
+  nextSteps: string[];
+} {
   const libraries = [...getProjects(tree).values()]
     .map((project) => project.root)
     .filter((root) => isNodeLibraryWithNoLintConfig(tree, root))
     .toSorted();
-  if (libraries.length === 0) return;
-  if (!exportsModernNode(tree.read(ROOT_CONFIG, 'utf-8'))) {
-    logger.info(
-      `${NAME}: ${ROOT_CONFIG} exports no ${EXPORT}, so no Node library gets an eslint.config.mjs (${libraries.join(', ')}); export it as init writes it, or give each Node library Modern Node by hand`,
-    );
-    return;
-  }
-  for (const root of libraries) {
-    const path = joinPathFragments(root, 'eslint.config.mjs');
-    tree.write(path, eslintConfig(offsetFromRoot(root)));
-    logger.info(`${NAME}: ${path} spreads ${EXPORT} of the root config`);
-  }
+  if (libraries.length === 0) return { nextSteps: [] };
+  if (!exportsModernNode(tree.read(ROOT_CONFIG, 'utf-8')))
+    return {
+      nextSteps: [
+        `${NAME}: ${ROOT_CONFIG} exports no ${EXPORT}, so no Node library gets an eslint.config.mjs (${libraries.join(', ')}); export it as init writes it, or give each Node library Modern Node by hand`,
+      ],
+    };
+  return {
+    nextSteps: libraries.map((root) => {
+      const path = joinPathFragments(root, 'eslint.config.mjs');
+      tree.write(path, eslintConfig(offsetFromRoot(root)));
+      return `${NAME}: ${path} spreads ${EXPORT} of the root config`;
+    }),
+  };
 }
 
 function isNodeLibraryWithNoLintConfig(tree: Tree, root: string): boolean {

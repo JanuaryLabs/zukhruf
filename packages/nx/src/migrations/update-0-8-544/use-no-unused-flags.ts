@@ -1,4 +1,4 @@
-import { type Tree, logger, parseJson } from '@nx/devkit';
+import { type Tree, parseJson } from '@nx/devkit';
 import { applyEdits, modify } from 'jsonc-parser';
 
 import { ranInit } from '../workspace.ts';
@@ -16,13 +16,15 @@ interface Tsconfig {
  * `"noUnusedLocals": true` and `"noUnusedParameters": true`, as the
  * tsconfig.base.json of init does now: the compiler reports unused locals and
  * parameters, and the lint rule @typescript-eslint/no-unused-vars stays off.
- * A value that is there stays, a false one is logged, and a repo with no
+ * A value that is there stays, a false one is a next step, and a repo with no
  * tsconfig.base.json gets none. The flags go into the text of the file, so
  * its comments and its formatting stay.
  */
-export default function useNoUnusedFlags(tree: Tree): void {
+export default function useNoUnusedFlags(tree: Tree): {
+  nextSteps: string[];
+} {
   const before = tree.read(path, 'utf8');
-  if (!ranInit(tree) || before === null) return;
+  if (!ranInit(tree) || before === null) return { nextSteps: [] };
   let tsconfig: Tsconfig;
   try {
     tsconfig = parseJson<Tsconfig>(before);
@@ -30,14 +32,16 @@ export default function useNoUnusedFlags(tree: Tree): void {
     // parseJson of @nx/devkit throws a plain Error with the place of the
     // fault; a throw here would stop the pre-push bump of every repo (#7210).
     if (!Error.isError(error)) throw error;
-    logger.warn(
-      `${name}: ${path} is not JSON that Nx reads, so it is left as it is; add "noUnusedLocals": true and "noUnusedParameters": true to its compilerOptions by hand.`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: ${path} is not JSON that Nx reads, so it is left as it is; add "noUnusedLocals": true and "noUnusedParameters": true to its compilerOptions by hand.`,
+      ],
+    };
   }
+  const nextSteps: string[] = [];
   for (const flag of flags) {
     if (tsconfig.compilerOptions?.[flag] === false) {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${path} sets "${flag}": false, so it stays; the compiler then lets unused code through, and the lint rule @typescript-eslint/no-unused-vars is off.`,
       );
     }
@@ -45,7 +49,7 @@ export default function useNoUnusedFlags(tree: Tree): void {
   const missing = flags.filter(
     (flag) => tsconfig.compilerOptions?.[flag] === undefined,
   );
-  if (missing.length === 0) return;
+  if (missing.length === 0) return { nextSteps };
   let after = before;
   for (const [index, flag] of missing.entries()) {
     after = applyEdits(
@@ -63,4 +67,5 @@ export default function useNoUnusedFlags(tree: Tree): void {
     );
   }
   tree.write(path, after);
+  return { nextSteps };
 }

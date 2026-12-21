@@ -1,11 +1,6 @@
 import { posix } from 'node:path';
 
-import {
-  type Tree,
-  formatFiles,
-  logger,
-  visitNotIgnoredFiles,
-} from '@nx/devkit';
+import { type Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit';
 
 import { rootToolVersions } from '../../generators/versions.ts';
 import { updateJsonIfChanged } from '../workspace.ts';
@@ -36,11 +31,12 @@ interface Manifest {
  * the peer in devDependencies, at the version init installs, and a
  * `repository` that is a URL string, which `valid-repository` reads as bad npm
  * shorthand, becomes `{ type: 'git', url }`, with the manifest's folder as
- * `directory` below the root. Each change is logged.
+ * `directory` below the root. Each change is a next step.
  */
 export default async function usePackageJsonRepositoryRules(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   let importsNx = false;
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
@@ -53,15 +49,16 @@ export default async function usePackageJsonRepositoryRules(
     );
     if (after === before) return;
     tree.write(path, after);
-    logger.info(
+    nextSteps.push(
       `${name}: ${path} "manifest/provenance-repository" -> "${NEW_KEY}"`,
     );
   });
-  if (importsNx) updateManifests(tree);
+  if (importsNx) updateManifests(tree, nextSteps);
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function updateManifests(tree: Tree): void {
+function updateManifests(tree: Tree, nextSteps: string[]): void {
   const version = rootToolVersions[PLUGIN];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (posix.basename(path) !== 'package.json') return;
@@ -74,7 +71,7 @@ function updateManifests(tree: Tree): void {
           url: repository,
           ...(folder === '.' ? {} : { directory: folder }),
         };
-        logger.info(
+        nextSteps.push(
           `${name}: ${path} repository ${JSON.stringify(repository)} -> ${JSON.stringify(manifest.repository)}`,
         );
       }
@@ -87,7 +84,7 @@ function updateManifests(tree: Tree): void {
         ...manifest.devDependencies,
         [PLUGIN]: version,
       };
-      logger.info(
+      nextSteps.push(
         `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
       );
     });

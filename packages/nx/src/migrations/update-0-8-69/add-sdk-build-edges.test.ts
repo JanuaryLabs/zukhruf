@@ -5,7 +5,6 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import addSdkBuildEdges from './add-sdk-build-edges.ts';
 
@@ -48,29 +47,29 @@ async function oldWorkspace(): Promise<Tree> {
   return tree;
 }
 
-test('a backend and client from 0.8.59 get the build-deps and the sdk edge that node-app writes now, and nothing is logged', async () => {
+test('a backend and client from 0.8.59 get the build-deps and the sdk edge that node-app writes now, and there is no next step', async () => {
   const today = await workspace();
   const tree = await oldWorkspace();
 
-  const logs = await captureLogs(() => addSdkBuildEdges(tree));
+  const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.deepEqual(readJson(tree, backendPath), readJson(today, backendPath));
   assert.deepEqual(readJson(tree, clientPath), readJson(today, clientPath));
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a second run writes and logs nothing', async () => {
+test('a second run writes nothing and gives no next step', async () => {
   const tree = await oldWorkspace();
   await addSdkBuildEdges(tree);
   const first = new Map(changes(tree));
 
-  const logs = await captureLogs(() => addSdkBuildEdges(tree));
+  const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.deepEqual(new Map(changes(tree)), first);
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a client sdk edited by hand leaves the backend and the client as they were, and one log names the edits of both', async () => {
+test('a client sdk edited by hand leaves the backend and the client as they were, and one next step names the edits of both', async () => {
   const tree = await oldWorkspace();
   // Meddit's client waits for the db generator by name.
   updateJson(
@@ -86,24 +85,29 @@ test('a client sdk edited by hand leaves the backend and the client as they were
   const backendBefore = readJson(tree, backendPath);
   const clientBefore = readJson(tree, clientPath);
 
-  const logs = await captureLogs(() => addSdkBuildEdges(tree));
+  const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.deepEqual(readJson(tree, backendPath), backendBefore);
   assert.deepEqual(readJson(tree, clientPath), clientBefore);
-  const logged = logs.warn.map(([message]) => String(message));
-  assert.equal(logged.length, 1, logged.join('\n'));
-  assert.match(logged[0] ?? '', /apps\/backend\/package\.json/);
-  assert.match(logged[0] ?? '', /"build-deps": \{"dependsOn":\["\^build"\]\}/);
-  assert.match(logged[0] ?? '', /apps\/backend\/\.sdk-it\/package\.json/);
-  assert.match(logged[0] ?? '', /"implicitDependencies": \["@acme\/backend"\]/);
-  assert.match(logged[0] ?? '', /dependsOn with \["\^build-deps"\]/);
+  assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
+  assert.match(nextSteps[0] ?? '', /apps\/backend\/package\.json/);
   assert.match(
-    logged[0] ?? '',
+    nextSteps[0] ?? '',
+    /"build-deps": \{"dependsOn":\["\^build"\]\}/,
+  );
+  assert.match(nextSteps[0] ?? '', /apps\/backend\/\.sdk-it\/package\.json/);
+  assert.match(
+    nextSteps[0] ?? '',
+    /"implicitDependencies": \["@acme\/backend"\]/,
+  );
+  assert.match(nextSteps[0] ?? '', /dependsOn with \["\^build-deps"\]/);
+  assert.match(
+    nextSteps[0] ?? '',
     /"\^production",\{"dependentTasksOutputFiles":"\*\*\/\*\.ts","transitive":true\}/,
   );
 });
 
-test('a backend whose build-deps is not the one node-app writes leaves its client from 0.8.59 as it was, and one log names the edits of both', async () => {
+test('a backend whose build-deps is not the one node-app writes leaves its client from 0.8.59 as it was, and one next step names the edits of both', async () => {
   const tree = await oldWorkspace();
   updateJson(tree, backendPath, (manifest: ProjectManifest) => {
     if (manifest.nx?.targets === undefined) throw new Error('no targets');
@@ -113,29 +117,33 @@ test('a backend whose build-deps is not the one node-app writes leaves its clien
   const backendBefore = readJson(tree, backendPath);
   const clientBefore = readJson(tree, clientPath);
 
-  const logs = await captureLogs(() => addSdkBuildEdges(tree));
+  const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.deepEqual(readJson(tree, backendPath), backendBefore);
   assert.deepEqual(readJson(tree, clientPath), clientBefore);
-  const logged = logs.warn.map(([message]) => String(message));
-  assert.equal(logged.length, 1, logged.join('\n'));
-  assert.match(logged[0] ?? '', /\{"dependsOn":\["\^generate"\]\}/);
-  assert.match(logged[0] ?? '', /"build-deps": \{"dependsOn":\["\^build"\]\}/);
-  assert.match(logged[0] ?? '', /dependsOn with \["\^build-deps"\]/);
+  assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
+  assert.match(nextSteps[0] ?? '', /\{"dependsOn":\["\^generate"\]\}/);
+  assert.match(
+    nextSteps[0] ?? '',
+    /"build-deps": \{"dependsOn":\["\^build"\]\}/,
+  );
+  assert.match(nextSteps[0] ?? '', /dependsOn with \["\^build-deps"\]/);
 });
 
-test('a backend with no client stub stays as it was, gets no stub, and a log that names build-deps and no generator to run', async () => {
+test('a backend with no client stub stays as it was, gets no stub, and one next step names build-deps and no generator to run', async () => {
   const tree = await oldWorkspace();
   tree.delete(clientPath);
   const backendBefore = readJson(tree, backendPath);
 
-  const logs = await captureLogs(() => addSdkBuildEdges(tree));
+  const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.equal(tree.exists(clientPath), false);
   assert.deepEqual(readJson(tree, backendPath), backendBefore);
-  const lines = logs.warn.map(([line]) => String(line));
-  assert.equal(lines.length, 1, lines.join('\n'));
-  assert.match(lines[0] ?? '', /apps\/backend\/\.sdk-it\/package\.json/);
-  assert.match(lines[0] ?? '', /"build-deps": \{"dependsOn":\["\^build"\]\}/);
-  assert.doesNotMatch(lines[0] ?? '', /nx g /);
+  assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
+  assert.match(nextSteps[0] ?? '', /apps\/backend\/\.sdk-it\/package\.json/);
+  assert.match(
+    nextSteps[0] ?? '',
+    /"build-deps": \{"dependsOn":\["\^build"\]\}/,
+  );
+  assert.doesNotMatch(nextSteps[0] ?? '', /nx g /);
 });

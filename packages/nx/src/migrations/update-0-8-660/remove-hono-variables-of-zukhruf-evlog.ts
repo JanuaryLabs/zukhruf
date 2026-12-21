@@ -7,7 +7,6 @@ import {
   applyChangesToString,
   formatFiles,
   joinPathFragments,
-  logger,
   readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
@@ -48,12 +47,13 @@ type Manifest = Partial<
  * stay. A project of which no file imports @zukhruf/evlog/hono, whose
  * declaration would then not apply, a file that would stop being a module,
  * and a default or namespace import that only those members read stay, each
- * logged with its file, its line and the step to take by hand. Each removal
- * is logged.
+ * a next step with its file, its line and the step to take by hand. Each removal
+ * is a next step.
  */
 export default async function removeHonoVariablesOfZukhrufEvlog(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   const manifests = new Map<string, string | undefined>();
   const filesOf = new Map<string, string[]>();
   visitNotIgnoredFiles(tree, '', (path) => {
@@ -77,22 +77,28 @@ export default async function removeHonoVariablesOfZukhrufEvlog(
     const augmented = texts.values().some((text) => text.includes(evlogHono));
     for (const [path, before] of texts) {
       if (!before.includes('declare module')) continue;
-      const after = removeDeclarations(path, before, augmented);
+      const after = removeDeclarations(path, before, augmented, nextSteps);
       if (after === before) continue;
       if (after.trim() === '') {
         tree.delete(path);
-        logger.info(`${name}: ${path} goes, since nothing is left in it`);
+        nextSteps.push(`${name}: ${path} goes, since nothing is left in it`);
       } else tree.write(path, after);
     }
   }
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-/** The text of the file without the members, blocks and imports that go. */
+/**
+ * The text of the file without the members, blocks and imports that go; each
+ * removal, and each declaration that stays for a step by hand, joins
+ * `nextSteps`.
+ */
 function removeDeclarations(
   path: string,
   before: string,
   augmented: boolean,
+  nextSteps: string[],
 ): string {
   const source = ts.createSourceFile(
     path,
@@ -120,13 +126,13 @@ function removeDeclarations(
   const memberNames = (): string =>
     members.map((member) => member.name.getText(source)).join(' and ');
   if (!augmented) {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${where(first)} declares ${memberNames()} of ContextVariableMap, but no file of its project imports ${evlogHono}, whose declaration would replace it, so it stays; import requestLogging() of ${evlogHono}, then remove the members by hand.`,
     );
     return before;
   }
   if (!ts.isExternalModule(source)) {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${where(first)} declares ${memberNames()} of ContextVariableMap in a file that is no module, where declare module 'hono' declares the module instead of adding to it, so it stays; remove the members by hand.`,
     );
     return before;
@@ -201,7 +207,7 @@ function removeDeclarations(
       continue;
     }
     if (goingOthers.length > 0) {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${where(statement)} imports ${goingOthers.map((binding) => binding.text).join(' and ')} of '${module}', which only the dropped members read, beside names that stay, so it stays; remove it by hand.`,
       );
       return before;
@@ -240,12 +246,12 @@ function removeDeclarations(
       ts.createSourceFile(path, after, ts.ScriptTarget.Latest, true),
     )
   ) {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${where(first)} declares ${memberNames()} of ContextVariableMap, but without them and their imports the file is no module, where declare module 'hono' would declare the module instead of adding to it, so it stays; remove the members by hand.`,
     );
     return before;
   }
-  for (const message of messages) logger.info(`${name}: ${message}`);
+  for (const message of messages) nextSteps.push(`${name}: ${message}`);
   return after;
 }
 

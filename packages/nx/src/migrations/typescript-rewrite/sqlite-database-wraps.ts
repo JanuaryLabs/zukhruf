@@ -4,7 +4,7 @@ import type { FileRewrite } from './file-rewrite.ts';
 
 /**
  * The connections that the rewrites of a file wrap in a new SqliteDatabase,
- * so that a connection the file then wraps more than once is logged: one
+ * so that a connection the file then wraps more than once is a next step: one
  * connection takes one SqliteDatabase.
  */
 export class SqliteDatabaseWraps<Name extends string> {
@@ -52,7 +52,7 @@ export class SqliteDatabaseWraps<Name extends string> {
       const total = sites.length + (existing.get(key) ?? 0);
       if (total < 2) continue;
       for (const site of sites)
-        this.#file.warn(
+        this.#file.nextStep(
           site,
           `wraps ${key} in a SqliteDatabase, which this file does ${total} times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
         );

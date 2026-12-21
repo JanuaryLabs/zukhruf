@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, logger } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 
 import { type HookSteps, addHookSteps, stepCalls } from '../hook-steps.ts';
 
@@ -38,20 +38,24 @@ const hooks: HookSteps[] = [
  * In a repo whose hook calls `prePush([…])` or `commitMsg([…])` of
  * @zukhruf/git-hooks, each step that the hook does not name joins that import
  * and the array. A step that the hook names already stays where it is; a hook
- * with no such call is logged and left.
+ * with no such call is a next step and left.
  */
-export default async function addPresetHookSteps(tree: Tree): Promise<void> {
+export default async function addPresetHookSteps(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   let changed = false;
   for (const hook of hooks) {
     const result = addHookSteps(tree, hook);
     if (result.kind === 'no-call') {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${hook.path} has no ${hook.call}([…]) of @zukhruf/git-hooks, so it stays; add ${stepCalls(result.steps)} to its steps by hand (ADR 0033).`,
       );
     } else if (result.kind === 'added') {
-      logger.info(`${name}: ${hook.path} runs ${stepCalls(result.steps)}`);
+      nextSteps.push(`${name}: ${hook.path} runs ${stepCalls(result.steps)}`);
       changed = true;
     }
   }
   if (changed) await formatFiles(tree);
+  return { nextSteps };
 }

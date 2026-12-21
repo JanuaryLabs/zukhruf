@@ -5,7 +5,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -21,11 +20,12 @@ const VITE_CONFIG = /^vite\.config\.[cm]?[jt]s$/;
  * no-op, and @typescript-eslint/no-deprecated fails lint on it. In each
  * vite.config of the repo the property goes with its comma, when its value is
  * that object; a commonjsOptions with any other value is the host's own
- * setting, so it stays and is logged. Each change is logged.
+ * setting, so it stays and is a next step. Each change is a next step.
  */
 export default async function removeViteCommonjsOptions(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!VITE_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
@@ -43,13 +43,13 @@ export default async function removeViteCommonjsOptions(
       ).line;
       const where = `${path}:${line + 1}`;
       if (!isGeneratedValue(property.initializer)) {
-        logger.warn(
+        nextSteps.push(
           `${name}: ${where} sets build.commonjsOptions to ${property.initializer.getText(source)}, so it stays; Vite 8 ignores the option and @typescript-eslint/no-deprecated fails lint on it, so remove it by hand.`,
         );
         continue;
       }
       removals.push(span(source, property));
-      logger.info(
+      nextSteps.push(
         `${name}: ${where} removed ${JSON.stringify(property.getText(source))}`,
       );
     }
@@ -67,6 +67,7 @@ export default async function removeViteCommonjsOptions(
     );
   });
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /** Each `commonjsOptions: …` of an object that is the value of `build: {…}`. */

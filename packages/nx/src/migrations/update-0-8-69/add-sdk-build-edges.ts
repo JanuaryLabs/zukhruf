@@ -6,7 +6,6 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
-  logger,
   readJson,
   writeJson,
 } from '@nx/devkit';
@@ -59,9 +58,12 @@ type Plan<T> =
  * its sdk runs `^build-deps` first and hashes the backend's production files
  * and its dependencies' generated `.ts`. The two edits are one change: when
  * either file is not the shape node-app wrote, or the client has no stub,
- * neither file changes and one log names both edits (ADR 0017 decision 5).
+ * neither file changes and one next step names both edits (ADR 0017 decision 5).
  */
-export default async function addSdkBuildEdges(tree: Tree): Promise<void> {
+export default async function addSdkBuildEdges(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   const roots = new Set(projectRootsWith(tree, 'sdk-it.config.ts'));
   for (const [backend, { root }] of getProjects(tree)) {
     if (!roots.has(root)) continue;
@@ -83,7 +85,7 @@ export default async function addSdkBuildEdges(tree: Tree): Promise<void> {
       const steps = plans.flatMap((plan) =>
         plan.kind === 'current' ? [] : [plan.step],
       );
-      logger.warn(
+      nextSteps.push(
         `add-sdk-build-edges: ${reasons.join(', and ')}, so ${backendPath} and ${clientPath} stay as they are. ${steps.join(' ')} (#5102).`,
       );
       continue;
@@ -92,6 +94,7 @@ export default async function addSdkBuildEdges(tree: Tree): Promise<void> {
     if (client.kind === 'edit') writeJson(tree, clientPath, client.manifest);
   }
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 function buildDepsPlan(

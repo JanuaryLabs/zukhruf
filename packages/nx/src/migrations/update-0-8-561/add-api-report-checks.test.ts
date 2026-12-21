@@ -11,7 +11,6 @@ import {
 import { test } from '@zukhruf/parameterized-test';
 
 import { initializedTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import addApiReportChecks from './add-api-report-checks.ts';
 
 const prePushPath = '.husky/pre-push.ts';
@@ -83,7 +82,7 @@ function ignored(tree: Tree): string[] {
 test('the hooks, nx.json and .prettierignore that init wrote before get the api-report checks', async () => {
   const tree = await olderTree();
 
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -136,13 +135,10 @@ await commitMsg([
     ignored(tree).filter((line) => line === '**/etc/*.api.md').length,
     1,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
-      `add-api-report-checks: ${prePushPath} builds 'api-report'`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
+    `add-api-report-checks: ${prePushPath} builds 'api-report'`,
+  ]);
 });
 
 test('nx.json gets the plugin right after @zukhruf/nx/test, before the plugins that app generators added, as a fresh init places it', async () => {
@@ -161,27 +157,26 @@ test('nx.json gets the plugin right after @zukhruf/nx/test, before the plugins t
     plugins: [...(nxJson.plugins ?? []), ...apps],
   }));
 
-  await captureLogs(() => addApiReportChecks(tree));
+  await addApiReportChecks(tree);
 
   assert.deepEqual(plugins(tree), plugins(fresh));
 });
 
-test('a second run changes nothing and logs nothing', async () => {
+test('a second run changes nothing and gives no next step', async () => {
   const tree = await olderTree();
-  await captureLogs(() => addApiReportChecks(tree));
+  await addApiReportChecks(tree);
   const once = new Map(
     [prePushPath, commitMsgPath, 'nx.json', '.prettierignore'].map((path) => [
       path,
       tree.read(path, 'utf8'),
     ]),
   );
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
   for (const [path, content] of once) {
     assert.equal(tree.read(path, 'utf8'), content, path);
   }
-  assert.equal(logs.info.length, 0);
-  assert.equal(logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a commit-msg that names some of the steps gets only the others, last', async () => {
@@ -194,7 +189,7 @@ import { FixTest, NxReleaseScope, commitMsg } from '@zukhruf/git-hooks';
 await commitMsg([new FixTest(), new NxReleaseScope()]);
 `,
   );
-  await captureLogs(() => addApiReportChecks(tree));
+  await addApiReportChecks(tree);
 
   assert.equal(
     tree.read(commitMsgPath, 'utf8'),
@@ -217,7 +212,7 @@ await commitMsg([
   );
 });
 
-test('a commit-msg with no commitMsg of @zukhruf/git-hooks stays and is logged', async () => {
+test('a commit-msg with no commitMsg of @zukhruf/git-hooks stays and is named in a next step', async () => {
   const tree = await olderTree();
   const hook = `#!/usr/bin/env node
 import { execSync } from 'node:child_process';
@@ -225,15 +220,13 @@ import { execSync } from 'node:child_process';
 execSync('npx commitlint --edit', { stdio: 'inherit' });
 `;
   tree.write(commitMsgPath, hook);
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
   assert.equal(tree.read(commitMsgPath, 'utf8'), hook);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `add-api-report-checks: ${commitMsgPath} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add new ReleaseType(), new FixTest(), new ConsumerItems() to its steps by hand (ADR 0034).`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `add-api-report-checks: ${commitMsgPath} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add new ReleaseType(), new FixTest(), new ConsumerItems() to its steps by hand (ADR 0034).`,
+    `add-api-report-checks: ${prePushPath} builds 'api-report'`,
+  ]);
 });
 
 void test.each(
@@ -261,7 +254,7 @@ void test.each(
 await prePush([${build}]);
 `,
       );
-      await captureLogs(() => addApiReportChecks(tree));
+      await addApiReportChecks(tree);
 
       assert.equal(
         tree.read(prePushPath, 'utf8'),
@@ -304,18 +297,16 @@ await prePush([new Build()]);
     },
   ],
   ({ targets, hook }) =>
-    test(`a pre-push whose Build targets are ${targets} stays and is logged`, async () => {
+    test(`a pre-push whose Build targets are ${targets} stays and is named in a next step`, async () => {
       const tree = await olderTree();
       tree.write(prePushPath, hook);
-      const logs = await captureLogs(() => addApiReportChecks(tree));
+      const { nextSteps } = await addApiReportChecks(tree);
 
       assert.equal(tree.read(prePushPath, 'utf8'), hook);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [
-          `add-api-report-checks: ${prePushPath} has no new Build({ targets: […] }) of @zukhruf/git-hooks, so it stays; add 'api-report' to the targets it builds by hand (ADR 0034).`,
-        ],
-      );
+      assert.deepEqual(nextSteps, [
+        `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
+        `add-api-report-checks: ${prePushPath} has no new Build({ targets: […] }) of @zukhruf/git-hooks, so it stays; add 'api-report' to the targets it builds by hand (ADR 0034).`,
+      ]);
     }),
 );
 
@@ -327,13 +318,15 @@ test('a repo whose nx.json init did not write gets the steps, but no plugin, ign
     exports: { '.': { types: './dist/index.d.ts' } },
   });
   const ignore = tree.read('.prettierignore', 'utf8');
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
   assert.deepEqual(plugins(tree), ['@nx/js/typescript']);
   assert.equal(tree.read('.prettierignore', 'utf8'), ignore);
   assert.equal(tree.read(prePushPath, 'utf8'), prePush);
   assert.match(tree.read(commitMsgPath, 'utf8') ?? '', /new ConsumerItems\(\)/);
-  assert.equal(logs.warn.length, 0);
+  assert.deepEqual(nextSteps, [
+    `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
+  ]);
 });
 
 test('a repo with published packages is told to commit their API reports', async () => {
@@ -353,14 +346,13 @@ test('a repo with published packages is told to commit their API reports', async
     exports: types,
   });
   writeJson(tree, 'apps/api/package.json', { name: '@acme/api' });
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      'add-api-report-checks: @acme/a, @acme/b are published, and the pre-push Build now checks the API report of each; run npx nx run-many -t api-report:update and commit the etc/*.api.md files before the next push (ADR 0034).',
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
+    `add-api-report-checks: ${prePushPath} builds 'api-report'`,
+    'add-api-report-checks: @acme/a, @acme/b are published, and the pre-push Build now checks the API report of each; run npx nx run-many -t api-report:update and commit the etc/*.api.md files before the next push (ADR 0034).',
+  ]);
 });
 
 test('a repo with no published package is told nothing', async () => {
@@ -370,7 +362,10 @@ test('a repo with no published package is told nothing', async () => {
     private: true,
     exports: { '.': { types: './dist/index.d.ts' } },
   });
-  const logs = await captureLogs(() => addApiReportChecks(tree));
+  const { nextSteps } = await addApiReportChecks(tree);
 
-  assert.equal(logs.warn.length, 0);
+  assert.deepEqual(nextSteps, [
+    `add-api-report-checks: ${commitMsgPath} runs new ReleaseType(), new FixTest(), new ConsumerItems()`,
+    `add-api-report-checks: ${prePushPath} builds 'api-report'`,
+  ]);
 });

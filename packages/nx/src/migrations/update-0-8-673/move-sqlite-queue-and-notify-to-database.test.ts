@@ -5,7 +5,6 @@ import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import moveSqliteQueueAndNotifyToDatabase from './move-sqlite-queue-and-notify-to-database.ts';
 
 const prefix = 'move-sqlite-queue-and-notify-to-database:';
@@ -62,9 +61,7 @@ database.exec('VACUUM');
 `,
       );
 
-      const logs = await captureLogs(() =>
-        moveSqliteQueueAndNotifyToDatabase(tree),
-      );
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
       assert.equal(
         tree.read(path, 'utf8'),
@@ -81,14 +78,10 @@ database.exec('VACUUM');
           '@zukhruf/sqlite-queue': '^0.8.70',
         },
       });
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [`${prefix} ${path}:5 drops ${store}.install(…): ${provisions}`],
-      );
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [dropNotifyVersion],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:5 drops ${store}.install(…): ${provisions}`,
+        dropNotifyVersion,
+      ]);
     }),
 );
 
@@ -125,9 +118,7 @@ export async function openStore(file: StoreFile, clock: BossClock) {
 `,
   );
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -150,18 +141,12 @@ export async function openStore(file: StoreFile, clock: BossClock) {
 }
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:17 drops SqliteJobQueue.install(…): new SqliteJobQueue makes its tables at its first call`,
-      `${prefix} ${path}:15 drops the block of using database = open(…), which only the install read`,
-      `${prefix} ${path}:20 await NotificationsThread.create(…) becomes new NotificationsThread(…)`,
-    ],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [dropNotifyVersion],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:17 drops SqliteJobQueue.install(…): new SqliteJobQueue makes its tables at its first call`,
+    `${prefix} ${path}:15 drops the block of using database = open(…), which only the install read`,
+    `${prefix} ${path}:20 await NotificationsThread.create(…) becomes new NotificationsThread(…)`,
+    dropNotifyVersion,
+  ]);
 });
 
 test('a block whose connection serves more than the install keeps its open, and only the install goes', async () => {
@@ -180,9 +165,7 @@ import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
 `,
   );
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -194,12 +177,10 @@ import { SqliteJobQueue } from '@zukhruf/sqlite-queue';
 }
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 drops SqliteJobQueue.install(…): new SqliteJobQueue makes its tables at its first call`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 drops SqliteJobQueue.install(…): new SqliteJobQueue makes its tables at its first call`,
+    dropNotifyVersion,
+  ]);
 });
 
 void test.each(
@@ -252,9 +233,7 @@ void test.each(
       const path = 'apps/api/src/queue.ts';
       tree.write(path, `${imported}\n\nexport const store = ${before};\n`);
 
-      const logs = await captureLogs(() =>
-        moveSqliteQueueAndNotifyToDatabase(tree),
-      );
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
       assert.equal(
         tree.read(path, 'utf8'),
@@ -272,21 +251,15 @@ export const store = ${after};
           '@zukhruf/sqlite-queue': '^0.8.70',
         },
       });
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [
-          `${prefix} ${path}:3 ${logged}`,
-          `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/sqlite-queue; run npm install`,
-        ],
-      );
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [dropNotifyVersion],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:3 ${logged}`,
+        `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/sqlite-queue; run npm install`,
+        dropNotifyVersion,
+      ]);
     }),
 );
 
-test('new Notifications({ path, … }) takes a SqliteDatabase over open(path) with synchronous FULL, the close it now needs is logged, and the nearest package.json that declares @zukhruf/sqlite-notify gets @zukhruf/database and @zukhruf/sqlite-open at that range, in that section', async () => {
+test('new Notifications({ path, … }) takes a SqliteDatabase over open(path) with synchronous FULL, the close it now needs is named in a next step, and the nearest package.json that declares @zukhruf/sqlite-notify gets @zukhruf/database and @zukhruf/sqlite-open at that range, in that section', async () => {
   const tree = sqliteTree();
   writeJson(tree, 'libs/chat/package.json', {
     name: '@acme/chat',
@@ -301,9 +274,7 @@ await using listener = new Notifications({ path, clock: globalThis });
 `,
   );
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -322,21 +293,13 @@ await using listener = new Notifications(new SqliteDatabase(open(path, { journal
       '@zukhruf/sqlite-open': '~0.8.69',
     },
   });
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 new Notifications({ path: path, … }) becomes new Notifications(new SqliteDatabase(open(path, ${journal})), { … })`,
-      `${prefix} libs/chat/package.json gets @zukhruf/database ~0.8.69 in devDependencies, the range of its @zukhruf/sqlite-notify; run npm install`,
-      `${prefix} libs/chat/package.json gets @zukhruf/sqlite-open ~0.8.69 in devDependencies, the range of its @zukhruf/sqlite-notify; run npm install`,
-    ],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:3 opens path for Notifications, which no longer closes the connection; keep the connection in a using declaration, or close it after the notifications are disposed, by hand.`,
-      dropNotifyVersion,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 new Notifications({ path: path, … }) becomes new Notifications(new SqliteDatabase(open(path, ${journal})), { … })`,
+    `${prefix} ${path}:3 opens path for Notifications, which no longer closes the connection; keep the connection in a using declaration, or close it after the notifications are disposed, by hand.`,
+    `${prefix} libs/chat/package.json gets @zukhruf/database ~0.8.69 in devDependencies, the range of its @zukhruf/sqlite-notify; run npm install`,
+    `${prefix} libs/chat/package.json gets @zukhruf/sqlite-open ~0.8.69 in devDependencies, the range of its @zukhruf/sqlite-notify; run npm install`,
+    dropNotifyVersion,
+  ]);
 });
 
 test('SqliteJobQueueSettings becomes SqliteJobQueueOptions, in its import too', async () => {
@@ -353,9 +316,7 @@ export const defaults: Partial<SqliteJobQueueSettings> = { schedule: false };
 `,
   );
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -367,13 +328,13 @@ export interface QueueSettings extends SqliteJobQueueOptions {
 export const defaults: Partial<SqliteJobQueueOptions> = { schedule: false };
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [3, 6].map(
+  assert.deepEqual(nextSteps, [
+    ...[3, 6].map(
       (line) =>
         `${prefix} ${path}:${line} SqliteJobQueueSettings becomes SqliteJobQueueOptions`,
     ),
-  );
+    dropNotifyVersion,
+  ]);
 });
 
 void test.each(
@@ -424,25 +385,17 @@ void test.each(
         "import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';";
       tree.write(path, `${imported}\n\n${before}\n`);
 
-      const logs = await captureLogs(() =>
-        moveSqliteQueueAndNotifyToDatabase(tree),
-      );
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), `${imported}\n\n${after}\n`);
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [`${prefix} ${path}:${warned[0] ?? 3} ${logged}`],
-      );
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [
-          ...warned.map(
-            (line) =>
-              `${prefix} ${path}:${line} builds NotificationsThread in a try or a .catch, which a failed spawn no longer reaches, since the first listen, unlisten or notify now spawns the thread and rejects; move what the catch does to that call by hand.`,
-          ),
-          dropNotifyVersion,
-        ],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:${warned[0] ?? 3} ${logged}`,
+        ...warned.map(
+          (line) =>
+            `${prefix} ${path}:${line} builds NotificationsThread in a try or a .catch, which a failed spawn no longer reaches, since the first listen, unlisten or notify now spawns the thread and rejects; move what the catch does to that call by hand.`,
+        ),
+        dropNotifyVersion,
+      ]);
     }),
 );
 
@@ -621,26 +574,22 @@ try {
     },
   ],
   ({ title, imported, code, line, what, step }) =>
-    test(`${title} stays, logged with its line and the step by hand`, async () => {
+    test(`${title} stays, named in a next step with its line and the step by hand`, async () => {
       const tree = sqliteTree();
       const path = 'apps/api/src/setup.ts';
       const before = `${imported}\n\n${code}\n`;
       tree.write(path, before);
 
-      const logs = await captureLogs(() =>
-        moveSqliteQueueAndNotifyToDatabase(tree),
-      );
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), before);
-      assert.deepEqual(logs.info, []);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [`${prefix} ${path}:${line} ${what}, so it stays; ${step} by hand.`],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:${line} ${what}, so it stays; ${step} by hand.`,
+      ]);
     }),
 );
 
-test('a file that wraps one connection in two SqliteDatabases is logged at each rewrite, since one connection takes one SqliteDatabase', async () => {
+test('a file that wraps one connection in two SqliteDatabases is named in a next step at each rewrite, since one connection takes one SqliteDatabase', async () => {
   const tree = sqliteTree();
   const path = 'apps/api/src/store.ts';
   tree.write(
@@ -655,9 +604,7 @@ export const other = new SqliteDatabase(replica);
 `,
   );
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -670,19 +617,19 @@ export const notifications = new Notifications(new SqliteDatabase(connection), {
 export const other = new SqliteDatabase(replica);
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      ...[5, 6].map(
-        (line) =>
-          `${prefix} ${path}:${line} wraps connection in a SqliteDatabase, which this file does 2 times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
-      ),
-      dropNotifyVersion,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:5 new SqliteJobQueue({ database: connection, … }) becomes new SqliteJobQueue(new SqliteDatabase(connection))`,
+    `${prefix} ${path}:6 new Notifications({ database: connection, … }) becomes new Notifications(new SqliteDatabase(connection), { … })`,
+    ...[5, 6].map(
+      (line) =>
+        `${prefix} ${path}:${line} wraps connection in a SqliteDatabase, which this file does 2 times; one connection takes one SqliteDatabase, so build it once and pass that one to each use by hand.`,
+    ),
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/sqlite-queue; run npm install`,
+    dropNotifyVersion,
+  ]);
 });
 
-test('a namespace import, an import() and an export of a changed type of the queue or notify stay, logged, since this cannot follow what they read', async () => {
+test('a namespace import, an import() and an export of a changed type of the queue or notify stay, named in a next step, since this cannot follow what they read', async () => {
   const tree = sqliteTree();
   const path = 'apps/api/src/index.ts';
   const before = `import * as queues from '@zukhruf/sqlite-queue';
@@ -693,23 +640,18 @@ export type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
 `;
   tree.write(path, before);
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), before);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:1 imports '@zukhruf/sqlite-queue' as a namespace, whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
-      `${prefix} ${path}:3 loads '@zukhruf/sqlite-notify/thread' with import(), whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
-      `${prefix} ${path}:4 exports FileOptions, which @zukhruf/sqlite-notify no longer exports, so it stays; drop it, and type the options of a thread as ConstructorParameters<typeof NotificationsThread>[0], and give a Notifications new SqliteDatabase(open(<its path>, ${journal})) of '@zukhruf/database/sqlite' and '@zukhruf/sqlite-open' in the files that import it, by hand.`,
-      `${prefix} ${path}:5 exports SqliteJobQueueSettings, which is SqliteJobQueueOptions now, so it stays; export SqliteJobQueueOptions, and rename it in the files that import it, by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:1 imports '@zukhruf/sqlite-queue' as a namespace, whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
+    `${prefix} ${path}:3 loads '@zukhruf/sqlite-notify/thread' with import(), whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
+    `${prefix} ${path}:4 exports FileOptions, which @zukhruf/sqlite-notify no longer exports, so it stays; drop it, and type the options of a thread as ConstructorParameters<typeof NotificationsThread>[0], and give a Notifications new SqliteDatabase(open(<its path>, ${journal})) of '@zukhruf/database/sqlite' and '@zukhruf/sqlite-open' in the files that import it, by hand.`,
+    `${prefix} ${path}:5 exports SqliteJobQueueSettings, which is SqliteJobQueueOptions now, so it stays; export SqliteJobQueueOptions, and rename it in the files that import it, by hand.`,
+  ]);
 });
 
-test('a second run changes nothing and logs nothing', async () => {
+test('a second run changes nothing and gives no next step', async () => {
   const tree = sqliteTree();
   const path = 'apps/api/src/store.ts';
   tree.write(
@@ -730,20 +672,16 @@ export const listener = new Notifications({ path: file, clock: globalThis });
 export const thread = await NotificationsThread.create({ path: file, clock: globalThis });
 `,
   );
-  const first = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps: first } = await moveSqliteQueueAndNotifyToDatabase(tree);
   const once = tree.read(path, 'utf8');
-  assert.equal(first.info.length, 9);
+  assert.equal(first.length, 11);
   const manifest = readJson(tree, 'package.json');
 
-  const logs = await captureLogs(() =>
-    moveSqliteQueueAndNotifyToDatabase(tree),
-  );
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), once);
   assert.deepEqual(readJson(tree, 'package.json'), manifest);
-  assert.equal(logs.info.length + logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 void test.each(
@@ -758,7 +696,7 @@ void test.each(
     },
   ],
   ({ title, code }) =>
-    test(`new SqliteJobQueue(database) over ${title} is the new form, so it changes nothing and logs nothing`, async () => {
+    test(`new SqliteJobQueue(database) over ${title} is the new form, so it changes nothing and gives no next step`, async () => {
       const tree = sqliteTree();
       const path = 'apps/api/src/queue.ts';
       const text = `import { SqliteDatabase } from '@zukhruf/database/sqlite';
@@ -768,11 +706,9 @@ ${code}
 `;
       tree.write(path, text);
 
-      const logs = await captureLogs(() =>
-        moveSqliteQueueAndNotifyToDatabase(tree),
-      );
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), text);
-      assert.equal(logs.info.length + logs.warn.length, 0);
+      assert.deepEqual(nextSteps, []);
     }),
 );

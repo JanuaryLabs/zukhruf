@@ -5,7 +5,6 @@ import {
   applyChangesToString,
   formatFiles,
   joinPathFragments,
-  logger,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
@@ -41,10 +40,13 @@ class LeftByHand {
  * AbortController above it, the `onShutdown` option that throws the recorded
  * crash, so terminus exits 1, and `crashed.abort(<error>)` before the
  * `process.kill(process.pid, 'SIGTERM')` of each crash handler. A file that
- * lost the shape node-app wrote stays as it is, logged with its line (ADR 0017
+ * lost the shape node-app wrote stays as it is, with a next step that names its line (ADR 0017
  * decision 5); a file with an onShutdown already is left alone.
  */
-export default async function exit1AfterACrash(tree: Tree): Promise<void> {
+export default async function exit1AfterACrash(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   for (const root of projectRootsWith(tree, 'sdk-it.config.ts')) {
     const path = joinPathFragments(root, 'src/server.ts');
     const before = tree.read(path, 'utf-8');
@@ -60,16 +62,17 @@ export default async function exit1AfterACrash(tree: Tree): Promise<void> {
       const { line } = source.getLineAndCharacterOfPosition(
         changes.node.getStart(source),
       );
-      logger.warn(
+      nextSteps.push(
         `${name}: ${path}:${line + 1} ${changes.what}, so it stays; make a crash exit 1 by hand, as node-app writes server.ts now.`,
       );
       continue;
     }
     if (changes.length === 0) continue;
     tree.write(path, applyChangesToString(before, changes));
-    logger.info(`${name}: ${path} exits 1 after a crash`);
+    nextSteps.push(`${name}: ${path} exits 1 after a crash`);
   }
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /**
@@ -176,7 +179,7 @@ function identifierNamed(
  * The handler of `event` that node-app writes, at the top of the file:
  * `process.on('<event>', (<error>) => { …; process.kill(process.pid,
  * 'SIGTERM'); })`, with the name of its parameter and its kill statement. A
- * file with no handler of `event` is logged at `terminus`.
+ * file with no handler of `event` is a next step at `terminus`.
  */
 function crashHandler(
   source: ts.SourceFile,

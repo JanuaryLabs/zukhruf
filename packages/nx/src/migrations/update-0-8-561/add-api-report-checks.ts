@@ -7,7 +7,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   readJson,
   updateJson,
   visitNotIgnoredFiles,
@@ -44,10 +43,13 @@ const TARGET = 'api-report';
  * init wrote gets the plugin and the ignore line; a hook that calls
  * `commitMsg([…])` of @zukhruf/git-hooks gets each step that it does not name,
  * and the Build of `prePush([…])` gets the target where the plugin is
- * registered. A hook with no such call is logged and left. A repo with a
+ * registered. A hook with no such call is a next step and left. A repo with a
  * published package is told to commit its first API reports.
  */
-export default async function addApiReportChecks(tree: Tree): Promise<void> {
+export default async function addApiReportChecks(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   let changed = false;
   if (ranInit(tree)) {
     if (!hasPlugin(tree, PLUGIN)) {
@@ -70,34 +72,35 @@ export default async function addApiReportChecks(tree: Tree): Promise<void> {
     place: 'last',
   });
   if (steps.kind === 'no-call') {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${COMMIT_MSG} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add ${stepCalls(steps.steps)} to its steps by hand (ADR 0034).`,
     );
   } else if (steps.kind === 'added') {
-    logger.info(`${name}: ${COMMIT_MSG} runs ${stepCalls(steps.steps)}`);
+    nextSteps.push(`${name}: ${COMMIT_MSG} runs ${stepCalls(steps.steps)}`);
     changed = true;
   }
 
   const registered = hasPlugin(tree, PLUGIN);
-  if (registered) changed = addBuildTarget(tree) || changed;
+  if (registered) changed = addBuildTarget(tree, nextSteps) || changed;
 
   if (changed) await formatFiles(tree);
 
   const published = publishedPackages(tree);
   if (registered && published.length > 0) {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${published.join(', ')} ${published.length === 1 ? 'is' : 'are'} published, and the pre-push Build now checks the API report of each; run npx nx run-many -t api-report:update and commit the etc/*.api.md files before the next push (ADR 0034).`,
     );
   }
+  return { nextSteps };
 }
 
 /**
  * `'api-report'` last in the `targets` of the `new Build(…)` of
  * `.husky/pre-push.ts`. A Build with no `targets` runs `['build']`, so it gets
  * `['build', 'api-report']`. A Build whose targets are no array literal, or a
- * hook with no Build of @zukhruf/git-hooks, is logged and left.
+ * hook with no Build of @zukhruf/git-hooks, is a next step and left.
  */
-function addBuildTarget(tree: Tree): boolean {
+function addBuildTarget(tree: Tree, nextSteps: string[]): boolean {
   const before = tree.read(PRE_PUSH, 'utf8');
   if (before === null) return false;
   const source = ts.createSourceFile(
@@ -109,13 +112,13 @@ function addBuildTarget(tree: Tree): boolean {
   const change = buildEdit(source);
   if (change === 'present') return false;
   if (change === undefined) {
-    logger.warn(
+    nextSteps.push(
       `${name}: ${PRE_PUSH} has no new Build({ targets: […] }) of @zukhruf/git-hooks, so it stays; add '${TARGET}' to the targets it builds by hand (ADR 0034).`,
     );
     return false;
   }
   tree.write(PRE_PUSH, applyChangesToString(before, [change]));
-  logger.info(`${name}: ${PRE_PUSH} builds '${TARGET}'`);
+  nextSteps.push(`${name}: ${PRE_PUSH} builds '${TARGET}'`);
   return true;
 }
 

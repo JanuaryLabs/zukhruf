@@ -6,7 +6,6 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import addLocalPostgres from './add-local-postgres.ts';
 
 interface Manifest {
@@ -127,12 +126,12 @@ test('a second run writes nothing', async () => {
   );
 });
 
-test('a compose.dev.yml of another shape gets no edit, and the log names the step to take by hand', async () => {
+test('a compose.dev.yml of another shape gets no edit, and a next step says what to do by hand', async () => {
   const tree = await oldWorkspace();
   const compose = 'services:\n  redis:\n    image: redis:8-alpine\n';
   tree.write('compose.dev.yml', compose);
 
-  const logs = await captureLogs(() => addLocalPostgres(tree));
+  const { nextSteps } = await addLocalPostgres(tree);
 
   assert.equal(tree.read('compose.dev.yml', 'utf-8'), compose);
   assert.equal(
@@ -140,7 +139,7 @@ test('a compose.dev.yml of another shape gets no edit, and the log names the ste
     undefined,
   );
   assert.match(
-    String(logs.warn[0]?.[0]),
+    nextSteps[0] ?? '',
     /compose\.dev\.yml has no service "database"/,
   );
 });

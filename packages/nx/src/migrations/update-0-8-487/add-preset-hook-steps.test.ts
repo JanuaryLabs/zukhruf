@@ -8,7 +8,6 @@ import {
   generatorTree,
   initializedTree,
 } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import addPresetHookSteps from './add-preset-hook-steps.ts';
 
 const prePushPath = '.husky/pre-push.ts';
@@ -47,7 +46,7 @@ test('the hooks that init wrote before get the steps that init wrote at 0.8.487'
   tree.write(prePushPath, before[prePushPath]);
   tree.write(commitMsgPath, before[commitMsgPath]);
 
-  const logs = await captureLogs(() => addPresetHookSteps(tree));
+  const { nextSteps } = await addPresetHookSteps(tree);
 
   assert.equal(
     code(tree, prePushPath),
@@ -83,13 +82,10 @@ await commitMsg([
 ]);
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `add-preset-hook-steps: ${prePushPath} runs new NewestRelease({ scope: '@zukhruf' })`,
-      `add-preset-hook-steps: ${commitMsgPath} runs new NoBreakingChange(), new NoAttributionTrailer()`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `add-preset-hook-steps: ${prePushPath} runs new NewestRelease({ scope: '@zukhruf' })`,
+    `add-preset-hook-steps: ${commitMsgPath} runs new NoBreakingChange(), new NoAttributionTrailer()`,
+  ]);
 });
 
 test('NewestRelease goes first in a pre-push with no MergeUpstream, before Build', async () => {
@@ -103,7 +99,7 @@ await prePush([new Build({ targets: ['lint', 'typecheck', 'build'] })]);
 `,
   );
 
-  await captureLogs(() => addPresetHookSteps(tree));
+  await addPresetHookSteps(tree);
 
   assert.equal(
     tree.read(prePushPath, 'utf8'),
@@ -129,7 +125,7 @@ await commitMsg([new NoBreakingChange(), new NxReleaseScope()]);
 `,
   );
 
-  await captureLogs(() => addPresetHookSteps(tree));
+  await addPresetHookSteps(tree);
 
   assert.equal(
     tree.read(commitMsgPath, 'utf8'),
@@ -169,25 +165,24 @@ await commitMsg([new NoAttributionTrailer(), new NoBreakingChange()]);
   tree.write(prePushPath, prePush);
   tree.write(commitMsgPath, commitMsg);
 
-  const logs = await captureLogs(() => addPresetHookSteps(tree));
+  const { nextSteps } = await addPresetHookSteps(tree);
 
   assert.equal(tree.read(prePushPath, 'utf8'), prePush);
   assert.equal(tree.read(commitMsgPath, 'utf8'), commitMsg);
-  assert.equal(logs.info.length, 0);
-  assert.equal(logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a second run changes nothing', async () => {
   const tree = await initializedTree();
   tree.write(prePushPath, before[prePushPath]);
   tree.write(commitMsgPath, before[commitMsgPath]);
-  await captureLogs(() => addPresetHookSteps(tree));
+  await addPresetHookSteps(tree);
   const once = {
     prePush: tree.read(prePushPath, 'utf8'),
     commitMsg: tree.read(commitMsgPath, 'utf8'),
   };
 
-  await captureLogs(() => addPresetHookSteps(tree));
+  await addPresetHookSteps(tree);
 
   assert.equal(tree.read(prePushPath, 'utf8'), once.prePush);
   assert.equal(tree.read(commitMsgPath, 'utf8'), once.commitMsg);
@@ -204,7 +199,7 @@ test('a repo with no hooks gets none', async () => {
   assert.deepEqual(changes(tree), changed);
 });
 
-test('a hook with no commitMsg of @zukhruf/git-hooks stays and is logged', async () => {
+test('a hook with no commitMsg of @zukhruf/git-hooks stays and is named in a next step', async () => {
   const tree = await initializedTree();
   const hook = `#!/usr/bin/env node
 import { execSync } from 'node:child_process';
@@ -213,13 +208,10 @@ execSync('npx commitlint --edit', { stdio: 'inherit' });
 `;
   tree.write(commitMsgPath, hook);
 
-  const logs = await captureLogs(() => addPresetHookSteps(tree));
+  const { nextSteps } = await addPresetHookSteps(tree);
 
   assert.equal(tree.read(commitMsgPath, 'utf8'), hook);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `add-preset-hook-steps: ${commitMsgPath} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add new NoBreakingChange(), new NoAttributionTrailer() to its steps by hand (ADR 0033).`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `add-preset-hook-steps: ${commitMsgPath} has no commitMsg([…]) of @zukhruf/git-hooks, so it stays; add new NoBreakingChange(), new NoAttributionTrailer() to its steps by hand (ADR 0033).`,
+  ]);
 });

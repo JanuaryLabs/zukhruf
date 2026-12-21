@@ -2,7 +2,6 @@ import { basename, dirname } from 'node:path';
 
 import {
   type Tree,
-  logger,
   readJson,
   updateJson,
   visitNotIgnoredFiles,
@@ -40,21 +39,24 @@ interface PackageLock {
  * root package gets Nx's own name for a workspace root, `@<name>/source`
  * (`@<scope>/source` for `@<scope>/<name>`), in package.json and in the
  * `name` and `packages[""].name` of package-lock.json. A new name that is
- * taken too is logged and left.
+ * taken too is a next step and left.
  */
-export default function renameRootPackageThatNamesAProject(tree: Tree): void {
-  if (!tree.exists('package.json')) return;
+export default function renameRootPackageThatNamesAProject(tree: Tree): {
+  nextSteps: string[];
+} {
+  if (!tree.exists('package.json')) return { nextSteps: [] };
   const root = rootProjectName(tree);
-  if (root === undefined) return;
+  if (root === undefined) return { nextSteps: [] };
   const taken = otherProjectNames(tree);
-  if (!taken.has(root)) return;
+  if (!taken.has(root)) return { nextSteps: [] };
 
   const renamed = sourceName(root);
   if (renamed === root || taken.has(renamed)) {
-    logger.warn(
-      `${name}: the root package.json is named ${root}, as another project is, and ${renamed} is taken too, so it stays; give the root package.json a name no project has, or Nx stops every command (ADR 0035).`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: the root package.json is named ${root}, as another project is, and ${renamed} is taken too, so it stays; give the root package.json a name no project has, or Nx stops every command (ADR 0035).`,
+      ],
+    };
   }
 
   updateJson<PackageJson>(tree, 'package.json', (json) => ({
@@ -70,9 +72,11 @@ export default function renameRootPackageThatNamesAProject(tree: Tree): void {
       return lock;
     });
   }
-  logger.info(
-    `${name}: the root package.json is named ${renamed}, not ${root}, which another project has (ADR 0035)${hasLockfile ? `; so is ${LOCKFILE}` : ''}`,
-  );
+  return {
+    nextSteps: [
+      `${name}: the root package.json is named ${renamed}, not ${root}, which another project has (ADR 0035)${hasLockfile ? `; so is ${LOCKFILE}` : ''}`,
+    ],
+  };
 }
 
 /**

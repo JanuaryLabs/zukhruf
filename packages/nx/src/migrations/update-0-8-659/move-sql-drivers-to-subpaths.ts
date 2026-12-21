@@ -4,7 +4,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -90,28 +89,30 @@ interface Group {
  * entry, into the import or re-export of that entry the file has, and a
  * declaration left with no name goes. A use of a port entry whose names this
  * cannot know (import(), a type import(), a namespace import, export *, a
- * string) stays and is logged with its file, its line and the step to take
- * by hand. Each move is logged.
+ * string) stays, and is a next step with its file, its line and the step to
+ * take by hand. Each move is a next step.
  */
 export default async function moveSqlDriversToSubpaths(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
     if (path.split('/').includes('dist')) return;
     const before = tree.read(path, 'utf8');
     if (before === null || !before.includes('@zukhruf/sql/')) return;
-    const after = moveFile(path, before);
+    const after = moveFile(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });
   await formatFiles(tree);
+  return { nextSteps };
 }
 
-function moveFile(path: string, text: string): string {
+function moveFile(path: string, text: string, nextSteps: string[]): string {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const where = (node: ts.Node): string =>
     `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
-  warnUnfollowed(source, where);
+  warnUnfollowed(source, where, nextSteps);
   const declarations = source.statements.flatMap(readDeclarations);
   const groups = new Map<string, Group>();
   /** The new text of each statement that changes; an empty list deletes it. */
@@ -134,7 +135,7 @@ function moveFile(path: string, text: string): string {
     );
     for (const [driver, moved] of byDriver) {
       if (driver === undefined) continue;
-      logger.info(
+      nextSteps.push(
         `${name}: ${where(declaration.node)} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${and.format(moved.map(exportedName))} from '${driver}', no longer from '${from.path}'`,
       );
       const key = `${declaration.form} ${driver}`;
@@ -346,16 +347,17 @@ function print(
 }
 
 /**
- * Logs each use of a port entry whose names this cannot know: an import()
+ * Adds a next step for each use of a port entry whose names this cannot know: an import()
  * of it, a type import() of the module or of a moved name, a moved name read
  * through a namespace import, an export *, and a string that names it.
  */
 function warnUnfollowed(
   source: ts.SourceFile,
   where: (node: ts.Node) => string,
+  nextSteps: string[],
 ): void {
   const warn = (node: ts.Node, message: string): void => {
-    logger.warn(`${name}: ${where(node)} ${message}`);
+    nextSteps.push(`${name}: ${where(node)} ${message}`);
   };
   const namespaces = new Map<string, Port>();
   for (const statement of source.statements.filter(ts.isImportDeclaration)) {

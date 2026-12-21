@@ -97,19 +97,19 @@ const moduleOf: Readonly<Record<Needed, string>> = {
  * zukhruf/no-raw-database-sync of @zukhruf/eslint asks for; a Collection,
  * an EventDetector and DecisionService.load take a SqliteDatabase, a
  * Collection built inside the options of an EventDetector too; a connection
- * that the file then wraps in more than one SqliteDatabase is logged; the
- * imports follow, each under the name ImportAdder gives it (an alias, logged,
+ * that the file then wraps in more than one SqliteDatabase is a next step; the
+ * imports follow, each under the name ImportAdder gives it (an alias, a next step,
  * when the file binds that name otherwise), and the nearest package.json that declares
  * @zukhruf/model-middleware, @zukhruf/embeddings, @zukhruf/vector-decisions
  * or @zukhruf/event-detection gets @zukhruf/database, and
  * @zukhruf/sqlite-open when the file opens one, at that range. A use this
- * cannot rewrite for sure stays and is logged with its file, its line and the
- * step to take by hand. Each change is logged.
+ * cannot rewrite for sure stays, and is a next step with its file, its line and the
+ * step to take by hand. Each change is a next step.
  */
 export default async function moveModelCacheToDatabase(
   tree: Tree,
-): Promise<void> {
-  await rewriteTypeScript(tree, {
+): Promise<{ nextSteps: string[] }> {
+  return rewriteTypeScript(tree, {
     name,
     reads: exportsOf.keys(),
     imports: moduleOf,
@@ -153,7 +153,7 @@ class Rewrite {
     }
     const loaded = loadedModule(node);
     if (loaded !== undefined && goneModules.has(loaded)) {
-      this.#file.warn(
+      this.#file.nextStep(
         node,
         `names '${loaded}', a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
       );
@@ -187,20 +187,20 @@ class Rewrite {
     const declaration = this.#declaration(receiver);
     if (declaration === undefined) return false;
     if (!this.#file.deleteStatement(statement)) return false;
-    this.#file.info(
+    this.#file.nextStep(
       statement,
       `drops ${declaration.text}.${method}(…): ${declaration.owner} provisions its own tables at its first operation`,
     );
     return true;
   }
 
-  /** Any other use of a declaration stays and is logged. */
+  /** Any other use of a declaration stays and is a next step. */
   #declarationUse(
     node: ts.PropertyAccessExpression | ts.CallExpression,
   ): boolean {
     const declaration = this.#declaration(node);
     if (declaration === undefined) return false;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `uses ${declaration.text}, which is gone since ${declaration.owner} provisions its own tables at its first operation, so it stays; delete this use by hand.`,
     );
@@ -212,7 +212,7 @@ class Rewrite {
   /**
    * `X.declaration(…)` of a store, `Collection.declaration`,
    * `Collection.cacheDeclaration` or `DecisionService.declaration`, as the
-   * text a log names and the class that provisions the tables now.
+   * text a next step names and the class that provisions the tables now.
    */
   #declaration(
     node: ts.Expression,
@@ -267,7 +267,7 @@ class Rewrite {
           `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.text(database)}), { table: ${this.#file.text(table)} })`,
         );
         this.#wraps.add(database, node);
-        this.#file.info(
+        this.#file.nextStep(
           node,
           'new SqliteModelCacheStore({ database, table }) becomes new ModelCacheStore(new SqliteDatabase(database), { table })',
         );
@@ -286,7 +286,7 @@ class Rewrite {
           node,
           `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.imports.value('open')}(':memory:')), { table: 'model_cache' })`,
         );
-        this.#file.info(
+        this.#file.nextStep(
           node,
           "new MemoryModelCacheStore() becomes new ModelCacheStore(new SqliteDatabase(open(':memory:')), { table: 'model_cache' })",
         );
@@ -313,7 +313,7 @@ class Rewrite {
           `new ${this.#file.text(node.expression)}(new ${this.#file.imports.value('SqliteDatabase')}(${this.#file.text(database)}), { ${rest.join(', ')} })`,
         );
         this.#wraps.add(database, node);
-        this.#file.info(
+        this.#file.nextStep(
           node,
           `new ${constructed}({ database, … }) becomes new ${constructed}(new SqliteDatabase(database), { … })`,
         );
@@ -384,7 +384,7 @@ class Rewrite {
       node,
       `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqlServerDatabase')}(${this.#file.text(queryable)}, { schema: ${quote}${parts[1]}${quote} }), { table: ${quote}${parts[2]}${quote} })`,
     );
-    this.#file.info(
+    this.#file.nextStep(
       node,
       `await SqlServerModelCacheStore.open({ queryable, table: '${table.text}' }) becomes new ModelCacheStore(new SqlServerDatabase(queryable, { schema: '${parts[1]}' }), { table: '${parts[2]}' })`,
     );
@@ -449,7 +449,7 @@ class Rewrite {
       );
     else this.#file.replace(value, `new ${wrapper}(${this.#file.text(value)})`);
     this.#wraps.add(value, node);
-    this.#file.info(
+    this.#file.nextStep(
       node,
       'DecisionService.load({ database, … }) takes database: new SqliteDatabase(database)',
     );
@@ -466,7 +466,7 @@ class Rewrite {
       this.#file.handled.add(type.expression);
       const owner = clause.parent;
       const named = owner.name === undefined ? 'a class' : owner.name.text;
-      this.#file.warn(
+      this.#file.nextStep(
         type,
         `${named} implements ModelCacheStore, which is a class now and no interface, so it stays; keep the cache in a table of a Database of @zukhruf/database by hand: new ModelCacheStore(database, { table }).`,
       );
@@ -485,7 +485,7 @@ class Rewrite {
       ts.isImportSpecifier(parent)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `uses ${store}, which @zukhruf/model-middleware no longer exports, so it stays; replace it with ModelCacheStore of '${modelMiddleware}' over a Database of @zukhruf/database by hand.`,
     );
@@ -500,7 +500,7 @@ class Rewrite {
       !ts.isNamespaceImport(bindings)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `imports ${moduleName(node)} as a namespace, a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
     );

@@ -12,7 +12,6 @@ import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import addGeneratedSourceDefaults from './add-generated-source-defaults.ts';
 
@@ -105,11 +104,11 @@ const asSets = (nxJson: NxJsonConfiguration) =>
     ]),
   );
 
-test('a repo from 0.8.57 gets the target defaults and the web test target that the generators write now, and nothing is logged', async () => {
+test('a repo from 0.8.57 gets the target defaults and the web test target that the generators write now, and there is no next step', async () => {
   const today = await workspace();
   const tree = await oldWorkspace();
 
-  const logs = await captureLogs(() => addGeneratedSourceDefaults(tree));
+  const { nextSteps } = await addGeneratedSourceDefaults(tree);
 
   assert.deepEqual(
     asSets(readJson(tree, 'nx.json')),
@@ -119,7 +118,7 @@ test('a repo from 0.8.57 gets the target defaults and the web test target that t
     readJson(tree, 'apps/web/package.json').nx.targets.test,
     readJson(today, 'apps/web/package.json').nx.targets.test,
   );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a second run writes nothing', async () => {
@@ -141,7 +140,7 @@ test('a repo whose nx.json init did not write gets no change', async () => {
   assert.deepEqual(new Map(changes(tree)), before);
 });
 
-test('a target that hides the rule in another way is logged and stays as it was', async () => {
+test('a target that hides the rule in another way is named in a next step and stays as it was', async () => {
   const tree = await workspace();
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     nxJson.targetDefaults = {
@@ -165,13 +164,12 @@ test('a target that hides the rule in another way is logged and stays as it was'
   });
   const before = readJson(tree, 'packages/db/package.json');
 
-  const logs = await captureLogs(() => addGeneratedSourceDefaults(tree));
+  const { nextSteps } = await addGeneratedSourceDefaults(tree);
 
-  const logged = logs.warn.map(([message]) => String(message));
-  assert.equal(logged.length, 4, logged.join('\n'));
-  assert.match(logged.join('\n'), /@acme\/db:lint has its own dependsOn/);
-  assert.match(logged.join('\n'), /@acme\/db:generate depends on/);
-  assert.match(logged.join('\n'), /executor nx:run-commands/);
-  assert.match(logged.join('\n'), /executor @nx\/js:tsc/);
+  assert.equal(nextSteps.length, 4, nextSteps.join('\n'));
+  assert.match(nextSteps.join('\n'), /@acme\/db:lint has its own dependsOn/);
+  assert.match(nextSteps.join('\n'), /@acme\/db:generate depends on/);
+  assert.match(nextSteps.join('\n'), /executor nx:run-commands/);
+  assert.match(nextSteps.join('\n'), /executor @nx\/js:tsc/);
   assert.deepEqual(readJson(tree, 'packages/db/package.json'), before);
 });

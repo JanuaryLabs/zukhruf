@@ -6,7 +6,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -39,11 +38,12 @@ const WS_KEYS = new Set([
  * `server.hmr` to a `server.ws` in its place, the other keys of `hmr` stay
  * under `hmr`, and an `hmr` left empty goes. An `hmr` this cannot move for
  * sure (a `server` that already has `ws`, a spread, a value that is not an
- * object) stays and is logged with its file. Each change is logged.
+ * object) stays, and is a next step with its file. Each change is a next step.
  */
 export default async function moveViteHmrOptionsToWs(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!VITE_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
@@ -63,13 +63,13 @@ export default async function moveViteHmrOptionsToWs(
       const change = move(source, hmr);
       if (change === 'nothing') continue;
       if (change === 'by-hand') {
-        logger.warn(
+        nextSteps.push(
           `${name}: ${where} sets server.hmr to ${hmr.initializer.getText(source)}, so it stays; Vite 8 marks its ${[...WS_KEYS].join(', ')} deprecated in favor of server.ws and @typescript-eslint/no-deprecated fails lint on them, so move them by hand.`,
         );
         continue;
       }
       changes.push(...change.edits);
-      logger.info(
+      nextSteps.push(
         `${name}: ${where} moved ${change.moved.join(', ')} from server.hmr to server.ws`,
       );
     }
@@ -77,6 +77,7 @@ export default async function moveViteHmrOptionsToWs(
     tree.write(path, applyChangesToString(before, changes));
   });
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /** Each `hmr: …` of an object that is the value of `server: {…}`. */

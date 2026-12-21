@@ -7,7 +7,6 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
-  logger,
   readJson,
 } from '@nx/devkit';
 
@@ -27,13 +26,13 @@ import {
  * and hashes its output. A repo whose nx.json init wrote gets the rule of
  * init; the entries that are there stay. The web's `test` target loses the
  * `dependsOn: ["^sdk"]` that react-app wrote, which hid the rule from it. A
- * project target that hides the rule in another way is logged, not edited
+ * project target that hides the rule in another way is a next step, not edited
  * (ADR 0017 decision 5).
  */
 export default async function addGeneratedSourceDefaultsMigration(
   tree: Tree,
-): Promise<void> {
-  if (!ranInit(tree)) return;
+): Promise<{ nextSteps: string[] }> {
+  if (!ranInit(tree)) return { nextSteps: [] };
   updateJsonIfChanged<NxJsonConfiguration>(
     tree,
     'nx.json',
@@ -49,8 +48,9 @@ export default async function addGeneratedSourceDefaultsMigration(
       }
     });
   }
-  logShadows(tree);
+  const nextSteps = shadows(tree);
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 const targetName = (dependency: string | TargetDependencyConfig) =>
@@ -61,9 +61,11 @@ const targetName = (dependency: string | TargetDependencyConfig) =>
 /**
  * A project target replaces the dependsOn of the default, and an executor
  * default replaces the name default, so each one hides the rule. A project
- * `generate` that waits for a reader makes a cycle with it.
+ * `generate` that waits for a reader makes a cycle with it. Returns a next
+ * step for each.
  */
-function logShadows(tree: Tree): void {
+function shadows(tree: Tree): string[] {
+  const nextSteps: string[] = [];
   const { targetDefaults } = readJson<NxJsonConfiguration>(tree, 'nx.json');
   // The inferred readers of @nx/js/typescript, @nx/eslint and @zukhruf/nx/test
   // run on nx:run-commands; a project target names its own executor.
@@ -76,7 +78,7 @@ function logShadows(tree: Tree): void {
       if (generatedSourceReaders.includes(target)) {
         if (executor !== undefined) executors.add(executor);
         if (dependsOn !== undefined && !dependsOn.includes('...')) {
-          logger.warn(
+          nextSteps.push(
             `add-generated-source-defaults: ${name}:${target} has its own dependsOn ${JSON.stringify(dependsOn)} with no "...", so it does not run generate and ^sdk first. Add "..." to it, or remove it (ADR 0019 of @zukhruf/nx).`,
           );
         }
@@ -88,7 +90,7 @@ function logShadows(tree: Tree): void {
           generatedSourceReaders.includes(targetName(dependency)),
         )
       ) {
-        logger.warn(
+        nextSteps.push(
           `add-generated-source-defaults: ${name}:generate depends on ${JSON.stringify(dependsOn)}, and each reader now runs generate first, so the two make a cycle. Remove the reader from its dependsOn (ADR 0019 of @zukhruf/nx).`,
         );
       }
@@ -99,9 +101,10 @@ function logShadows(tree: Tree): void {
       executor !== executorReader &&
       targetDefaults?.[executor] !== undefined
     ) {
-      logger.warn(
+      nextSteps.push(
         `add-generated-source-defaults: targetDefaults has an entry for the executor ${executor}, which Nx takes over the entry of the target name, so its targets do not run generate and ^sdk first. Add "generate", "^sdk" and "..." to its dependsOn (ADR 0019 of @zukhruf/nx).`,
       );
     }
   }
+  return nextSteps;
 }

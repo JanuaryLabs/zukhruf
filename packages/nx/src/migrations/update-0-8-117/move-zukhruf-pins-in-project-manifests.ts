@@ -5,7 +5,6 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
-  logger,
   readJson,
 } from '@nx/devkit';
 import { satisfies, validRange } from 'semver';
@@ -40,23 +39,25 @@ function packageGroup(): ReadonlySet<string> {
  * packages/evidence-retrieval). Each package of `packageGroup` that a project
  * pins in dependencies or devDependencies moves to the version nx migrate
  * wrote for @zukhruf/nx in the root, in the style of its pin. A peer range is
- * the contract of a published package, so it stays, and is logged when it
+ * the contract of a published package, so it stays, and is a next step when it
  * excludes that version.
  */
 export default async function moveZukhrufPinsInProjectManifests(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   const root = readJson<Manifest>(tree, 'package.json');
   const rootPin =
     root.devDependencies?.['@zukhruf/nx'] ?? root.dependencies?.['@zukhruf/nx'];
   const version =
     rootPin === undefined ? undefined : PIN.exec(rootPin)?.groups?.['version'];
   if (version === undefined) {
-    logger.info(
-      `${name}: package.json pins @zukhruf/nx at ${rootPin}, not at one version, so no project pin moves (#5688)`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: package.json pins @zukhruf/nx at ${rootPin}, not at one version, so no project pin moves (#5688)`,
+      ],
+    };
   }
+  const nextSteps: string[] = [];
   const group = packageGroup();
   for (const [, project] of getProjects(tree)) {
     const path = joinPathFragments(project.root, 'package.json');
@@ -71,7 +72,7 @@ export default async function moveZukhrufPinsInProjectManifests(
           const moved = `${style}${version}`;
           if (pin === moved) continue;
           pins[pkg] = moved;
-          logger.info(`${name}: ${path} ${pkg} ${pin} -> ${moved} (#5688)`);
+          nextSteps.push(`${name}: ${path} ${pkg} ${pin} -> ${moved} (#5688)`);
         }
       }
       for (const [pkg, range] of Object.entries(
@@ -82,10 +83,11 @@ export default async function moveZukhrufPinsInProjectManifests(
           validRange(range) !== null &&
           !satisfies(version, range)
         )
-          logger.info(
+          nextSteps.push(
             `${name}: ${path} peerDependencies ${pkg} ${range} excludes ${version}: widen it by hand (#5688)`,
           );
     });
   }
   await formatFiles(tree);
+  return { nextSteps };
 }

@@ -5,7 +5,6 @@ import { type Tree, readJson, writeJson } from '@nx/devkit';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import moveMutexDatabaseStoresToDatabase from './move-mutex-database-stores-to-database.ts';
 
 const prefix = 'move-mutex-database-stores-to-database:';
@@ -53,9 +52,7 @@ try {
 `,
       );
 
-      const logs = await captureLogs(() =>
-        moveMutexDatabaseStoresToDatabase(tree),
-      );
+      const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
       assert.equal(
         tree.read(path, 'utf8'),
@@ -72,13 +69,9 @@ try {
         name: '@acme/source',
         dependencies: { '@zukhruf/mutex': '^0.8.70' },
       });
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [
-          `${prefix} ${path}:6 drops ${store}.install(…): new ${store} provisions its ${objects} at its first acquire, tryAcquire or isHeld`,
-        ],
-      );
-      assert.deepEqual(logs.warn, []);
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:6 drops ${store}.install(…): new ${store} provisions its ${objects} at its first acquire, tryAcquire or isHeld`,
+      ]);
     }),
 );
 
@@ -110,7 +103,7 @@ void test.each(
     },
   ],
   ({ title, code, what, step }) =>
-    test(`an install that ${title} stays, logged with its line and the step by hand`, async () => {
+    test(`an install that ${title} stays, named in a next step with its line and the step by hand`, async () => {
       const tree = mutexTree();
       const path = 'apps/api/src/setup.ts';
       const before = `import { PostgresStore } from '@zukhruf/mutex/postgres';
@@ -119,16 +112,12 @@ ${code}
 `;
       tree.write(path, before);
 
-      const logs = await captureLogs(() =>
-        moveMutexDatabaseStoresToDatabase(tree),
-      );
+      const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), before);
-      assert.deepEqual(logs.info, []);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [`${prefix} ${path}:3 ${what}, so it stays; ${step} by hand.`],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:3 ${what}, so it stays; ${step} by hand.`,
+      ]);
     }),
 );
 
@@ -154,7 +143,7 @@ export async function open(pool: Pool, schema: string): Promise<Mutex> {
 `,
   );
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -179,15 +168,11 @@ export async function open(pool: Pool, schema: string): Promise<Mutex> {
       '@zukhruf/sql': '^0.8.70',
     },
   });
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 await PostgresStore.open({ connect: () => pool.connect(), … }) becomes new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(pool), { schema }), { … })`,
-      `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
-      `${prefix} package.json gets @zukhruf/sql ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
-    ],
-  );
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 await PostgresStore.open({ connect: () => pool.connect(), … }) becomes new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(pool), { schema }), { … })`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+    `${prefix} package.json gets @zukhruf/sql ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+  ]);
 });
 
 void test.each(
@@ -203,6 +188,7 @@ void test.each(
       shown: '() => this.pool.connect()',
       imports: `import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';`,
+      added: ['@zukhruf/database', '@zukhruf/sql'],
     },
     {
       store: 'SqlServerStore',
@@ -218,6 +204,7 @@ import { NodePostgresQueryable } from '@zukhruf/sql/pg';`,
       source: 'source',
       shown: '<the adapter over source>',
       imports: `import { SqlServerDatabase } from '@zukhruf/database/sqlserver';`,
+      added: ['@zukhruf/database'],
     },
   ],
   ({
@@ -230,6 +217,7 @@ import { NodePostgresQueryable } from '@zukhruf/sql/pg';`,
     source,
     shown,
     imports,
+    added,
   }) =>
     test(`an awaited ${store}.open with no schema becomes a ${database} in schema ${schema}, the default of 0.8.70, and keeps each option the constructor takes`, async () => {
       const tree = mutexTree();
@@ -245,9 +233,7 @@ export const store = await ${store}.open({
 `,
       );
 
-      const logs = await captureLogs(() =>
-        moveMutexDatabaseStoresToDatabase(tree),
-      );
+      const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
       assert.equal(
         tree.read(path, 'utf8'),
@@ -257,14 +243,17 @@ ${imports}
 export const store = new ${store}(new ${database}(${source}, { schema: '${schema}' }), { ${options} });
 `,
       );
-      assert.deepEqual(logs.info.map(([message]) => message).slice(0, 1), [
+      assert.deepEqual(nextSteps, [
         `${prefix} ${path}:3 await ${store}.open({ connect: ${shown}, … }) becomes new ${store}(new ${database}(${source}, { schema: '${schema}' }), { … })`,
+        ...added.map(
+          (dependency) =>
+            `${prefix} package.json gets ${dependency} ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+        ),
       ]);
-      assert.deepEqual(logs.warn, []);
     }),
 );
 
-test('a PostgresStore.open in an awaited Promise.all of a function that pMemoize takes becomes the constructor in place, and the lazy wrapper is logged', async () => {
+test('a PostgresStore.open in an awaited Promise.all of a function that pMemoize takes becomes the constructor in place, and the lazy wrapper is named in a next step', async () => {
   const tree = mutexTree();
   const path = 'packages/eve/src/channel/deepagents-channel.ts';
   tree.write(
@@ -291,7 +280,7 @@ function host(options: DeepagentsChannelOptions) {
 `,
   );
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -314,18 +303,18 @@ function host(options: DeepagentsChannelOptions) {
 `,
   );
   assert.equal(
-    logs.info[0]?.[0],
+    nextSteps[0],
     `${prefix} ${path}:9 PostgresStore.open({ connect: () => options.pool.connect(), … }) becomes new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(options.pool), { schema: options.schema ?? 'public' }), { … })`,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:9 opened PostgresStore in the function that pMemoize(…) takes, to open it lazily; new PostgresStore runs no query, so when that function is there only for the store, build the store where it is used and delete the wrapper by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:9 PostgresStore.open({ connect: () => options.pool.connect(), … }) becomes new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(options.pool), { schema: options.schema ?? 'public' }), { … })`,
+    `${prefix} ${path}:9 opened PostgresStore in the function that pMemoize(…) takes, to open it lazily; new PostgresStore runs no query, so when that function is there only for the store, build the store where it is used and delete the wrapper by hand.`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+    `${prefix} package.json gets @zukhruf/sql ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+  ]);
 });
 
-test("datahub's WriterLockStore: the install goes, the SqlServerStore.open that the async function returns becomes new SqlServerStore over a SqlServerDatabase of the data source under an alias, since the file binds SqlServerDatabase already, and the lazy wrapper is logged", async () => {
+test("datahub's WriterLockStore: the install goes, the SqlServerStore.open that the async function returns becomes new SqlServerStore over a SqlServerDatabase of the data source under an alias, since the file binds SqlServerDatabase already, and the lazy wrapper is named in a next step", async () => {
   const tree = mutexTree();
   const path = 'apps/backend/src/server.ts';
   tree.write(
@@ -357,7 +346,7 @@ class WriterLockStore implements LockStore {
 `,
   );
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -383,21 +372,13 @@ class WriterLockStore implements LockStore {
       '@zukhruf/mutex': '^0.8.70',
     },
   });
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${prefix} ${path}:10 drops SqlServerStore.install(…): new SqlServerStore provisions its lease table and sequence at its first acquire, tryAcquire or isHeld`,
-      `${prefix} ${path}:11 SqlServerStore.open({ connect: <the adapter over writerDataSource>, … }) becomes new SqlServerStore(new SqlServerDatabase(writerDataSource, { schema: 'dbo' }), { … })`,
-      `${prefix} ${path} imports SqlServerDatabase of '@zukhruf/database/sqlserver' as ZukhrufSqlServerDatabase, since the file names SqlServerDatabase already`,
-      `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
-    ],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:11 opened SqlServerStore in the function that pMemoize(…) takes, to open it lazily; new SqlServerStore runs no query, so when that function is there only for the store, build the store where it is used and delete the wrapper by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:10 drops SqlServerStore.install(…): new SqlServerStore provisions its lease table and sequence at its first acquire, tryAcquire or isHeld`,
+    `${prefix} ${path}:11 SqlServerStore.open({ connect: <the adapter over writerDataSource>, … }) becomes new SqlServerStore(new SqlServerDatabase(writerDataSource, { schema: 'dbo' }), { … })`,
+    `${prefix} ${path}:11 opened SqlServerStore in the function that pMemoize(…) takes, to open it lazily; new SqlServerStore runs no query, so when that function is there only for the store, build the store where it is used and delete the wrapper by hand.`,
+    `${prefix} ${path} imports SqlServerDatabase of '@zukhruf/database/sqlserver' as ZukhrufSqlServerDatabase, since the file names SqlServerDatabase already`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+  ]);
 });
 
 const postgresStep = `build new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(<its pool>), { schema: <its schema, 'public' if it named none> }), { heartbeatInterval, clock }) of '@zukhruf/mutex/postgres' and '@zukhruf/database/postgres'`;
@@ -471,7 +452,7 @@ void test.each(
     },
   ],
   ({ title, store, engine, code, what, step }) =>
-    test(`a ${store}.open that ${title} stays, logged with its line and the step by hand`, async () => {
+    test(`a ${store}.open that ${title} stays, named in a next step with its line and the step by hand`, async () => {
       const tree = mutexTree();
       const path = 'apps/api/src/locks.ts';
       const before = `import { ${store} } from '@zukhruf/mutex/${engine}';
@@ -480,20 +461,16 @@ ${code}
 `;
       tree.write(path, before);
 
-      const logs = await captureLogs(() =>
-        moveMutexDatabaseStoresToDatabase(tree),
-      );
+      const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
       assert.equal(tree.read(path, 'utf8'), before);
-      assert.deepEqual(logs.info, []);
-      assert.deepEqual(
-        logs.warn.map(([message]) => message),
-        [`${prefix} ${path}:3 ${what}, so it stays; ${step} by hand.`],
-      );
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:3 ${what}, so it stays; ${step} by hand.`,
+      ]);
     }),
 );
 
-test("semantic-layer's writerLeaseHeld: an open in a try whose catch reads SchemaDriftError stays, logged with the step to build the database with migrate: false", async () => {
+test("semantic-layer's writerLeaseHeld: an open in a try whose catch reads SchemaDriftError stays, named in a next step with the step to build the database with migrate: false", async () => {
   const tree = mutexTree();
   const path = 'apps/server/src/server.test.ts';
   const before = `import { SqlServerStore } from '@zukhruf/mutex/sqlserver';
@@ -521,19 +498,15 @@ async function writerLeaseHeld(admin: SqlServerQueryable) {
 `;
   tree.write(path, before);
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), before);
-  assert.deepEqual(logs.info, []);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:6 SqlServerStore.open(…) is in a try whose catch reads SchemaDriftError, which the first acquire, tryAcquire or isHeld throws now, and only on a database built with migrate: false, so it stays; ${sqlServerStep}, with migrate: false in the options of the SqlServerDatabase when the read must not make the lease table and sequence, and put the first verb in the try by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:6 SqlServerStore.open(…) is in a try whose catch reads SchemaDriftError, which the first acquire, tryAcquire or isHeld throws now, and only on a database built with migrate: false, so it stays; ${sqlServerStep}, with migrate: false in the options of the SqlServerDatabase when the read must not make the lease table and sequence, and put the first verb in the try by hand.`,
+  ]);
 });
 
-test('a use of PostgresSession, PostgresStoreOptions, SqlServerSession or SqlServerStoreOptions stays with its import, logged with the step by hand', async () => {
+test('a use of PostgresSession, PostgresStoreOptions, SqlServerSession or SqlServerStoreOptions stays with its import, named in a next step with the step by hand', async () => {
   const tree = mutexTree();
   const path = 'apps/api/src/sessions.ts';
   const before = `import { type PostgresSession, type PostgresStoreOptions } from '@zukhruf/mutex/postgres';
@@ -546,21 +519,18 @@ const session: SqlServerSession = wrap(source);
 `;
   tree.write(path, before);
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), before);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:4 uses PostgresSession, which @zukhruf/mutex no longer exports, so it stays; pass new PostgresStore a PostgresDatabase of '@zukhruf/database/postgres' over a PostgresDataSource (NodePostgresQueryable of '@zukhruf/sql/pg' over a pg pool), which lends the session of each key by hand.`,
-      `${prefix} ${path}:5 uses PostgresStoreOptions, which @zukhruf/mutex no longer exports, so it stays; type the options as ConstructorParameters<typeof PostgresStore>[1] by hand.`,
-      `${prefix} ${path}:6 uses SqlServerStoreOptions, which @zukhruf/mutex no longer exports, so it stays; type the options as ConstructorParameters<typeof SqlServerStore>[1] by hand.`,
-      `${prefix} ${path}:7 uses SqlServerSession, which @zukhruf/mutex no longer exports, so it stays; pass new SqlServerStore a SqlServerDatabase of '@zukhruf/database/sqlserver' over the SqlServerQueryable that the session wrapped by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:4 uses PostgresSession, which @zukhruf/mutex no longer exports, so it stays; pass new PostgresStore a PostgresDatabase of '@zukhruf/database/postgres' over a PostgresDataSource (NodePostgresQueryable of '@zukhruf/sql/pg' over a pg pool), which lends the session of each key by hand.`,
+    `${prefix} ${path}:5 uses PostgresStoreOptions, which @zukhruf/mutex no longer exports, so it stays; type the options as ConstructorParameters<typeof PostgresStore>[1] by hand.`,
+    `${prefix} ${path}:6 uses SqlServerStoreOptions, which @zukhruf/mutex no longer exports, so it stays; type the options as ConstructorParameters<typeof SqlServerStore>[1] by hand.`,
+    `${prefix} ${path}:7 uses SqlServerSession, which @zukhruf/mutex no longer exports, so it stays; pass new SqlServerStore a SqlServerDatabase of '@zukhruf/database/sqlserver' over the SqlServerQueryable that the session wrapped by hand.`,
+  ]);
 });
 
-test('a file that opens two stores over one pool and schema gets two databases, each logged, since one database is enough', async () => {
+test('a file that opens two stores over one pool and schema gets two databases, each named in a next step, since one database is enough', async () => {
   const tree = mutexTree();
   const path = 'apps/api/src/locks.ts';
   tree.write(
@@ -573,15 +543,20 @@ export const other = await PostgresStore.open({ connect: () => replica.connect()
 `,
   );
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [3, 4].map(
+  assert.deepEqual(nextSteps, [
+    ...[3, 4, 5].map(
+      (line) =>
+        `${prefix} ${path}:${line} await PostgresStore.open({ connect: () => ${line === 5 ? 'replica' : 'pool'}.connect(), … }) becomes new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(${line === 5 ? 'replica' : 'pool'}), { schema: 'public' }), { … })`,
+    ),
+    ...[3, 4].map(
       (line) =>
         `${prefix} ${path}:${line} builds a PostgresDatabase over new NodePostgresQueryable(pool) in schema 'public', which this file does 2 times; one source and schema take one PostgresDatabase, which provisions once, so build it once and pass that one to each store by hand.`,
     ),
-  );
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+    `${prefix} package.json gets @zukhruf/sql ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+  ]);
 });
 
 test('a database the file built already over the same data source and schema counts toward the two', async () => {
@@ -601,7 +576,7 @@ export const store = await SqlServerStore.open({
 `,
   );
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(
     tree.read(path, 'utf8'),
@@ -612,15 +587,14 @@ const checkpoints = new SqlServerDatabase(source, { schema: 'dbo' });
 export const store = new SqlServerStore(new SqlServerDatabase(source, { schema: 'dbo' }), { heartbeatInterval: 10_000, clock: globalThis });
 `,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:5 builds a SqlServerDatabase over source in schema 'dbo', which this file does 2 times; one source and schema take one SqlServerDatabase, which provisions once, so build it once and pass that one to each store by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:5 await SqlServerStore.open({ connect: <the adapter over source>, … }) becomes new SqlServerStore(new SqlServerDatabase(source, { schema: 'dbo' }), { … })`,
+    `${prefix} ${path}:5 builds a SqlServerDatabase over source in schema 'dbo', which this file does 2 times; one source and schema take one SqlServerDatabase, which provisions once, so build it once and pass that one to each store by hand.`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
+  ]);
 });
 
-test('a namespace import, an import() and a re-export of a removed type of a mutex module stay, logged, since this cannot follow what they read', async () => {
+test('a namespace import, an import() and a re-export of a removed type of a mutex module stay, named in a next step, since this cannot follow what they read', async () => {
   const tree = mutexTree();
   const path = 'apps/api/src/locks.ts';
   const before = `import * as locks from '@zukhruf/mutex/postgres';
@@ -630,20 +604,17 @@ export { PostgresStore, type PostgresSession as Session } from '@zukhruf/mutex/p
 `;
   tree.write(path, before);
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), before);
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      `${prefix} ${path}:1 imports '@zukhruf/mutex/postgres' as a namespace, whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
-      `${prefix} ${path}:3 loads '@zukhruf/mutex/sqlserver' with import(), whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
-      `${prefix} ${path}:4 re-exports PostgresSession of '@zukhruf/mutex/postgres', which it no longer exports, so it stays; drop it and pass new PostgresStore a PostgresDatabase of '@zukhruf/database/postgres' over a PostgresDataSource (NodePostgresQueryable of '@zukhruf/sql/pg' over a pg pool), which lends the session of each key in the files that import it by hand.`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:1 imports '@zukhruf/mutex/postgres' as a namespace, whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
+    `${prefix} ${path}:3 loads '@zukhruf/mutex/sqlserver' with import(), whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
+    `${prefix} ${path}:4 re-exports PostgresSession of '@zukhruf/mutex/postgres', which it no longer exports, so it stays; drop it and pass new PostgresStore a PostgresDatabase of '@zukhruf/database/postgres' over a PostgresDataSource (NodePostgresQueryable of '@zukhruf/sql/pg' over a pg pool), which lends the session of each key in the files that import it by hand.`,
+  ]);
 });
 
-test('a second run changes nothing and logs nothing', async () => {
+test('a second run changes nothing and gives no next step', async () => {
   const tree = mutexTree();
   const path = 'apps/api/src/locks.ts';
   tree.write(
@@ -662,16 +633,14 @@ export const sqlServer = await SqlServerStore.open({
 });
 `,
   );
-  const first = await captureLogs(() =>
-    moveMutexDatabaseStoresToDatabase(tree),
-  );
+  const { nextSteps: first } = await moveMutexDatabaseStoresToDatabase(tree);
   const once = tree.read(path, 'utf8');
-  assert.equal(first.info.length, 6);
+  assert.equal(first.length, 6);
   const manifest = readJson(tree, 'package.json');
 
-  const logs = await captureLogs(() => moveMutexDatabaseStoresToDatabase(tree));
+  const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), once);
   assert.deepEqual(readJson(tree, 'package.json'), manifest);
-  assert.equal(logs.info.length + logs.warn.length, 0);
+  assert.deepEqual(nextSteps, []);
 });

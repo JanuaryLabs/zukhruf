@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { readJson, readJsonFile, writeJson } from '@nx/devkit';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import removeDockerGlobalSetup from './remove-docker-global-setup.ts';
 
 const reexport =
@@ -35,7 +34,7 @@ test('the tag test:docker goes from each project.json and from the nx tags of ea
   );
 });
 
-test('a setup file that only re-exports the setup of @zukhruf/testing is deleted, and one that does more is logged and left', async () => {
+test('a setup file that only re-exports the setup of @zukhruf/testing is deleted, and one that does more is named in a next step and left', async () => {
   const tree = generatorTree();
   writeJson(tree, 'apps/api/project.json', { name: 'api', tags: [] });
   tree.write(
@@ -46,7 +45,7 @@ test('a setup file that only re-exports the setup of @zukhruf/testing is deleted
   const richer = `${reexport}export const seeded = process.env.SEED;\n`;
   tree.write('apps/web/src/testing/docker-global-setup.ts', richer);
 
-  const logs = await captureLogs(() => removeDockerGlobalSetup(tree));
+  const { nextSteps } = await removeDockerGlobalSetup(tree);
 
   assert.equal(
     tree.exists('apps/api/src/testing/docker-global-setup.ts'),
@@ -56,15 +55,13 @@ test('a setup file that only re-exports the setup of @zukhruf/testing is deleted
     tree.read('apps/web/src/testing/docker-global-setup.ts', 'utf8'),
     richer,
   );
-  assert.deepEqual(
-    logs.warn.map(([message]) =>
-      String(message).split(' ').slice(0, 2).join(' '),
-    ),
-    ['remove-docker-global-setup: apps/web/src/testing/docker-global-setup.ts'],
-  );
+  assert.deepEqual(nextSteps, [
+    'remove-docker-global-setup: deleted apps/api/src/testing/docker-global-setup.ts, which only re-exported the Docker global setup of @zukhruf/testing (#7229).',
+    'remove-docker-global-setup: apps/web/src/testing/docker-global-setup.ts does more than re-export the Docker global setup of @zukhruf/testing, so it is left; @zukhruf/nx/test no longer passes it to --test-global-setup, and @zukhruf/testing no longer exports ./docker-global-setup: move what it does into the tests and delete it (#7229).',
+  ]);
 });
 
-test('a re-export-only setup file that a target names is logged and left', async () => {
+test('a re-export-only setup file that a target names is named in a next step and left', async () => {
   const tree = generatorTree();
   writeJson(tree, 'apps/backend/project.json', {
     name: 'backend',
@@ -77,19 +74,19 @@ test('a re-export-only setup file that a target names is logged and left', async
   });
   tree.write('apps/backend/src/testing/docker-global-setup.ts', reexport);
 
-  const logs = await captureLogs(() => removeDockerGlobalSetup(tree));
+  const { nextSteps } = await removeDockerGlobalSetup(tree);
 
   assert.equal(
     tree.read('apps/backend/src/testing/docker-global-setup.ts', 'utf8'),
     reexport,
   );
   assert.match(
-    String(logs.warn[0]?.[0]),
+    nextSteps[0] ?? '',
     /apps\/backend\/src\/testing\/docker-global-setup\.ts is named by a target/,
   );
 });
 
-test('a re-export-only setup file that a target of its project names from the project root is logged and left', async () => {
+test('a re-export-only setup file that a target of its project names from the project root is named in a next step and left', async () => {
   const tree = generatorTree();
   writeJson(tree, 'apps/api/package.json', {
     name: 'api',
@@ -105,14 +102,14 @@ test('a re-export-only setup file that a target of its project names from the pr
   });
   tree.write('apps/api/src/testing/docker-global-setup.ts', reexport);
 
-  const logs = await captureLogs(() => removeDockerGlobalSetup(tree));
+  const { nextSteps } = await removeDockerGlobalSetup(tree);
 
   assert.equal(
     tree.read('apps/api/src/testing/docker-global-setup.ts', 'utf8'),
     reexport,
   );
   assert.match(
-    String(logs.warn[0]?.[0]),
+    nextSteps[0] ?? '',
     /apps\/api\/src\/testing\/docker-global-setup\.ts is named by a target/,
   );
 });
@@ -124,11 +121,11 @@ test('a second run writes nothing', async () => {
     tags: ['test:docker', 'std:base'],
   });
   tree.write('packages/a/src/testing/docker-global-setup.ts', reexport);
-  await captureLogs(() => removeDockerGlobalSetup(tree));
+  await removeDockerGlobalSetup(tree);
   const once = tree.read('packages/a/project.json', 'utf8');
   const changed = tree.listChanges().length;
 
-  await captureLogs(() => removeDockerGlobalSetup(tree));
+  await removeDockerGlobalSetup(tree);
 
   assert.equal(tree.read('packages/a/project.json', 'utf8'), once);
   assert.equal(tree.listChanges().length, changed);
@@ -137,7 +134,7 @@ test('a second run writes nothing', async () => {
   ]);
 });
 
-test('a project.json that is not JSON is logged and left, and the migration does not throw', async () => {
+test('a project.json that is not JSON is named in a next step and left, and the migration does not throw', async () => {
   const tree = generatorTree();
   const broken = '{ "name": "a", "tags": ["test:docker"\n';
   tree.write('packages/a/project.json', broken);
@@ -146,14 +143,11 @@ test('a project.json that is not JSON is logged and left, and the migration does
     tags: ['test:docker'],
   });
 
-  const logs = await captureLogs(() => removeDockerGlobalSetup(tree));
+  const { nextSteps } = await removeDockerGlobalSetup(tree);
 
   assert.equal(tree.read('packages/a/project.json', 'utf8'), broken);
   assert.deepEqual(readJson(tree, 'packages/b/project.json').tags, []);
-  assert.match(
-    String(logs.warn[0]?.[0]),
-    /packages\/a\/project\.json is not JSON/,
-  );
+  assert.match(nextSteps[0] ?? '', /packages\/a\/project\.json is not JSON/);
 });
 
 test('migrations.json names the module of the migration, so nx migrate runs it', () => {

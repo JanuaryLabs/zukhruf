@@ -1,4 +1,4 @@
-import { type Tree, logger } from '@nx/devkit';
+import type { Tree } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import type { FileRewrite } from '../typescript-rewrite/file-rewrite.ts';
@@ -109,21 +109,21 @@ function queuePathStep(path: string): string {
  * take new SqliteDatabase(E) first and the rest of the options after it; new
  * Notifications({ path: P, … }) takes new SqliteDatabase(open(P, { journal:
  * new WriteAheadLog({ synchronous: 'full' }) })), and the close the host now
- * owes is logged; NotificationsThread.create(O) becomes new
+ * owes is a next step; NotificationsThread.create(O) becomes new
  * NotificationsThread(O); SqliteJobQueueSettings becomes
  * SqliteJobQueueOptions; the imports follow, and the nearest package.json
  * that declares @zukhruf/sqlite-queue or @zukhruf/sqlite-notify gets
  * @zukhruf/database, and @zukhruf/sqlite-open when the file opens one, at
- * that range. A use this cannot rewrite for sure stays and is logged with its
+ * that range. A use this cannot rewrite for sure stays, and is a next step with its
  * file, its line and the step to take by hand: a queue that opens its own
- * path among them. A run that changes a file logs the one-time DROP TABLE
- * zukhruf_notify_version that a file of 0.8.x needs. Each change is logged.
+ * path among them. A run that changes a file returns a next step for the one-time DROP TABLE
+ * zukhruf_notify_version that a file of 0.8.x needs. Each change is a next step.
  */
 export default async function moveSqliteQueueAndNotifyToDatabase(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   let changed = false;
-  await rewriteTypeScript(tree, {
+  const { nextSteps } = await rewriteTypeScript(tree, {
     name,
     reads: [queue, notify],
     imports: moduleOf,
@@ -141,9 +141,10 @@ export default async function moveSqliteQueueAndNotifyToDatabase(
     },
   });
   if (changed)
-    logger.warn(
+    nextSteps.push(
       `${name}: a SQLite file that @zukhruf/sqlite-notify or @zukhruf/sqlite-queue 0.8.x made holds the table zukhruf_notify_version, which the notifications of this release refuse with SchemaDriftError (sqlite-notify ADR 0017): each listen or notify on it, and a queue's send to a notify queue, throws, and a queue's start with useListenNotify warns listen_notify_unavailable and polls; run DROP TABLE zukhruf_notify_version once on each such file, or delete the file, which loses the jobs that still wait in it, by hand.`,
     );
+  return { nextSteps };
 }
 
 /** What becomes of a statement that calls install of a store. */
@@ -229,11 +230,11 @@ class Rewrite {
     if (opening === undefined || drops.length === 0) return false;
     this.#file.deleteStatement(block);
     for (const { store, statement } of drops)
-      this.#file.info(
+      this.#file.nextStep(
         statement,
         `drops ${store}.install(…): ${provisions[store]}`,
       );
-    this.#file.info(
+    this.#file.nextStep(
       block,
       `drops the block of using ${opening} = open(…), which only the install read`,
     );
@@ -284,7 +285,7 @@ class Rewrite {
       if (call !== undefined) this.#file.handled.add(call.receiver);
       return true;
     }
-    this.#file.info(
+    this.#file.nextStep(
       statement,
       `drops ${store}.install(…): ${provisions[store]}`,
     );
@@ -410,12 +411,12 @@ class Rewrite {
       target,
       `new ${this.#file.text(callee.expression)}(${options.join(', ')})`,
     );
-    this.#file.info(
+    this.#file.nextStep(
       call,
       `${target === call ? '' : 'await '}NotificationsThread.create(…) becomes new NotificationsThread(…)`,
     );
     if (caught(target))
-      this.#file.warn(
+      this.#file.nextStep(
         call,
         'builds NotificationsThread in a try or a .catch, which a failed spawn no longer reaches, since the first listen, unlisten or notify now spawns the thread and rejects; move what the catch does to that call by hand.',
       );
@@ -486,7 +487,7 @@ class Rewrite {
         `new ${constructed}(new ${imports.value('SqliteDatabase')}(${connectionText})${after})`,
       );
       this.#wraps.add(connection, node);
-      this.#file.info(
+      this.#file.nextStep(
         node,
         `new ${store}({ database: ${connectionText}, … }) becomes new ${store}(new SqliteDatabase(${connectionText})${after === '' ? '' : ', { … }'})`,
       );
@@ -507,11 +508,11 @@ class Rewrite {
       node,
       `new ${constructed}(new ${imports.value('SqliteDatabase')}(${imports.value('open')}(${pathText}, { journal: new ${imports.value('WriteAheadLog')}({ synchronous: 'full' }) })), { ${rest.join(', ')} })`,
     );
-    this.#file.info(
+    this.#file.nextStep(
       node,
       `new Notifications({ path: ${pathText}, … }) becomes new Notifications(new SqliteDatabase(open(${pathText}, ${journal})), { … })`,
     );
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `opens ${pathText} for Notifications, which no longer closes the connection; keep the connection in a using declaration, or close it after the notifications are disposed, by hand.`,
     );
@@ -561,7 +562,7 @@ class Rewrite {
         node,
         this.#file.imports.type('SqliteJobQueueOptions'),
       );
-      this.#file.info(
+      this.#file.nextStep(
         node,
         'SqliteJobQueueSettings becomes SqliteJobQueueOptions',
       );
@@ -599,12 +600,12 @@ class Rewrite {
               ?.values()
               .find((each) => each === named);
       if (exported === 'SqliteJobQueueSettings')
-        this.#file.warn(
+        this.#file.nextStep(
           element,
           'exports SqliteJobQueueSettings, which is SqliteJobQueueOptions now, so it stays; export SqliteJobQueueOptions, and rename it in the files that import it, by hand.',
         );
       else if (exported !== undefined && isNotifyOptions(exported))
-        this.#file.warn(
+        this.#file.nextStep(
           element,
           `exports ${exported}, which ${notify} no longer exports, so it stays; drop it, and ${notifyOptionSteps[exported]} in the files that import it, by hand.`,
         );
@@ -615,7 +616,7 @@ class Rewrite {
   #dynamicImport(node: ts.CallExpression): void {
     const module = loadedModule(node);
     if (module === undefined || !isRead(module)) return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `loads '${module}' with import(), whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
     );
@@ -632,7 +633,7 @@ class Rewrite {
       !ts.isNamespaceImport(bindings)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `imports '${module}' as a namespace, whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
     );

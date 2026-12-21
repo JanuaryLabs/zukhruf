@@ -2,7 +2,6 @@ import {
   type Tree,
   formatFiles,
   joinPathFragments,
-  logger,
   offsetFromRoot,
   readJson,
 } from '@nx/devkit';
@@ -41,13 +40,16 @@ interface DbPackage {
  * files of the package and of each backend that imports it, and `^up` in the
  * dependsOn of that backend's serve. A compose.dev.yml that is there names the
  * port and the database. A file without the shape that the generator wrote
- * gets no edit, and the log says the step to take by hand.
+ * gets no edit, and the next step says the step to take by hand.
  */
-export default async function addLocalPostgres(tree: Tree): Promise<void> {
-  const packages = dbPackages(tree);
-  if (packages.length === 0) return;
-  const database = localDatabase(tree, packages);
-  if (database === undefined) return;
+export default async function addLocalPostgres(
+  tree: Tree,
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
+  const packages = dbPackages(tree, nextSteps);
+  if (packages.length === 0) return { nextSteps };
+  const database = localDatabase(tree, packages, nextSteps);
+  if (database === undefined) return { nextSteps };
   const connectionString = localConnectionString(database);
 
   for (const db of packages) {
@@ -66,15 +68,16 @@ export default async function addLocalPostgres(tree: Tree): Promise<void> {
     );
     addConnectionString(tree, db.root, connectionString);
     for (const backend of backendsOf(tree, db.name)) {
-      addUpToServe(tree, backend);
+      addUpToServe(tree, backend, nextSteps);
       addConnectionString(tree, backend, connectionString);
     }
   }
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /** Each db package of the prisma generator. One whose prisma.config.ts reads another variable is left alone. */
-function dbPackages(tree: Tree): DbPackage[] {
+function dbPackages(tree: Tree, nextSteps: string[]): DbPackage[] {
   const packages: DbPackage[] = [];
   for (const root of projectRootsWith(tree, 'prisma.config.ts')) {
     const config =
@@ -85,7 +88,7 @@ function dbPackages(tree: Tree): DbPackage[] {
     );
     if (name === undefined) continue;
     if (!config.includes('CONNECTION_STRING')) {
-      logger.warn(
+      nextSteps.push(
         `add-local-postgres: ${root}/prisma.config.ts does not read CONNECTION_STRING, so ${root} is not in the shape of @zukhruf/nx:prisma and got no edit. To take the local Postgres by hand, make prisma.config.ts read CONNECTION_STRING, and add what the prisma generator writes: the up and down targets of ${root}, the local CONNECTION_STRING in its .env.example and .env and in those of each backend that imports ${name}, and "^up" in the dependsOn of that backend's serve (ADR 0012 decisions 16 and 17 of @zukhruf/nx).`,
       );
       continue;
@@ -104,6 +107,7 @@ function dbPackages(tree: Tree): DbPackage[] {
 function localDatabase(
   tree: Tree,
   packages: DbPackage[],
+  nextSteps: string[],
 ): LocalDatabase | undefined {
   const compose = tree.read(composePath, 'utf-8');
   if (compose === null) {
@@ -121,7 +125,7 @@ function localDatabase(
     /^\s+POSTGRES_USER:\s*['"]?postgres['"]?\s*$/m.test(service) &&
     /^\s+POSTGRES_PASSWORD:\s*['"]?postgres['"]?\s*$/m.test(service);
   if (!port || !name || !credentials) {
-    logger.warn(
+    nextSteps.push(
       `add-local-postgres: ${composePath} has no service "database" on 127.0.0.1:<port>:5432 with POSTGRES_USER postgres, POSTGRES_PASSWORD postgres and POSTGRES_DB, so ${packages.map((db) => db.root).join(', ')} got no up, down or CONNECTION_STRING. Give the service that shape, or add the up and down targets and the CONNECTION_STRING of your database by hand (ADR 0012 decisions 16 and 17 of @zukhruf/nx).`,
     );
     return undefined;
@@ -141,11 +145,11 @@ function backendsOf(tree: Tree, packageName: string): string[] {
 }
 
 /** `^up` reaches the db package through the import graph (zukhruf/no-depends-on-project refuses a named project). */
-function addUpToServe(tree: Tree, backend: string): void {
+function addUpToServe(tree: Tree, backend: string, nextSteps: string[]): void {
   const path = joinPathFragments(backend, 'package.json');
   const serve = readJson<ProjectManifest>(tree, path).nx?.targets?.['serve'];
   if (serve === undefined) {
-    logger.warn(
+    nextSteps.push(
       `add-local-postgres: ${path} has no serve target, so it got no "^up". Add "^up" to the dependsOn of the serve target of ${backend}, so serve starts the local Postgres first.`,
     );
     return;

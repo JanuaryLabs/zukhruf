@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, logger } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 
 import { addHookSteps } from '../hook-steps.ts';
 
@@ -15,23 +15,24 @@ const STEP = 'MergeUpstream';
  * first. In a repo whose `.husky/pre-push.ts` calls `prePush([…])` of
  * @zukhruf/git-hooks, `MergeUpstream` joins that import and `new
  * MergeUpstream()` becomes the first step. A hook that names MergeUpstream
- * already stays; one with no such call is logged and left.
+ * already stays; one with no such call is a next step and left.
  */
 export default async function addMergeUpstreamToPrePush(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   const result = addHookSteps(tree, {
     path: PATH,
     call: 'prePush',
     steps: [{ name: STEP, call: `new ${STEP}()` }],
     place: 'first',
   });
-  if (result.kind === 'no-call') {
-    logger.warn(
-      `${name}: ${PATH} has no prePush([…]) of @zukhruf/git-hooks, so it stays; add new ${STEP}() as its first step by hand (git-hooks ADR 0008).`,
-    );
-  } else if (result.kind === 'added') {
-    logger.info(`${name}: ${PATH} runs new ${STEP}() first`);
-    await formatFiles(tree);
-  }
+  if (result.kind === 'no-call')
+    return {
+      nextSteps: [
+        `${name}: ${PATH} has no prePush([…]) of @zukhruf/git-hooks, so it stays; add new ${STEP}() as its first step by hand (git-hooks ADR 0008).`,
+      ],
+    };
+  if (result.kind === 'unchanged') return { nextSteps: [] };
+  await formatFiles(tree);
+  return { nextSteps: [`${name}: ${PATH} runs new ${STEP}() first`] };
 }

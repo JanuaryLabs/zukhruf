@@ -3,7 +3,6 @@ import { basename, dirname } from 'node:path';
 import {
   type Tree,
   formatFiles,
-  logger,
   readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
@@ -23,15 +22,19 @@ interface Tagged {
   nx?: { tags?: string[] };
 }
 
-/** The value of a JSON file of the Tree, or undefined when Nx cannot parse it, which is logged. */
-function parsed(tree: Tree, path: string): Tagged | undefined {
+/** The value of a JSON file of the Tree, or undefined when Nx cannot parse it, which joins `nextSteps`. */
+function parsed(
+  tree: Tree,
+  path: string,
+  nextSteps: string[],
+): Tagged | undefined {
   try {
     return readJson<Tagged>(tree, path);
   } catch (error) {
     // parseJson of @nx/devkit throws a plain Error with the place of the
     // fault; a throw here would stop the pre-push bump of every repo (#7210).
     if (!Error.isError(error)) throw error;
-    logger.warn(
+    nextSteps.push(
       `${name}: ${path} is not JSON that Nx reads, so it is left as it is; remove the tag ${TAG} from it by hand (#7229).`,
     );
     return undefined;
@@ -49,11 +52,12 @@ const withoutTag = (tags: string[]): string[] =>
  * ./docker-global-setup. The tag goes from each project.json and from the
  * `nx.tags` of each package.json. A project's src/testing/docker-global-setup.ts
  * that only re-exports the setup of @zukhruf/testing is deleted; one that does
- * more, or that a target names, is logged and left.
+ * more, or that a target names, is a next step and left.
  */
 export default async function removeDockerGlobalSetup(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   const configs: string[] = [];
   const setups: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
@@ -74,7 +78,7 @@ export default async function removeDockerGlobalSetup(
       )
         named.add(setup);
     if (basename(path) === 'nx.json' || !text.includes(TAG)) continue;
-    if (parsed(tree, path) === undefined) continue;
+    if (parsed(tree, path, nextSteps) === undefined) continue;
     updateJsonIfChanged<Tagged>(tree, path, (config) => {
       if (basename(path) === 'project.json') {
         if (config.tags !== undefined) config.tags = withoutTag(config.tags);
@@ -88,19 +92,20 @@ export default async function removeDockerGlobalSetup(
       .replaceAll(/\/\/.*$/gm, '')
       .trim();
     if (named.has(setup)) {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${setup} is named by a target, so it is left; remove its --test-global-setup and the file by hand: @zukhruf/testing no longer exports ./docker-global-setup (#7229).`,
       );
     } else if (REEXPORT.test(code)) {
       tree.delete(setup);
-      logger.info(
+      nextSteps.push(
         `${name}: deleted ${setup}, which only re-exported the Docker global setup of @zukhruf/testing (#7229).`,
       );
     } else {
-      logger.warn(
+      nextSteps.push(
         `${name}: ${setup} does more than re-export the Docker global setup of @zukhruf/testing, so it is left; @zukhruf/nx/test no longer passes it to --test-global-setup, and @zukhruf/testing no longer exports ./docker-global-setup: move what it does into the tests and delete it (#7229).`,
       );
     }
   }
   await formatFiles(tree);
+  return { nextSteps };
 }

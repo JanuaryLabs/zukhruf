@@ -6,7 +6,6 @@ import * as ts from 'typescript';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import {
   type TypeScriptRewrite,
   rewriteTypeScript,
@@ -32,7 +31,7 @@ function legacyToModern(
           file.text(node) === 'Legacy.setup();'
         ) {
           if (file.deleteStatement(node))
-            file.info(node, 'drops Legacy.setup()');
+            file.nextStep(node, 'drops Legacy.setup()');
           else file.byHand(node, 'Legacy.setup() is the body', 'delete it');
           return;
         }
@@ -47,7 +46,7 @@ function legacyToModern(
   };
 }
 
-test('a statement in a block goes with its line, and one that is the body of an if stays and is logged', async () => {
+test('a statement in a block goes with its line, and one that is the body of an if stays and is a next step', async () => {
   const tree = generatorTree();
   const path = 'libs/a/src/index.ts';
   tree.write(
@@ -61,8 +60,9 @@ if (ready) Legacy.setup();
 `,
   );
 
-  const logs = await captureLogs(() =>
-    rewriteTypeScript(tree, legacyToModern(['@acme/legacy'])),
+  const { nextSteps } = await rewriteTypeScript(
+    tree,
+    legacyToModern(['@acme/legacy']),
   );
 
   assert.equal(
@@ -74,16 +74,10 @@ if (ready) Legacy.setup();
 }
 `,
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    ['legacy-to-modern: libs/a/src/index.ts:5 drops Legacy.setup()'],
-  );
-  assert.deepEqual(
-    logs.warn.map(([message]) => message),
-    [
-      'legacy-to-modern: libs/a/src/index.ts:3 Legacy.setup() is the body, so it stays; delete it by hand.',
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    'legacy-to-modern: libs/a/src/index.ts:3 Legacy.setup() is the body, so it stays; delete it by hand.',
+    'legacy-to-modern: libs/a/src/index.ts:5 drops Legacy.setup()',
+  ]);
 });
 
 test('a file under a dist folder stays', async () => {
@@ -95,9 +89,7 @@ export const legacy = new Legacy();
   tree.write('libs/a/dist/index.ts', text);
   tree.write('libs/a/src/index.ts', text);
 
-  await captureLogs(() =>
-    rewriteTypeScript(tree, legacyToModern(['@acme/legacy'])),
-  );
+  await rewriteTypeScript(tree, legacyToModern(['@acme/legacy']));
 
   assert.equal(tree.read('libs/a/dist/index.ts', 'utf8'), text);
   assert.equal(
@@ -148,21 +140,18 @@ export const legacy = new Legacy();
 `,
       );
 
-      const logs = await captureLogs(() =>
-        rewriteTypeScript(
-          tree,
-          legacyToModern(['@acme/legacy', '@acme/other']),
-        ),
+      const { nextSteps } = await rewriteTypeScript(
+        tree,
+        legacyToModern(['@acme/legacy', '@acme/other']),
       );
 
       assert.deepEqual(readJson(tree, 'libs/a/package.json'), {
         name: '@acme/a',
         ...added,
       });
-      assert.deepEqual(
-        logs.info.map(([message]) => message),
-        [`legacy-to-modern: libs/a/package.json ${log}; run npm install`],
-      );
+      assert.deepEqual(nextSteps, [
+        `legacy-to-modern: libs/a/package.json ${log}; run npm install`,
+      ]);
     }),
 );
 
@@ -180,12 +169,12 @@ export const legacy = new Legacy();
 `,
   );
 
-  const logs = await captureLogs(() =>
-    rewriteTypeScript(tree, legacyToModern(['@acme/legacy'])),
+  const { nextSteps } = await rewriteTypeScript(
+    tree,
+    legacyToModern(['@acme/legacy']),
   );
 
   assert.deepEqual(readJson(tree, 'package.json'), root);
   assert.deepEqual(readJson(tree, 'libs/a/package.json'), project);
-  assert.deepEqual(logs.info, []);
-  assert.deepEqual(logs.warn, []);
+  assert.deepEqual(nextSteps, []);
 });

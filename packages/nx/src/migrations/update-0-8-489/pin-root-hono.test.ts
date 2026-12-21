@@ -5,7 +5,6 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import pinRootHono from './pin-root-hono.ts';
 
 interface Manifest {
@@ -36,7 +35,7 @@ test('a root with no hono gets the exact pin of the backend, as node-app writes 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   dropRootHono(tree);
 
-  await captureLogs(() => pinRootHono(tree));
+  pinRootHono(tree);
 
   assert.deepEqual(
     readJson<Manifest>(tree, 'package.json'),
@@ -53,10 +52,10 @@ test('a root that declares hono keeps its version', async () => {
   });
   const before = changes(tree);
 
-  const logs = await captureLogs(() => pinRootHono(tree));
+  const { nextSteps } = pinRootHono(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.equal(logs.info.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a repo where no project pins hono stays as it is', async () => {
@@ -67,10 +66,10 @@ test('a repo where no project pins hono stays as it is', async () => {
   );
   const before = changes(tree);
 
-  const logs = await captureLogs(() => pinRootHono(tree));
+  const { nextSteps } = pinRootHono(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.equal(logs.info.length, 0);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a hono range in a project is no pin, and the root stays as it is', async () => {
@@ -80,12 +79,12 @@ test('a hono range in a project is no pin, and the root stays as it is', async (
   pinHono(tree, 'apps/backend/package.json', '^4.13.20');
   const before = changes(tree);
 
-  await captureLogs(() => pinRootHono(tree));
+  pinRootHono(tree);
 
   assert.deepEqual(changes(tree), before);
 });
 
-test('projects that pin different versions of hono leave the root as it is, and the log names each pin', async () => {
+test('projects that pin different versions of hono leave the root as it is, and a next step names each pin', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await nodeAppGenerator(tree, { directory: 'apps/admin' });
@@ -95,13 +94,10 @@ test('projects that pin different versions of hono leave the root as it is, and 
     .dependencies?.['hono'];
   const before = changes(tree);
 
-  const logs = await captureLogs(() => pinRootHono(tree));
+  const { nextSteps } = pinRootHono(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `pin-root-hono: the projects pin different versions of hono, ${backend} (apps/backend/package.json), 4.13.19 (apps/admin/package.json); give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `pin-root-hono: the projects pin different versions of hono, ${backend} (apps/backend/package.json), 4.13.19 (apps/admin/package.json); give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
+  ]);
 });

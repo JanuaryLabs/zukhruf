@@ -2,7 +2,6 @@ import {
   type Tree,
   getProjects,
   joinPathFragments,
-  logger,
   readJson,
   updateJson,
 } from '@nx/devkit';
@@ -23,11 +22,12 @@ interface Manifest {
  * so the two copies' types never match and the backend's typecheck fails
  * (TS2769). The root gets the projects' exact pin of hono as node-app writes it
  * now, and npm dedupes to one copy. A root that declares hono keeps it, and
- * projects that pin different versions leave the root as it is, logged.
+ * projects that pin different versions leave the root as it is, with a next step.
  */
-export default function pinRootHono(tree: Tree): void {
+export default function pinRootHono(tree: Tree): { nextSteps: string[] } {
   const root = readJson<Manifest>(tree, 'package.json');
-  if (root.dependencies?.['hono'] ?? root.devDependencies?.['hono']) return;
+  if (root.dependencies?.['hono'] ?? root.devDependencies?.['hono'])
+    return { nextSteps: [] };
   const pins = new Map<string, string[]>();
   for (const { root: projectRoot } of getProjects(tree).values()) {
     const path = joinPathFragments(projectRoot, 'package.json');
@@ -39,21 +39,24 @@ export default function pinRootHono(tree: Tree): void {
     pins.set(version, [...(pins.get(version) ?? []), path]);
   }
   const [only, ...others] = pins.keys();
-  if (only === undefined) return;
+  if (only === undefined) return { nextSteps: [] };
   if (others.length > 0) {
     const named = [...pins].map(
       ([version, paths]) => `${version} (${paths.join(', ')})`,
     );
-    logger.info(
-      `pin-root-hono: the projects pin different versions of hono, ${named.join(', ')}; give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `pin-root-hono: the projects pin different versions of hono, ${named.join(', ')}; give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
+      ],
+    };
   }
   updateJson(tree, 'package.json', (manifest: Manifest) => ({
     ...manifest,
     devDependencies: sortKeys({ ...manifest.devDependencies, hono: only }),
   }));
-  logger.info(
-    `pin-root-hono: package.json devDependencies hono ${only}, the pin of ${pins.get(only)?.join(', ')} (#7272)`,
-  );
+  return {
+    nextSteps: [
+      `pin-root-hono: package.json devDependencies hono ${only}, the pin of ${pins.get(only)?.join(', ')} (#7272)`,
+    ],
+  };
 }

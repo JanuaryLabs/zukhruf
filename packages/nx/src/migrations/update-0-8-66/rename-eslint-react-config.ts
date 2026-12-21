@@ -6,7 +6,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -24,7 +23,8 @@ const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
  */
 export default async function renameEslintReactConfig(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
@@ -42,12 +42,13 @@ export default async function renameEslintReactConfig(
       ),
     );
     for (const { line, from, to } of edits) {
-      logger.info(
+      nextSteps.push(
         `rename-eslint-react-config: ${path}:${line} ${from} -> ${to}`,
       );
     }
   });
   await formatFiles(tree);
+  return { nextSteps };
 }
 
 /** One rename: the text at `start` (on 1-based `line`) and its replacement. */

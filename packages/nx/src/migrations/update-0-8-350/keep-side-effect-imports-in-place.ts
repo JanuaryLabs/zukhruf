@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, logger } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 
 import { keepSideEffectImportsInPlace } from '../../generators/init/files.ts';
 import { ranInit, updateJsonIfChanged } from '../workspace.ts';
@@ -10,20 +10,22 @@ import { ranInit, updateJsonIfChanged } from '../workspace.ts';
  */
 export default async function keepSideEffectImportsInPlaceMigration(
   tree: Tree,
-): Promise<void> {
-  if (!ranInit(tree) || !tree.exists('.prettierrc')) return;
+): Promise<{ nextSteps: string[] }> {
+  if (!ranInit(tree) || !tree.exists('.prettierrc')) return { nextSteps: [] };
   // A .prettierrc rewritten as YAML lost the shape init wrote (ADR 0017
-  // decision 5): it is logged and left as is, since a throw here stops the
+  // decision 5): it is a next step and left as is, since a throw here stops the
   // pre-push bump of every repo that runs this migration (#7210).
   try {
     JSON.parse(tree.read('.prettierrc', 'utf8') ?? '');
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    logger.warn(
-      'keep-side-effect-imports-in-place: .prettierrc is not the JSON that init writes, so add "importOrderSideEffects": false to it by hand (#7213).',
-    );
-    return;
+    return {
+      nextSteps: [
+        'keep-side-effect-imports-in-place: .prettierrc is not the JSON that init writes, so add "importOrderSideEffects": false to it by hand (#7213).',
+      ],
+    };
   }
   updateJsonIfChanged(tree, '.prettierrc', keepSideEffectImportsInPlace);
   await formatFiles(tree);
+  return { nextSteps: [] };
 }

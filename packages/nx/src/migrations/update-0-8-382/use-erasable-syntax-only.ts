@@ -1,4 +1,4 @@
-import { type Tree, logger, parseJson } from '@nx/devkit';
+import { type Tree, parseJson } from '@nx/devkit';
 import { applyEdits, modify } from 'jsonc-parser';
 
 import { ranInit } from '../workspace.ts';
@@ -15,13 +15,15 @@ interface Tsconfig {
  * `"erasableSyntaxOnly": true`, as the tsconfig.base.json of init does now:
  * Node's type stripping cannot erase enums, namespaces and parameter
  * properties, and the compiler then refuses them, so zukhruf/no-enum can go.
- * A value that is there stays, a false one is logged, and a repo with no
+ * A value that is there stays, a false one is a next step, and a repo with no
  * tsconfig.base.json gets none. The flag goes into the text of the file, so
  * its comments and its formatting stay.
  */
-export default function useErasableSyntaxOnly(tree: Tree): void {
+export default function useErasableSyntaxOnly(tree: Tree): {
+  nextSteps: string[];
+} {
   const before = tree.read(path, 'utf8');
-  if (!ranInit(tree) || before === null) return;
+  if (!ranInit(tree) || before === null) return { nextSteps: [] };
   let tsconfig: Tsconfig;
   try {
     tsconfig = parseJson<Tsconfig>(before);
@@ -29,18 +31,21 @@ export default function useErasableSyntaxOnly(tree: Tree): void {
     // parseJson of @nx/devkit throws a plain Error with the place of the
     // fault; a throw here would stop the pre-push bump of every repo (#7210).
     if (!Error.isError(error)) throw error;
-    logger.warn(
-      `${name}: ${path} is not JSON that Nx reads, so it is left as it is; add "erasableSyntaxOnly": true to its compilerOptions by hand.`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: ${path} is not JSON that Nx reads, so it is left as it is; add "erasableSyntaxOnly": true to its compilerOptions by hand.`,
+      ],
+    };
   }
   if (tsconfig.compilerOptions?.erasableSyntaxOnly === false) {
-    logger.warn(
-      `${name}: ${path} sets "erasableSyntaxOnly": false, so it stays; the compiler then lets enums, namespaces and parameter properties through, which Node's type stripping cannot erase.`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: ${path} sets "erasableSyntaxOnly": false, so it stays; the compiler then lets enums, namespaces and parameter properties through, which Node's type stripping cannot erase.`,
+      ],
+    };
   }
-  if (tsconfig.compilerOptions?.erasableSyntaxOnly !== undefined) return;
+  if (tsconfig.compilerOptions?.erasableSyntaxOnly !== undefined)
+    return { nextSteps: [] };
   const after = applyEdits(
     before,
     modify(before, ['compilerOptions', 'erasableSyntaxOnly'], true, {
@@ -55,4 +60,5 @@ export default function useErasableSyntaxOnly(tree: Tree): void {
     }),
   );
   tree.write(path, after);
+  return { nextSteps: [] };
 }

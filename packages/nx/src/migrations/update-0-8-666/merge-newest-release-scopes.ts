@@ -4,7 +4,6 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  logger,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
@@ -133,7 +132,7 @@ function commentsIn(
  * next to each other in an array, such as the one of `prePush([…])`, become
  * one step with their scopes in order, at the place of the first; each comment
  * of the steps goes above it, in source order. A hook without NewestRelease
- * stays and is logged. A call of a shape that the migration does not read,
+ * stays and is a next step. A call of a shape that the migration does not read,
  * such as `new NewestRelease(options)`, throws with its line and writes
  * nothing: the new NewestRelease fails on a `scope`, so the bump that runs
  * this migration stops on the error rather than commit a hook that stops
@@ -141,9 +140,9 @@ function commentsIn(
  */
 export default async function mergeNewestReleaseScopes(
   tree: Tree,
-): Promise<void> {
+): Promise<{ nextSteps: string[] }> {
   const before = tree.read(path, 'utf8');
-  if (before === null) return;
+  if (before === null) return { nextSteps: [] };
   const source = ts.createSourceFile(
     path,
     before,
@@ -163,10 +162,11 @@ export default async function mergeNewestReleaseScopes(
   };
   visit(source);
   if (local === undefined || reads.size === 0) {
-    logger.info(
-      `${name}: ${path} has no new NewestRelease(…) of @zukhruf/git-hooks, so it stays.`,
-    );
-    return;
+    return {
+      nextSteps: [
+        `${name}: ${path} has no new NewestRelease(…) of @zukhruf/git-hooks, so it stays.`,
+      ],
+    };
   }
   const unread = [...reads]
     .filter(([, read]) => read.kind === 'unread')
@@ -183,6 +183,7 @@ export default async function mergeNewestReleaseScopes(
         ...unread,
       ].join('\n'),
     );
+  const nextSteps: string[] = [];
   const changes: StringChange[] = [];
   const merged = new Set<ts.Node>();
   for (const first of reads.values()) {
@@ -200,9 +201,10 @@ export default async function mergeNewestReleaseScopes(
       { type: ChangeType.Delete, start, length: end - start },
       { type: ChangeType.Insert, index: start, text: `${comments}${text}` },
     );
-    logger.info(`${name}: ${path} runs ${text}`);
+    nextSteps.push(`${name}: ${path} runs ${text}`);
   }
-  if (changes.length === 0) return;
+  if (changes.length === 0) return { nextSteps };
   tree.write(path, applyChangesToString(before, changes));
   await formatFiles(tree);
+  return { nextSteps };
 }

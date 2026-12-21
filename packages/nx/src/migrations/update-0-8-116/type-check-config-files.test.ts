@@ -6,7 +6,6 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import typeCheckConfigFiles from './type-check-config-files.ts';
 
 interface Tsconfig {
@@ -121,32 +120,28 @@ function snapshot(tree: Tree): Record<string, unknown> {
   );
 }
 
-function warnings(calls: unknown[][]): string[] {
-  return calls.map(([line]) => String(line));
-}
-
-test('a repo from 0.8.115 gets the tsconfigs and eslint configs that init, node-app and prisma write now, and nothing is logged', async () => {
+test('a repo from 0.8.115 gets the tsconfigs and eslint configs that init, node-app and prisma write now, and there is no next step', async () => {
   const today = await workspace();
   const tree = await oldWorkspace();
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.deepEqual(snapshot(tree), snapshot(today));
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a second run writes and logs nothing', async () => {
+test('a second run writes nothing and gives no next step', async () => {
   const tree = await oldWorkspace();
   await typeCheckConfigFiles(tree);
   const first = changes(tree);
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.deepEqual(changes(tree), first);
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('a hand-written allowDefaultProject block stays, the files it names get no tsconfig, and one log names its file and the fix', async () => {
+test('a hand-written allowDefaultProject block stays, the files it names get no tsconfig, and one next step names its file and the fix', async () => {
   const tree = await oldWorkspace();
   const before = changes(tree);
   // whatisgoingon's root block, which names each depth by hand.
@@ -169,7 +164,7 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
   tree.write('eslint.config.mjs', root.replace(rootBlock, handBlock));
   const handRoot = tree.read('eslint.config.mjs', 'utf8');
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.equal(tree.read('eslint.config.mjs', 'utf8'), handRoot);
   assert.equal(tree.exists('apps/backend/tsconfig.scripts.json'), false);
@@ -190,14 +185,15 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
     tree.read('packages/db/eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  const logged = warnings(logs.warn);
-  assert.equal(logged.length, 3, logged.join('\n'));
+  assert.equal(nextSteps.length, 3, nextSteps.join('\n'));
   const [hand, backend, hooks] = [
-    logged.find((line) =>
+    nextSteps.find((line) =>
       line.startsWith('type-check-config-files: eslint.config.mjs:'),
     ),
-    logged.find((line) => line.includes('apps/backend/tsconfig.scripts.json')),
-    logged.find((line) => line.includes('.husky/project.json')),
+    nextSteps.find((line) =>
+      line.includes('apps/backend/tsconfig.scripts.json'),
+    ),
+    nextSteps.find((line) => line.includes('.husky/project.json')),
   ];
   assert.match(hand ?? '', /eslint\.config\.mjs:\d+/);
   assert.match(hand ?? '', /tsconfig\.scripts\.json/);
@@ -209,7 +205,7 @@ test('a hand-written allowDefaultProject block stays, the files it names get no 
   assert.match(hooks ?? '', /with '\.husky\/\*\.ts'/);
 });
 
-test('a hand-written block that names no file this change covers stays and is logged, and the change goes ahead', async () => {
+test('a hand-written block that names no file this change covers stays and is named in a next step, and the change goes ahead', async () => {
   const tree = await oldWorkspace();
   const handBlock = `  {
     files: ['**/*.ts'],
@@ -228,14 +224,13 @@ test('a hand-written block that names no file this change covers stays and is lo
   );
   const hand = tree.read(path, 'utf8');
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.equal(tree.read(path, 'utf8'), hand);
   assert.ok(tree.exists('apps/backend/tsconfig.scripts.json'));
-  const logged = warnings(logs.warn);
-  assert.equal(logged.length, 1, logged.join('\n'));
-  assert.match(logged[0] ?? '', /apps\/backend\/eslint\.config\.mjs:\d+/);
-  assert.match(logged[0] ?? '', /'apps\/backend\/scripts\/\*\.ts'/);
+  assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
+  assert.match(nextSteps[0] ?? '', /apps\/backend\/eslint\.config\.mjs:\d+/);
+  assert.match(nextSteps[0] ?? '', /'apps\/backend\/scripts\/\*\.ts'/);
 });
 
 test('a .husky/project.json of another name stays, and the root block goes because its tsconfig covers the hooks', async () => {
@@ -249,7 +244,7 @@ test('a .husky/project.json of another name stays, and the root block goes becau
   tree.write('.husky/project.json', JSON.stringify(project));
   tree.write('.husky/tsconfig.json', JSON.stringify({ include: ['*.ts'] }));
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.deepEqual(readJson(tree, '.husky/project.json'), project);
   assert.deepEqual(readJson(tree, '.husky/tsconfig.json'), {
@@ -259,23 +254,22 @@ test('a .husky/project.json of another name stays, and the root block goes becau
     tree.read('eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
-test('the root block and the hooks stay while a root *.config.ts has no tsconfig, and one log names the file and both edits', async () => {
+test('the root block and the hooks stay while a root *.config.ts has no tsconfig, and one next step names the file and both edits', async () => {
   const tree = await oldWorkspace();
   tree.write('vitest.config.ts', 'export default {};\n');
   const root = tree.read('eslint.config.mjs', 'utf8');
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.equal(tree.read('eslint.config.mjs', 'utf8'), root);
   assert.equal(tree.exists('.husky/project.json'), false);
   assert.equal(tree.exists('.husky/tsconfig.json'), false);
-  const logged = warnings(logs.warn);
-  assert.equal(logged.length, 1, logged.join('\n'));
-  assert.match(logged[0] ?? '', /vitest\.config\.ts/);
-  assert.match(logged[0] ?? '', /\.husky\/project\.json/);
+  assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
+  assert.match(nextSteps[0] ?? '', /vitest\.config\.ts/);
+  assert.match(nextSteps[0] ?? '', /\.husky\/project\.json/);
 });
 
 test('a tsconfig.scripts.json written by hand stays, and the block of its project goes because it covers the file', async () => {
@@ -291,7 +285,7 @@ test('a tsconfig.scripts.json written by hand stays, and the block of its projec
     ],
   }));
 
-  const logs = await captureLogs(() => typeCheckConfigFiles(tree));
+  const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.deepEqual(
     readJson(tree, 'packages/db/tsconfig.scripts.json'),
@@ -301,7 +295,7 @@ test('a tsconfig.scripts.json written by hand stays, and the block of its projec
     tree.read('packages/db/eslint.config.mjs', 'utf8') ?? '',
     /allowDefaultProject/,
   );
-  assert.deepEqual(warnings(logs.warn), []);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a .husky/tsconfig.json with no project.json stays, and the hooks get the project.json init writes', async () => {

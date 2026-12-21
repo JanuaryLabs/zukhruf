@@ -10,7 +10,6 @@ import pairGenerator from '../../generators/pair/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import {
   answeringRouteImport,
@@ -98,9 +97,9 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   const expected = await today(backendAlone);
   const tree = await beforeEvlog(backendAlone);
 
-  const logs = await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts.
-  await captureLogs(() => exit1AfterACrash(tree));
+  await exit1AfterACrash(tree);
 
   for (const path of [
     ...sources,
@@ -113,19 +112,16 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
     readJson(tree, 'apps/backend/package.json'),
     readJson(expected, 'apps/backend/package.json'),
   );
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [`${name}: apps/backend imports @zukhruf/evlog`],
-  );
+  assert.deepEqual(nextSteps, [`${name}: apps/backend imports @zukhruf/evlog`]);
 });
 
 test('the lines that pair, prisma and auth added stay, and the ui route of pair moves too', async () => {
   const expected = await today(fullStack);
   const tree = await beforeEvlog(fullStack);
 
-  await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts.
-  await captureLogs(() => exit1AfterACrash(tree));
+  await exit1AfterACrash(tree);
 
   for (const path of [...sources, uiRoutePath]) {
     assert.equal(read(tree, path), read(expected, path), path);
@@ -163,7 +159,7 @@ test('a logging.ts that node-app wrote for Hono 4 moves too, whichever migration
       ),
   );
 
-  await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  await moveBackendsToZukhrufEvlog(tree);
 
   assert.equal(
     read(tree, 'apps/backend/src/logging.ts'),
@@ -171,7 +167,7 @@ test('a logging.ts that node-app wrote for Hono 4 moves too, whichever migration
   );
 });
 
-test('an app.ts that lost the lines node-app wrote leaves the whole backend as it is, and is logged', async () => {
+test('an app.ts that lost the lines node-app wrote leaves the whole backend as it is, and is named in a next step', async () => {
   const tree = await beforeEvlog(backendAlone);
   tree.write(
     'apps/backend/src/app.ts',
@@ -182,19 +178,16 @@ test('an app.ts that lost the lines node-app wrote leaves the whole backend as i
   );
   const before = changes(tree);
 
-  const logs = await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${name}: apps/backend/src/app.ts lost the lines node-app wrote`,
-      `${name}: apps/backend stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${name}: apps/backend/src/app.ts lost the lines node-app wrote`,
+    `${name}: apps/backend stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
+  ]);
 });
 
-test('a module that imports logError from logging.ts leaves the whole backend as it is, and is logged with its line', async () => {
+test('a module that imports logError from logging.ts leaves the whole backend as it is, and is named in a next step with its line', async () => {
   const tree = await beforeEvlog(fullStack);
   const edited = uiRouteTsBefore.replace(
     '    process.exit(1);\n  }\n}\n',
@@ -205,24 +198,21 @@ test('a module that imports logError from logging.ts leaves the whole backend as
     edited.split('\n').findIndex((text) => text.includes('logError }')) + 1;
   const before = changes(tree);
 
-  const logs = await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(
-    logs.info.map(([message]) => message),
-    [
-      `${name}: ${uiRoutePath}:${line} imports an export that logging.ts of @zukhruf/evlog has not`,
-      `${name}: apps/backend stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
-    ],
-  );
+  assert.deepEqual(nextSteps, [
+    `${name}: ${uiRoutePath}:${line} imports an export that logging.ts of @zukhruf/evlog has not`,
+    `${name}: apps/backend stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
+  ]);
 });
 
-test('a backend that node-app wrote on @zukhruf/evlog stays, with nothing logged', async () => {
+test('a backend that node-app wrote on @zukhruf/evlog stays, with no next step', async () => {
   const tree = await today(fullStack);
   const before = changes(tree);
 
-  const logs = await captureLogs(() => moveBackendsToZukhrufEvlog(tree));
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
 
   assert.deepEqual(changes(tree), before);
-  assert.deepEqual(logs.info, []);
+  assert.deepEqual(nextSteps, []);
 });

@@ -125,14 +125,14 @@ const removedSteps: Readonly<Record<Removed, string>> = {
  * constructor takes; the imports follow, and the nearest package.json that
  * declares @zukhruf/mutex gets @zukhruf/database, and @zukhruf/sql for
  * NodePostgresQueryable, at that range. A use this cannot rewrite for sure
- * stays and is logged with its file, its line and the step to take by hand;
+ * stays, and is a next step with its file, its line and the step to take by hand;
  * so are an open in a function that another call takes (a lazy wrapper) and
- * two databases over one source and schema. Each change is logged.
+ * two databases over one source and schema. Each change is a next step.
  */
 export default async function moveMutexDatabaseStoresToDatabase(
   tree: Tree,
-): Promise<void> {
-  await rewriteTypeScript(tree, {
+): Promise<{ nextSteps: string[] }> {
+  return rewriteTypeScript(tree, {
     name,
     reads: mutexExports.keys(),
     imports: exportingModule,
@@ -207,7 +207,7 @@ class Rewrite {
       const total = sites.length + (existing.get(key) ?? 0);
       if (total < 2) continue;
       for (const site of sites)
-        this.#file.warn(
+        this.#file.nextStep(
           site,
           `builds a ${key}, which this file does ${total} times; one source and schema take one ${database}, which provisions once, so build it once and pass that one to each store by hand.`,
         );
@@ -242,7 +242,7 @@ class Rewrite {
       );
       return true;
     }
-    this.#file.info(
+    this.#file.nextStep(
       statement,
       `drops ${store}.install(…): new ${store} provisions its ${objects} at its first acquire, tryAcquire or isHeld`,
     );
@@ -376,7 +376,7 @@ class Rewrite {
       target,
       `new ${imports.value(store)}(new ${imports.value(database)}(${built}, { ${schema === undefined ? shownSchema : this.#memberText(schema)} }), { ${rest.join(', ')} })`,
     );
-    this.#file.info(
+    this.#file.nextStep(
       call,
       `${target === call ? '' : 'await '}${store}.open({ connect: ${store === 'PostgresStore' ? `() => ${sourceText}.connect()` : `<the adapter over ${sourceText}>`}, … }) becomes new ${store}(new ${database}(${shownSource}, { ${shownSchema} }), { … })`,
     );
@@ -395,7 +395,7 @@ class Rewrite {
       ts.isCallExpression(wrapper) &&
       wrapper.arguments.some((argument) => argument === lazy)
     )
-      this.#file.warn(
+      this.#file.nextStep(
         call,
         `opened ${store} in the function that ${this.#file.text(wrapper.expression)}(…) takes, to open it lazily; new ${store} runs no query, so when that function is there only for the store, build the store where it is used and delete the wrapper by hand.`,
       );
@@ -482,7 +482,7 @@ class Rewrite {
       ts.isImportClause(parent)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `uses ${exported}, which @zukhruf/mutex no longer exports, so it stays; ${removedSteps[exported]} by hand.`,
     );
@@ -500,7 +500,7 @@ class Rewrite {
       const imported = (element.propertyName ?? element.name).text;
       const removed = exported.values().find((each) => each === imported);
       if (removed === undefined || !isRemoved(removed)) continue;
-      this.#file.warn(
+      this.#file.nextStep(
         element,
         `re-exports ${removed} of '${module}', which it no longer exports, so it stays; drop it and ${removedSteps[removed]} in the files that import it by hand.`,
       );
@@ -511,7 +511,7 @@ class Rewrite {
   #dynamicImport(node: ts.CallExpression): void {
     const module = loadedModule(node);
     if (module === undefined || !mutexExports.has(module)) return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `loads '${module}' with import(), whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
     );
@@ -528,7 +528,7 @@ class Rewrite {
       !ts.isNamespaceImport(bindings)
     )
       return;
-    this.#file.warn(
+    this.#file.nextStep(
       node,
       `imports '${module}' as a namespace, whose install, open and session types this cannot follow, so it stays; move each use to the constructor of the store by hand.`,
     );
