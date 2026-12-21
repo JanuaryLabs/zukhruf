@@ -425,6 +425,8 @@ jobs:
           # A shell or a real wrapper that is missing, or at another version or
           # owner, fails its rows instead of skipping them, as in mvdan/sh's CI.
           REQUIRE_SHELLS: '1'
+          # The CPU seconds of each test file, which tools/test-split plans from.
+          ZUKHRUF_TEST_CPU_REPORT: '1'
 
       # Only a machine whose tests passed ran each tofu init to its end, and
       # only one that ran the tofu tests has the folder.
@@ -463,6 +465,9 @@ jobs:
             packages/**/test-results.xml
             apps/**/test-results.xml
             tools/**/test-results.xml
+            packages/**/test-cpu.jsonl
+            apps/**/test-cpu.jsonl
+            tools/**/test-cpu.jsonl
 
   # A project that drives a facility of macOS, such as launchd, runs all its
   # targets on a macOS runner (docs/adr/0005). The pattern selects every project

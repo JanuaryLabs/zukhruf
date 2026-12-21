@@ -158,6 +158,7 @@ vite.config.ts.timestamp-*
 
 # Test reporter output
 test-results.xml
+test-cpu.jsonl
 .playwright-mcp
 
 # TypeScript output of the Vite apps (Vite builds to dist)

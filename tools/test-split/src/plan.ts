@@ -2,10 +2,16 @@
 //
 // Every test file of a machine runs on one of its `cpus` permits, however many
 // Nx tasks run at once (packages/nx ADR 0030), so the tasks of a machine share
-// its CPUs. A task's measure is its work: the time of its test files, added
-// up. A machine takes its work over `cpus`, but no less than the floor of each
-// task, its work over `cpus - 1`: one `node --test` starts at most
-// os.availableParallelism() - 1 files at once. A task with `parallelism:
+// its CPUs. A task has two measures. Its work is the time of its test files,
+// added up. Its CPU is the CPU time of its test files' processes and of every
+// process their tests started, which the runner of @zukhruf/nx/test writes on
+// Linux: a test that starts git, npm or an Nx build takes CPUs beyond its
+// file's permit, and on 2026-12-21 the machines of such projects ran about
+// twice as long as their work planned (#9503). A machine takes the longest of
+// its work over `cpus`, its CPU over `cpus`, and the floor of each task: its
+// work over `cpus - 1`, as one `node --test` starts at most
+// os.availableParallelism() - 1 files at once, or its CPU over `cpus`. A task
+// with no CPU measure counts by its work alone. A task with `parallelism:
 // false` runs with no other task beside it, so it adds its floor. The wall
 // time of a task is no measure: it depends on the tasks that ran beside it.
 //
@@ -47,10 +53,19 @@ export type Machine =
       readonly duration: number;
     };
 
-interface Weighed {
-  readonly task: Task;
-  /** The time of its test files, added up, in milliseconds. */
+/** What the tests of a project took in a run, in milliseconds. */
+export interface Measure {
+  /** The time of its test files, added up. */
   readonly work: number;
+  /**
+   * The CPU time of its test files' processes and of the processes they
+   * waited for, added up; none when a report of the run came without it.
+   */
+  readonly cpu?: number;
+}
+
+interface Weighed extends Measure {
+  readonly task: Task;
 }
 
 /**
@@ -68,12 +83,21 @@ export interface TraceEvent {
 }
 
 /**
- * The Nx profiles of a run's machines, and their JUnit reports by the root of
- * their project: one for each machine that ran it.
+ * What one machine kept of a project's test task: its JUnit report and, when
+ * the runner wrote it, the JSON lines of its files' CPU seconds.
+ */
+export interface Report {
+  readonly xml: string;
+  readonly cpu?: string;
+}
+
+/**
+ * The Nx profiles of a run's machines, and their reports by the root of their
+ * project: one for each machine that ran it.
  */
 export interface Run {
   readonly events: readonly TraceEvent[];
-  readonly reports: ReadonlyMap<string, readonly string[]>;
+  readonly reports: ReadonlyMap<string, readonly Report[]>;
 }
 
 /** The Nx statuses of a task that ran or restored its report. */
@@ -85,21 +109,21 @@ const reported = new Set([
 ]);
 
 /**
- * The work of each project's test task, in milliseconds, from the newest run
- * that has its reports. A result from the cache counts: Nx restores the report
- * of the run that made it, with that run's times, and only CI on main writes
- * the remote cache. A task that failed or was skipped does not. The reports of
- * its shards add up.
+ * The measure of each project's test task from the newest run that has its
+ * reports. A result from the cache counts: Nx restores the reports of the run
+ * that made it, with that run's times, and only CI on main writes the remote
+ * cache. A task that failed or was skipped does not. The reports of its shards
+ * add up, and its CPU counts only when every one of them has it.
  */
 export function measured(
   runs: readonly Run[],
   target: string,
   roots: ReadonlyMap<string, string>,
-): Map<string, number> {
+): Map<string, Measure> {
   const newestFirst = runs.toSorted(
     (a, b) => newest(b.events) - newest(a.events),
   );
-  const works = new Map<string, number>();
+  const works = new Map<string, Measure>();
   for (const { events, reports } of newestFirst) {
     const byProject = Map.groupBy(
       events.filter(
@@ -108,15 +132,24 @@ export function measured(
       (event) => event.args?.target?.project ?? '',
     );
     for (const [project, tasks] of byProject) {
-      const xml = reports.get(roots.get(project) ?? '') ?? [];
+      const kept = reports.get(roots.get(project) ?? '') ?? [];
       if (
         !works.has(project) &&
-        xml.length > 0 &&
+        kept.length > 0 &&
         tasks.every((event) => reported.has(event.args?.status ?? ''))
       ) {
+        const work = kept.reduce((sum, { xml }) => sum + fileTime(xml), 0);
+        const cpuLines = kept.flatMap(({ cpu }) =>
+          cpu === undefined ? [] : [cpu],
+        );
         works.set(
           project,
-          xml.reduce((sum, report) => sum + work(report), 0),
+          cpuLines.length === kept.length
+            ? {
+                work,
+                cpu: cpuLines.reduce((sum, lines) => sum + cpuTime(lines), 0),
+              }
+            : { work },
         );
       }
     }
@@ -144,7 +177,7 @@ interface JUnitReport {
     { readonly testsuite?: { readonly time?: string }[] } | '';
 }
 
-function work(report: string) {
+function fileTime(report: string) {
   const { testsuites }: JUnitReport = junit.parse(report);
   const suites = (testsuites || {}).testsuite ?? [];
   return suites.reduce((sum, { time }) => {
@@ -156,6 +189,27 @@ function work(report: string) {
   }, 0);
 }
 
+// The lines that the runner of @zukhruf/nx/test writes to test-cpu.jsonl, one
+// for each test file: `{"file": <path>, "cpu": <seconds>}`.
+function cpuTime(lines: string) {
+  return lines
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .reduce((sum, line) => {
+      const entry: unknown = JSON.parse(line);
+      if (
+        typeof entry !== 'object' ||
+        entry === null ||
+        !('cpu' in entry) ||
+        typeof entry.cpu !== 'number' ||
+        !Number.isFinite(entry.cpu)
+      ) {
+        throw new Error(`A line of test-cpu.jsonl has no CPU seconds: ${line}`);
+      }
+      return sum + entry.cpu * 1000;
+    }, 0);
+}
+
 /**
  * The machines for the tasks. A task with no measurement does the average
  * work of the measured ones, and when nothing was measured, the work that
@@ -163,7 +217,7 @@ function work(report: string) {
  */
 export function plan(
   tasks: readonly Task[],
-  works: ReadonlyMap<string, number>,
+  works: ReadonlyMap<string, Measure>,
   options: Options,
 ): Machine[] {
   if (tasks.length === 0) {
@@ -173,14 +227,16 @@ export function plan(
   const average =
     known.length === 0
       ? options.target * starts(options.cpus)
-      : known.reduce((sum, work) => sum + work, 0) / known.length;
+      : known.reduce((sum, { work }) => sum + work, 0) / known.length;
   const weighed = tasks
-    .map((task) => ({
+    .map((task): Weighed => ({
       task,
-      work: Math.round(works.get(task.project) ?? average),
+      ...(works.get(task.project) ?? { work: Math.round(average) }),
     }))
     .toSorted(
-      (a, b) => b.work - a.work || a.task.project.localeCompare(b.task.project),
+      (a, b) =>
+        floor(b, options.cpus) - floor(a, options.cpus) ||
+        a.task.project.localeCompare(b.task.project),
     );
 
   // A piece size cuts each node --test task whose floor is longer into the
@@ -188,9 +244,9 @@ export function plan(
   // some task takes one shard more give every distinct cut.
   const sizes = new Set([
     options.target,
-    ...weighed.flatMap(({ work }) =>
+    ...weighed.flatMap((entry) =>
       Array.from({ length: options.machines }, (_, index) =>
-        Math.ceil(floor(work, options.cpus) / (index + 1)),
+        Math.ceil(floor(entry, options.cpus) / (index + 1)),
       ),
     ),
   ]);
@@ -241,15 +297,15 @@ function cut(
   { machines, cpus }: Options,
 ) {
   const long = (entry: Weighed) =>
-    entry.task.shardable && floor(entry.work, cpus) > size;
+    entry.task.shardable && floor(entry, cpus) > size;
   return {
-    shards: weighed.filter(long).flatMap(({ task, work }) => {
-      const count = Math.min(Math.ceil(floor(work, cpus) / size), machines);
+    shards: weighed.filter(long).flatMap((entry) => {
+      const count = Math.min(Math.ceil(floor(entry, cpus) / size), machines);
       return Array.from({ length: count }, (_, index): Machine => ({
         kind: 'shard',
-        project: task.project,
+        project: entry.task.project,
         shard: `${index + 1}/${count}`,
-        duration: floor(work, cpus) / count,
+        duration: floor(entry, cpus) / count,
       }));
     }),
     whole: weighed.filter((entry) => !long(entry)),
@@ -286,18 +342,20 @@ function time(bin: readonly Weighed[], cpus: number) {
   const alone = bin.filter(({ task }) => task.alone);
   const shared = bin.filter(({ task }) => !task.alone);
   return (
-    alone.reduce((sum, { work }) => sum + floor(work, cpus), 0) +
+    alone.reduce((sum, entry) => sum + floor(entry, cpus), 0) +
     Math.max(
       0,
-      ...shared.map(({ work }) => floor(work, cpus)),
+      ...shared.map((entry) => floor(entry, cpus)),
       shared.reduce((sum, { work }) => sum + work, 0) / cpus,
+      shared.reduce((sum, { cpu = 0 }) => sum + cpu, 0) / cpus,
     )
   );
 }
 
-// The time of a task's work with every file it can start running at once.
-function floor(work: number, cpus: number) {
-  return work / starts(cpus);
+// The time of a task on a machine of its own: its work with every file it can
+// start running at once, or its CPU over every CPU of the machine.
+function floor({ work, cpu = 0 }: Measure, cpus: number) {
+  return Math.max(work / starts(cpus), cpu / cpus);
 }
 
 // The files that one `node --test` starts at once: Node's default test

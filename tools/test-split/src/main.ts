@@ -6,11 +6,12 @@
 //     node tools/test-split/src/main.ts --profiles <dir> --minutes 5 --machines 12 --cpus 4
 //
 // A run's folder holds a folder for each artifact, as gh run download lays
-// them out, with the Nx profile `.nx/nx-profile.json` and the JUnit report
-// `<project root>/test-results.xml` of each project that its machine tested.
+// them out, with the Nx profile `.nx/nx-profile.json`, and the JUnit report
+// `<project root>/test-results.xml` and the CPU seconds of each test file
+// `<project root>/test-cpu.jsonl` of each project that its machine tested.
 // The profile tells which tasks ran or came from the cache, and so have their
-// reports, and which failed or were skipped; the reports give the work of
-// their tests (plan.ts, packages/nx ADR 0030).
+// reports, and which failed or were skipped; the reports give the work and the
+// CPU of their tests (plan.ts, packages/nx ADR 0030).
 //
 // It prints `matrix=<json>` and `machines=<count>` for GITHUB_OUTPUT, and the
 // plan to stderr. Each entry of the matrix has `projects`, for
@@ -31,6 +32,7 @@ import {
 
 const target = 'test';
 const report = 'test-results.xml';
+const cpuReport = 'test-cpu.jsonl';
 // Matches a command that runs Node's test runner, which `--test-shard=i/k`
 // cuts. Two forms: `node --test`, and the runner of @zukhruf/nx/test
 // (`node "<path>/test/scripts/run.ts" --test`, or `run.js` when installed),
@@ -109,8 +111,8 @@ for (const [index, machine] of machines.entries()) {
       ? `${machine.project} (shard ${machine.shard})`
       : machine.tasks
           .map(
-            ({ task, work }) =>
-              `${task.project} (${works.has(task.project) ? `${minutes(work)} min of work` : 'not measured'})`,
+            ({ task, work, cpu }) =>
+              `${task.project} (${works.has(task.project) ? `${minutes(work)} min of work, ${cpu === undefined ? 'no CPU measure' : `${minutes(cpu)} min of CPU`}` : 'not measured'})`,
           )
           .join(', ');
   console.error(
@@ -169,21 +171,33 @@ async function runs(folder: string): Promise<Run[]> {
               JSON.parse(await readFile(join(run, file), 'utf8')),
             ),
         );
-        // `<artifact>/<project root>/test-results.xml`.
+        // `<artifact>/<project root>/test-results.xml`, and beside it the
+        // `test-cpu.jsonl` of the same machine when its runner wrote one.
+        const kept = new Set(files);
         const reports = await Promise.all(
           files
             .filter((file) => file.endsWith(`/${report}`))
-            .map(async (file) => ({
-              root: file.slice(file.indexOf('/') + 1, -`/${report}`.length),
-              xml: await readFile(join(run, file), 'utf8'),
-            })),
+            .map(async (file) => {
+              const folder = file.slice(0, -`/${report}`.length);
+              const cpu = `${folder}/${cpuReport}`;
+              return {
+                root: folder.slice(folder.indexOf('/') + 1),
+                xml: await readFile(join(run, file), 'utf8'),
+                ...(kept.has(cpu)
+                  ? { cpu: await readFile(join(run, cpu), 'utf8') }
+                  : {}),
+              };
+            }),
         );
         return {
           events: traces.flat(),
           reports: new Map(
             Map.groupBy(reports, ({ root }) => root)
               .entries()
-              .map(([root, found]) => [root, found.map(({ xml }) => xml)]),
+              .map(([root, found]) => [
+                root,
+                found.map(({ root: _, ...entry }) => entry),
+              ]),
           ),
         };
       }),
