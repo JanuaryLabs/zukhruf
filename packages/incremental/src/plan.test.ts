@@ -631,36 +631,85 @@ void test.each(
     }),
 );
 
-// Reports another value for a property of the runtime until disposed. No
-// operation of the package sets the runtime, so the test sets it in-process.
-function reported(holder: object, property: string, value: string): Disposable {
-  const original = Object.getOwnPropertyDescriptor(holder, property)!;
-  Object.defineProperty(holder, property, { ...original, value });
-  return {
-    [Symbol.dispose]: () => Object.defineProperty(holder, property, original),
-  };
+// Plans the stage over root in a process of its own, where one property of
+// the runtime reports another value: the tests of this file run at the same
+// time (ADR 0026 of packages/nx), so only that process may see the value. It
+// changes after the package loads, as the in-process change did: a native
+// binding that the package loads picks its file by the platform. The
+// definition is source, so that it reads the runtime of that process.
+function planIn(
+  root: string,
+  runtime: {
+    readonly holder: 'process' | 'process.versions';
+    readonly property: string;
+    readonly value: string;
+  },
+  definition: string,
+): NodeCommand {
+  const property = JSON.stringify(runtime.property);
+  return new NodeCommand(
+    `
+    import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+    Object.defineProperty(${runtime.holder}, ${property}, {
+      ...Object.getOwnPropertyDescriptor(${runtime.holder}, ${property}),
+      value: ${JSON.stringify(runtime.value)},
+    });
+    const declared = ${JSON.stringify(stage(root, 'rank'))};
+    const plan = await new Pipeline({
+      root: ${JSON.stringify(root)},
+      lock: 'incremental.lock.json',
+      stages: [{
+        ...declared,
+        definition: ${definition},
+        code: declared.code.map((href) => new URL(href)),
+        run: () => Promise.reject(new Error('plan ran "rank"')),
+      }],
+    }).plan();
+    process.stdout.write(JSON.stringify(plan.steps));
+  `,
+    { name: 'runtime', env: process.env, clock: globalThis },
+  );
 }
 
 void test.each(
   [
-    { runtime: "Node's version", property: 'version', value: 'v20.0.0' },
-    { runtime: 'the platform', property: 'platform', value: 'aix' },
-    { runtime: 'the architecture', property: 'arch', value: 'ppc64' },
-  ],
-  ({ runtime, property, value }) =>
+    {
+      runtime: "Node's version",
+      holder: 'process',
+      property: 'version',
+      value: 'v20.0.0',
+    },
+    {
+      runtime: 'the platform',
+      holder: 'process',
+      property: 'platform',
+      value: 'aix',
+    },
+    {
+      runtime: 'the architecture',
+      holder: 'process',
+      property: 'arch',
+      value: 'ppc64',
+    },
+  ] as const,
+  ({ runtime, holder, property, value }) =>
     test(`a stage stays up to date when ${runtime} differs from the run that wrote the lock`, async () => {
       // Arrange
       await using root = await new TemporaryFiles().directory('incremental-', {
         files,
       });
       await runOnce(root.path);
-      using _runtime = reported(process, property, value);
 
       // Act
-      const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+      const completed = await planIn(
+        root.path,
+        { holder, property, value },
+        "{ model: 'bm25', depth: 1 }",
+      ).run();
 
       // Assert
-      assert.deepEqual(plan.steps, [
+      assert.equal(completed.exitCode, 0, completed.output);
+      assert.deepEqual(JSON.parse(completed.stdout), [
         { action: 'skip', stage: 'rank', trigger: 'automatic' },
       ]);
     }),
@@ -670,41 +719,48 @@ void test.each(
   [
     {
       runtime: "Node's major version",
-      holder: process.versions,
+      holder: 'process.versions',
       property: 'node',
       value: '20.0.0',
     },
     {
       runtime: 'the platform',
-      holder: process,
+      holder: 'process',
       property: 'platform',
       value: 'aix',
     },
-  ],
+  ] as const,
   ({ runtime, holder, property, value }) =>
     test(`a stage that puts ${runtime} in its definition is stale when it changes`, async () => {
       // Arrange
       await using root = await new TemporaryFiles().directory('incremental-', {
         files,
       });
-      const ranker = () =>
-        stage(root.path, 'rank', {
-          definition: {
-            model: 'bm25',
-            node: process.versions.node.split('.')[0]!,
-            platform: process.platform,
-          },
-        });
-      await pipeline(root.path, [{ ...ranker(), run: async () => {} }])
+      await pipeline(root.path, [
+        {
+          ...stage(root.path, 'rank', {
+            definition: {
+              model: 'bm25',
+              node: process.versions.node.split('.')[0]!,
+              platform: process.platform,
+            },
+          }),
+          run: async () => {},
+        },
+      ])
         .run()
         .toArray();
-      using _runtime = reported(holder, property, value);
 
       // Act
-      const plan = await pipeline(root.path, [ranker()]).plan();
+      const completed = await planIn(
+        root.path,
+        { holder, property, value },
+        "{ model: 'bm25', node: process.versions.node.split('.')[0], platform: process.platform }",
+      ).run();
 
       // Assert
-      assert.deepEqual(plan.steps, [
+      assert.equal(completed.exitCode, 0, completed.output);
+      assert.deepEqual(JSON.parse(completed.stdout), [
         {
           action: 'run',
           stage: 'rank',

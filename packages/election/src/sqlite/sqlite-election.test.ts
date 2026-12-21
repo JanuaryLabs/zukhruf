@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { addAbortListener } from 'node:events';
-// The default export is the module object itself; mock.method can patch it,
-// and syncBuiltinESMExports copies a function replaced on it to the named
-// exports that the writers of @zukhruf/fs import.
+// The default export is the module object itself; syncBuiltinESMExports
+// copies a function replaced on it to the named exports that @zukhruf/fs
+// imports.
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
@@ -22,24 +22,10 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { NetworkDirectoryError, SqliteElection, type Term } from '../index.ts';
 
-const real = { open: fsPromises.open, rename: fsPromises.rename };
-
-type Disk = Partial<typeof real>;
-
-// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
-// function of node:fs/promises is replaced once, for the whole process, by one
-// that calls the fake of the onDisk scope it runs in, or the real function
-// outside any. A fake that reaches the disk calls `real`, since the named
-// exports lead back to the fake.
-const disks = new AsyncLocalStorage<Disk>();
-Object.assign(fsPromises, {
-  open: (...args: Parameters<typeof real.open>) =>
-    (disks.getStore()?.open ?? real.open)(...args),
-  rename: (...args: Parameters<typeof real.rename>) =>
-    (disks.getStore()?.rename ?? real.rename)(...args),
-});
-
-// statfs likewise answers with the fake of the onStatfs scope it runs in.
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so
+// statfs of node:fs/promises is replaced once, for the whole process, by one
+// that answers with the fake of the onStatfs scope it runs in, or the real
+// function outside any.
 const realStatfs = fsPromises.statfs;
 type Statfs = (
   ...args: Parameters<typeof realStatfs>
@@ -50,11 +36,6 @@ Object.assign(fsPromises, {
     (mounts.getStore() ?? realStatfs)(...args),
 });
 syncBuiltinESMExports();
-
-/** Runs `scope` on `disk`: its fakes answer the calls of `scope`, and of each callback and promise started in it. */
-function onDisk<T>(disk: Disk, scope: () => T): T {
-  return disks.run(disk, scope);
-}
 
 /** Runs `scope` with `statfs`: it answers the statfs calls of `scope`, and of each callback and promise started in it. */
 function onStatfs<T>(statfs: Statfs, scope: () => T): T {
@@ -402,42 +383,30 @@ describe('The files of a SQLite election', () => {
     assert.equal(await fsPromises.readFile(epochFile, 'utf8'), '2');
   });
 
-  test(
-    'a won term is on disk before the campaign resolves, so a power loss cannot repeat its epoch',
-    {
-      skip:
-        process.platform === 'win32'
-          ? 'Windows never syncs a directory'
-          : false,
-    },
-    async () => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'election-test-',
-      );
-      const election = electionIn(directory.path);
-      const disk = recordDiskWrites();
+  // How durableWrite of @zukhruf/fs orders the write, the syncs and the rename
+  // is proven by its own tests (replace-in-one-step.test.ts).
+  test('a won term has written its epoch when the campaign resolves, so an election opened afresh on the directory continues above it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory(
+      'election-test-',
+    );
 
-      // Act
-      await using _term = await onDisk(disk, () => election.campaign());
+    // Act
+    await using term = await electionIn(directory.path).campaign();
+    assert.ok(term, 'The first campaign in an empty directory must win');
+    const file = await fsPromises.readFile(
+      join(directory.path, 'term.epoch'),
+      'utf8',
+    );
+    const read = await electionIn(directory.path).lastEpoch();
+    await term.resign();
+    await using next = await electionIn(directory.path).campaign();
 
-      // Assert: after the epoch file is replaced, its directory reaches the disk too.
-      const replacement = disk.events.findIndex(
-        (event) =>
-          event.op === 'rename' &&
-          event.to === join(directory.path, 'term.epoch'),
-      );
-      assert.ok(replacement >= 0, 'The epoch must be replaced in one step');
-      assert.ok(
-        disk.events
-          .slice(replacement + 1)
-          .some(
-            (event) => event.op === 'sync' && event.path === directory.path,
-          ),
-        'The directory that holds the new epoch must reach the disk before the term starts',
-      );
-    },
-  );
+    // Assert
+    assert.equal(file, term.epoch.toString());
+    assert.equal(read, term.epoch);
+    assert.equal(next?.epoch, term.epoch + 1n);
+  });
 
   // The empty file is what an unsynced write of @zukhruf/mutex 0.2.0 can leave
   // after a power loss. BigInt reads both texts as a number. No operation of
@@ -887,38 +856,3 @@ const mountAs =
       ? Object.assign(stats, { type })
       : stats;
   };
-
-type DiskEvent =
-  | { op: 'write' | 'sync'; path: string }
-  | { op: 'rename'; from: string; to: string };
-
-/**
- * Records what this process asks the operating system to write and make
- * durable, by faking node:fs/promises `open` (and each handle's `writeFile`
- * and `sync`) and `rename`. Every call still reaches the real disk.
- */
-function recordDiskWrites() {
-  const events: DiskEvent[] = [];
-  return {
-    events,
-    async open(...args: Parameters<typeof real.open>) {
-      const handle = await real.open(...args);
-      const path = String(args[0]);
-      const writeFile = handle.writeFile.bind(handle);
-      const sync = handle.sync.bind(handle);
-      handle.writeFile = async (...data: Parameters<typeof writeFile>) => {
-        events.push({ op: 'write', path });
-        return writeFile(...data);
-      };
-      handle.sync = async () => {
-        events.push({ op: 'sync', path });
-        return sync();
-      };
-      return handle;
-    },
-    async rename(...[from, to]: Parameters<typeof real.rename>) {
-      events.push({ op: 'rename', from: String(from), to: String(to) });
-      return real.rename(from, to);
-    },
-  };
-}

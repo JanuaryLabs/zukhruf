@@ -10,14 +10,15 @@ The tests of `createExclusive`, of `atomicWrite` and `durableWrite`, and of `ass
 - Parameters: the names of the functions to replace (`writeFile`, `link` and `unlink` for `createExclusive`; `open` and `rename` for `atomicWrite` and `durableWrite`; `statfs` for `assertLocalDirectory`), and the type of their fakes, which follows from the names (`Fake<'statfs'>`).
 - Stays in each file: the fakes themselves (`recordLinks`, `recordDiskWrites`, `refuseSync`, `mountAs`, `failStatfs` and the others), since each test file fakes what its code under test calls.
 
-`interpose(...names)` returns `real`, the real functions, and `fakes`, the `AsyncLocalStorage`. A test runs its code with `fakes.run({ name: fake }, scope)`; the one-line `onDisk` and `onStatfs` wrappers are gone. The same replacement is still copied in the tests of election, fencing, mutex, pool, single-flight and sqlite-snapshot: root ADR 0001 (rule 2) keeps the test helpers of different packages as copies, and Ezz ruled on 2026-12-02 that no API that replaces a function of a builtin module goes into `@zukhruf/testing` (#6308). [The ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records those places.
+`interpose(...names)` returns `real`, the real functions, and `fakes`, the `AsyncLocalStorage`. A test runs its code with `fakes.run({ name: fake }, scope)`; the one-line `onDisk` and `onStatfs` wrappers are gone. The same replacement is still copied in the tests of election, mutex, pool and single-flight (for `statfs`) and of fencing (for `open`): root ADR 0001 (rule 2) keeps the test helpers of different packages as copies, and Ezz ruled on 2026-12-02 that no API that replaces a function of a builtin module goes into `@zukhruf/testing` (#6308). [The ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records the `statfs` places, and [the ledger of fencing](../../fencing/docs/copied-code.md) the `open` place.
 
 ## Copied: the same replacement on other targets (#8550)
 
-Five more places replace a function that the whole process shares, once at load, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
+Six more places replace a function that the whole process shares, once at load, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
 
 - `captureLogs` in `packages/nx/src/testing/logger.ts`: the methods of the logger of `@nx/devkit` (35fce55a).
-- `onNative` in `packages/testing/src/databases/duckdb.integration.test.ts`: `connect` and `closeSync` on the prototypes of `DuckDBInstance` and `DuckDBConnection`.
+- `onNative` in `packages/testing/src/databases/duckdb.integration.test.ts`: `connect` and `closeSync` on the prototype of `DuckDBInstance`, for the one test whose connect fails (no real cause reaches the fixture).
+- `renames` in `packages/mutex/src/lock-stores/file-system/ticket-queue-file-store.test.ts`: `rename` of `node:fs/promises`, for the Act of the test whose holder pauses before it replaces the queue file (#8550; it was a `t.mock.method` that reached the tests beside it).
 - `onQueue` in `packages/pool/src/pool-workers.test.ts`: the methods on the prototype of `SqliteJobQueueThread` (e9122aa0).
 - `DateFollowsClock` in `packages/sqlite/queue/src/testing/date-follows-clock.ts`: `Date.now`.
 - `DateFollowsClock` in `packages/context/test/helpers/date-follows-clock.ts` of deepagents: `Date.now` and `new Date()`.

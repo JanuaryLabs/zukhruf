@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
-// The default export is the module object itself, which mock.method can patch;
-// syncBuiltinESMExports then copies the patch to the named exports.
 import fsPromises, { readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -18,6 +17,20 @@ import { TicketQueueFileStore } from './ticket-queue-file-store.ts';
 
 const storeUrl = new URL('./ticket-queue-file-store.ts', import.meta.url);
 
+const realRename = fsPromises.rename;
+type Rename = typeof realRename;
+
+// No condition of the OS pauses one rename for real without root, so a fake
+// rename holds it. The tests of a file run at the same time (ADR 0026 of
+// @zukhruf/nx), so rename is replaced once, for the whole process, by one that
+// calls the fake of the renames.run scope it runs in, or the real function
+// outside any. syncBuiltinESMExports copies the replacement on the default
+// export to the named exports that the store imports.
+const renames = new AsyncLocalStorage<Rename>();
+fsPromises.rename = (...args: Parameters<Rename>) =>
+  (renames.getStore() ?? realRename)(...args);
+syncBuiltinESMExports();
+
 const ticketsIn = (queue: string) =>
   readFileSync(queue, 'utf8').split('\n').filter(Boolean).length;
 
@@ -33,19 +46,19 @@ describe('TicketQueueFileStore', () => {
     const holder = await store.acquire('product:42');
     const renaming = Promise.withResolvers<void>();
     const proceed = Promise.withResolvers<void>();
-    const rename = fsPromises.rename;
-    t.mock.method(fsPromises, 'rename', async (from: string, to: string) => {
+    const pausing: Rename = async (from, to) => {
       if (to === queue) {
         renaming.resolve();
         await proceed.promise;
       }
-      return rename(from, to);
-    });
-    syncBuiltinESMExports();
+      return realRename(from, to);
+    };
 
     try {
       // Act: the holder has read the queue and paused before it replaces the file.
-      const released = holder[Symbol.asyncDispose]();
+      const released = renames.run(pausing, () =>
+        holder[Symbol.asyncDispose](),
+      );
       await renaming.promise;
       // A waiter appends its ticket to the file that the rename is about to replace.
       const waiter = store.acquire('product:42', {
@@ -68,8 +81,6 @@ describe('TicketQueueFileStore', () => {
       await lease[Symbol.asyncDispose]();
     } finally {
       proceed.resolve();
-      t.mock.restoreAll();
-      syncBuiltinESMExports();
     }
   });
 });

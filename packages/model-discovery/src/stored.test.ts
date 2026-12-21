@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { NodeCommand } from '@zukhruf/process';
 
 import {
   AppFolders,
@@ -819,21 +820,33 @@ void test.each(
       });
       await using server = await jsonServer({});
       // A host prints its inventory as JSON on stdout; a line from a client library would break it.
-      const log = t.mock.method(console, 'log');
+      const source = `
+        import { Ollama } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+        const findings = await Array.fromAsync(
+          new Ollama({
+            modelsDir: ${JSON.stringify(models.path)},
+            endpoint: { kind: 'fixed', origin: ${JSON.stringify(server.origin)} },
+            clock: globalThis,
+          }).discover(new AbortController().signal),
+        );
+        process.send({ type: 'findings', findings });
+      `;
 
       // Act
-      const findings = await discover(
-        new Ollama({
-          modelsDir: models.path,
-          endpoint: { kind: 'fixed', origin: server.origin },
-          clock: globalThis,
-        }),
-        t.signal,
-      );
+      await using child = await new NodeCommand(source, {
+        env: process.env,
+        clock: globalThis,
+      }).start({ signal: t.signal });
+      const [message, stdout] = await Promise.all([
+        child.next('findings', { signal: t.signal }),
+        Array.fromAsync(child.process.lines()),
+      ]);
 
       // Assert
-      assert.deepEqual(findings, []);
-      assert.equal(log.mock.callCount(), 0);
+      assert.deepEqual(
+        { findings: message['findings'], stdout },
+        { findings: [], stdout: [] },
+      );
     }),
 );
 

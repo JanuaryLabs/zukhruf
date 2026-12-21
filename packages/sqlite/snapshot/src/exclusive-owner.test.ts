@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { hash } from 'node:crypto';
-// The default export is the module object itself; syncBuiltinESMExports copies
-// a function replaced on it to the named export that @zukhruf/fs imports.
-import fs, { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
-import { basename, join } from 'node:path';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { Command } from '@zukhruf/process';
+import { Command, NodeCommand } from '@zukhruf/process';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
-import {
-  DatabaseChangingError,
-  MissingColumnsError,
-  Snapshot,
-  UnavailableError,
-} from './index.ts';
+import { DatabaseChangingError, Snapshot } from './index.ts';
 
 // A database with two committed visits, as its owner leaves it between runs.
 // The owner keeps a rollback journal, as Chromium keeps its History.
@@ -82,34 +79,51 @@ async function startOwner(path: string, work: string) {
 
 const digest = async (path: string) => hash('sha256', await readFile(path));
 
-const real = { mkdtempSync: fs.mkdtempSync };
+const isCopy = (name: string) => name.startsWith('zukhruf-snapshot-');
 
-// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), and the
-// copies of all of them are in the one temporary folder. So mkdtempSync of
-// node:fs, which makes the folder of a copy, is replaced once, for the whole
-// process, by one that records the folder it made in the record of the
-// makingCopies scope it runs in, and nowhere outside any (#6308).
-const records = new AsyncLocalStorage<string[]>();
-Object.assign(fs, {
-  mkdtempSync: (...args: Parameters<typeof real.mkdtempSync>) => {
-    const folder = real.mkdtempSync(...args);
-    records.getStore()?.push(String(folder));
-    return folder;
-  },
-});
-syncBuiltinESMExports();
-
-/** Runs `scope` and records in `made` each folder made in it, and in each callback and promise started in it. */
-function makingCopies<T>(made: string[], scope: () => T): T {
-  return records.run(made, scope);
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so a
+// test that counts copies runs its snapshots in a Node.js of its own whose
+// temporary folder is a fresh folder of the test: os.tmpdir() reads TMPDIR,
+// and TMP and TEMP on Windows. Only the copies of the test land there.
+// `work` is the body of an async function; it may call copies() and
+// failure(error), and returns what the test reads, as JSON.
+async function readIn<T>(
+  temporary: string,
+  work: string,
+): Promise<{ read: T; copies: string[] }> {
+  await mkdir(temporary);
+  const source = `
+    import { readdirSync } from 'node:fs';
+    import { tmpdir } from 'node:os';
+    import {
+      DatabaseChangingError,
+      MissingColumnsError,
+      Snapshot,
+      UnavailableError,
+    } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
+    const copies = () =>
+      readdirSync(tmpdir()).filter((name) => name.startsWith('zukhruf-snapshot-'));
+    const failure = (error) => {
+      for (const type of [DatabaseChangingError, MissingColumnsError, UnavailableError])
+        if (error instanceof type)
+          return { failed: type.name, path: error.path, missing: error.missing };
+      throw error;
+    };
+    const read = await (async () => { ${work} })();
+    console.log(JSON.stringify(read ?? null));
+  `;
+  const { exitCode, stdout, stderr } = await new NodeCommand(source, {
+    name: 'reader',
+    env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
+    clock: globalThis,
+    nodeOptions: ['--conditions=@zukhruf/source'],
+  }).run();
+  assert.equal(exitCode, 0, stderr);
+  return {
+    read: JSON.parse(stdout),
+    copies: (await readdir(temporary)).filter(isCopy),
+  };
 }
-
-// The copies that `made` recorded and that are still on disk.
-const copies = (made: string[]) =>
-  made
-    .filter((folder) => existsSync(folder))
-    .map((folder) => basename(folder))
-    .filter((name) => name.startsWith('zukhruf-snapshot-'));
 
 const urls = (snapshot: Snapshot) =>
   snapshot.all('SELECT url FROM visits ORDER BY id').map(({ url }) => url);
@@ -230,81 +244,93 @@ test('while the owner commits without end, each snapshot reads one commit or fai
       owner.exec('COMMIT');
     }`,
   );
-  const made: string[] = [];
 
-  for (let snapshots = 0; snapshots < 30; snapshots++) {
-    let snapshot: Snapshot;
-    try {
-      snapshot = await makingCopies(made, () =>
-        Snapshot.ofExclusiveOwner(path),
-      );
-    } catch (error) {
-      assert.ok(error instanceof DatabaseChangingError);
-      assert.equal(error.path, path);
-      continue;
+  const { read, copies } = await readIn<
+    ({ url: string; n: number } | { failed: string; path: string })[]
+  >(
+    join(dir.path, 'temporary'),
+    `const reads = [];
+    for (let snapshots = 0; snapshots < 30; snapshots++) {
+      let snapshot;
+      try {
+        snapshot = await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+      } catch (error) {
+        reads.push(failure(error));
+        continue;
+      }
+      using _snapshot = snapshot;
+      reads.push(snapshot.all(
+        'SELECT (SELECT url FROM visits WHERE id = 1) AS url, (SELECT n FROM commits) AS n',
+      )[0]);
     }
-    using _snapshot = snapshot;
-    const [row] = snapshot.all(
-      'SELECT (SELECT url FROM visits WHERE id = 1) AS url, (SELECT n FROM commits) AS n',
-    );
-    assert.equal(row?.url, String(row?.n));
-  }
+    return reads;`,
+  );
 
-  assert.deepEqual(copies(made), []);
+  assert.equal(read.length, 30);
+  for (const outcome of read) {
+    if ('failed' in outcome)
+      assert.deepEqual(outcome, { failed: 'DatabaseChangingError', path });
+    else assert.equal(outcome.url, String(outcome.n));
+  }
+  assert.deepEqual(copies, []);
 });
 
 test('a missing database is the UnavailableError of @zukhruf/sqlite-open, and leaves no copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'missing', 'History');
-  const made: string[] = [];
 
-  await assert.rejects(
-    makingCopies(made, () => Snapshot.ofExclusiveOwner(path)),
-    (error: unknown) => {
-      assert.ok(error instanceof UnavailableError);
-      assert.equal(error.path, path);
-      return true;
-    },
+  const { read, copies } = await readIn(
+    join(dir.path, 'temporary'),
+    `try {
+      await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+    } catch (error) {
+      return failure(error);
+    }`,
   );
-  assert.deepEqual(copies(made), []);
+
+  assert.deepEqual(read, { failed: 'UnavailableError', path });
+  assert.deepEqual(copies, []);
 });
 
 test('a layout without a required column names the database of the owner, and the snapshot removes its copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'History');
   created(path);
-  const made: string[] = [];
-  const snapshot = await makingCopies(made, () =>
-    Snapshot.ofExclusiveOwner(path),
+
+  const { read, copies } = await readIn(
+    join(dir.path, 'temporary'),
+    `const snapshot = await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+    try {
+      snapshot.requireColumns({ visits: ['url', 'visit_time'] });
+    } catch (error) {
+      return failure(error);
+    }`,
   );
 
-  assert.throws(
-    () => snapshot.requireColumns({ visits: ['url', 'visit_time'] }),
-    (error: unknown) => {
-      assert.ok(error instanceof MissingColumnsError);
-      assert.equal(error.path, path);
-      assert.deepEqual(error.missing, ['visits.visit_time']);
-      return true;
-    },
-  );
-  assert.deepEqual(copies(made), []);
+  assert.deepEqual(read, {
+    failed: 'MissingColumnsError',
+    path,
+    missing: ['visits.visit_time'],
+  });
+  assert.deepEqual(copies, []);
 });
 
 test('a disposed snapshot of an exclusive owner leaves no copy', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'History');
   created(path);
-  const made: string[] = [];
 
-  {
-    using snapshot = await makingCopies(made, () =>
-      Snapshot.ofExclusiveOwner(path),
-    );
-    assert.deepEqual(urls(snapshot), ['one', 'two']);
-    assert.equal(copies(made).length, 1);
-  }
+  const { read, copies } = await readIn(
+    join(dir.path, 'temporary'),
+    `using snapshot = await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+    return {
+      urls: snapshot.all('SELECT url FROM visits ORDER BY id').map(({ url }) => url),
+      copies: copies().length,
+    };`,
+  );
 
-  assert.deepEqual(copies(made), []);
+  assert.deepEqual(read, { urls: ['one', 'two'], copies: 1 });
+  assert.deepEqual(copies, []);
 });
 
 test('a snapshot of an exclusive owner whose read hits a corrupt page leaves no copy', async () => {
@@ -323,24 +349,20 @@ test('a snapshot of an exclusive owner whose read hits a corrupt page leaves no 
   const bytes = await readFile(path);
   bytes.fill(0xff, (root - 1) * size, root * size);
   await writeFile(path, bytes);
-  const made: string[] = [];
 
-  const snapshot = await makingCopies(made, () =>
-    Snapshot.ofExclusiveOwner(path),
-  );
-
-  assert.throws(
-    () => {
+  const { read, copies } = await readIn(
+    join(dir.path, 'temporary'),
+    `const snapshot = await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+    try {
       using read = snapshot;
-      urls(read);
-    },
-    (error: unknown) => {
-      assert.ok(Error.isError(error) && 'errcode' in error);
-      assert.equal(error.errcode, 11);
-      return true;
-    },
+      read.all('SELECT url FROM visits ORDER BY id');
+    } catch (error) {
+      return { errcode: Error.isError(error) ? error.errcode : undefined };
+    }`,
   );
-  assert.deepEqual(copies(made), []);
+
+  assert.deepEqual(read, { errcode: 11 });
+  assert.deepEqual(copies, []);
 });
 
 test(
@@ -353,19 +375,21 @@ test(
     const path = join(folder, 'History');
     created(path);
     await chmod(folder, 0o000);
-    const made: string[] = [];
+    let reading;
     try {
-      await assert.rejects(
-        makingCopies(made, () => Snapshot.ofExclusiveOwner(path)),
-        (error: unknown) => {
-          assert.ok(error instanceof UnavailableError);
-          assert.equal(error.path, path);
-          return true;
-        },
+      reading = await readIn(
+        join(dir.path, 'temporary'),
+        `try {
+          await Snapshot.ofExclusiveOwner(${JSON.stringify(path)});
+        } catch (error) {
+          return failure(error);
+        }`,
       );
     } finally {
       await chmod(folder, 0o700);
     }
-    assert.deepEqual(copies(made), []);
+
+    assert.deepEqual(reading.read, { failed: 'UnavailableError', path });
+    assert.deepEqual(reading.copies, []);
   },
 );

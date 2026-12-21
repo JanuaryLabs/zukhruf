@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { describe } from 'node:test';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -40,6 +43,46 @@ function failLink(code: string) {
   };
 }
 
+/**
+ * Runs `createExclusive` in a new process whose files may grow to one block
+ * (RLIMIT_FSIZE, set by `ulimit -f 1`), so the write of a larger content puts
+ * its first block on the disk and then fails, as a disk that fills up halfway
+ * does. Node ignores SIGXFSZ, so the write rejects with EFBIG instead of
+ * killing the process. Resolves with what the caller of the create saw.
+ */
+async function createExclusiveUnderFileSizeLimit(
+  path: string,
+  content: string,
+): Promise<unknown> {
+  const creator = spawn(
+    'sh',
+    [
+      '-c',
+      'ulimit -f 1 && exec "$0" "$@"',
+      process.execPath,
+      '--input-type=module',
+      '--eval',
+      `
+        import { createExclusive } from ${JSON.stringify(new URL('./create-exclusive.ts', import.meta.url).href)};
+        try {
+          const created = await createExclusive(${JSON.stringify(path)}, ${JSON.stringify(content)}, { clock: globalThis });
+          console.log(JSON.stringify({ created }));
+        } catch (error) {
+          const { name, code, syscall } = error;
+          console.log(JSON.stringify({ rejected: { name, code, syscall } }));
+        }
+      `,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  const [output, [code]] = await Promise.all([
+    text(creator.stdout),
+    once(creator, 'close'),
+  ]);
+  assert.equal(code, 0, 'The creating process must exit cleanly');
+  return JSON.parse(output);
+}
+
 /** Makes every `writeFile` put half of its content on the disk and then fail with `code`, as a disk that fills up halfway would. */
 function failWriteHalfway(code: string) {
   const failure = Object.assign(new Error(`${code}: write failed`), {
@@ -58,33 +101,41 @@ function failWriteHalfway(code: string) {
 
 describe('createExclusive', () => {
   void test.each([undefined, 'pid 1'], (before) =>
-    test(`a write of the draft that fails halfway rejects with that error, leaves no draft and ${before === undefined ? 'creates no file' : 'keeps the file that is there'}`, async () => {
-      // Arrange
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-fs-',
-      );
-      const path = join(directory.path, 'job.lock');
-      if (before !== undefined) await writeFile(path, before);
-      const disk = failWriteHalfway('ENOSPC');
+    test(
+      `a write of the draft that fails halfway rejects with that error, leaves no draft and ${before === undefined ? 'creates no file' : 'keeps the file that is there'}`,
+      {
+        skip:
+          process.platform === 'win32' &&
+          'Windows has no ulimit to limit the size of a file',
+      },
+      async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'zukhruf-fs-',
+        );
+        const path = join(directory.path, 'job.lock');
+        if (before !== undefined) await writeFile(path, before);
 
-      // Act
-      const creating = disks.run(disk, () =>
-        createExclusive(path, 'pid 4242\n'.repeat(1_000), {
-          clock: globalThis,
-        }),
-      );
+        // Act
+        const outcome = await createExclusiveUnderFileSizeLimit(
+          path,
+          'pid 4242\n'.repeat(1_000),
+        );
 
-      // Assert
-      await assert.rejects(creating, (error) => error === disk.failure);
-      assert.deepEqual(
-        await readdir(directory.path),
-        before === undefined ? [] : ['job.lock'],
-        'A failed create must not create the file nor leave its draft',
-      );
-      if (before !== undefined) {
-        assert.equal(await readFile(path, 'utf8'), before);
-      }
-    }),
+        // Assert
+        assert.deepEqual(outcome, {
+          rejected: { name: 'Error', code: 'EFBIG', syscall: 'write' },
+        });
+        assert.deepEqual(
+          await readdir(directory.path),
+          before === undefined ? [] : ['job.lock'],
+          'A failed create must not create the file nor leave its draft',
+        );
+        if (before !== undefined) {
+          assert.equal(await readFile(path, 'utf8'), before);
+        }
+      },
+    ),
   );
 
   test('a write of the draft that fails halfway, when the draft cannot be removed either, rejects with a SuppressedError of the failed removal over the failed write', async () => {

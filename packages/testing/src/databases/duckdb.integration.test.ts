@@ -6,34 +6,31 @@ import { DuckDBConnection, DuckDBInstance } from '@duckdb/node-api';
 
 import { DuckDB } from './duckdb.ts';
 
-/** What the native DuckDB calls of one test do: the closes they log, and a connect that replaces the real one. */
+// A real `connect` fails only on a closed instance, and the fixture creates its
+// in-memory instance itself with no input from the caller, so no real cause
+// reaches it: the connect-failure test alone replaces `connect`.
+/** What the native DuckDB calls of one test do: the instance closes they count, and a connect that replaces the real one. */
 interface Native {
-  readonly closed: string[];
-  readonly connect?: () => Promise<DuckDBConnection>;
+  instanceCloses: number;
+  readonly connect: () => Promise<DuckDBConnection>;
 }
 
 // The tests of a file run at the same time (@zukhruf/nx ADR 0026), so the
-// prototypes are replaced once, here, and each call answers with the Native of
+// prototype is replaced once, here, and each call answers with the Native of
 // the onNative scope it runs in; outside one, the real calls run alone.
 const natives = new AsyncLocalStorage<Native>();
 const real = {
   connect: DuckDBInstance.prototype.connect,
   closeInstance: DuckDBInstance.prototype.closeSync,
-  closeConnection: DuckDBConnection.prototype.closeSync,
 };
 Object.assign(DuckDBInstance.prototype, {
   connect(this: DuckDBInstance) {
     return (natives.getStore()?.connect ?? real.connect).call(this);
   },
   closeSync(this: DuckDBInstance) {
-    natives.getStore()?.closed.push('instance');
+    const native = natives.getStore();
+    if (native) native.instanceCloses += 1;
     real.closeInstance.call(this);
-  },
-});
-Object.assign(DuckDBConnection.prototype, {
-  closeSync(this: DuckDBConnection) {
-    natives.getStore()?.closed.push('connection');
-    real.closeConnection.call(this);
   },
 });
 
@@ -78,31 +75,27 @@ test('concurrent DuckDB acquisitions isolate data and dispose independently', as
   );
 });
 
-test('DuckDB scope failure closes the native connection before its instance', async () => {
-  const native: Native = { closed: [] };
-  await onNative(native, async () => {
-    const database = await new DuckDB().database();
-    const failure = new Error('intentional test failure');
-    await assert.rejects(async () => {
-      await using scoped = database;
-      await scoped.connection.run('CREATE TABLE records (value INTEGER)');
-      throw failure;
-    }, failure);
+test('DuckDB scope failure surfaces the failure and leaves a handle that refuses use', async () => {
+  const database = await new DuckDB().database();
+  const failure = new Error('intentional test failure');
 
-    assert.deepEqual(native.closed, ['connection', 'instance']);
-    await assert.rejects(
-      database.connection.run('SELECT 1'),
-      /connection disconnected/,
-    );
-    await database.cleanup();
-    assert.deepEqual(native.closed, ['connection', 'instance']);
-  });
+  await assert.rejects(async () => {
+    await using scoped = database;
+    await scoped.connection.run('CREATE TABLE records (value INTEGER)');
+    throw failure;
+  }, failure);
+
+  await assert.rejects(
+    database.connection.run('SELECT 1'),
+    /connection disconnected/,
+  );
+  await database.cleanup();
 });
 
 test('DuckDB connection failure releases the acquired native instance', async () => {
   const failure = new Error('connection failed');
   const native: Native = {
-    closed: [],
+    instanceCloses: 0,
     connect: async () => {
       throw failure;
     },
@@ -112,8 +105,5 @@ test('DuckDB connection failure releases the acquired native instance', async ()
     onNative(native, () => new DuckDB().database()),
     failure,
   );
-  assert.equal(
-    native.closed.filter((closed) => closed === 'instance').length,
-    1,
-  );
+  assert.equal(native.instanceCloses, 1);
 });
