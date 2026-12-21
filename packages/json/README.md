@@ -87,14 +87,16 @@ The destroy drops the values that wait in the decoder and that the reader has no
 
 ## Who uses it
 
-These are the copies that move to the package (count of 2026-12-21, backlog #9490).
+Each consumer and the copy that it replaces (count of 2026-12-21, backlog #9490).
 
-| Consumer                                                        | How                                                                                                       | Record                    |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `@zukhruf/docker` events and build progress                     | `JsonLinesDecoder` in place of its private `NdjsonDecoder` and `ndjson()` (`src/ndjson.ts`)               | #9490                     |
-| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | in place of `readline` and `JSON.parse` (the constructor of `SocketConnection` in `socket-connection.ts`) | #9490, #2496              |
-| elt `@eltjs/eventkit` store                                     | in place of `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                      | an item in elt            |
-| semantic-layer server tests                                     | in place of `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                               | an item in semantic-layer |
+| Consumer                                                        | How                                                                                                                                                                                                                           | Record               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `@zukhruf/docker` events, watch and progress                    | `compose(chunks, new JsonLinesDecoder())` in `Docker#events`, `readProgress` and `readBuildProgress`, and `pipeline(response, new JsonLinesDecoder())` in `Docker#watch`; its private `NdjsonDecoder` and `ndjson()` are gone | #9490 (d0b882f9)     |
+| `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | to replace `readline` and `JSON.parse` in the constructor of `SocketConnection` (`socket-connection.ts`)                                                                                                                      | #9490, #2496         |
+| elt `@eltjs/eventkit` store                                     | to replace `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                                                                                                                                           | elt #9496            |
+| semantic-layer server tests                                     | to replace `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                                                                                                                                                    | semantic-layer #9495 |
+| trashbot Claude supervisor                                      | to replace its own buffer and `indexOf('\n')` (`src/claude/supervisor.ts`)                                                                                                                                                    | trashbot #9497       |
+| WindTunnel Python bridge                                        | to replace `readline` and `JSON.parse` (`jev/ultrafast/arm.mjs`)                                                                                                                                                              | WindTunnel #9498     |
 
 ## The same concepts in other systems
 
