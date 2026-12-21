@@ -65,6 +65,154 @@ describe('withWideEvent', () => {
     }
   });
 
+  test("a work that throws a SQL Server error logs its own fields and its cause's", async () => {
+    try {
+      const events = capture();
+      // The shape of @zukhruf/sql's SqlServerError over the driver's RequestError.
+      const driver = Object.assign(new Error('Transaction was deadlocked.'), {
+        code: 'EREQUEST',
+        number: 1205,
+        serverName: 'db',
+      });
+      const deadlock = Object.assign(
+        new Error('Transaction was deadlocked.', { cause: driver }),
+        {
+          name: 'SqlServerTransactionWriteConflictError',
+          number: 1205,
+          state: 51,
+          severity: 13,
+          procedure: 'semantic.save_cursor',
+          lineNumber: 12,
+          isTransient: true,
+        },
+      );
+
+      const outcome = withWideEvent('staffing-alerts.check', async () => {
+        throw deadlock;
+      });
+
+      await assert.rejects(outcome, (error) => error === deadlock);
+      assert.partialDeepStrictEqual(events, [
+        {
+          level: 'error',
+          error: {
+            name: 'SqlServerTransactionWriteConflictError',
+            number: 1205,
+            state: 51,
+            severity: 13,
+            procedure: 'semantic.save_cursor',
+            lineNumber: 12,
+            isTransient: true,
+            cause: { code: 'EREQUEST', number: 1205, serverName: 'db' },
+          },
+        },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a field of a thrown error that holds an object, a function or a mixed array is not logged', async () => {
+    try {
+      const events = capture();
+      const thrown = Object.assign(new Error('request failed'), {
+        request: { socket: { remoteAddress: '10.0.0.4' } },
+        retry: () => undefined,
+        mixed: ['a', { b: 1 }],
+        tags: ['sync', 3, false],
+        rows: 12n,
+      });
+
+      const outcome = withWideEvent('repository.sync', async () => {
+        throw thrown;
+      });
+
+      await assert.rejects(outcome);
+      const error = events[0]?.error;
+      assert.ok(typeof error === 'object' && error !== null);
+      assert.deepEqual(
+        {
+          request: Reflect.has(error, 'request'),
+          retry: Reflect.has(error, 'retry'),
+          mixed: Reflect.has(error, 'mixed'),
+          tags: Reflect.get(error, 'tags'),
+          rows: Reflect.get(error, 'rows'),
+        },
+        {
+          request: false,
+          retry: false,
+          mixed: false,
+          tags: ['sync', 3, false],
+          rows: '12',
+        },
+      );
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a cyclic cause chain is logged once around the cycle', async () => {
+    try {
+      const events = capture();
+      const first = Object.assign(new Error('first'), { hop: 0 });
+      const second = Object.assign(new Error('second', { cause: first }), {
+        hop: 1,
+      });
+      first.cause = second;
+
+      const outcome = withWideEvent('cycle', async () => {
+        throw first;
+      });
+
+      await assert.rejects(outcome);
+      assert.partialDeepStrictEqual(events, [
+        {
+          error: {
+            hop: 0,
+            cause: { message: 'second', hop: 1, cause: '[Circular]' },
+          },
+        },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('the own fields of a cause chain are logged for 5 causes', async () => {
+    try {
+      const events = capture();
+      let thrown = Object.assign(new Error('hop 6'), { hop: 6 });
+      for (let hop = 5; hop >= 0; hop--) {
+        thrown = Object.assign(new Error(`hop ${hop}`, { cause: thrown }), {
+          hop,
+        });
+      }
+
+      const outcome = withWideEvent('chain', async () => {
+        throw thrown;
+      });
+
+      await assert.rejects(outcome);
+      const hops: unknown[] = [];
+      let level: unknown = events[0]?.error;
+      while (typeof level === 'object' && level !== null) {
+        hops.push([Reflect.get(level, 'message'), Reflect.get(level, 'hop')]);
+        level = Reflect.get(level, 'cause');
+      }
+      assert.deepEqual(hops, [
+        ['hop 0', 0],
+        ['hop 1', 1],
+        ['hop 2', 2],
+        ['hop 3', 3],
+        ['hop 4', 4],
+        ['hop 5', 5],
+        ['hop 6', undefined],
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
   test('a work that throws an error with a 4xx status is logged at error with its stack', async () => {
     try {
       const events = capture();

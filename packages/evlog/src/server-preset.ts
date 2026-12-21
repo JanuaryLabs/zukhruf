@@ -1,8 +1,8 @@
 import { type EvlogConfig, enricherPlugin } from 'evlog';
 import { createDefaultEnrichers } from 'evlog/enrichers';
 
+import { errorFieldsPlugin } from './error-fields.ts';
 import { levelFromStatusPlugin } from './level-from-status.ts';
-import { nodeErrorKeysPlugin } from './node-error-keys.ts';
 import { serverRedaction } from './redaction.ts';
 
 // The enrichers are a plugin, not the enrich option, because toLoggerConfig()
@@ -13,7 +13,7 @@ export function serverPreset(): EvlogConfig {
     plugins: [
       levelFromStatusPlugin,
       enricherPlugin('default-enrichers', createDefaultEnrichers()),
-      nodeErrorKeysPlugin,
+      errorFieldsPlugin,
     ],
   };
 }

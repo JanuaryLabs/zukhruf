@@ -33,7 +33,7 @@ The rule that sets the level of a request's wide event from its HTTP status: a 5
 _Avoid_: Severity promotion, promote server errors
 
 **Server preset**:
-The evlog config that every server `extends`: redaction, the level rule, the default enrichers and the error keys. `serverPreset()`.
+The evlog config that every server `extends`: redaction, the level rule, the default enrichers and the error fields: the own scalar fields of a logged or thrown error and of its causes. `serverPreset()`.
 _Avoid_: Base config, event policy
 
 **Redaction**:

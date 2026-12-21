@@ -345,6 +345,94 @@ describe('serverPreset', () => {
     }
   });
 
+  test("a thrown SQL Server error keeps its own fields and its cause's", async () => {
+    try {
+      // The shape of @zukhruf/sql's SqlServerError over the driver's RequestError.
+      const driver = Object.assign(
+        new Error("Invalid object name 'dbo.missing'."),
+        { code: 'EREQUEST', number: 208, serverName: 'db' },
+      );
+      const thrown = Object.assign(
+        new Error("Invalid object name 'dbo.missing'.", { cause: driver }),
+        {
+          name: 'SqlServerTableDoesNotExistError',
+          number: 208,
+          state: 1,
+          severity: 16,
+          procedure: '',
+          lineNumber: 1,
+          isTransient: false,
+        },
+      );
+      const { app, events } = serve((app) => {
+        app.get('/report', () => {
+          throw thrown;
+        });
+        app.onError((_error, c) => c.text('failed', 500));
+      });
+
+      await app.request('/report');
+
+      assert.partialDeepStrictEqual(events, [
+        {
+          level: 'error',
+          error: {
+            name: 'SqlServerTableDoesNotExistError',
+            message: "Invalid object name 'dbo.missing'.",
+            number: 208,
+            state: 1,
+            severity: 16,
+            procedure: '',
+            lineNumber: 1,
+            isTransient: false,
+            cause: {
+              message: "Invalid object name 'dbo.missing'.",
+              code: 'EREQUEST',
+              number: 208,
+              serverName: 'db',
+            },
+          },
+        },
+      ]);
+    } finally {
+      initLogger();
+    }
+  });
+
+  test('a secret field of a logged error and of its cause is masked', async () => {
+    try {
+      const { app, events } = serve((app) => {
+        app.get('/connect', (c) => {
+          c.var.log.error(
+            Object.assign(
+              new Error('login failed', {
+                cause: Object.assign(new Error('token refused'), {
+                  accessToken: 'eyJhbGciOi.payload.signature',
+                }),
+              }),
+              { connectionString: 'Server=db;Password=hunter2' },
+            ),
+          );
+          return c.text('offline');
+        });
+      });
+
+      await app.request('/connect');
+
+      const error = events[0]?.error;
+      assert.ok(isRecord(error) && isRecord(error.cause));
+      assert.deepEqual(
+        {
+          connectionString: error.connectionString,
+          accessToken: error.cause.accessToken,
+        },
+        { connectionString: '[REDACTED]', accessToken: '[REDACTED]' },
+      );
+    } finally {
+      initLogger();
+    }
+  });
+
   test('a second logged error takes the message and stack but keeps the keys of the first that it lacks', async () => {
     try {
       const missing = join(import.meta.dirname, 'no-such-file.json');
