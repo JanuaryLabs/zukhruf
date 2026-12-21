@@ -1,18 +1,21 @@
-// Deals the affected test tasks to machines by their measured time.
+// Deals the affected test tasks to machines by the work of their tests.
 //
-// A machine runs one nx command. Nx runs `parallel` tasks at once there, and a
-// task with `parallelism: false` with no other task beside it, so a machine
-// takes the time of its lone tasks one after another, and then the longer of
-// its longest other task and their total over `parallel`. The durations come
-// from runs that executed the same `parallel` tasks at once, so they already
-// hold that sharing.
+// Every test file of a machine runs on one of its `cpus` permits, however many
+// Nx tasks run at once (packages/nx ADR 0030), so the tasks of a machine share
+// its CPUs. A task's measure is its work: the time of its test files, added
+// up. A machine takes its work over `cpus`, but no less than the floor of each
+// task, its work over `cpus - 1`: one `node --test` starts at most
+// os.availableParallelism() - 1 files at once. A task with `parallelism:
+// false` runs with no other task beside it, so it adds its floor. The wall
+// time of a task is no measure: it depends on the tasks that ran beside it.
 //
-// A task longer than the target, whose target is `node --test`, is split with
-// `--test-shard=i/k` into k pieces, each on a machine of its own: one nx
-// command cannot give a flag to one task only. The plan takes the fewest
-// machines that keep each within the target. When no plan within the cap does,
-// it takes the one whose longest machine is the shortest, so that the machines
-// finish together.
+// A task whose floor is longer than the target, whose target is `node --test`,
+// is split with `--test-shard=i/k` into k pieces, each on a machine of its own:
+// one nx command cannot give a flag to one task only. The plan takes the
+// fewest machines that keep each within the target. When no plan within the
+// cap does, it takes the one whose longest machine is the shortest, so that
+// the machines finish together.
+import { XMLParser } from 'fast-xml-parser';
 
 export interface Task {
   readonly project: string;
@@ -27,8 +30,8 @@ export interface Options {
   readonly target: number;
   /** The most machines a plan takes. */
   readonly machines: number;
-  /** The tasks that Nx runs at once on one machine (NX_PARALLEL). */
-  readonly parallel: number;
+  /** The CPUs of a test machine: the permits of its test files. */
+  readonly cpus: number;
 }
 
 export type Machine =
@@ -46,7 +49,8 @@ export type Machine =
 
 interface Weighed {
   readonly task: Task;
-  readonly duration: number;
+  /** The time of its test files, added up, in milliseconds. */
+  readonly work: number;
 }
 
 /**
@@ -64,19 +68,30 @@ export interface TraceEvent {
 }
 
 /**
- * The time of each project's test task, in milliseconds, from the newest run
- * that executed it. A run is the events of all its machines' profiles, so the
- * shards of one task add up. A result that came from the cache is no
- * measurement: the task of a run counts only when each of its events is a
- * 'success'.
+ * The Nx profiles of a run's machines, and their JUnit reports by the root of
+ * their project: one for each machine that ran it.
+ */
+export interface Run {
+  readonly events: readonly TraceEvent[];
+  readonly reports: ReadonlyMap<string, readonly string[]>;
+}
+
+/**
+ * The work of each project's test task, in milliseconds, from the newest run
+ * that executed it. A result that came from the cache is no measurement: the
+ * task of a run counts only when each of its events is a 'success'. The
+ * reports of its shards add up.
  */
 export function measured(
-  runs: readonly (readonly TraceEvent[])[],
+  runs: readonly Run[],
   target: string,
+  roots: ReadonlyMap<string, string>,
 ): Map<string, number> {
-  const newestFirst = runs.toSorted((a, b) => newest(b) - newest(a));
-  const durations = new Map<string, number>();
-  for (const events of newestFirst) {
+  const newestFirst = runs.toSorted(
+    (a, b) => newest(b.events) - newest(a.events),
+  );
+  const works = new Map<string, number>();
+  for (const { events, reports } of newestFirst) {
     const byProject = Map.groupBy(
       events.filter(
         (event) => event.ph === 'X' && event.args?.target?.target === target,
@@ -84,71 +99,101 @@ export function measured(
       (event) => event.args?.target?.project ?? '',
     );
     for (const [project, tasks] of byProject) {
+      const xml = reports.get(roots.get(project) ?? '') ?? [];
       if (
-        !durations.has(project) &&
+        !works.has(project) &&
+        xml.length > 0 &&
         tasks.every((event) => event.args?.status === 'success')
       ) {
-        durations.set(
+        works.set(
           project,
-          tasks.reduce((sum, event) => sum + (event.dur ?? 0), 0) / 1000,
+          xml.reduce((sum, report) => sum + work(report), 0),
         );
       }
     }
   }
-  return durations;
+  return works;
 }
 
 function newest(events: readonly TraceEvent[]) {
   return Math.max(...events.map((event) => event.ts));
 }
 
+// The <testsuite> elements of the top level of a report of `node --test`. The
+// preload of @zukhruf/nx/test puts each synchronous batch of a file's
+// top-level tests in a suite (packages/nx ADR 0026), and the batches of a file
+// run one after another, so they add up to the time of its files.
+const junit = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '',
+  isArray: (_tag, path) => path === 'testsuites.testsuite',
+});
+
+interface JUnitReport {
+  /** An empty `<testsuites/>` parses to ''. */
+  readonly testsuites?:
+    { readonly testsuite?: { readonly time?: string }[] } | '';
+}
+
+function work(report: string) {
+  const { testsuites }: JUnitReport = junit.parse(report);
+  const suites = (testsuites || {}).testsuite ?? [];
+  return suites.reduce((sum, { time }) => {
+    const seconds = Number(time);
+    if (time === undefined || !Number.isFinite(seconds)) {
+      throw new Error(`A top-level <testsuite> has no time: ${time}`);
+    }
+    return sum + seconds * 1000;
+  }, 0);
+}
+
 /**
- * The machines for the tasks. A task with no measurement counts as the
- * average of the measured ones, and as the target when nothing was measured.
+ * The machines for the tasks. A task with no measurement does the average
+ * work of the measured ones, and when nothing was measured, the work that
+ * takes the target on a machine of its own.
  */
 export function plan(
   tasks: readonly Task[],
-  durations: ReadonlyMap<string, number>,
+  works: ReadonlyMap<string, number>,
   options: Options,
 ): Machine[] {
   if (tasks.length === 0) {
     return [];
   }
-  const known = [...durations.values()];
+  const known = [...works.values()];
   const average =
     known.length === 0
-      ? options.target
-      : known.reduce((sum, duration) => sum + duration, 0) / known.length;
+      ? options.target * starts(options.cpus)
+      : known.reduce((sum, work) => sum + work, 0) / known.length;
   const weighed = tasks
     .map((task) => ({
       task,
-      duration: Math.round(durations.get(task.project) ?? average),
+      work: Math.round(works.get(task.project) ?? average),
     }))
     .toSorted(
-      (a, b) =>
-        b.duration - a.duration || a.task.project.localeCompare(b.task.project),
+      (a, b) => b.work - a.work || a.task.project.localeCompare(b.task.project),
     );
 
-  // A piece size cuts each longer node --test task into the fewest shards that
-  // keep its pieces within that size. The sizes at which some task takes one
-  // shard more give every distinct cut.
+  // A piece size cuts each node --test task whose floor is longer into the
+  // fewest shards that keep their floors within that size. The sizes at which
+  // some task takes one shard more give every distinct cut.
   const sizes = new Set([
     options.target,
-    ...weighed.flatMap(({ duration }) =>
+    ...weighed.flatMap(({ work }) =>
       Array.from({ length: options.machines }, (_, index) =>
-        Math.ceil(duration / (index + 1)),
+        Math.ceil(floor(work, options.cpus) / (index + 1)),
       ),
     ),
   ]);
   const candidates = [...sizes]
     .toSorted((a, b) => a - b)
     .flatMap((size) => {
-      const split = cut(weighed, size, options.machines);
+      const split = cut(weighed, size, options);
       const fewest = split.shards.length + (split.whole.length > 0 ? 1 : 0);
       return Array.from(
         { length: Math.max(0, options.machines - fewest + 1) },
         (_, n) => {
-          const machines = deal(split, fewest + n, options.parallel);
+          const machines = deal(split, fewest + n, options.cpus);
           return {
             machines,
             shards: split.shards.length,
@@ -181,17 +226,21 @@ export function plan(
   return best!.machines;
 }
 
-function cut(weighed: readonly Weighed[], size: number, machines: number) {
+function cut(
+  weighed: readonly Weighed[],
+  size: number,
+  { machines, cpus }: Options,
+) {
   const long = (entry: Weighed) =>
-    entry.task.shardable && entry.duration > size;
+    entry.task.shardable && floor(entry.work, cpus) > size;
   return {
-    shards: weighed.filter(long).flatMap(({ task, duration }) => {
-      const count = Math.min(Math.ceil(duration / size), machines);
+    shards: weighed.filter(long).flatMap(({ task, work }) => {
+      const count = Math.min(Math.ceil(floor(work, cpus) / size), machines);
       return Array.from({ length: count }, (_, index): Machine => ({
         kind: 'shard',
         project: task.project,
         shard: `${index + 1}/${count}`,
-        duration: duration / count,
+        duration: floor(work, cpus) / count,
       }));
     }),
     whole: weighed.filter((entry) => !long(entry)),
@@ -202,14 +251,14 @@ function cut(weighed: readonly Weighed[], size: number, machines: number) {
 function deal(
   { shards, whole }: ReturnType<typeof cut>,
   machines: number,
-  parallel: number,
+  cpus: number,
 ): Machine[] {
   const bins = Array.from(
     { length: machines - shards.length },
     (): Weighed[] => [],
   );
   for (const entry of whole) {
-    const after = bins.map((bin) => time([...bin, entry], parallel));
+    const after = bins.map((bin) => time([...bin, entry], cpus));
     bins[after.indexOf(Math.min(...after))]!.push(entry);
   }
   return [
@@ -219,20 +268,31 @@ function deal(
       .map((bin): Machine => ({
         kind: 'tasks',
         tasks: bin,
-        duration: time(bin, parallel),
+        duration: time(bin, cpus),
       })),
   ];
 }
 
-function time(bin: readonly Weighed[], parallel: number) {
+function time(bin: readonly Weighed[], cpus: number) {
   const alone = bin.filter(({ task }) => task.alone);
   const shared = bin.filter(({ task }) => !task.alone);
   return (
-    alone.reduce((sum, { duration }) => sum + duration, 0) +
+    alone.reduce((sum, { work }) => sum + floor(work, cpus), 0) +
     Math.max(
       0,
-      ...shared.map(({ duration }) => duration),
-      shared.reduce((sum, { duration }) => sum + duration, 0) / parallel,
+      ...shared.map(({ work }) => floor(work, cpus)),
+      shared.reduce((sum, { work }) => sum + work, 0) / cpus,
     )
   );
+}
+
+// The time of a task's work with every file it can start running at once.
+function floor(work: number, cpus: number) {
+  return work / starts(cpus);
+}
+
+// The files that one `node --test` starts at once: Node's default test
+// concurrency, os.availableParallelism() - 1 and at least 1.
+function starts(cpus: number) {
+  return Math.max(1, cpus - 1);
 }

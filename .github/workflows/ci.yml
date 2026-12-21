@@ -158,9 +158,10 @@ jobs:
             packages/**/test-results.xml
             apps/**/test-results.xml
 
-  # Deals the affected test tasks to the test machines by the time each took
-  # in the last green runs on main (tools/test-split). The workflow names no
-  # project: a project with no time yet counts as the average. It also tells
+  # Deals the affected test tasks to the test machines by the work of each,
+  # the time of its test files added up, in the last green runs on main
+  # (tools/test-split). The workflow names no project: a project with no
+  # measurement yet counts as the average. It also tells
   # the darwin job whether a platform:darwin project changed.
   plan:
     runs-on: ubuntu-latest
@@ -175,9 +176,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The task profiles of the last five green runs, one folder per run: the
-      # plan takes each task's time from the newest run that executed it
-      # instead of reading it from the cache. The test machines upload theirs as
+      # The task profiles and test results of the last five green runs, one
+      # folder per run: the plan takes each task's work from the newest run
+      # that executed it instead of reading it from the cache. The test machines upload theirs as
       # test-<machine>; a run from before the split ran the tests in the ci job,
       # which uploaded its profile under the action's default name, artifact.
       # Without them, every task counts as the target, and the plan still runs
@@ -221,13 +222,15 @@ jobs:
         wait: profiles
 
       # The same selection as the test targets that ci ran before the split.
+      # The test machines run on this runner's type, so its CPUs are theirs:
+      # the permits that their test files share (packages/nx ADR 0030).
       - name: Plan the test machines
         id: plan
         env:
           PROFILES: ${{ runner.temp }}/profiles
         run: |
           npx nx "$SELECTION" -t test --exclude='tag:platform:darwin' --graph=stdout |
-            node tools/test-split/src/main.ts --profiles "$PROFILES" --minutes 5 --machines 8 --parallel "$NX_PARALLEL" >> "$GITHUB_OUTPUT"
+            node tools/test-split/src/main.ts --profiles "$PROFILES" --minutes 5 --machines 12 --cpus "$(node -p 'os.availableParallelism()')" >> "$GITHUB_OUTPUT"
 
   # One machine for each entry of the plan. A failed machine leaves the others
   # running, so each reports its tests.
@@ -458,6 +461,7 @@ jobs:
             .nx/nx-profile.json
             packages/**/test-results.xml
             apps/**/test-results.xml
+            tools/**/test-results.xml
 
   # A project that drives a facility of macOS, such as launchd, runs all its
   # targets on a macOS runner (docs/adr/0005). The pattern selects every project

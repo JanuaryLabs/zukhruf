@@ -25,6 +25,7 @@ function taskGraph(projects: readonly Project[]) {
           project.name,
           {
             data: {
+              root: `packages/${project.name}`,
               targets: {
                 test: { options: { command: project.command ?? command } },
               },
@@ -51,31 +52,53 @@ function taskGraph(projects: readonly Project[]) {
   };
 }
 
-// A task event of an Nx profile: `at` orders the runs, `minutes` is its time.
-function event(
-  project: string,
-  minutes: number,
-  { at = 0, status = 'success' }: { at?: number; status?: string } = {},
-) {
-  return {
-    name: `${project}:test`,
-    ph: 'X',
-    ts: 1_795_000_000_000_000 + at * 3_600_000_000,
-    dur: minutes * 60_000_000,
-    pid: 1,
-    tid: 0,
-    args: { target: { project, target: 'test' }, status },
-  };
+// A test task that a machine of a run ran: `work` is the time of its test
+// files, added up, and `wall` the time of the task, in minutes; `at` orders
+// the runs.
+interface Ran {
+  readonly project: string;
+  readonly work: number;
+  readonly wall?: number;
+  readonly at?: number;
+  readonly status?: string;
 }
 
-// The files `<run>/<artifact>/.nx/nx-profile.json`, as gh run download lays
-// out the artifacts of each run.
-function profiles(runs: Record<string, Record<string, readonly unknown[]>>) {
+// A JUnit report of node --test with two test files, as the preload of
+// @zukhruf/nx/test nests each file's tests in a suite named by a blank.
+function report(minutes: number) {
+  const file = (seconds: number) =>
+    `\t<testsuite name=" " time="${seconds}" tests="1">\n\t\t<testsuite name="a > b" time="${seconds}" tests="1">\n\t\t\t<testcase name="c" time="${seconds}" classname=" .a > b"/>\n\t\t</testsuite>\n\t</testsuite>`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n${file(minutes * 20)}\n${file(minutes * 40)}\n\t<!-- tests 2 -->\n</testsuites>\n`;
+}
+
+// The files of the runs as gh run download lays out their artifacts: the Nx
+// profile `<run>/<artifact>/.nx/nx-profile.json` and the report
+// `<run>/<artifact>/packages/<project>/test-results.xml` of each task, which
+// Nx also restores from the cache.
+function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
   return Object.fromEntries(
-    Object.entries(runs).flatMap(([run, artifacts]) =>
-      Object.entries(artifacts).map(([artifact, events]) => [
-        `${run}/${artifact}/.nx/nx-profile.json`,
-        JSON.stringify(events),
+    Object.entries(runs).flatMap(([run, machines]) =>
+      Object.entries(machines).flatMap(([artifact, tasks]) => [
+        [
+          `${run}/${artifact}/.nx/nx-profile.json`,
+          JSON.stringify(
+            tasks.map(
+              ({ project, work, wall = work, at = 0, status = 'success' }) => ({
+                name: `${project}:test`,
+                ph: 'X',
+                ts: 1_795_000_000_000_000 + at * 3_600_000_000,
+                dur: wall * 60_000_000,
+                pid: 1,
+                tid: 0,
+                args: { target: { project, target: 'test' }, status },
+              }),
+            ),
+          ),
+        ],
+        ...tasks.map(({ project, work }) => [
+          `${run}/${artifact}/packages/${project}/test-results.xml`,
+          report(work),
+        ]),
       ]),
     ),
   );
@@ -84,7 +107,7 @@ function profiles(runs: Record<string, Record<string, readonly unknown[]>>) {
 async function split(
   graph: ReturnType<typeof taskGraph>,
   folder: string,
-  { minutes = 5, machines = 8, parallel = 1 } = {},
+  { minutes = 5, machines = 8, cpus = 1 } = {},
 ) {
   const { exitCode, stdout, stderr } = await new Command(
     process.execPath,
@@ -97,8 +120,8 @@ async function split(
       String(minutes),
       '--machines',
       String(machines),
-      '--parallel',
-      String(parallel),
+      '--cpus',
+      String(cpus),
     ],
     { env: process.env, clock: globalThis },
   ).run({ input: JSON.stringify(graph) });
@@ -161,8 +184,13 @@ void test.each(
     test(`a task longer than the target whose command runs ${row.runs} is ${row.include === sharded ? 'split with --test-shard, one shard on each machine' : 'kept whole'}`, async () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('test-split-', {
-        files: profiles({
-          '101': { 'test-1': [event('nx', 8), event('async', 1)] },
+        files: artifacts({
+          '101': {
+            'test-1': [
+              { project: 'nx', work: 8 },
+              { project: 'async', work: 1 },
+            ],
+          },
         }),
       });
 
@@ -183,9 +211,14 @@ void test.each(
 test('the plan takes the fewest machines that keep each within the target, and runs every task once', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
+    files: artifacts({
       '101': {
-        'test-1': [event('a', 4), event('b', 3), event('c', 2), event('d', 1)],
+        'test-1': [
+          { project: 'a', work: 4 },
+          { project: 'b', work: 3 },
+          { project: 'c', work: 2 },
+          { project: 'd', work: 1 },
+        ],
       },
     }),
   });
@@ -206,17 +239,90 @@ test('the plan takes the fewest machines that keep each within the target, and r
   });
 });
 
-test('a task that Nx runs alone adds its whole time to its machine', async () => {
-  // Arrange: 4 + max(1, 4 / 3) is over 5 minutes; beside the others it would fit.
+test('a machine of many tasks takes their work over its CPUs, not their wall time', async () => {
+  // Arrange: eight tasks of 3 minutes of work each, which took 1 minute of
+  // wall time beside each other. Their work over 4 CPUs is 6 minutes, over
+  // the target of 5; their wall time over 4 would be 2.
+  const projects = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
+    files: artifacts({
+      '101': {
+        'test-1': projects.map((project) => ({ project, work: 3, wall: 1 })),
+      },
+    }),
+  });
+
+  // Act
+  const plan = await split(
+    taskGraph(projects.map((name) => ({ name }))),
+    folder.path,
+    { cpus: 4 },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan, {
+    machines: 2,
+    include: [
+      { machine: 1, projects: 'p1,p3,p5,p7', shard: '' },
+      { machine: 2, projects: 'p2,p4,p6,p8', shard: '' },
+    ],
+  });
+});
+
+void test.each(
+  [
+    {
+      work: 14,
+      include: [{ machine: 1, projects: 'nx,async', shard: '' }],
+    },
+    {
+      work: 18,
+      include: [
+        { machine: 1, projects: 'nx', shard: '1/2' },
+        { machine: 2, projects: 'nx', shard: '2/2' },
+        { machine: 3, projects: 'async', shard: '' },
+      ],
+    },
+  ],
+  (row) =>
+    test(`a task of ${row.work} minutes of work takes no less than its work over 3 of 4 CPUs, as one node --test starts its files`, async () => {
+      // Arrange: 14 / 3 is within the target of 5, 18 / 3 is over it, though
+      // (18 + 1) / 4 would fit.
+      await using folder = await new TemporaryFiles().directory('test-split-', {
+        files: artifacts({
+          '101': {
+            'test-1': [
+              { project: 'nx', work: row.work },
+              { project: 'async', work: 1 },
+            ],
+          },
+        }),
+      });
+
+      // Act
+      const plan = await split(
+        taskGraph([{ name: 'nx' }, { name: 'async' }]),
+        folder.path,
+        { cpus: 4 },
+      );
+
+      // Assert
+      assert.deepStrictEqual(plan.include, row.include);
+    }),
+);
+
+test('a task that Nx runs alone adds its own time to its machine', async () => {
+  // Arrange: on 4 CPUs, 7.5 / 3 + 12 / 4 is over 5 minutes; beside the
+  // others, 19.5 / 4 would fit.
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
       '101': {
         'test-1': [
-          event('testing', 4),
-          event('a', 1),
-          event('b', 1),
-          event('c', 1),
-          event('d', 1),
+          { project: 'testing', work: 7.5 },
+          { project: 'a', work: 3 },
+          { project: 'b', work: 3 },
+          { project: 'c', work: 3 },
+          { project: 'd', work: 3 },
         ],
       },
     }),
@@ -232,7 +338,7 @@ test('a task that Nx runs alone adds its whole time to its machine', async () =>
       { name: 'd' },
     ]),
     folder.path,
-    { parallel: 3 },
+    { cpus: 4 },
   );
 
   // Assert
@@ -242,19 +348,20 @@ test('a task that Nx runs alone adds its whole time to its machine', async () =>
   ]);
 });
 
-test('the newest run that executed a task gives its time, a result from the cache is no measurement, and shards add up', async () => {
-  // Arrange: in the newest run nx came from the cache. Before it, nx ran in
-  // two shards of 4 minutes, and before that whole in 2 minutes.
+test('the newest run that executed a task gives its work, the reports of its shards add up, and a result from the cache is no measurement', async () => {
+  // Arrange: in the newest run nx came from the cache, with the report of an
+  // older run. Before it, nx ran in two shards of 4 minutes, and before that
+  // whole in 2 minutes.
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
+    files: artifacts({
       '103': {
-        'test-1': [event('nx', 0, { at: 3, status: 'local-cache' })],
+        'test-1': [{ project: 'nx', work: 30, at: 3, status: 'local-cache' }],
       },
       '102': {
-        'test-1': [event('nx', 4, { at: 2 })],
-        'test-2': [event('nx', 4, { at: 2 })],
+        'test-1': [{ project: 'nx', work: 4, at: 2 }],
+        'test-2': [{ project: 'nx', work: 4, at: 2 }],
       },
-      '101': { 'test-1': [event('nx', 2, { at: 1 })] },
+      '101': { 'test-1': [{ project: 'nx', work: 2, at: 1 }] },
     }),
   });
 
@@ -268,13 +375,18 @@ test('the newest run that executed a task gives its time, a result from the cach
   ]);
 });
 
-test('a task with no measurement counts as the average of the measured ones', async () => {
+test('a task with no measurement does the average work of the measured ones', async () => {
   // Arrange: new counts as 4 minutes, the average of 6 and 2, so it comes
   // before b; as 0 it would come after b, and as 6 or 7 it would need a third
   // machine.
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
-      '101': { 'test-1': [event('a', 6), event('b', 2)] },
+    files: artifacts({
+      '101': {
+        'test-1': [
+          { project: 'a', work: 6 },
+          { project: 'b', work: 2 },
+        ],
+      },
     }),
   });
 
@@ -292,7 +404,7 @@ test('a task with no measurement counts as the average of the measured ones', as
   ]);
 });
 
-test('with no earlier run, each task counts as the target and the plan takes every machine it may', async () => {
+test('with no earlier run, each task takes the target on a machine of its own, and the plan takes every machine it may', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('test-split-');
 
@@ -300,7 +412,7 @@ test('with no earlier run, each task counts as the target and the plan takes eve
   const plan = await split(
     taskGraph(['a', 'b', 'c', 'd', 'e'].map((name) => ({ name }))),
     join(folder.path, 'no-runs'),
-    { machines: 3 },
+    { machines: 3, cpus: 4 },
   );
 
   // Assert
@@ -314,8 +426,13 @@ test('when the shards would need more machines than allowed, each shard is large
   // Arrange: at 5 minutes nx needs four shards; with three machines and one
   // for async, it gets two.
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
-      '101': { 'test-1': [event('nx', 20), event('async', 1)] },
+    files: artifacts({
+      '101': {
+        'test-1': [
+          { project: 'nx', work: 20 },
+          { project: 'async', work: 1 },
+        ],
+      },
     }),
   });
 
@@ -345,89 +462,39 @@ test('with no affected test task there is no machine', async () => {
   assert.deepStrictEqual(plan, { machines: 0, include: [] });
 });
 
-test('when no plan within the cap meets the target, the plan whose longest machine is shortest wins, and runs every task once', async () => {
-  // Arrange: shaped like the profiles of main. Cutting nx in three, pool and
-  // mutex in two leaves one machine for the rest, at 13 minutes. Cutting nx,
-  // pool and mutex in two leaves two machines for the rest, and nx's shards of
-  // 6.6 minutes are the longest machines; no shard counts and machine count
-  // within the cap do better (an exhaustive search of 1 to 4 shards for each
-  // of the seven long tasks finds none).
-  const long: Record<string, number> = {
-    nx: 13.2,
-    pool: 8,
-    mutex: 7.1,
-    'sqlite-queue': 6.1,
-    testing: 5.4,
-    eslint: 4.9,
-    'git-hooks': 4.7,
-  };
-  const minutes = new Map([
-    ...Object.entries(long),
-    ...Array.from(
-      { length: 36 },
-      (_, index) => [`small-${index + 1}`, 0.2] as const,
-    ),
-  ]);
+test('when no plan within the cap meets the target, the plan whose longest machine is shortest wins', async () => {
+  // Arrange: on 4 CPUs nx's floor is 45 / 3 = 15 minutes, and a and b, which
+  // vitest runs, take 4 each alone and 24 / 4 = 6 together. Within 4
+  // machines, nx in three shards of 5 leaves one machine for a and b at 6;
+  // nx in two shards of 7.5 leaves one for each. Nothing fits 5.
   await using folder = await new TemporaryFiles().directory('test-split-', {
-    files: profiles({
+    files: artifacts({
       '101': {
-        'test-1': [...minutes].map(([project, time]) => event(project, time)),
+        'test-1': [
+          { project: 'nx', work: 45 },
+          { project: 'a', work: 12 },
+          { project: 'b', work: 12 },
+        ],
       },
     }),
   });
 
   // Act
   const plan = await split(
-    taskGraph(
-      [...minutes.keys()].map((name) => ({ name, alone: name === 'testing' })),
-    ),
+    taskGraph([
+      { name: 'nx' },
+      { name: 'a', command: 'vitest run' },
+      { name: 'b', command: 'vitest run' },
+    ]),
     folder.path,
-    { parallel: 3 },
+    { machines: 4, cpus: 4 },
   );
 
-  // Assert: a machine of shards takes one piece; a machine of tasks takes
-  // testing, which Nx runs alone, and then the longer of its longest other
-  // task and their total over 3.
-  const times = plan.include.map(({ projects, shard }) => {
-    const names = projects.split(',');
-    if (shard !== '') {
-      return minutes.get(projects)! / Number(shard.split('/')[1]);
-    }
-    const alone = names.filter((name) => name === 'testing');
-    const shared = names.filter((name) => name !== 'testing');
-    return (
-      alone.reduce((sum, name) => sum + minutes.get(name)!, 0) +
-      Math.max(
-        ...shared.map((name) => minutes.get(name)!),
-        shared.reduce((sum, name) => sum + minutes.get(name)!, 0) / 3,
-      )
-    );
-  });
-  const longest = Math.max(...times);
-  assert.equal(
-    Math.round(longest * 100) / 100,
-    6.6,
-    `longest machine ${longest} min: ${JSON.stringify(plan.include)}`,
-  );
-  const runs = Map.groupBy(
-    plan.include.flatMap(({ projects, shard }) =>
-      projects.split(',').map((project) => ({ project, shard })),
-    ),
-    ({ project }) => project,
-  );
-  assert.deepStrictEqual(
-    [...runs.keys()].toSorted(),
-    [...minutes.keys()].toSorted(),
-  );
-  for (const [project, entries] of runs) {
-    const shards = entries.map(({ shard }) => shard);
-    const count = shards[0] === '' ? 1 : Number(shards[0]!.split('/')[1]);
-    assert.deepStrictEqual(
-      shards,
-      count === 1
-        ? ['']
-        : Array.from({ length: count }, (_, index) => `${index + 1}/${count}`),
-      project,
-    );
-  }
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    { machine: 1, projects: 'nx', shard: '1/3' },
+    { machine: 2, projects: 'nx', shard: '2/3' },
+    { machine: 3, projects: 'nx', shard: '3/3' },
+    { machine: 4, projects: 'a,b', shard: '' },
+  ]);
 });
