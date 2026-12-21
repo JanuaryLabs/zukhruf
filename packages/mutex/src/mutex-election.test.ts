@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
+import { getTestContext } from 'node:test';
 import {
   setImmediate as afterPendingReactions,
   setTimeout as delay,
@@ -30,31 +30,11 @@ import { SocketStore } from './lock-stores/socket/index.ts';
 import { onUnixSockets } from './testing/on-unix-sockets.ts';
 import { settle } from './testing/timing.ts';
 
-const hearers = new AsyncLocalStorage<object>();
-
-// The process 'warning' events whose process.emitWarning ran in the scope,
-// or in a callback or promise started in it. The tests of a file run at the
-// same time (ADR 0026 of @zukhruf/nx), so the process's warnings also hold
-// those of the tests beside it, and a replaced process.emitWarning would take
-// theirs; process.emitWarning delivers on a nextTick armed in the context of
-// its caller, so the context names the emitter. A copy: docs/copied-code.md.
-const WarningsHeardHere = {
-  async run<T>(
-    listener: (warning: Error) => void,
-    scope: () => Promise<T>,
-  ): Promise<T> {
-    const here = {};
-    const heard = (warning: Error) => {
-      if (hearers.getStore() === here) listener(warning);
-    };
-    process.on('warning', heard);
-    try {
-      return await hearers.run(here, scope);
-    } finally {
-      process.off('warning', heard);
-    }
-  },
-};
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so the
+// process's 'warning' events also hold those of the tests beside it, and a
+// replaced process.emitWarning would take theirs. process.emitWarning
+// delivers on a nextTick armed in the context of its caller, so a test keeps
+// a warning only when getTestContext() is the test itself.
 
 /** Waits 1 s, 2 s, 4 s and so on, with no jitter. */
 const backoff = new Backoff({
@@ -377,33 +357,35 @@ describe('A store that fails', () => {
 });
 
 describe('The resign', () => {
-  test('a release that fails rejects the resign with that failure, once', async () => {
+  test('a release that fails rejects the resign with that failure, once', async (t) => {
     // Arrange: the store frees the key, then reports that its release failed.
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const store = testStore();
-        const failure = new Error(
-          'The store lost its connection while it released the key',
-        );
-        store.failNextRelease(failure);
-        const election = new MutexElection({
-          key: store.mutex.key('warehouse-writer'),
-          clock: globalThis,
-        });
-        const term = await election.campaign();
-        assert.ok(term);
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        // Act
-        const resigning = term.resign();
-
-        // Assert: a second give-up of the grant would reject with a SuppressedError, or warn.
-        await assert.rejects(resigning, (error) => error === failure);
-        await afterPendingReactions();
-        assert.deepEqual(warnings, []);
-      },
+    const store = testStore();
+    const failure = new Error(
+      'The store lost its connection while it released the key',
     );
+    store.failNextRelease(failure);
+    const election = new MutexElection({
+      key: store.mutex.key('warehouse-writer'),
+      clock: globalThis,
+    });
+    const term = await election.campaign();
+    assert.ok(term);
+
+    // Act
+    const resigning = term.resign();
+
+    // Assert: a second give-up of the grant would reject with a SuppressedError, or warn.
+    await assert.rejects(resigning, (error) => error === failure);
+    await afterPendingReactions();
+    assert.deepEqual(warnings, []);
   });
 
   test('a loss that comes while the term resigns does not reject the resign', async (t) => {
@@ -437,36 +419,38 @@ describe('The resign', () => {
   test('after a loss, a release that fails is a TermWarning of the election, with the failure in its cause', async (t) => {
     // Arrange
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const store = testStore();
-        const failure = new Error('The store could not end the lost session');
-        store.failNextRelease(failure);
-        const election = new MutexElection({
-          key: store.mutex.key('warehouse-writer'),
-          clock: globalThis,
-        });
-        const term = await election.campaign();
-        assert.ok(term);
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        // Act
-        store.loseLease();
-        await term.resign();
+    const store = testStore();
+    const failure = new Error('The store could not end the lost session');
+    store.failNextRelease(failure);
+    const election = new MutexElection({
+      key: store.mutex.key('warehouse-writer'),
+      clock: globalThis,
+    });
+    const term = await election.campaign();
+    assert.ok(term);
 
-        // Assert
-        await waitFor(() => assert.equal(warnings.length, 1), {
-          signal: t.signal,
-        });
-        const [warning] = warnings;
-        assert.ok(warning instanceof TermWarning);
-        assert.equal(warning.detail, 'election: warehouse-writer\nepoch: 1');
-        const { cause } = warning;
-        assert.ok(cause instanceof SuppressedError);
-        assert.equal(cause.error, failure);
-        assert.ok(cause.suppressed instanceof LeaseLostError);
-      },
-    );
+    // Act
+    store.loseLease();
+    await term.resign();
+
+    // Assert
+    await waitFor(() => assert.equal(warnings.length, 1), {
+      signal: t.signal,
+    });
+    const [warning] = warnings;
+    assert.ok(warning instanceof TermWarning);
+    assert.equal(warning.detail, 'election: warehouse-writer\nepoch: 1');
+    const { cause } = warning;
+    assert.ok(cause instanceof SuppressedError);
+    assert.equal(cause.error, failure);
+    assert.ok(cause.suppressed instanceof LeaseLostError);
   });
 });
 
@@ -527,35 +511,37 @@ describe('A leader selector over a key', () => {
   test('the election has the name of the key, and a failed campaign warns with it', async (t) => {
     // Arrange
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const store = testStore();
-        const failure = new Error('The lock server is down');
-        store.failNextTry(failure);
-        const election = new MutexElection({
-          key: store.mutex.key('datahub/warehouse-writer'),
-          clock: globalThis,
-        });
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        // Act
-        await using _selector = LeaderSelector.start(
-          election,
-          { takeLeadership: (_term, signal) => untilStopped(signal) },
-          { autoRequeue: { backoff, clock: createClock() } },
-        );
+    const store = testStore();
+    const failure = new Error('The lock server is down');
+    store.failNextTry(failure);
+    const election = new MutexElection({
+      key: store.mutex.key('datahub/warehouse-writer'),
+      clock: globalThis,
+    });
 
-        // Assert
-        assert.equal(election.name, 'datahub/warehouse-writer');
-        await waitFor(() => assert.equal(warnings.length, 1), {
-          signal: t.signal,
-        });
-        const [warning] = warnings;
-        assert.ok(warning instanceof LeaderSelectorWarning);
-        assert.equal(warning.detail, 'election: datahub/warehouse-writer');
-        assert.equal(warning.cause, failure);
-      },
+    // Act
+    await using _selector = LeaderSelector.start(
+      election,
+      { takeLeadership: (_term, signal) => untilStopped(signal) },
+      { autoRequeue: { backoff, clock: createClock() } },
     );
+
+    // Assert
+    assert.equal(election.name, 'datahub/warehouse-writer');
+    await waitFor(() => assert.equal(warnings.length, 1), {
+      signal: t.signal,
+    });
+    const [warning] = warnings;
+    assert.ok(warning instanceof LeaderSelectorWarning);
+    assert.equal(warning.detail, 'election: datahub/warehouse-writer');
+    assert.equal(warning.cause, failure);
   });
 
   test('with autoRequeue, a lost lease aborts the signal of the task with the loss, and the next round leads with a higher epoch', async (t) => {

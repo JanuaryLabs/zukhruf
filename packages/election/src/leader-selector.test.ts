@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { getTestContext } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -178,31 +178,11 @@ const writerElection = (directory: string) =>
     epochFile: 'writer.epoch',
   });
 
-const hearers = new AsyncLocalStorage<object>();
-
-// The process 'warning' events whose process.emitWarning ran in the scope,
-// or in a callback or promise started in it. The tests of a file run at the
-// same time (ADR 0026 of @zukhruf/nx), so the process's warnings also hold
-// those of the tests beside it, and a replaced process.emitWarning would take
-// theirs; process.emitWarning delivers on a nextTick armed in the context of
-// its caller, so the context names the emitter. A copy: docs/copied-code.md.
-const WarningsHeardHere = {
-  async run<T>(
-    listener: (warning: Error) => void,
-    scope: () => Promise<T>,
-  ): Promise<T> {
-    const here = {};
-    const heard = (warning: Error) => {
-      if (hearers.getStore() === here) listener(warning);
-    };
-    process.on('warning', heard);
-    try {
-      return await hearers.run(here, scope);
-    } finally {
-      process.off('warning', heard);
-    }
-  },
-};
+// The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so the
+// process's 'warning' events also hold those of the tests beside it, and a
+// replaced process.emitWarning would take theirs. process.emitWarning
+// delivers on a nextTick armed in the context of its caller, so a test keeps
+// a warning only when getTestContext() is the test itself.
 
 describe('A task that fails', () => {
   void test.each(both, ([name, options]) =>
@@ -645,77 +625,79 @@ describe('A campaign that fails', () => {
   test('with autoRequeue, it warns and waits the back-off of the failed campaigns since the last term', async (t) => {
     // Arrange: two campaigns fail, one wins, and the next fails again.
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const clock = createClock();
-        const [first, second, third] = [1, 2, 3].map(
-          (attempt) => new Error(`The backend is down (${attempt})`),
-        );
-        const election = new ScriptedElection(globalThis, {
-          tries: [first!, second!, 1n, third!, 2n],
-        });
-        const epochs: bigint[] = [];
-        await using _selector = LeaderSelector.start(
-          election,
-          {
-            takeLeadership: async (term, signal) => {
-              epochs.push(term.epoch);
-              if (epochs.length > 1) await untilStopped(signal);
-            },
-          },
-          { autoRequeue: { backoff, clock } },
-        );
-        const backsOff = async (campaigns: number, warned: number) =>
-          waitFor(
-            () => {
-              assert.equal(tries(election), campaigns);
-              assert.equal(warnings.length, warned);
-              assert.equal(clock.countTimers(), 1);
-            },
-            { signal: t.signal },
-          );
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        // Act and assert: 1 s after the first failure.
-        await backsOff(1, 1);
-        await clock.tickAsync(999);
-        assert.equal(tries(election), 1, 'No campaign before the back-off');
-        await clock.tickAsync(1);
-
-        // 2 s after the second failure in a row.
-        await backsOff(2, 2);
-        await clock.tickAsync(1999);
-        assert.equal(tries(election), 2, 'No campaign before the back-off');
-        await clock.tickAsync(1);
-
-        // The won term restarts the count: 1 s after the next failure.
-        await backsOff(4, 3);
-        assert.deepEqual(epochs, [1n]);
-        await clock.tickAsync(999);
-        assert.equal(tries(election), 4, 'No campaign before the back-off');
-        await clock.tickAsync(1);
-        await waitFor(() => assert.deepEqual(epochs, [1n, 2n]), {
-          signal: t.signal,
-        });
-
-        assert.deepEqual(
-          warnings.map((warning) =>
-            Object.assign({}, warning, {
-              message: warning.message,
-              cause: warning.cause,
-              isClass: warning instanceof LeaderSelectorWarning,
-            }),
-          ),
-          [first, second, third].map((failure) => ({
-            name: 'LeaderSelectorWarning',
-            code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
-            detail: 'election: scripted',
-            message: `The campaign failed, and the selector campaigns again: ${failure!.message}`,
-            cause: failure,
-            isClass: true,
-          })),
-        );
+    const clock = createClock();
+    const [first, second, third] = [1, 2, 3].map(
+      (attempt) => new Error(`The backend is down (${attempt})`),
+    );
+    const election = new ScriptedElection(globalThis, {
+      tries: [first!, second!, 1n, third!, 2n],
+    });
+    const epochs: bigint[] = [];
+    await using _selector = LeaderSelector.start(
+      election,
+      {
+        takeLeadership: async (term, signal) => {
+          epochs.push(term.epoch);
+          if (epochs.length > 1) await untilStopped(signal);
+        },
       },
+      { autoRequeue: { backoff, clock } },
+    );
+    const backsOff = async (campaigns: number, warned: number) =>
+      waitFor(
+        () => {
+          assert.equal(tries(election), campaigns);
+          assert.equal(warnings.length, warned);
+          assert.equal(clock.countTimers(), 1);
+        },
+        { signal: t.signal },
+      );
+
+    // Act and assert: 1 s after the first failure.
+    await backsOff(1, 1);
+    await clock.tickAsync(999);
+    assert.equal(tries(election), 1, 'No campaign before the back-off');
+    await clock.tickAsync(1);
+
+    // 2 s after the second failure in a row.
+    await backsOff(2, 2);
+    await clock.tickAsync(1999);
+    assert.equal(tries(election), 2, 'No campaign before the back-off');
+    await clock.tickAsync(1);
+
+    // The won term restarts the count: 1 s after the next failure.
+    await backsOff(4, 3);
+    assert.deepEqual(epochs, [1n]);
+    await clock.tickAsync(999);
+    assert.equal(tries(election), 4, 'No campaign before the back-off');
+    await clock.tickAsync(1);
+    await waitFor(() => assert.deepEqual(epochs, [1n, 2n]), {
+      signal: t.signal,
+    });
+
+    assert.deepEqual(
+      warnings.map((warning) =>
+        Object.assign({}, warning, {
+          message: warning.message,
+          cause: warning.cause,
+          isClass: warning instanceof LeaderSelectorWarning,
+        }),
+      ),
+      [first, second, third].map((failure) => ({
+        name: 'LeaderSelectorWarning',
+        code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
+        detail: 'election: scripted',
+        message: `The campaign failed, and the selector campaigns again: ${failure!.message}`,
+        cause: failure,
+        isClass: true,
+      })),
     );
   });
 
@@ -778,56 +760,58 @@ describe('A campaign that fails', () => {
   test('over a SQLite election, with autoRequeue, a failed campaign warns with the name of the election, waits the back-off, and campaigns again', async (t) => {
     // Arrange
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const clock = createClock();
-        await using directory = await new TemporaryFiles().directory(
-          'election-test-',
-        );
-        const file = join(directory.path, 'not-a-directory');
-        await writeFile(file, '');
-        const epochs: bigint[] = [];
-        await using _selector = LeaderSelector.start(
-          writerElection(join(file, 'writer')),
-          {
-            takeLeadership: async (term, signal) => {
-              epochs.push(term.epoch);
-              await untilStopped(signal);
-            },
-          },
-          { autoRequeue: { backoff, clock } },
-        );
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        await waitFor(
-          () => {
-            assert.equal(warnings.length, 1);
-            assert.equal(clock.countTimers(), 1);
-          },
-          { signal: t.signal },
-        );
-        const [warning] = warnings;
-        assert.ok(warning instanceof LeaderSelectorWarning);
-        assert.deepEqual(Object.assign({}, warning), {
-          name: 'LeaderSelectorWarning',
-          code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
-          detail: `election: ${join(file, 'writer', 'writer.lock')}`,
-        });
-        assert.ok(Error.isError(warning.cause));
-
-        // Act: the directory can be made now, and the back-off runs to its end.
-        await rm(file);
-        await clock.tickAsync(999);
-        assert.equal(clock.countTimers(), 1, 'No campaign before the back-off');
-        assert.deepEqual(epochs, []);
-        await clock.tickAsync(1);
-
-        // Assert
-        await waitFor(() => assert.deepEqual(epochs, [1n]), {
-          signal: t.signal,
-        });
-      },
+    const clock = createClock();
+    await using directory = await new TemporaryFiles().directory(
+      'election-test-',
     );
+    const file = join(directory.path, 'not-a-directory');
+    await writeFile(file, '');
+    const epochs: bigint[] = [];
+    await using _selector = LeaderSelector.start(
+      writerElection(join(file, 'writer')),
+      {
+        takeLeadership: async (term, signal) => {
+          epochs.push(term.epoch);
+          await untilStopped(signal);
+        },
+      },
+      { autoRequeue: { backoff, clock } },
+    );
+
+    await waitFor(
+      () => {
+        assert.equal(warnings.length, 1);
+        assert.equal(clock.countTimers(), 1);
+      },
+      { signal: t.signal },
+    );
+    const [warning] = warnings;
+    assert.ok(warning instanceof LeaderSelectorWarning);
+    assert.deepEqual(Object.assign({}, warning), {
+      name: 'LeaderSelectorWarning',
+      code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
+      detail: `election: ${join(file, 'writer', 'writer.lock')}`,
+    });
+    assert.ok(Error.isError(warning.cause));
+
+    // Act: the directory can be made now, and the back-off runs to its end.
+    await rm(file);
+    await clock.tickAsync(999);
+    assert.equal(clock.countTimers(), 1, 'No campaign before the back-off');
+    assert.deepEqual(epochs, []);
+    await clock.tickAsync(1);
+
+    // Assert
+    await waitFor(() => assert.deepEqual(epochs, [1n]), {
+      signal: t.signal,
+    });
   });
 });
 
@@ -1130,46 +1114,48 @@ describe('The state of the selector', () => {
   test('requeue returns false while a round campaigns, while it runs, and during the back-off', async (t) => {
     // Arrange: another candidate leads until the test pushes a won try.
     const warnings: Error[] = [];
-    await WarningsHeardHere.run(
-      (warning) => warnings.push(warning),
-      async () => {
-        const clock = createClock();
-        const answers: Array<bigint | 'busy' | Error> = ['busy'];
-        const election = new ScriptedElection(globalThis, { tries: answers });
-        let rounds = 0;
-        await using selector = LeaderSelector.start(
-          election,
-          {
-            takeLeadership: async (_term, signal) => {
-              rounds++;
-              if (rounds === 1) {
-                await aborted(signal);
-                return;
-              }
-              await untilStopped(signal);
-            },
-          },
-          { autoRequeue: { backoff, clock } },
-        );
+    const onWarning = (warning: Error) => {
+      if (getTestContext() === t) warnings.push(warning);
+    };
+    using listening = new DisposableStack();
+    process.on('warning', onWarning);
+    listening.defer(() => process.off('warning', onWarning));
 
-        // Act and assert
-        await waitFor(() => assert.ok(tries(election) > 1), {
-          signal: t.signal,
-        });
-        assert.equal(selector.requeue(), false, 'While it campaigns');
-        answers.push(1n);
-        await waitFor(() => assert.equal(rounds, 1), { signal: t.signal });
-        assert.equal(selector.requeue(), false, 'While the task runs');
-        answers.push(new Error('The backend is down'));
-        selector.interruptLeadership();
-        await waitFor(() => assert.equal(warnings.length, 1), {
-          signal: t.signal,
-        });
-        assert.equal(selector.requeue(), false, 'During the back-off');
-        answers.push(2n);
-        await clock.tickAsync(1000);
-        await waitFor(() => assert.equal(rounds, 2), { signal: t.signal });
+    const clock = createClock();
+    const answers: Array<bigint | 'busy' | Error> = ['busy'];
+    const election = new ScriptedElection(globalThis, { tries: answers });
+    let rounds = 0;
+    await using selector = LeaderSelector.start(
+      election,
+      {
+        takeLeadership: async (_term, signal) => {
+          rounds++;
+          if (rounds === 1) {
+            await aborted(signal);
+            return;
+          }
+          await untilStopped(signal);
+        },
       },
+      { autoRequeue: { backoff, clock } },
     );
+
+    // Act and assert
+    await waitFor(() => assert.ok(tries(election) > 1), {
+      signal: t.signal,
+    });
+    assert.equal(selector.requeue(), false, 'While it campaigns');
+    answers.push(1n);
+    await waitFor(() => assert.equal(rounds, 1), { signal: t.signal });
+    assert.equal(selector.requeue(), false, 'While the task runs');
+    answers.push(new Error('The backend is down'));
+    selector.interruptLeadership();
+    await waitFor(() => assert.equal(warnings.length, 1), {
+      signal: t.signal,
+    });
+    assert.equal(selector.requeue(), false, 'During the back-off');
+    answers.push(2n);
+    await clock.tickAsync(1000);
+    await waitFor(() => assert.equal(rounds, 2), { signal: t.signal });
   });
 });

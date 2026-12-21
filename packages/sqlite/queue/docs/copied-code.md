@@ -66,7 +66,7 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 
 ## Copied into `@zukhruf/election` and `@zukhruf/mutex`
 
-**`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.** This package no longer has them. Their source, `src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448), when the tests of the `PGBOSS_DEP_FETCH_SORT` warning, its only users, went with that warning ([ADR 0011](./adr/0011-fetch-and-work-take-no-sort-options.md)). The four copies stay in `@zukhruf/election` (backlog #6918) and `@zukhruf/mutex` (#7089), and their ledgers record them.
+**`WarningsHeardHere` and `hearers`, which give a test only the warnings of its own async context.** This package no longer has them. Their source, `src/testing/warnings-heard-here.ts` (a3df9bd7), was deleted on 2026-12-15 (#8448), when the tests of the `PGBOSS_DEP_FETCH_SORT` warning, its only users, went with that warning ([ADR 0011](./adr/0011-fetch-and-work-take-no-sort-options.md)). Their four copies in `@zukhruf/election` and `@zukhruf/mutex` are gone too (#9471): each test that used one ran its whole body in its scope, so each now keeps a warning only when `getTestContext()` of `node:test` is the test itself.
 
 ## The replacement of a function that the whole process shares, for one test
 
