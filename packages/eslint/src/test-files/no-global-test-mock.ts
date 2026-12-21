@@ -31,20 +31,21 @@ function isFileModuleMock(reference: unknown): boolean {
  * The `mock` export of node:test belongs to no test: what it patches stays
  * patched until someone calls `mock.restoreAll()`, and that call also restores
  * the mocks of every other test that runs at the same time. `t.mock` belongs to
- * the test, and node:test restores it when the test ends, also when an assert
- * fails first. The import is allowed only when every use of it is a
+ * the test, but only for an object the test made itself: zukhruf/no-monkey-patch
+ * refuses it on a shared object, which the tests beside it read. The import is
+ * allowed only when every use of it is a
  * `mock.module(...)` statement of the program (see `isFileModuleMock`).
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
-      description: 'Disallow the global mock of node:test; use t.mock',
+      description: 'Disallow the global mock of node:test',
     },
     schema: [],
     messages: {
       matched:
-        'Use t.mock (the TestContext of this test): node:test restores it when the test ends, also when an assert fails.',
+        "The mock of node:test belongs to no test: what it patches stays patched, and mock.restoreAll() also restores the mocks of the tests beside this one. Make the condition real (a real file, server or child process), or let the code take the dependency as an input. t.mock (the TestContext of this test) is for an object this test made itself. A fake of a shared object (an imported module, a global or a prototype) dispatches through the test's scope: getStore() of an AsyncLocalStorage that the test runs its Act in, or getTestContext() of node:test.",
     },
   },
   create(context) {
