@@ -19,9 +19,10 @@
 // have built yet.
 import { subscribe } from 'node:diagnostics_channel';
 import { once } from 'node:events';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { connect } from 'node:net';
-import { extname, join } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
@@ -94,6 +95,30 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
         }, grace)
         .unref(),
     );
+  });
+}
+
+// On Linux, the run names a file in ZUKHRUF_TEST_CPU in its project root, and
+// the process of each test file adds one line to it at its exit: the file, and
+// the CPU seconds of the process and of every child and grandchild it waited
+// for, which child_process does for each process it starts. /proc/self/stat
+// counts them in fields 14 to 17 (utime, stime, cutime, cstime; proc(5)) in
+// clock ticks, which Linux reports to user space at 100 a second (USER_HZ).
+// A process that a test starts does not write a line of its own: its CPU is
+// in the line of its test file.
+const cpuFile = process.env.ZUKHRUF_TEST_CPU;
+if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
+  delete process.env.ZUKHRUF_TEST_CPU;
+  const file = relative(dirname(cpuFile), process.argv[1] ?? '');
+  process.once('exit', () => {
+    const stat = readFileSync('/proc/self/stat', 'utf8');
+    // The second field is the name of the program in parentheses, which can
+    // hold spaces; the third field starts after its closing one.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const ticks = fields
+      .slice(14 - 3, 17 - 3 + 1)
+      .reduce((sum, field) => sum + Number(field), 0);
+    appendFileSync(cpuFile, `${JSON.stringify({ file, cpu: ticks / 100 })}\n`);
   });
 }
 

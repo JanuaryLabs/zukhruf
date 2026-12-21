@@ -87,7 +87,7 @@ test('a project that owns test files gets the test target with one glob for each
       command: `${runner(probe.path, 'packages/a')} --test-timeout=300000 ${reporters} --selection="eval/**/*.test.ts" --selection="src/**/*.test.{mts,ts}" {args}`,
       cwd: 'packages/a',
     },
-    outputs: ['{projectRoot}/test-results.xml'],
+    outputs: ['{projectRoot}/test-results.xml', '{projectRoot}/test-cpu.jsonl'],
     cache: true,
     inputs: testInputs,
     dependsOn: ['^build'],

@@ -164,7 +164,10 @@ export const createNodes: CreateNodes<TestOptions> = [
         const test: TargetConfiguration = {
           executor: 'nx:run-commands',
           options: { command, cwd: '{projectRoot}' },
-          outputs: ['{projectRoot}/test-results.xml'],
+          outputs: [
+            '{projectRoot}/test-results.xml',
+            '{projectRoot}/test-cpu.jsonl',
+          ],
           cache: true,
           inputs: [
             ...fileInputs(getNamedInputs(projectRoot, context)),

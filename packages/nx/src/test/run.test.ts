@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1048,3 +1048,112 @@ void test.each(
       assert.deepEqual(await started(ran), []);
     }),
 );
+
+// The lines of test-cpu.jsonl in `folder`, ordered by file.
+const cpuLines = async (folder: string) =>
+  (await readFile(join(folder, 'test-cpu.jsonl'), 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line): { file: string; cpu: number } => JSON.parse(line))
+    .toSorted((a, b) => a.file.localeCompare(b.file));
+
+// The variable that asks the runner for test-cpu.jsonl.
+const cpuReport = { ZUKHRUF_TEST_CPU_REPORT: '1' };
+
+const onlyLinux =
+  process.platform === 'linux'
+    ? false
+    : 'the runner reads CPU time from /proc/self/stat, which only Linux has';
+
+void test(
+  'on Linux, each test file adds a line to test-cpu.jsonl with its file and CPU seconds, which count the processes its tests started',
+  { skip: onlyLinux },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await mkdir(join(folder.path, 'src'));
+    // A child that keeps one CPU busy for 1.5 s; the lower bound of 0.75 s
+    // leaves room for a slow machine, and the test file alone takes far less.
+    await writeFile(
+      join(folder.path, 'src/busy.test.mjs'),
+      [
+        "import { spawnSync } from 'node:child_process';",
+        "import { test } from 'node:test';",
+        "test('busy', () => { spawnSync(process.execPath, ['-e', 'const end = Date.now() + 1500; while (Date.now() < end);']); });",
+        '',
+      ].join('\n'),
+    );
+    await writeFile(
+      join(folder.path, 'src/idle.test.mjs'),
+      "import { test } from 'node:test';\ntest('idle', () => {});\n",
+    );
+
+    const { end, lines } = await runIn(
+      folder.path,
+      ['--selection=src/**/*.test.mjs'],
+      t.signal,
+      cpuReport,
+    );
+
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    const [busy, idle, ...rest] = await cpuLines(folder.path);
+    assert.equal(busy?.file, join('src', 'busy.test.mjs'));
+    assert.equal(idle?.file, join('src', 'idle.test.mjs'));
+    assert.deepEqual(rest, []);
+    assert.ok((busy?.cpu ?? 0) >= 0.75, String(busy?.cpu));
+    assert.ok((idle?.cpu ?? Infinity) < (busy?.cpu ?? 0), String(idle?.cpu));
+  },
+);
+
+void test(
+  'on Linux, with --failed-first, test-cpu.jsonl holds the lines of the last pass of a run only',
+  { skip: onlyLinux },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await mkdir(join(folder.path, 'src'));
+    const ran = join(folder.path, 'ran');
+    const verdicts = join(folder.path, 'verdicts.json');
+    await writeFile(
+      join(folder.path, 'src/one.test.mjs'),
+      verdictTests(ran, verdicts, "test('a', verdict('a'));"),
+    );
+    await writeFile(
+      join(folder.path, 'src/two.test.mjs'),
+      verdictTests(ran, verdicts, "test('b', verdict('b'));"),
+    );
+    const words = [
+      `--failed-first=${join(folder.path, 'state/failed-first.json')}`,
+      '--selection=src/**/*.test.mjs',
+    ];
+    await writeFile(verdicts, JSON.stringify({ a: 'red' }));
+    await runIn(folder.path, words, t.signal, cpuReport);
+    await writeFile(verdicts, JSON.stringify({}));
+
+    const { end, lines } = await runIn(folder.path, words, t.signal, cpuReport);
+
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    assert.equal(summaries(lines), 2, lines.join('\n'));
+    assert.deepEqual(
+      (await cpuLines(folder.path)).map(({ file }) => file),
+      [join('src', 'one.test.mjs'), join('src', 'two.test.mjs')],
+    );
+  },
+);
+
+void test('a run that does not set ZUKHRUF_TEST_CPU_REPORT writes no test-cpu.jsonl', async (t) => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+  await mkdir(join(folder.path, 'src'));
+  await writeFile(
+    join(folder.path, 'src/one.test.mjs'),
+    "import { test } from 'node:test';\ntest('one', () => {});\n",
+  );
+
+  const { end, lines } = await runIn(
+    folder.path,
+    ['--selection=src/**/*.test.mjs'],
+    t.signal,
+    { ZUKHRUF_TEST_CPU_REPORT: undefined },
+  );
+
+  assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+  assert.deepEqual(await readdir(folder.path), ['src']);
+});
