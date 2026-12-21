@@ -78,12 +78,12 @@ httpInstrumentationMiddleware({ getRoute: () => wideEventRoute() });
 
 `serverPreset()` holds the plugin `level-from-status` ([ADR 0002](./docs/adr/0002-the-level-of-a-request-follows-its-http-status.md)):
 
-| Response                | Level                                       | Error on the event                           |
-| ----------------------- | ------------------------------------------- | -------------------------------------------- |
-| 5xx, returned or thrown | `error`, or `fatal` after a `log.fatal()`   | kept, with its stack                         |
-| 4xx, with an error      | `warn`, thrown or returned                  | kept: name, message, status, cause; no stack |
-| 4xx, with no error      | the level of the log calls (`info` if none) | none                                         |
-| 1xx to 3xx              | the level of the log calls                  | unchanged                                    |
+| Response                | Level                                       | Error on the event                  |
+| ----------------------- | ------------------------------------------- | ----------------------------------- |
+| 5xx, returned or thrown | `error`, or `fatal` after a `log.fatal()`   | kept, with its stack                |
+| 4xx, with an error      | `warn`, thrown or returned                  | kept, with its own fields; no stack |
+| 4xx, with no error      | the level of the log calls (`info` if none) | none                                |
+| 1xx to 3xx              | the level of the log calls                  | unchanged                           |
 
 A thrown 4xx and a returned 4xx after a logged error look the same to the rule: evlog's Hono middleware logs the error that `onError` handled with the same `log.error()` call. The rule runs only inside evlog's request pipeline. A wide event of `withWideEvent()` (method `INTERNAL`) is outside it: a unit of work answers no client, so a throw stays at `error` whatever status its error has ([ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md)). evlog runs no plugin on an event of a bare `log.info()`.
 
@@ -256,15 +256,15 @@ Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 u
 
 ## Who uses it
 
-| Consumer                                                      | How                                                                                                  | Record                            |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines             | #6701                             |
-| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                          | text2sql #6707                    |
-| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`; Sentry waits on #9226 | semantic-layer #9018              |
-| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                          | virtual-care #6713                |
-| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()` | #6702, #6704, #6714, #6715, #6703 |
-| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                       | agent-plugin #9019                |
+| Consumer                                                      | How                                                                                                             | Record                            |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines                        | #6701                             |
+| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                           | meddit #9017                      |
+| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                                     | text2sql #6707                    |
+| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`; `createSentryIssuesDrain()` next | semantic-layer #9519              |
+| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                                     | virtual-care #6713                |
+| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()`            | #6702, #6704, #6714, #6715, #6703 |
+| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                                  | agent-plugin #9019                |
 
 datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
