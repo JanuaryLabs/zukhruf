@@ -158,11 +158,12 @@ jobs:
             packages/**/test-results.xml
             apps/**/test-results.xml
 
-  # Deals the affected test tasks to the test machines by the work of each,
-  # the time of its test files added up, in the last green runs on main
-  # (tools/test-split). The workflow names no project: a project with no
-  # measurement yet counts as the average. It also tells
-  # the darwin job whether a platform:darwin project changed.
+  # Deals the affected test tasks to the test machines by the work of each, the
+  # time of its test files added up, and by their CPU seconds with the processes
+  # they started, in the last green runs on main (tools/test-split). The
+  # workflow names no project: a project with no measurement yet counts as the
+  # average. It also tells the darwin job whether a platform:darwin project
+  # changed.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -177,9 +178,10 @@ jobs:
           persist-credentials: false
 
       # The task profiles and test results of the last five green runs, one
-      # folder per run: the plan takes each task's work from the reports of
-      # the newest run that ran it or restored it from the cache, which holds
-      # the report of the CI run that made it. The test machines upload theirs
+      # folder per run: the plan takes each task's work and CPU seconds from the
+      # reports (test-results.xml and test-cpu.jsonl) of the newest run that
+      # ran it or restored it from the cache, which holds the reports of the CI
+      # run that made them. The test machines upload theirs
       # as test-<machine>; a run from before the split ran the tests in the ci
       # job, which uploaded its profile under the action's default name,
       # artifact. Without them, every task counts as the target, and the plan
