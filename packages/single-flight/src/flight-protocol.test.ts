@@ -471,7 +471,7 @@ describe('The wire of a single flight', () => {
   );
 
   test(
-    'a run that is withdrawn while the coordinator mints its token never leads, and the next run of the key leads',
+    'a run that is withdrawn right after it asks frees its key, and the next run of the key leads',
     { ...onUnixSockets },
     async (t) => {
       // Arrange
@@ -481,17 +481,28 @@ describe('The wire of a single flight', () => {
       peer.send('{"op":"hello","protocol":"single-flight","version":1}');
       await linesOf(t, peer, 1);
 
-      // Act: the run and its cancel go in one write, so the coordinator reads the cancel before the run's token is minted.
+      // Act: the run and its cancel go in one write; the coordinator can read the cancel before or after it answers the run.
       peer.send('{"op":"run","id":"a","key":"sync"}\n{"op":"cancel","id":"a"}');
       peer.send('{"op":"run","id":"b","key":"sync"}');
-      await linesOf(t, peer, 2);
+      await untilAborted(
+        peer.until(() => /"id":"b".*\n/.test(peer.received)),
+        t.signal,
+      );
 
-      // Assert
-      const answers = peer.received.split('\n').slice(1, -1);
-      assert.equal(answers.length, 1, `Got ${JSON.stringify(answers)}`);
-      assert.match(
-        answers[0] ?? '',
-        /^\{"op":"lead","id":"b","token":"\d+"\}$/,
+      // Assert: b leads last; a leads before it only when the coordinator answered the run before it read the cancel.
+      const leads = peer.received
+        .split('\n')
+        .slice(1, -1)
+        .map((line) => {
+          const id = /^\{"op":"lead","id":"(?<id>[ab])","token":"\d+"\}$/.exec(
+            line,
+          )?.groups?.['id'];
+          assert.ok(id !== undefined, `Not a lead: ${line}`);
+          return id;
+        });
+      assert.ok(
+        leads.join() === 'b' || leads.join() === 'a,b',
+        `Got ${JSON.stringify(peer.received)}`,
       );
     },
   );

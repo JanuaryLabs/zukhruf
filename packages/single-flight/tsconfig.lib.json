@@ -46,6 +46,9 @@
     },
     {
       "path": "../mutex/tsconfig.lib.json"
+    },
+    {
+      "path": "../json/tsconfig.lib.json"
     }
   ]
 }

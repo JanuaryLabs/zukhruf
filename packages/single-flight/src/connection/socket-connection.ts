@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
-import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 
 import { isErrno } from '@zukhruf/fs';
+import { JsonLinesDecoder } from '@zukhruf/json';
 import {
   type Connection,
   ConnectionClosedError,
@@ -17,7 +18,8 @@ import { leaveErrorsToClose } from './leave-errors-to-close.ts';
  * Newline-delimited JSON over a stream socket. A stream has no message
  * boundaries (writes arrive merged and split), so each message is one line
  * (see `jsonLine`). A line that is not JSON breaks the framing, so it closes
- * the connection; any JSON value goes to the listener, which checks it. Its
+ * the connection; an empty line is no message; any JSON value, `null` too,
+ * goes to the listener, which checks it. Its
  * `close` names the error of the socket, such as `ECONNRESET`, when one ended
  * it (rpc ADR 0007).
  */
@@ -33,22 +35,31 @@ export class SocketConnection<Outgoing>
     super();
     this.#socket = socket;
     this.#write = promisify<string, void>(socket.write).bind(socket);
-    // readline removes its own 'error' listener from the socket when the
-    // interface closes on the peer's FIN, so an error after that (e.g. a reset
-    // after the half-close) needs this listener of the socket's own.
+    // The socket's errors (e.g. EPIPE when the peer died, or a reset after the
+    // half-close) are left to its 'close'; Node's `Readable.toWeb()` listens
+    // for them only by its own internals.
     leaveErrorsToClose(socket);
-    const lines = createInterface({ input: socket, crlfDelay: Infinity });
-    lines.on('line', (line) => {
-      try {
-        this.emit('message', JSON.parse(line));
-      } catch {
-        this.#socket.destroy();
-      }
-    });
-    // readline re-emits the socket's errors (e.g. EPIPE when the peer died).
-    leaveErrorsToClose(lines);
+    void this.#read();
     // Every error of the socket comes before its 'close', and `errored` keeps it.
     socket.once('close', () => this.emit('close', socket.errored ?? undefined));
+  }
+
+  /**
+   * Gives each value to the listeners, `null` too. A line that is not JSON,
+   * or a listener that throws, destroys the socket with no error.
+   */
+  async #read(): Promise<void> {
+    // preventCancel: the pipe would destroy the socket with the SyntaxError of
+    // a bad line, and 'close' would name an error that is not the socket's.
+    const values = Readable.toWeb(this.#socket).pipeThrough(
+      new JsonLinesDecoder(),
+      { preventCancel: true },
+    );
+    try {
+      for await (const value of values) this.emit('message', value);
+    } catch {
+      this.#socket.destroy();
+    }
   }
 
   /**

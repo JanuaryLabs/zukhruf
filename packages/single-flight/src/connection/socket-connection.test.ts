@@ -71,24 +71,151 @@ describe('Socket connection', () => {
     const connection = new SocketConnection<{ n: number }>(socket);
     const closing = new Latch();
     connection.once('close', () => closing.open());
-    // Listens after the connection's own reader, so a newline seen here was read by the connection first.
-    let received = '';
-    const lineRead = Promise.withResolvers<void>();
-    socket.on('data', (chunk: Buffer) => {
-      received += chunk.toString();
-      if (received.includes('\n')) lineRead.resolve();
-    });
     const peer = await untilAborted(accepted.promise, t.signal);
 
     try {
       // Act
       peer.write('not json\n');
-      await untilAborted(lineRead.promise, t.signal);
+      // The connection reports that it closed.
+      await untilAborted(closing.wait(), t.signal);
 
       // Assert
       await assert.rejects(connection.send({ n: 1 }), ConnectionClosedError);
-      // The connection must report that it closed.
-      await untilAborted(closing.wait(), t.signal);
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
+
+  test('an empty line between two messages gives no message, and the connection stays open', async (t) => {
+    // Arrange: a connection whose peer the test writes for.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer((peer) => accepted.resolve(peer));
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<{ n: number }>(socket);
+    const messages: unknown[] = [];
+    const second = Promise.withResolvers<void>();
+    let closed = false;
+    connection.once('close', () => {
+      closed = true;
+      second.resolve();
+    });
+    connection.on('message', (message) => {
+      messages.push(message);
+      if (messages.length === 2) second.resolve();
+    });
+    const peer = await untilAborted(accepted.promise, t.signal);
+
+    try {
+      // Act
+      peer.write('{"n":1}\n\n \t\n{"n":2}\n');
+      await untilAborted(second.promise, t.signal);
+
+      // Assert
+      assert.deepEqual(messages, [{ n: 1 }, { n: 2 }]);
+      await connection.send({ n: 3 });
+      assert.equal(closed, false);
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
+
+  test('a null line is a message, and the message after it arrives', async (t) => {
+    // Arrange: a connection whose peer the test writes for.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer((peer) => accepted.resolve(peer));
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<{ n: number }>(socket);
+    const messages: unknown[] = [];
+    const second = Promise.withResolvers<void>();
+    let closed = false;
+    connection.once('close', () => {
+      closed = true;
+      second.resolve();
+    });
+    connection.on('message', (message) => {
+      messages.push(message);
+      if (messages.length === 2) second.resolve();
+    });
+    const peer = await untilAborted(accepted.promise, t.signal);
+
+    try {
+      // Act
+      peer.write('null\n{"n":1}\n');
+      await untilAborted(second.promise, t.signal);
+
+      // Assert
+      assert.deepEqual(messages, [null, { n: 1 }]);
+      assert.equal(closed, false);
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
+
+  test('a message cut across two writes of the peer arrives once, whole', async (t) => {
+    // Arrange: a connection whose peer the test writes for.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer((peer) => accepted.resolve(peer));
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<{ n: number }>(socket);
+    const messages: unknown[] = [];
+    const first = Promise.withResolvers<void>();
+    let closed = false;
+    connection.once('close', () => {
+      closed = true;
+      first.resolve();
+    });
+    connection.on('message', (message) => {
+      messages.push(message);
+      first.resolve();
+    });
+    // Listens after the connection's own reader, so a chunk seen here was read by the connection first.
+    const headRead = Promise.withResolvers<void>();
+    socket.once('data', () => headRead.resolve());
+    const peer = await untilAborted(accepted.promise, t.signal);
+    // A connection that closed at the head fails the assertions, not the peer's next write.
+    peer.on('error', () => {});
+
+    try {
+      // Act
+      peer.write('{"n":');
+      await untilAborted(headRead.promise, t.signal);
+      peer.write('1}\n');
+      await untilAborted(first.promise, t.signal);
+
+      // Assert
+      assert.deepEqual(messages, [{ n: 1 }]);
+      await connection.send({ n: 2 });
+      assert.equal(closed, false);
     } finally {
       peer.destroy();
       socket.destroy();

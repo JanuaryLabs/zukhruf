@@ -97,6 +97,7 @@ The test of an exhausted epoch in `coordinator/flight-coordinator.test.ts` is a 
 Only the import paths and the prefix of the Windows pipe differ.
 The test "a line that is not JSON closes the connection, and a send after it fails with ConnectionClosedError" is a copy too (backlog #4984). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
 The test "a message that JSON cannot encode throws its TypeError at the send, writes nothing, and the next message arrives" is a copy too (backlog #6336). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
+The tests "an empty line between two messages gives no message, and the connection stays open", "a null line is a message, and the message after it arrives" and "a message cut across two writes of the peer arrives once, whole" are copies too (backlog #9490). Only the prefix of the temporary folder and the prefix of the Windows pipe differ.
 
 **`lock-stores/socket/socket-supervision.test.ts` → `connection/socket-supervision.test.ts`, three tests.**
 The group "A process whose supervisor connects over a socket" runs the supervisor of `@zukhruf/rpc` over each package's own `SocketConnection` (backlog #4668). Only the prefix of the temporary folder and the prefix of the Windows pipe differ. The stand-in tests of the supervisor, and the test of a replacement connection that this package had (now "a replacement is ref'd while a hold is out"), are in `@zukhruf/rpc` now, with the supervisor (backlog #2520).
@@ -214,12 +215,8 @@ The paths are in `packages/single-flight/src`.
 - Same: a set of functions that end a wait. The waker takes the set, clears it, and calls each function.
 - Differs: the client has one set, and each release wakes `close`, which checks its condition again. `ParkedRuns` has one set for each key, with the party of each function, and one watch of the key lock for each set. A woken run or rejoin is decided again in the same step.
 
-**The read of one JSON line.**
-
-- Places: the `line` listener in the constructor of `SocketConnection` (`connection/socket-connection.ts`), and `parse` in `connection/handshake.ts`.
-- Same: `JSON.parse` of one line of the socket's newline-delimited JSON. The write side is in one place already: `jsonLine` (`connection/json-line.ts`).
-- Differs: a line that is not JSON. `SocketConnection` closes the connection, because the framing is broken ([ADR 0008](./adr/0008-a-connection-closes-only-when-its-framing-breaks.md)). `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer.
-- Both files are copies of the mutex files, and the mutex note records the same two places. Thus this code goes with the files to `@zukhruf/coordinator` (backlog #2496).
+**The read of one JSON line: no longer in two places.**
+Since backlog #9490, `SocketConnection` (`connection/socket-connection.ts`) reads the socket with `JsonLinesDecoder` of `@zukhruf/json`, as the mutex copy does, so `parse` in `connection/handshake.ts` is the one `JSON.parse` of a socket line left in this package. They differ in kind anyway: a line that is not JSON closes the connection, because the framing is broken ([ADR 0008](./adr/0008-a-connection-closes-only-when-its-framing-breaks.md)), but `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer. The write side is in one place: `jsonLine` (`connection/json-line.ts`). The handshake goes with its file to `@zukhruf/coordinator` (backlog #2496).
 
 **No longer in two places.**
 `FlightCoordinator` had two phases, `Coordinating` and `GraceWindow`, each with its own `rejoin` and its own registration of a flight. Since [ADR 0010](./adr/0010-a-leader-holds-a-kernel-lock-on-its-key-until-its-outcome-is-handed-over.md), the coordinator has no phases. `rejoin` is one method, and each new flight is registered in `#start`, for a run (`Party.lead`) and for a reassertion (`Party.resume`).

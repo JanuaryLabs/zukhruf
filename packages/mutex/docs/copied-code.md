@@ -40,11 +40,8 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 - Differs: only the comment. In `LockFileStore`, `createExclusive` writes the draft. In `TicketQueueFileStore`, `atomicWrite` writes it.
 - Not counted: `SqliteStore.longestSuffix` (`sqlite/sqlite-store.ts`) is `'-journal'.length`. It keeps the file names that published versions gave the keys, so it does not come from the files that the lock store makes.
 
-**The read of one JSON line.**
-
-- Places: the `line` listener in the constructor of `SocketConnection` (`socket/socket-connection.ts`), and `parse` in `socket/handshake.ts`.
-- Same: `JSON.parse` of one line of the socket's newline-delimited JSON. The write side is in one place already: `jsonLine` (`socket/json-line.ts`).
-- Differs: a line that is not JSON. `SocketConnection` closes the connection, because the framing is broken ([ADR 0017](./adr/0017-a-connection-closes-only-when-its-framing-breaks.md)). `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer.
+**The read of one JSON line: no longer in two places.**
+Since backlog #9490, `SocketConnection` (`socket/socket-connection.ts`) reads the socket with `JsonLinesDecoder` of `@zukhruf/json`, so `parse` in `socket/handshake.ts` is the one `JSON.parse` of a socket line left in this package. They differ in kind anyway: a line that is not JSON closes the connection, because the framing is broken ([ADR 0017](./adr/0017-a-connection-closes-only-when-its-framing-breaks.md)), but `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer. The write side is in one place: `jsonLine` (`socket/json-line.ts`).
 
 **The listeners that come off a session that goes back to its pool.**
 
