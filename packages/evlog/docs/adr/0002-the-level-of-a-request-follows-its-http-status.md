@@ -2,6 +2,8 @@
 
 Amended on 2026-12-17 (#6717) after the review of the package: any 4xx event at `error` becomes `warn`, thrown or returned, as Meddit's rule and the OpenTelemetry HTTP conventions say. An enricher cannot tell a thrown 4xx from a returned 4xx after a logged error: evlog's Hono middleware logs the error that `onError` handled with the same `log.error()` call. A 5xx raises the level to `error` and keeps a `fatal` event at `fatal`. A unit of work of `withWideEvent()` (method `INTERNAL`) is outside the rule: it answers no client, so a throw stays at `error` whatever status its error has (ADR 0005). The Decision below reads with these changes.
 
+Amended on 2026-12-21 by [ADR 0010](./0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md): on every 4xx the error keeps its own scalar fields and those of its causes, not only its name, message, status and cause; the stack is still removed.
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: the zukhruf session of 2026-12-17, from the OpenTelemetry HTTP conventions and Meddit's rule; Ezz on the change for text2sql ("Accept the breaks", 2026-12-17).
