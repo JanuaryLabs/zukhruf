@@ -1,5 +1,7 @@
 # A line that is not JSON destroys the stream, and an empty line gives no value
 
+Changed in part on 2026-12-21 (#9490) for "The values before it were given": the decoder pushes each value before the bad line, but the destroy drops each value that the reader has not read yet, because the async iterator of a `Readable` checks `destroyed` before it reads. A reader that keeps up gets them all. A Web stream drops its queue at `controller.error` the same way, so Deno's `JsonParseStream` behaves alike. The test `src/json-lines-decoder.test.ts` reads each value as it comes. Thus `DiskWalk` of `@zukhruf/model-discovery` keeps its own read: after a SIGKILL cuts the last line of its walker, each line before the cut must stand, and the decoder would drop up to its high-water mark of unread values.
+
 Status: Accepted 2026-12-21 (backlog #9490). Ezz approved the paper on 2026-12-21 ("Approve (Recommended)").
 
 Decision-makers: the zukhruf session of 2026-12-21 (JSON Lines count), from the leading tools below; Ezz ruled that the semantic-layer server tests take this rule too ("Strict, like the leaders (Recommended)").

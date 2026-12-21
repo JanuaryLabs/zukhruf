@@ -114,6 +114,7 @@
       "@zukhruf/git-hooks",
       "@zukhruf/incremental",
       "@zukhruf/journal",
+      "@zukhruf/json",
       "@zukhruf/keyring",
       "@zukhruf/launchd",
       "@zukhruf/lease",

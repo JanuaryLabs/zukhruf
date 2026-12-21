@@ -1,7 +1,10 @@
+import { compose } from 'node:stream';
+
+import { JsonLinesDecoder } from '@zukhruf/json';
+
 import { buildkitTrace } from './buildkit-trace.ts';
 import type * as EngineApi from './engine-api.ts';
 import { BuildFailedError, DockerEngineError } from './errors.ts';
-import { ndjson } from './ndjson.ts';
 
 /** The log of a step that a BuildFailedError keeps: its last 64 KiB, a bound of this package. */
 const LOG_LIMIT = 64 * 1024;
@@ -53,7 +56,7 @@ export async function readBuildProgress(
 ): Promise<EngineApi.ImageID> {
   const steps = new Map<string, Step>();
   let image: EngineApi.ImageID | undefined;
-  for await (const message of ndjson(chunks)) {
+  for await (const message of compose(chunks, new JsonLinesDecoder())) {
     if (!isBuildMessage(message)) continue;
     const text = message.errorDetail?.message ?? message.error;
     if (text !== undefined) {

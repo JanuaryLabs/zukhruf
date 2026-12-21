@@ -33,4 +33,4 @@ Docker chose a `Transform` for its events: `Readable.from()` of an async generat
 ## Confirmation
 
 - The probes of 2026-12-21, in the scratch folder of the session: `@discoveryjs/json-ext` 1.1.0 on Node.js 26.14.0 (`probe.mjs`, `probe2.mjs`).
-- The tests of the package, to come: each row of the README table "How a line is decoded", a destroy of a quiet source, and backpressure.
+- `src/json-lines-decoder.test.ts`, 15 tests: each row of the README table "How a line is decoded", a destroy of a quiet source under `pipeline()`, and backpressure on both sides. 12 mutations of the decoder in memory (write-test `mutate.mjs`), each caught by its test: parse only at the end, drop the pending part, `stream: false`, keep an empty or a whitespace line, no `_flush` decode, `decodeStrings: false`, wrap the `SyntaxError`, skip a bad line, a `_destroy` that never calls back, and a high-water mark of 1e9 on either side. The `\r\n` row has a test but no mutation: `JSON.parse` gives that behaviour, not the decoder.

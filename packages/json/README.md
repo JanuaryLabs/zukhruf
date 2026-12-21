@@ -1,7 +1,5 @@
 # @zukhruf/json
 
-> **Design for review.** This is the API on paper. No code exists yet (backlog #9490).
-
 Decode a stream of [JSON Lines](https://jsonlines.org/) into one JSON value for each line. A child process, a socket or an HTTP response gives bytes in chunks, and a chunk can end in the middle of a line or in the middle of a UTF-8 character. `JsonLinesDecoder` keeps the part of a line until the rest arrives, and gives each value as soon as its line is complete. A line that is not JSON stops the stream with the `SyntaxError` of `JSON.parse`.
 
 `JsonLinesDecoder` is a Node.js `Transform`. Its readable side is in object mode, so the caller reads it with `for await`, `pipeline()` and the operators of `Readable`, such as `find()` and `filter()`. It waits for a slow reader (backpressure), and a destroy of the source or of the decoder ends both at once.
@@ -76,12 +74,15 @@ for await (const event of events) handle(event);
 | ------------- | ------------------------------------------------------------------------------------------- |
 | `SyntaxError` | A line is not JSON. It is the error of `JSON.parse`, unchanged; its message quotes the text |
 
+The destroy drops the values that wait in the decoder and that the reader has not read yet, as a destroy of any Node.js stream does. A reader that keeps up gets each value before the bad line, and then the `SyntaxError`.
+
 ## What the package does not do
 
 - **It does not keep a line that is not JSON.** A protocol that reads a bad line as "absent" (the hello of the mutex socket) or as one failed request (`Coprocess`) decides that above the decoder ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
 - **It does not encode.** A writer writes `JSON.stringify(value) + '\n'`. That is one line, and the root ADR 0001 keeps a tiny helper copied.
 - **It does not parse one large JSON document in chunks.** `@discoveryjs/json-ext` `parseChunked()` does that.
 - **It does not read Server-Sent Events.** SSE frames an event with `data:` lines and a blank line, not one value for each line.
+- **It does not keep the values before a bad line for a slow reader.** The destroy drops each value that the reader has not read yet, as a Web stream does at `controller.error`. So `DiskWalk` of `@zukhruf/model-discovery`, which keeps every line before a last line that a SIGKILL cut, keeps its own read of `Process#lines()` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
 - **It does not limit the length of a line.** A source that never writes `\n` grows the pending part. No consumer needs a limit today; split2's `maxLength` is the precedent if one does.
 
 ## Who uses it
@@ -91,7 +92,6 @@ These are the copies that move to the package (count of 2026-12-21, backlog #949
 | Consumer                                                        | How                                                                                                       | Record                    |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------- |
 | `@zukhruf/docker` events and build progress                     | `JsonLinesDecoder` in place of its private `NdjsonDecoder` and `ndjson()` (`src/ndjson.ts`)               | #9490                     |
-| `@zukhruf/model-discovery` disk walk                            | in place of `Process#lines()` and `JSON.parse` (`DiskWalk#discover` in `src/disk-walk.ts`)                | #9490                     |
 | `@zukhruf/mutex` and `@zukhruf/single-flight` socket connection | in place of `readline` and `JSON.parse` (the constructor of `SocketConnection` in `socket-connection.ts`) | #9490, #2496              |
 | elt `@eltjs/eventkit` store                                     | in place of `Process#lines()` and `JSON.parse` (`eventkit-store.ts`)                                      | an item in elt            |
 | semantic-layer server tests                                     | in place of `readline` and `parsed()` (`apps/server/src/testing/server.ts`)                               | an item in semantic-layer |

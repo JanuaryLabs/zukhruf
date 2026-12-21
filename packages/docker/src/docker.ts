@@ -1,6 +1,7 @@
-import { type Readable, pipeline } from 'node:stream';
+import { type Readable, compose, pipeline } from 'node:stream';
 
 import type { WallClock } from '@zukhruf/async';
+import { JsonLinesDecoder } from '@zukhruf/json';
 
 import { negotiateApiVersion } from './api-version.ts';
 import { Containers } from './containers.ts';
@@ -14,7 +15,6 @@ import type * as EngineApi from './engine-api.ts';
 import { EngineClient } from './engine-client.ts';
 import { parseHost } from './host.ts';
 import { Images } from './images.ts';
-import { NdjsonDecoder, ndjson } from './ndjson.ts';
 import { Networks } from './networks.ts';
 import type { CancelOptions, Filters } from './options.ts';
 import { SshDialer } from './ssh-engine.ts';
@@ -141,7 +141,7 @@ export class Docker implements AsyncDisposable {
       query: { since, filters },
       signal,
     });
-    for await (const event of ndjson(response)) {
+    for await (const event of compose(response, new JsonLinesDecoder())) {
       if (isEventMessage(event)) yield event;
     }
   }
@@ -162,7 +162,7 @@ export class Docker implements AsyncDisposable {
       query: { since, filters },
       signal,
     });
-    const events = new NdjsonDecoder();
+    const events = new JsonLinesDecoder();
     // A destroy of either stream destroys the other, and the response's error goes to the events.
     pipeline(response, events, () => {});
     return events;

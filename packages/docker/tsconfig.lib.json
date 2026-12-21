@@ -25,6 +25,9 @@
     },
     {
       "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../json/tsconfig.lib.json"
     }
   ]
 }

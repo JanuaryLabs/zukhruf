@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/json": "^0.8.70",
     "@zukhruf/ssh": "^0.8.70",
     "modern-tar": "^0.8.6"
   },

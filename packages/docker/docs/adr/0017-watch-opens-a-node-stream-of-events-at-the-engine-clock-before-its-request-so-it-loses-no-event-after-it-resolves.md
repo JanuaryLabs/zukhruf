@@ -1,5 +1,7 @@
 # watch() opens a Node stream of events at the engine clock before its request, so it loses no event after it resolves
 
+Changed in part on 2026-12-21 (#9490) for the decoder: `NdjsonDecoder` moved to `@zukhruf/json` as `JsonLinesDecoder`, with the same code, because seven places in four repositories decode JSON Lines ([json ADR 0001](../../../json/docs/adr/0001-the-decoder-is-a-node-transform-with-an-object-mode-readable-side.md)). `watch()` still joins the response to the decoder with `pipeline()`. The async generator `ndjson()` is gone: `events()` and the progress readers iterate `compose(chunks, new JsonLinesDecoder())` of `node:stream`.
+
 Status: Accepted 2026-11-27 (backlog #6085).
 
 Decision-makers: the zukhruf session of the Docker events survey (2026-11-27), from the Moby source, the probes and the top performers in Confirmation. Ezz decided three splits on the first paper (2026-11-27):

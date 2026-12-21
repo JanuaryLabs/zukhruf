@@ -1,5 +1,8 @@
+import { compose } from 'node:stream';
+
+import { JsonLinesDecoder } from '@zukhruf/json';
+
 import { DockerEngineError } from './errors.ts';
-import { ndjson } from './ndjson.ts';
 
 /** One message of the progress of a pull, a push or a load. */
 interface ProgressMessage {
@@ -20,7 +23,7 @@ export async function readProgress(
   chunks: AsyncIterable<Uint8Array>,
   request: { method: string; path: string },
 ): Promise<void> {
-  for await (const message of ndjson(chunks)) {
+  for await (const message of compose(chunks, new JsonLinesDecoder())) {
     if (!isProgressMessage(message)) continue;
     const text = message.errorDetail?.message ?? message.error;
     if (text !== undefined) {
