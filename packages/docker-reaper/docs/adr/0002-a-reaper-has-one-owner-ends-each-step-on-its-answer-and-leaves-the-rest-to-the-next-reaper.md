@@ -9,11 +9,14 @@ Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit 
 1. A reaper waits for the end of the lease of its owner. It holds no lock and counts no holders, because an owner is one process.
 2. No call has a time limit. A removal is done when the engine says that the object is gone. A removal that fails is tried again at the next event of the object, else after a pause that doubles.
 3. The whole work of a reaper ends 10 minutes after its owner ended, with exit code 0, so that its restart policy does not start it again.
-4. Beside its own work and after it, never in front of it, a reaper removes the orphans of the engine: what has the labels of an owner that has no lease and no running reaper. It lists the objects first and then looks for each owner, so an owner that starts in between is seen. Only the answer "not found" proves that an owner is gone. An error of the engine counts as a living owner. It runs the undo steps of an orphan, and never removes one that did not run. A shared container, a keeper and a running lease are never orphans, whatever labels they have.
+4. Beside its own work and after it, never in front of it, a reaper removes the orphans of the engine: what has the labels of an owner that has no lease and no running reaper. It lists the objects first and then looks for each owner, so an owner that starts in between is seen. Only the answer "not found" proves that an owner is gone. An error of the engine counts as a living owner. The label of an owner has the number of the protocol of the package in its key, so a reaper never judges an owner of a form that it does not know.
+   - It tries an undo step of an orphan once, and keeps the step when that fails. Only the leftovers of its own owner make a reaper try again or stay. This replaces item 3 of [testing ADR 0032](../../../testing/docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md), where a reaper visits only the servers of its own run: a dead process has no later reaper of its own.
+   - A running shared container, keeper or lease is never an orphan, whatever labels it has. One that was created and never started is removed without force, a shared container only when its keeper is gone. No age is needed: `@zukhruf/docker-lease` takes a new container when its own is gone at the start.
+   - A stopped reaper whose owner has no lease is an orphan too. It goes once nothing of its owner is left.
 5. Its restart policy is `on-failure:3`. A reaper that a restart of the engine killed starts again and finds its owner gone. A reaper that cannot reach its engine ends after three tries.
-6. Before a reaper answers its owner, it proves through its mounted socket that it is on the engine that runs it. The owner tries the socket of its client and `/var/run/docker.sock`. When none fits, the call rejects with the result of each, and leaves no reaper. The owner gives no label and records no step before that answer.
-7. It removes containers with their anonymous volumes, then folders, networks, volumes and images. The undo steps run beside that, the steps of one container one after the other. So a step that hangs or a kind that fails costs only itself.
-8. A reaper that removed all removes itself. One that left something keeps its stopped container, whose log names each object and the last answer of the engine. The reaper that removes the leftovers removes that container.
+6. Before a reaper answers its owner, it proves through its mounted socket that it is on the engine that runs it. The owner tries `/var/run/docker.sock` first and then the socket of its client. It mounts the socket with `Mounts`, not `Binds`, which would make a folder at a missing path. The socket gives a reaper and a keeper all rights on the engine. When none fits, the call rejects with the result of each, and leaves no reaper. The owner gives no label and records no step before that answer.
+7. It removes containers with their anonymous volumes, then folders, networks, volumes and images. The undo steps run beside that, the steps of one container one after the other. The removal of volumes never takes a step that did not run. So a step that hangs or a kind that fails costs only itself.
+8. A reaper that removed all removes itself. One that left something of its owner, or got no answer to a list, keeps its stopped container. Its log names each object or call and the last answer of the engine.
 9. Its container stops with SIGKILL and never removes objects because its engine stops. It does not carry the label that it removes by, but a label of its own that names its owner. When it does not start or answer, the error names the step and its time. Its program is not in its command, because each list of containers returns the command: a script in it once made that list 11.6 MB. It reads times from the clock of the engine.
 
 ## Considered Options
@@ -24,11 +27,10 @@ Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit 
 
 ## Consequences
 
-- When a person removes a reaper by hand before it worked, its objects stay until another owner on that engine starts a reaper. A reaper that was killed starts again by its restart policy.
+- When a person removes, stops or kills the reaper of a dead process through Docker, its objects stay until another owner on that engine starts a reaper. A reaper whose process died starts again by its restart policy.
 - The policy brings a reaper back after a restart of the engine, although the docs of Docker say that `on-failure` does not. Two probes on Engine 29.10.1 did.
 
 ## To prove in the build
 
 - A create that the engine finishes after its owner was killed. Today five passes, 1 s apart, look for it, and 30 probe runs never needed one. The build finds out whether the engine still creates after the connection closed, and which event says so.
 - The restart policy with the real reaper, not with a plain container. The policy and the self-removal on Podman and socktainer.
-- A lease or a reaper that was created and never started. A reaper removes it without force. The age is open: 5 s in `@zukhruf/testing` and 30 s in the copy of `@zukhruf/docker` today. No age is needed when `@zukhruf/docker-lease` takes a new container after its start finds the first one gone.

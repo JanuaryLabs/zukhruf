@@ -12,8 +12,9 @@ When the first process of a process namespace ends, the kernel kills each proces
 
 1. Each container of an owner has a lease of its own. It runs in the process namespace of that lease (`PidMode: container:<lease>`) and has `AutoRemove`. Its end needs no reaper and no request, and it sees no other container. `container()` creates it and gives an object that owns container and lease, so the lease ends when the container ends or is disposed, and not only with the process.
 2. A container whose image must be the first process of its namespace, or that stops and starts again, takes `firstProcess: true`. It has no `AutoRemove`, and the reaper removes it.
-3. Each owner has a reaper from its first use, before the call resolves. When the reaper of a living owner goes away, the owner starts a new one at once.
-4. A lease that ended is the end of its owner, also when the process lives. Its containers end, the reaper removes the rest, and `signal` aborts with the reason.
+3. Each owner has a reaper from its first use, before the call resolves. When the reaper of a living owner is removed, or ends in a way that its restart policy does not repair, the owner starts a new one. It starts with the socket that worked. After three failures in a row, with a pause that doubles, the owner ends with the reason.
+4. When the lease of the owner ends, the owner ends, also when the process lives. Its containers end, the reaper removes the rest, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. The process needs a new owner. The owner also removes its leases by their ids as soon as the engine answers, because an engine with `live-restore` can keep them running after the connection was cut.
+5. When only the lease of one container ends, that container ends, and the `signal` of its object aborts.
 
 ## Considered Options
 
@@ -26,6 +27,7 @@ When the first process of a process namespace ends, the kernel kills each proces
 
 ## Consequences
 
+- What a process still creates with the labels of an owner that ended stays until a reaper of another owner runs.
 - Each container costs one more small container: 2.7 MiB, and about 10 MiB for its shim on the host.
 - `AutoRemove` takes the output and the exit code of a container with it. A caller that needs them attaches before the start, as `DockerTestbed` does today.
 - The process of a container is not process 1. `docker stop` ends a program with no SIGTERM handler at once, and `HostConfig.Init` has no effect.
@@ -37,4 +39,4 @@ Postgres, SQL Server, MySQL, MariaDB, ClickHouse and Docker in Docker, 3 runs ea
 
 ## When a connection is cut
 
-On a local socket only a restart of the engine cuts a connection. It ends the containers in each design, except with `live-restore`, which the engine of devbox has. Whether a lease ends when its owner dies while such a daemon is down is not probed. Over ssh:// a lost connection does it too.
+On a local socket only a restart of the engine cuts a connection. It ends the containers in each design, except with `live-restore`, which the engine of devbox has. Whether a lease ends there when its connection is cut, and when its owner dies while the daemon is down, is not probed. It is the first proof of the build. Over ssh:// a lost connection does it too.

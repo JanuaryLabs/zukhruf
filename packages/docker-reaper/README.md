@@ -78,7 +78,7 @@ await using server = await owner.reuse(
 );
 ```
 
-Each process that asks for the same body and the same idle time gets the same container. When the container does not answer, remove it: the next call creates a new one. It stays while one of them uses it, and goes `idle` milliseconds after the last one ended.
+Each process that asks for the same body and the same idle time gets the same container. When the container does not answer, remove it: the next call creates a new one. That ends it for its other users too. It stays while one of them uses it, and goes `idle` milliseconds after the last one ended.
 
 ## What happens underneath
 
@@ -90,7 +90,7 @@ Each process that asks for the same body and the same idle time gets the same co
 | `reuse()`                                 | Takes a lease that names the request, and only then finds or starts the keeper and the container in the keeper's namespace. In the other order the keeper could end between the look and the lease                                  |
 | The owner ends                            | The kernel ends its containers and the engine removes them. The reaper runs the steps and beside them removes containers, then folders, networks, volumes and images with the labels, then itself. The process does not wait for it |
 | Nobody uses a container                   | The keeper waits `idle`, gives up its name, looks once more for a user, and ends. The kernel ends the container with it                                                                                                             |
-| A reaper was removed, or could not finish | While the owner lives, it starts a new reaper at once. After its end, the next reaper on the engine, of any owner, runs its steps and removes its objects                                                                           |
+| A reaper was removed, or could not finish | While the owner lives, it starts a new reaper. After its end, the next reaper on the engine, of any owner, tries its steps once and removes its objects                                                                             |
 
 ## Measured
 
@@ -109,14 +109,18 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 
 ## Errors and limits
 
-- When the connection of the process to the engine is cut, its containers end, the reaper removes its other objects, and `signal` aborts with the reason.
+- When the connection of the process to the engine is cut, its containers end, the reaper removes its other objects, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. Make a new owner to go on.
 - An abort of `signal` in the options ends the wait of that caller only, and leaves no object without an owner. An error names the step that did not finish.
 - A disposal of an undo step whose command fails rejects and keeps the step, so the reaper tries it again.
 - The client `docker` must live longer than the owner. Nothing of the package keeps the process alive.
 - `HostConfig.Init` has no effect in the namespace of a lease. Inside the container, process 1 is the lease. The shell of the lease reaps the orphans: 1,000 of them left no zombie.
 - A reaper works for at most 10 minutes after its owner ended. What is left then belongs to the next reaper. No single call has a time limit.
-- A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. The reaper that removes the leftovers removes that container too.
+- A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. That container goes with the last leftover.
 - An image tag has no label, so `labels()` does not cover it.
+
+## What it needs first
+
+`@zukhruf/docker-lease` ends a lease with a request to the engine, so a disposal on an engine that does not answer would hang. It needs a way to give a lease up by closing its connection. Its code does that already for a call that failed. Backlog #9632.
 
 ## What the package does not do
 
@@ -166,7 +170,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   container(
     body: EngineApi.ContainerCreateRequest,
     options?: CancelOptions & { firstProcess?: boolean },
-  ): Promise<OwnedContainer>;
+  ): Promise<LeasedContainer>;
   /** Resolves when the reaper answered. */
   labels(options?: CancelOptions): Promise<Readonly<Record<string, string>>>;
   undoIn(
@@ -180,12 +184,12 @@ export class DockerOwner implements Lease, AsyncDisposable {
     body: EngineApi.ContainerCreateRequest,
     options: CancelOptions & { idle: number },
   ): Promise<SharedContainer>;
-  /** Ends the leases. Does not wait until the engine removed the objects. */
+  /** Gives the leases up. Does not wait for the engine. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** A created container of this process. Its disposal removes it and ends its lease. */
-export interface OwnedContainer extends AsyncDisposable {
+export interface LeasedContainer extends Lease, AsyncDisposable {
   readonly container: Container;
 }
 

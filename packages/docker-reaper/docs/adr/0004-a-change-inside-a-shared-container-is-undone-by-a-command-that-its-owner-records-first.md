@@ -10,8 +10,8 @@ A test process creates a database in a Postgres that it shares. When the process
 
 1. The owner records an undo step on the engine before it makes the change: a volume with the id of the container and the command.
 2. The reaper runs the command in the container, and removes the step when the command succeeded or the container is gone.
-3. A step whose command fails is tried again as ADR 0002 says. When it still fails, its volume stays, and the next reaper of any owner runs it. A step whose container is paused stays.
-4. A folder of the engine's host is a step too: a volume with its path. The reaper runs it after the containers of the owner are gone. It mounts the parent of the folder, which exists after a restart of the host, makes the content writable, and removes the folder. Not probed yet.
+3. A step whose command fails is tried again as ADR 0002 says. When it still fails, its volume stays, and the next reaper of any owner tries it once. A step whose container is paused stays.
+4. A folder of the engine's host is a step too: a volume with its path. The reaper runs it after the containers of the owner are gone. Docker adds no mount to a container that runs, so the reaper starts a helper of its own image with `AutoRemove` that mounts the parent of the folder, makes the content writable, and removes the folder. A parent that is gone counts as done. The disposal of the step does the same. Not probed yet.
 5. The package reads no meaning in the command. A credential stays in the environment of the container; the command reads it there, so no label holds it.
 
 ## Considered Options
