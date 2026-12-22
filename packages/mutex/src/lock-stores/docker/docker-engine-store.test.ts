@@ -118,7 +118,7 @@ test("a killed holder's key goes to the next waiter", async (t) => {
   holder.process.signal('SIGKILL');
   const token = await untilAborted(waiting, t.signal);
 
-  // Assert: the end of the attach of a killed holder ended its claim.
+  // Assert: the end of the connection of a killed holder ended its claim.
   const holding = holder.messages.find((message) => message.type === 'holding');
   assert.ok(token > BigInt(String(holding?.token)));
 });

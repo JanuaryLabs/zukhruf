@@ -499,7 +499,7 @@ class LockServerWarning extends Error {
 - [ADR 0023](./docs/adr/0023-a-postgres-waiter-is-cancelled-by-closing-its-session.md): a Postgres waiter is cancelled by closing its session.
 - [ADR 0024](./docs/adr/0024-a-sql-server-holder-check-reads-the-lock-view.md): a SQL Server holder check reads the lock view (superseded by ADR 0035).
 - [ADR 0025](./docs/adr/0025-a-mysql-family-lock-belongs-to-one-database.md): a MySQL-family lock belongs to one database.
-- [ADR 0026](./docs/adr/0026-a-docker-engine-key-is-a-named-container-that-lives-while-its-holder-attaches.md): a Docker engine key is a named container that lives while its holder attaches (superseded in part: the container is a lease of `@zukhruf/docker-lease`).
+- [ADR 0026](./docs/adr/0026-a-docker-engine-key-is-a-named-container-that-lives-while-its-holder-attaches.md): a Docker engine key is a named container that lives while its holder attaches (superseded in part: the container is a lease of `@zukhruf/docker-lease`, which the holder holds by an exec).
 - [ADR 0027](./docs/adr/0027-docker-engine-tokens-come-from-a-ladder-of-named-volumes.md): Docker engine tokens come from a ladder of named volumes (superseded in part by ADR 0028).
 - [ADR 0028](./docs/adr/0028-a-docker-engine-token-is-the-higher-of-the-engine-time-and-the-ladder.md): a Docker engine token is the higher of the engine time and the ladder.
 - [ADR 0029](./docs/adr/0029-a-docker-engine-store-marks-its-claims-and-rungs-with-the-labels-of-the-caller.md): a Docker engine store marks its claims and rungs with the labels of the caller.
