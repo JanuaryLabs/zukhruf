@@ -75,6 +75,9 @@
       "path": "./packages/docker-lease"
     },
     {
+      "path": "./packages/docker-reaper"
+    },
+    {
       "path": "./packages/sqlite/queue"
     },
     {

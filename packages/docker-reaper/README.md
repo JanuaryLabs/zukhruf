@@ -1,6 +1,6 @@
 # @zukhruf/docker-reaper
 
-> **Design, not built.** This folder is the API on paper, with no code and no `package.json`. It was written on 2026-12-22 for backlog #5785, and checked the same day against 1,221 earlier rulings, decisions, bugs and tests. Ezz approved the name and the build on 2026-12-22, and asked for containers that do not see each other. He also accepted that a live process loses its objects when its connection to the engine is cut, that `container()` returns the created container, and that a shared container ends with its last user, with no timer for now.
+> **In build, and private until the API below is whole.** This README is the API on paper; `src` has only what is built. The paper was written on 2026-12-22 for backlog #5785, and checked the same day against 1,221 earlier rulings, decisions, bugs and tests. Ezz approved the name and the build on 2026-12-22, and asked for containers that do not see each other. He also accepted that a live process loses its objects when its connection to the engine is cut, that `container()` returns the created container, and that a shared container ends with its last user, with no timer for now.
 
 Make sure that what a process creates on a Docker engine goes when the process ends, for any reason, SIGKILL too, and that a container which many processes share goes with its last user.
 

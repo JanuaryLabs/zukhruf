@@ -1,0 +1,7 @@
+{
+  "name": "docker-reaper",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/docker-reaper/src",
+  "projectType": "library",
+  "tags": ["layer:island", "std:base"]
+}
