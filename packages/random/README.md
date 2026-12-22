@@ -98,12 +98,13 @@ uv run --no-project --with numpy==2.5.4 python -I packages/random/src/fixtures/g
 
 ## Who uses each part
 
-| User                                                                                                      | Part                                                          | Place                                                                                      |
-| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| relevance-filtering eval, topic bootstrap                                                                 | `Generator.integers`, through the `randomIndex` of statistics | `topicBootstrap` of `packages/information-filtering/relevance-filtering/eval/bootstrap.ts` |
-| relevance-filtering eval, article weights                                                                 | `Generator.integers`                                          | `articleWeights` of `packages/information-filtering/relevance-filtering/eval/bootstrap.ts` |
-| relevance-filtering eval, random labels                                                                   | `Generator.integers`                                          | `randomLabels` of `packages/information-filtering/relevance-filtering/eval/daily.ts`       |
-| zukhruf `@zukhruf/evals`, the resamples of `compareRuns` and `decideRuns`, one generator for each verdict | `defaultRng`, `Generator.integers`                            | `seededComparison` in `packages/evals/src/ranking/paired-runs.ts`                          |
+| User                                                                                                           | Part                                                          | Place                                                                                      |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| relevance-filtering eval, topic bootstrap                                                                      | `Generator.integers`, through the `randomIndex` of statistics | `topicBootstrap` of `packages/information-filtering/relevance-filtering/eval/bootstrap.ts` |
+| relevance-filtering eval, article weights                                                                      | `Generator.integers`                                          | `articleWeights` of `packages/information-filtering/relevance-filtering/eval/bootstrap.ts` |
+| relevance-filtering eval, random labels                                                                        | `Generator.integers`                                          | `randomLabels` of `packages/information-filtering/relevance-filtering/eval/daily.ts`       |
+| zukhruf `@zukhruf/evals`, the resamples of `compareRuns` and `decideRuns`, one generator for each verdict      | `defaultRng`, `Generator.integers`                            | `seededComparison` in `packages/evals/src/ranking/paired-runs.ts`                          |
+| semantic-layer proposal-chunks eval, the resamples of `PairedPermutation` of `@zukhruf/statistics` (seed 4799) | `defaultRng`, `Generator.integers`                            | `packages/warehouse/eval/proposal-chunks/score.ts`                                         |
 
 `@zukhruf/statistics` does not depend on this package. Its `IidBootstrap` takes a `randomIndex` function, and each user gives `(n) => generator.integers(0, n, 1)[0]`.
 
