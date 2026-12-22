@@ -8,13 +8,15 @@ import { CancelOptions } from '@zukhruf/docker';
 import { Docker } from '@zukhruf/docker';
 import { Lease } from '@zukhruf/lease';
 import { LeaseLostError } from '@zukhruf/lease';
-import type { OwnedContainer } from '@zukhruf/docker';
 
 // @public
 export class DockerLease implements Lease, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
-    constructor(container: OwnedContainer, ended: AbortSignal, subject: string);
+    // Warning: (ae-forgotten-export) The symbol "HeldContainer" needs to be exported by the entry point index.d.ts
+    constructor(container: HeldContainer, subject: string);
+    abandon(): void;
     get id(): string;
+    isHeld(options?: CancelOptions): Promise<boolean>;
     get signal(): AbortSignal;
 }
 
@@ -23,6 +25,7 @@ export class DockerLeases {
     constructor(input: DockerLeasesOptions);
     acquire(name: string, options?: CancelOptions): Promise<DockerLease>;
     hold(options?: CancelOptions): Promise<DockerLease>;
+    isHeld(name: string, options?: CancelOptions): Promise<boolean>;
     released(name: string, options?: CancelOptions): Promise<void>;
     tryAcquire(name: string, options?: CancelOptions): Promise<DockerLease | undefined>;
 }
