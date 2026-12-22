@@ -83,7 +83,7 @@ An error that Postgres sent: `PostgresError`, with its five-character `sqlState`
 _Avoid_: Code (the drivers' field name; Postgres says SQLSTATE), database error
 
 **Error kind**:
-A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError` and `SqlServerPermissionDeniedError` are our own words: Prisma has no kind for them. `SqlServerAuthenticationFailedError` takes Prisma's 18456 and the numbers of a refused login that name the reason: 18470, 18486, 18487 and 18488. A number with no kind gives the base class.
+A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError`, `SqlServerPermissionDeniedError` and `SqlServerCheckConstraintViolationError` are our own words: Prisma has no kind for them. `SqlServerAuthenticationFailedError` takes Prisma's 18456 and the numbers of a refused login that name the reason: 18470, 18486, 18487 and 18488. A number with no kind gives the base class.
 _Avoid_: Error code, error type, category
 
 **Transient**:
