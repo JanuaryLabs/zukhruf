@@ -46,6 +46,9 @@ export class DockerLeaseWarning extends Error {
     readonly detail: string;
 }
 
+// @public
+export const LEASE_STATE_SCRIPT: string;
+
 export { LeaseLostError }
 
 // @public

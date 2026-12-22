@@ -66,6 +66,17 @@ process.once('SIGTERM', () => lease.abandon());
 await leases.isHeld('example-migrate');
 ```
 
+## Judge a lease from a shell script
+
+A script in a container cannot import this package. `LEASE_STATE_SCRIPT` is the same rule as a function of the POSIX shell, for a script that has the Docker CLI.
+
+```ts
+const script = `${LEASE_STATE_SCRIPT}
+lease_state "$1"`;
+```
+
+`lease_state <id>` writes `living`, `dead` or `ended`. A `dead` lease runs with no living owner, so only its removal ends it. When the engine does not tell, the function writes nothing and fails. Do not read that as the end of an owner.
+
 ## Wait for the end of a lease
 
 `released()` waits for the end of the lease that has the name now, and does not take the name. With no such lease, it ends at once.
@@ -97,7 +108,7 @@ The first process of the container stays `sh` and does not become `cat`, because
 
 | Error                | When                                                                                                                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LeaseLostError`     | The reason of `lease.signal`: the lease ended before its disposal. It is the class of `@zukhruf/lease`                                                                                        |
+| `LeaseLostError`     | The reason of `lease.signal`: the lease ended before its owner gave it up. It is the class of `@zukhruf/lease`                                                                                |
 | `ImageNotFoundError` | The engine does not have `image`. The package never pulls. It is the class of `@zukhruf/docker`; pull the image and retry                                                                     |
 | `NameTakenError`     | The name belongs to a container that is no lease. No wait frees it, and the package does not touch that container. `takenName` and `container` tell which                                     |
 | `Error`              | The image has no `cat`, `head`, `timeout` or `mkfifo`: the message names the image. With no `sh`, the engine refuses the start with a `DockerEngineError` that names `sh`                     |
@@ -122,12 +133,12 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 
 ## Who uses it
 
-| Consumer                        | How                                                                                                                                                     | Record              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                                            | #8564, #3147, #6210 |
-| `@zukhruf/testing`              | The process lease of a shared server and the creator lease of a reaper; the reaper's script takes its sweep lease by the same rules                     | #8564               |
-| The reaper package (planned)    | A lease for each process, one for each of its containers, which runs in the process namespace of that lease, and one for each use of a shared container | #5785               |
-| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                                               | deepagents #9620    |
+| Consumer                        | How                                                                                                                                                                                             | Record              |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                                                                                    | #8564, #3147, #6210 |
+| `@zukhruf/testing`              | The process lease of a shared server and the creator lease of a reaper, and the build lease of `DockerTestbed.image()` (`acquire`); the reaper's script takes its sweep lease by the same rules | #8564, #9656        |
+| The reaper package (planned)    | A lease for each process, one for each of its containers, which runs in the process namespace of that lease, and one for each use of a shared container                                         | #5785               |
+| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                                                                                       | deepagents #9620    |
 
 ## The same concepts in other systems
 
@@ -168,8 +179,8 @@ export class DockerLease implements Lease, AsyncDisposable {
   readonly id: string;
   /** Aborts once with LeaseLostError when the lease ends before its owner gave it up. */
   readonly signal: AbortSignal;
-  /** Gives the lease up by closing its connection: no request and no wait. A disposal after it does nothing more. */
   isHeld(options?: CancelOptions): Promise<boolean>;
+  /** Gives the lease up by closing its connection: no request and no wait. A disposal after it does nothing more. */
   abandon(): void;
   /** Closes the connection, removes the container, and waits until it is gone. */
   [Symbol.asyncDispose](): Promise<void>;
@@ -188,15 +199,18 @@ export class DockerLeaseWarning extends Error {
 }
 
 export { LeaseLostError } from '@zukhruf/lease';
+
+/** The shell function `lease_state <id>`, which writes `living`, `dead` or `ended`. */
+export const LEASE_STATE_SCRIPT: string;
 ```
 
 `signal` of the options ends a wait, not a lease that was given. `@zukhruf/docker` gets one new method for this package, `container.rename(name)`, the request `POST /containers/{id}/rename` of the Engine API. A taken name rejects with its `NameConflictError`.
 
 ## Now, later, never
 
-| Now                                                                     | Later              | Never                                                                                      |
-| ----------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `hold`, `acquire`, `tryAcquire`, `released`, `abandon`, the loss signal | Nothing is planned | Fencing tokens, order of arrival, permits, a time to live, pulls, cleanup of other objects |
+| Now                                                                                                     | Later              | Never                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------ |
+| `hold`, `acquire`, `tryAcquire`, `released`, `isHeld`, `abandon`, the loss signal, the rule for scripts | Nothing is planned | Fencing tokens, order of arrival, permits, a time to live, pulls, cleanup of other objects |
 
 ## Documentation
 
