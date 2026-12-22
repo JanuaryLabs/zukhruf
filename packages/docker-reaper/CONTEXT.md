@@ -17,7 +17,7 @@ An object whose owner has no lease any more.
 _Avoid_: leak
 
 **Undo step**:
-A command that a reaper runs in a container when the owner ended before it undid its own change.
+What a reaper does when the owner ended before it undid its own change: it runs a command in a container, or removes a folder of the engine's host. It is recorded on the engine before the change.
 _Avoid_: record, finalizer
 
 **Shared container**:

@@ -1,30 +1,40 @@
 # The kernel ends the containers of an owner, and a reaper removes only the rest
 
-Status: Proposed 2026-12-22 (backlog #5785).
+Status: Accepted 2026-12-22 (backlog #5785). Not built.
 
-Decision-makers: the session of 2026-12-22, from the probes below. The owner ruled on 2026-11-18 that a lifetime ends when a connection closes, never by a timer.
+Decision-makers: the session of 2026-12-22, from the probes below. Ezz decided on 2026-12-22 that containers of one process do not see each other ("keep it strict"), that a live process may lose its objects when its connection is cut ("Yes, fail with the reason"), and that `container()` returns the created container. The owner ruled on 2026-11-18 that a lifetime ends when a connection closes, never by a timer.
 
 Today each test process has a reaper: a container with the Docker CLI that lists and removes the objects of the process. Under load its calls are slow. On 2026-12-22, 907 of 913 stopped reapers on devbox had a call that hit the limit of 10 s, and 23 tests of one gate failed for that reason.
 
-When the first process of a process namespace ends, the kernel kills each process in it. An owner has a lease, a container whose first process ends with the owner (`@zukhruf/docker-lease`).
+When the first process of a process namespace ends, the kernel kills each process in it. A lease is a container whose first process ends with the process that holds it (`@zukhruf/docker-lease`).
 
 ## Decision
 
-1. A container of an owner runs in the process namespace of the owner's lease (`PidMode: container:<lease>`) and has `AutoRemove`. Its end needs no reaper and no request.
-2. A container whose image must be the first process of its namespace takes `firstProcess: true`, and the reaper removes it.
-3. An owner starts a reaper only when it needs one: for labels, or for an undo step.
+1. Each container of an owner has a lease of its own. It runs in the process namespace of that lease (`PidMode: container:<lease>`) and has `AutoRemove`. Its end needs no reaper and no request, and it sees no other container. `container()` creates it and gives an object that owns container and lease, so the lease ends when the container ends or is disposed, and not only with the process.
+2. A container whose image must be the first process of its namespace, or that stops and starts again, takes `firstProcess: true`. It has no `AutoRemove`, and the reaper removes it.
+3. Each owner has a reaper from its first use, before the call resolves. When the reaper of a living owner goes away, the owner starts a new one at once.
+4. A lease that ended is the end of its owner, also when the process lives. Its containers end, the reaper removes the rest, and `signal` aborts with the reason.
 
 ## Considered Options
 
+- **Keep the objects of a live process whose connection was cut, as today** ([testing ADR 0022](../../../testing/docs/adr/0022-a-reaper-starts-again-after-a-restart-of-its-engine-and-removes-itself-at-its-end.md)). The reaper must then end the containers with requests again, and wait for some time to tell a cut from a death.
 - **A reaper for every container, as today and as Ryuk of Testcontainers does.** Each end is a set of requests to an engine that can be slow at that moment.
-- **The shared namespace with no way out.** Images with s6 or systemd do not start in it.
-- **The shared namespace only when the caller asks.** The default would keep the reaper busy. Kubernetes and Podman have it off by default, because containers of different trust share a pod; the containers of one test process have one trust.
+- **One lease for all containers of the owner.** One lease container less for each container, and 10 Postgres started in 173 to 209 ms in place of 279 to 307 ms. But one container can then signal another and read its environment. Ezz refused it as the default.
+- **The namespace of a lease with no way out.** Images with s6 or systemd do not start in it.
+- **The namespace of a lease only when the caller asks.** The default would keep the reaper busy. Kubernetes and Podman share a namespace only on request, because containers of different trust share a pod. Here a container shares it with its lease alone.
+- **A reaper only for an owner that needs labels, a step or a folder.** It saves about 0.3 s for each process. But a process that is killed between a create and a start then leaves a container until somebody runs again, and Ezz ruled on 2026-11-18 that the cleanup never depends on a later run.
 
 ## Consequences
 
-- Containers of one owner see each other's processes. The README says what one can do to another.
-- A test that needs separate namespaces, such as the file store tests of `@zukhruf/mutex`, uses `firstProcess: true`.
+- Each container costs one more small container: 2.7 MiB, and about 10 MiB for its shim on the host.
+- `AutoRemove` takes the output and the exit code of a container with it. A caller that needs them attaches before the start, as `DockerTestbed` does today.
+- The process of a container is not process 1. `docker stop` ends a program with no SIGTERM handler at once, and `HostConfig.Init` has no effect.
+- A container that its owner created and never started has nothing that ends it. The reaper of the owner removes it.
 
 ## Confirmation
 
-Postgres, SQL Server, MySQL, MariaDB, ClickHouse and Docker in Docker, 3 runs each on devbox: gone 150 to 287 ms after a SIGKILL of the owner. 12 owners killed during 20 starts left nothing. Not probed: a restart of the engine in this mode, images with s6 and systemd, the whole suite of `@zukhruf/testing`, Docker Desktop. The first step of the build proves them.
+Postgres, SQL Server, MySQL, MariaDB, ClickHouse and Docker in Docker, 3 runs each on devbox: gone 150 to 287 ms after a SIGKILL of the owner. 12 owners killed during 20 starts left nothing. These ran with one lease for all containers. With a lease for each container, 10 Postgres at once, 2 runs: each saw its own 9 processes, and all were gone 1.2 s after the SIGKILL. Not probed: a restart of the engine in this mode, images with s6 and systemd, the whole suite of `@zukhruf/testing`, an ssh:// engine, Docker Desktop, Windows, Podman, a rootless engine and one with user namespaces. The first step of the build proves them.
+
+## When a connection is cut
+
+On a local socket only a restart of the engine cuts a connection. It ends the containers in each design, except with `live-restore`, which the engine of devbox has. Whether a lease ends when its owner dies while such a daemon is down is not probed. Over ssh:// a lost connection does it too.
