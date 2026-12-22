@@ -1,5 +1,7 @@
 # A SQL Server with Full-Text Search runs an image that the fixture builds on the engine from the plain image
 
+Superseded in part on 2026-12-22 (#8564) for the build lease. `DockerTestbed.image()` looks for the image and builds it when it is missing, with no lease. BuildKit runs identical steps of builds that run at the same time once: 6 processes that built one image at once ran its step once, also when the first builder was killed (measured on 2026-12-22).
+
 Amended on 2026-12-22 (#9552): the Dockerfile moved to `src/databases/sqlserver-full-text-search.image/Dockerfile`, the build context of the image, and the build copies it to `dist/databases/sqlserver-full-text-search.image/Dockerfile`: every image of the package is a folder `<name>.image/` (ADR 0059). Its text did not change, so neither did the tag. The paths below are kept as written.
 
 Status: accepted by Ezz on 2026-11-23 ("Accept"). The owner ruled on 2026-11-23 that the image goes into this package ("FTS image in testing (Recommended)"). The code follows it since #5439 ([sqlserver.ts](../../src/databases/sqlserver.ts)); the build changed two points of the proposal, marked in decision 3 and in the consequences.

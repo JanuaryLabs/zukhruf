@@ -11,7 +11,12 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { untilAborted } from '@zukhruf/async';
-import { BindSourceNotFoundError, Docker } from '@zukhruf/docker';
+import {
+  BindSourceNotFoundError,
+  type Container,
+  Docker,
+} from '@zukhruf/docker';
+import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command, type CommandOptions, ExitError } from '@zukhruf/process';
@@ -25,9 +30,9 @@ import {
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
-import { EngineLease } from './engine-lease.ts';
 import { DockerTestbed } from './index.ts';
 import {
+  LEASE_IMAGE,
   REAPER_DEFAULTS,
   REAPER_IMAGE,
   REAPER_LABEL,
@@ -355,7 +360,7 @@ async function fingerprintOf(id: string): Promise<string> {
 
 /** The name of the sweep lease of `fingerprint`: the name every reaper and every test process of that server agree on. */
 const sweepLease = (fingerprint: string): string =>
-  `zukhruf-testing-sweep-${fingerprint}`;
+  `zukhruf-testing-server-sweep-${fingerprint}`;
 
 /** The running process leases of the shared server of `fingerprint`. */
 const processLeases = async (fingerprint: string): Promise<string[]> =>
@@ -466,15 +471,18 @@ async function ended(
 }
 
 /** Takes the sweep lease of `fingerprint` as a reaper does, from this test process. */
-async function sweepLeaseOf(fingerprint: string): Promise<EngineLease> {
-  const lease = await EngineLease.take(
-    await Docker.connect({ clock: globalThis, environment: process.env }),
-    {
+async function takeSweepLease(fingerprint: string): Promise<DockerLease> {
+  const lease = await new DockerLeases({
+    docker: await Docker.connect({
+      clock: globalThis,
+      environment: process.env,
+    }),
+    image: LEASE_IMAGE,
+    labels: {
       'dev.zukhruf.testing.lease': 'sweep',
       'dev.zukhruf.testing.lease.server': fingerprint,
     },
-    { name: sweepLease(fingerprint) },
-  );
+  }).tryAcquire(sweepLease(fingerprint));
   assert.ok(lease, 'the sweep lease is free');
   return lease;
 }
@@ -491,14 +499,14 @@ async function sweepLeaseOf(fingerprint: string): Promise<EngineLease> {
  * server older than 1 ms, or than the `serverTtl` of `settings`, only if it
  * is a server of `fingerprints`: the proxy refuses the sweep lease of each
  * other shared server, so the test keeps the servers of other runs on the
- * engine. Gives its end once (endedOnce).
+ * engine. Gives its container and its end once (endedOnce).
  */
 async function proxiedReaper(
   stack: AsyncDisposableStack,
   proxy: EngineProxy,
   fingerprints: readonly string[],
   settings: Partial<ReaperSettings>,
-): Promise<{ finished: Promise<'removed' | 'kept'> }> {
+): Promise<{ reaper: Container; finished: Promise<'removed' | 'kept'> }> {
   proxy.sweepOnly(fingerprints);
   await present('alpine:latest');
   const resolves = await docker.containers.run({
@@ -556,7 +564,7 @@ async function proxiedReaper(
   // The reaper reads the age of a server in whole seconds.
   await setTimeout(1_100);
   await reaper.start();
-  return { finished };
+  return { reaper, finished };
 }
 
 /**
@@ -601,79 +609,59 @@ async function endedOnce(
 
 /**
  * Holds the look of a reaper through `proxy` for the process leases of
- * `fingerprint`: the first list after the start of the sweep lease of that
- * server through the proxy.
+ * `fingerprint`: the first list after the rename, through the proxy, that
+ * gives the sweep lease of that server its name.
  */
 function sweepHold(proxy: EngineProxy, fingerprint: string) {
-  const starts: string[] = [];
-  proxy.intercept('POST', /^\/containers\/[^/]+\/start$/, async ({ path }) => {
-    const id = path.split('/')[2] ?? '';
-    const name = (await (await docker.containers.find(id))?.inspect())?.Name;
-    if (name === `/${sweepLease(fingerprint)}`) starts.push(id);
+  const renamed: string[] = [];
+  proxy.intercept('POST', /^\/containers\/[^/]+\/rename$/, ({ path }) => {
+    renamed.push(path.split('/')[2] ?? '');
   });
   return proxy.hold('GET', '/containers/json', 1, async () => {
     const lease = await docker.containers.find(sweepLease(fingerprint));
-    return lease !== undefined && starts.includes(lease.id);
+    return lease !== undefined && renamed.includes(lease.id);
   });
 }
 
 /**
- * Arrange: what a reaper leaves when it is killed after the create of the
- * sweep lease of `fingerprint` and before its start: a `created` lease.
- * `beforeSweepLeases` runs first.
+ * Arrange: kills a reaper after the create of its sweep lease of
+ * `fingerprint` and before its start, and gives what it leaves: a `created`
+ * container. The proxy refuses the start, which the engine would otherwise
+ * finish after the death of the reaper.
  */
 async function killedSweep(
+  stack: AsyncDisposableStack,
   fingerprint: string,
-  beforeSweepLeases: () => Promise<void> = async () => {},
-): Promise<void> {
-  await beforeSweepLeases();
-  await docker.containers.create(
-    {
-      Image: 'busybox:1.37.0',
-      Entrypoint: ['cat'],
-      Cmd: [],
-      OpenStdin: true,
-      StdinOnce: true,
-      AttachStdin: true,
-      Labels: {
-        'dev.zukhruf.testing.lease': 'sweep',
-        'dev.zukhruf.testing.lease.server': fingerprint,
-      },
-      HostConfig: { AutoRemove: true },
-    },
-    { name: sweepLease(fingerprint) },
-  );
-}
-
-/**
- * Records whether the subject that runs through `proxy` removes the sweep
- * lease `id`. A process or sweep of another tree on the engine can remove that
- * lease first (#3221), and only a removal through this proxy, of a lease that
- * was still there, proves the subject removed it. A skip needs positive
- * evidence of the other removal (the subject sent no request about the lease,
- * and the lease is gone), so a subject that leaves the lease fails instead of
- * passing as inconclusive.
- */
-function leaseRemoval(proxy: EngineProxy, id: string) {
-  let removed = false;
-  proxy.intercept('DELETE', `/containers/${id}`, async () => {
-    if (await exists(id)) removed = true;
+): Promise<Container> {
+  const proxy = stack.use(await EngineProxy.start(engine));
+  const launched = Promise.withResolvers<Container>();
+  const left = Promise.withResolvers<Container>();
+  proxy.intercept('POST', /^\/containers\/[^/]+\/start$/, async ({ path }) => {
+    const lease = await docker.containers.find(path.split('/')[2] ?? '');
+    const labels = (await lease?.inspect())?.Config?.Labels;
+    if (
+      lease === undefined ||
+      labels?.['dev.zukhruf.testing.lease'] !== 'sweep'
+    )
+      return;
+    await (await launched.promise).kill();
+    left.resolve(lease);
+    throw new Error('The reaper was killed before this start.');
   });
-  return {
-    /** Skips `t` as inconclusive with `foreign`, or asserts the removal; resolves to whether `t` goes on. */
-    async asserted(t: TestContext, foreign: string): Promise<boolean> {
-      const reached = proxy.requests.some(
-        ({ path }) =>
-          path === `/containers/${id}` || path.startsWith(`/containers/${id}/`),
-      );
-      if (!reached && !(await exists(id))) {
-        t.skip(`inconclusive: ${foreign}`);
-        return false;
-      }
-      assert.equal(removed, true);
-      return true;
-    },
-  };
+  const { reaper, finished } = await proxiedReaper(
+    stack,
+    proxy,
+    [fingerprint],
+    {},
+  );
+  launched.resolve(reaper);
+  const lease = await Promise.race([
+    left.promise,
+    finished.then(() => assert.fail('the reaper took no sweep lease')),
+  ]);
+  stack.defer(() => removeContainer(lease.id));
+  assert.equal((await lease.inspect()).State?.Status, 'created');
+  return lease;
 }
 
 test('a test file whose tests use several testbeds, a host directory and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {
@@ -1364,6 +1352,42 @@ test(
   },
 );
 
+test('a process whose process lease was lost takes a new one at its next reuse of the server', async (t) => {
+  // Arrange
+  const program = `
+    const { DockerTestbed } = await import(${library});
+    const docker = new DockerTestbed({ environment: process.env });
+    const reuse = () => docker.reuse({ Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels: { 'dev.zukhruf.testing.probe': ${JSON.stringify(randomUUID())} } }, { internalPort: 80 });
+    console.log((await reuse()).container.id);
+    for await (const _ of process.stdin) console.log((await reuse()).container.id);
+  `;
+  await using child = await new Command(
+    process.execPath,
+    ['--input-type=module', '--eval', program],
+    { name: 'the holder', env: childEnvironment(), clock: globalThis },
+  ).start({ stderr: 'inherit', signal: t.signal });
+  const lines = child.lines()[Symbol.asyncIterator]();
+  const server = String((await lines.next()).value);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => removeContainer(server));
+  const fingerprint = await fingerprintOf(server);
+  const [lost, ...others] = await processLeases(fingerprint);
+  assert.ok(lost);
+  assert.deepEqual(others, []);
+
+  // Act
+  await removeContainer(lost);
+  await unleased(t, fingerprint);
+  child.stdin.write('again\n');
+  const again = (await lines.next()).value;
+
+  // Assert
+  assert.equal(again, server);
+  const [taken] = await processLeases(fingerprint);
+  assert.ok(taken);
+  assert.notEqual(taken, lost);
+});
+
 test(
   'a server older than the TTL whose holder was killed is removed',
   { skip: proxyless || signals },
@@ -1461,13 +1485,13 @@ test(
     const held = await listing.reached;
     const lease = await docker.containers.find(sweepLease(fingerprint));
     assert.ok(lease, 'the reaper holds the sweep lease');
-    const start = proxy.requests.findIndex(
+    const rename = proxy.requests.findIndex(
       ({ method, path }) =>
-        method === 'POST' && path === `/containers/${lease.id}/start`,
+        method === 'POST' && path === `/containers/${lease.id}/rename`,
     );
     assert.ok(
-      start !== -1 && proxy.requests.indexOf(held) > start,
-      'the held list comes after the start of the sweep lease',
+      rename !== -1 && proxy.requests.indexOf(held) > rename,
+      'the held list comes after the rename that gives the sweep lease its name',
     );
     const holding = holder(t, directory.path, probe, env);
     holding.catch(() => {});
@@ -1543,7 +1567,7 @@ test('a process waits for the sweep lease of its server, and then gets a running
   const statePath = join(directory.path, 'waiting.json');
   const file = join(directory.path, 'waiting.ts');
   await writeFile(file, holdingSource(JSON.parse(library), statePath, probe));
-  let lease: EngineLease | undefined;
+  let lease: DockerLease | undefined;
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(async () => {
     await lease?.[Symbol.asyncDispose]();
@@ -1553,7 +1577,7 @@ test('a process waits for the sweep lease of its server, and then gets a running
 
   await ended(t, other, fingerprint);
   // A reaper that found no process lease of the server, and removes it.
-  lease = await sweepLeaseOf(fingerprint);
+  lease = await takeSweepLease(fingerprint);
   await removeContainer(server);
   const waiting = await started([file], env);
   cleanup.defer(() => {
@@ -1610,11 +1634,12 @@ test(
 
 test(
   'a sweep lease that a killed sweep left created does not stop a test process of its server',
-  { skip: proxyless || signals },
+  { skip: proxyless },
   async (t) => {
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-stale-sweep-',
     );
+    await using stack = new AsyncDisposableStack();
     const probe = randomUUID();
     const env = childEnvironment();
     const ids: string[] = [];
@@ -1626,40 +1651,23 @@ test(
     cleanup.defer(async () => {
       other.child.signal('SIGKILL');
       await other.child.ended;
-      await (
-        await docker.containers.find(sweepLease(fingerprint))
-      )?.remove({ force: true });
       for (const id of ids) await removeContainer(id);
     });
 
-    // A sweep that finds the sweep lease created removes it. With the
-    // server gone, no sweep looks at its sweep lease again, so only the
-    // test process below can remove the stale lease.
-    await killedSweep(fingerprint, () => removeContainer(server));
-    const stale = await docker.containers.find(sweepLease(fingerprint));
-    assert.ok(stale);
-    await using proxy = await EngineProxy.start(engine);
-    const removal = leaseRemoval(proxy, stale.id);
+    await killedSweep(stack, fingerprint);
+    await removeContainer(server);
 
     const reused = await reusedAndExited(
       t,
       directory.path,
       JSON.parse(library),
       probe,
-      proxiedEnvironment(proxy),
+      env,
     );
     ids.push(reused);
 
-    if (
-      !(await removal.asserted(
-        t,
-        'another process removed the stale sweep lease',
-      ))
-    )
-      return;
     assert.notEqual(reused, server);
     assert.equal(await running(reused), true);
-    assert.equal(await exists(stale.id), false);
   },
 );
 
@@ -1670,6 +1678,7 @@ test(
     await using directory = await new TemporaryFiles().directory(
       'zukhruf-testing-stale-sweep-teardown-',
     );
+    await using stack = new AsyncDisposableStack();
     const other = await holder(
       t,
       directory.path,
@@ -1682,18 +1691,13 @@ test(
     cleanup.defer(async () => {
       other.child.signal('SIGKILL');
       await other.child.ended;
-      await (
-        await docker.containers.find(sweepLease(fingerprint))
-      )?.remove({ force: true });
       await removeContainer(server);
     });
 
-    await killedSweep(fingerprint);
-    const stale = await docker.containers.find(sweepLease(fingerprint));
-    assert.ok(stale);
+    await killedSweep(stack, fingerprint);
     await ended(t, other, fingerprint);
 
-    await sweep([fingerprint], { leasePatience: 500 });
+    await sweep([fingerprint], {});
 
     assert.equal(await exists(server), false);
     assert.equal(
@@ -1725,13 +1729,10 @@ test(
     });
 
     await ended(t, other, fingerprint);
-    const lease = await sweepLeaseOf(fingerprint);
+    const lease = await takeSweepLease(fingerprint);
     cleanup.defer(() => lease[Symbol.asyncDispose]());
 
-    const asked = await sweep([fingerprint], {
-      sweepWait: 2000,
-      leasePatience: 500,
-    });
+    const asked = await sweep([fingerprint], { sweepWait: 2000 });
 
     assert.deepEqual(asked, new Set([fingerprint]));
     assert.equal(await running(server), true);

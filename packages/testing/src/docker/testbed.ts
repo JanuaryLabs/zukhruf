@@ -1,4 +1,5 @@
 import { hash, randomUUID } from 'node:crypto';
+import { addAbortListener } from 'node:events';
 
 import pMemoize from 'p-memoize';
 
@@ -17,17 +18,20 @@ import {
   type OwnedContainer,
   type OwnedVolume,
 } from '@zukhruf/docker';
+import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 
 import { DockerDirectory } from './directory.ts';
-import {
-  EngineLease,
-  LEASED_SERVER_LABEL,
-  LEASE_LABEL,
-  sweepLeaseName,
-} from './engine-lease.ts';
 import { DockerHost, SSH_FLAGS, engineHost } from './host.ts';
 import { engineEndpoints, publishedPorts } from './published-ports.ts';
-import { REAPER_DEFAULTS, ReaperHold, SERVER_LABEL } from './reaper.ts';
+import {
+  LEASED_SERVER_LABEL,
+  LEASE_IMAGE,
+  LEASE_LABEL,
+  REAPER_DEFAULTS,
+  ReaperHold,
+  SERVER_LABEL,
+  sweepLeaseName,
+} from './reaper.ts';
 import { TEST_RUN_LABEL, runId } from './run-records.ts';
 import {
   DedicatedServer,
@@ -143,10 +147,10 @@ interface Defaults {
 /**
  * The process lease of this process for each shared server, by the engine's
  * host and the server's fingerprint. One process builds many testbeds, so the
- * lease belongs to the module. A lease whose attach ended is taken again by
- * the next reuse() of that server.
+ * lease belongs to the module. A lease that was lost is taken again by the
+ * next reuse() of that server.
  */
-const processLeases = new Map<string, Promise<EngineLease>>();
+const processLeases = new Map<string, Promise<DockerLease>>();
 
 /**
  * The hold of this process on the reaper of its run, by the engine's host
@@ -203,11 +207,6 @@ async function attempting<T>(
       if (earlier === undefined || left <= 1) throw error;
     }
   }
-}
-
-/** The name of the build lease of the image `tag` on an engine: a tag has characters that a container name cannot have. */
-function buildLeaseName(tag: string): string {
-  return `zukhruf-testing-build-${hash('sha256', tag)}`;
 }
 
 /** The value with its object keys sorted and its `Env` entries sorted; every other array keeps its order. */
@@ -435,11 +434,17 @@ export class DockerTestbed {
       ),
     );
     // Publish this process's lease, then read the sweep lease (ADR 0014).
-    await untilAborted(this.#processLease(engine, fingerprint), signal);
-    await EngineLease.gone(engine.client, sweepLeaseName(fingerprint), {
-      clock: globalThis,
-      ...cancel,
+    const leases = new DockerLeases({
+      docker: engine.client,
+      image: LEASE_IMAGE,
+      labels: {
+        ...this.#defaults().Labels,
+        [LEASE_LABEL]: 'process',
+        [LEASED_SERVER_LABEL]: fingerprint,
+      },
     });
+    await untilAborted(this.#processLease(engine, leases, fingerprint), signal);
+    await leases.released(sweepLeaseName(fingerprint), cancel);
     const name = options.name ?? `zukhruf-testing-${fingerprint}`;
     const shared: EngineApi.ContainerCreateRequest = {
       ...request,
@@ -499,76 +504,37 @@ export class DockerTestbed {
   }
 
   /**
-   * Makes sure that the engine has the image `tag`, and builds it once across
-   * processes when it has none. The builder holds the build lease of the tag,
-   * as a reaper holds the sweep lease of a server; another process waits until
-   * that lease is gone, and looks again. `build` must tag the image `tag`.
-   * The signal ends each wait, also the build that `build` runs with it.
+   * Makes sure that the engine has the image `tag`, and builds it when it has
+   * none. `build` must tag the image `tag`. Processes that build one image at
+   * the same time share one build: BuildKit runs identical steps once. The
+   * signal ends each wait, also the build that `build` runs with it.
    */
   async image(
     tag: string,
     build: (docker: SharedDocker, cancel: CancelOptions) => Promise<unknown>,
     cancel: CancelOptions = {},
   ): Promise<void> {
-    const { signal } = cancel;
-    const engine = await untilAborted(this.#engine(), signal);
-    const name = buildLeaseName(tag);
-    for (;;) {
-      if ((await engine.client.images.inspect(tag, cancel)) !== undefined)
-        return;
-      const lease = await this.#creating(
-        engine,
-        () =>
-          EngineLease.take(
-            engine.client,
-            { ...this.#defaults().Labels, [LEASE_LABEL]: 'build' },
-            { name, ...cancel },
-          ),
-        cancel,
-      );
-      if (lease === undefined) {
-        await EngineLease.gone(engine.client, name, {
-          clock: globalThis,
-          ...cancel,
-        });
-        continue;
-      }
-      try {
-        // Another process can have built it between the look and the lease.
-        if ((await engine.client.images.inspect(tag, cancel)) === undefined)
-          await build(engine.client, cancel);
-        return;
-      } finally {
-        await lease[Symbol.asyncDispose]();
-      }
-    }
+    const engine = await untilAborted(this.#engine(), cancel.signal);
+    if ((await engine.client.images.inspect(tag, cancel)) === undefined)
+      await build(engine.client, cancel);
   }
 
   /** The process lease of this process for the shared server of `fingerprint`: a sweep keeps that server while it runs. */
   async #processLease(
     engine: Engine,
+    leases: DockerLeases,
     fingerprint: string,
-  ): Promise<EngineLease> {
+  ): Promise<DockerLease> {
     const key = `${engine.client.host} ${fingerprint}`;
     const taken = processLeases.get(key);
     if (taken !== undefined) return taken;
-    const taking = this.#creating(engine, async () => {
-      const lease = await EngineLease.take(engine.client, {
-        ...this.#defaults().Labels,
-        [LEASE_LABEL]: 'process',
-        [LEASED_SERVER_LABEL]: fingerprint,
-      });
-      if (lease === undefined)
-        throw new Error(
-          'The engine removed the process lease before its start',
-        );
-      return lease;
-    });
+    const taking = this.#creating(engine, () => leases.hold());
     processLeases.set(key, taking);
     const forget = () => {
       if (processLeases.get(key) === taking) processLeases.delete(key);
     };
-    taking.then((lease) => lease.closed().then(forget), forget);
+    // addAbortListener also calls forget for a lease that was lost already.
+    taking.then(({ signal }) => addAbortListener(signal, forget), forget);
     return taking;
   }
 

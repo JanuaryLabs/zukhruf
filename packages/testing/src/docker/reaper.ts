@@ -24,6 +24,7 @@ import {
   IncompleteOutputError,
   type OutputChunk,
 } from '@zukhruf/docker';
+import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 
 import { type Collector, ENDED, KIND_LABEL } from '../databases/collector.ts';
 import {
@@ -36,13 +37,6 @@ import {
 import { mariadb, mysql } from '../databases/mysql-family-collector.ts';
 import { postgres } from '../databases/postgres-collector.ts';
 import { dropLogin, sqlserver } from '../databases/sqlserver-collector.ts';
-import {
-  EngineLease,
-  LEASED_SERVER_LABEL,
-  LEASE_IMAGE,
-  LEASE_LABEL,
-  sweepLeaseName,
-} from './engine-lease.ts';
 import {
   TEST_RUN_LABEL,
   directoryParent,
@@ -70,6 +64,30 @@ const DIRECTORIES = '/directories';
 /** Marks a server that `reuse()` shares (ADR 0019). */
 export const SERVER_LABEL = 'dev.zukhruf.testing.server';
 
+/**
+ * The kind of a lease: `process` for a test process that reuses shared
+ * servers, `sweep` for a reaper that removes them, `creator` for the
+ * process that creates the reaper of its run, until its first hold.
+ */
+export const LEASE_LABEL = 'dev.zukhruf.testing.lease';
+
+/** The fingerprint of the shared server that a lease is for (ADR 0019). */
+export const LEASED_SERVER_LABEL = 'dev.zukhruf.testing.lease.server';
+
+/** The smallest image with `sh`, `cat`, `head` and `timeout`. A missing image is pulled by the caller. */
+export const LEASE_IMAGE = 'busybox:1.37.0';
+
+/**
+ * Marks each lease of `@zukhruf/docker-lease` (its ADR 0002). `released()`
+ * rejects for a container that has the name of a lease and not this label, so
+ * the sweep lease, which the shell of the reaper takes, has it too.
+ */
+const DOCKER_LEASE_LABEL = 'dev.zukhruf.docker-lease';
+
+/** The name of the sweep lease of the shared server of `fingerprint` on an engine. */
+export const sweepLeaseName = (fingerprint: string): string =>
+  `zukhruf-testing-server-sweep-${fingerprint}`;
+
 /** The inputs of a reaper, in milliseconds where they are times (ADR 0020, item 4). */
 export interface ReaperSettings {
   /** The wait after the last holder ended, before the first pass. */
@@ -92,7 +110,7 @@ export interface ReaperSettings {
   sweepWait: number;
   /** The tries to take the sweep lease of one server. */
   sweepTries: number;
-  /** The time a `created` sweep or creator lease gets to start before the reaper removes it. */
+  /** The time a `created` lease of any kind gets to start before the reaper removes it. */
   leasePatience: number;
   /**
    * The readiness bound of a hold: the longest that a process waits for it
@@ -407,58 +425,56 @@ directories() {
   once rm -rf "$@"
 }
 
-# Resolves when the lease $1 is gone, as EngineLease.gone does; fails at $deadline.
+# Resolves when the lease named $1 is gone; fails at $deadline. A container with
+# that name runs or has ended, because a lease gets its name once it runs.
 # An inspect that hit its request time limit (bounded's status 137) does not say
 # that the lease is gone, so gone() asks again.
 gone() {
-  seen=
-  while :; do
-    [ "$(now)" -ge "$deadline" ] && return 1
+  while [ "$(now)" -lt "$deadline" ]; do
     state=$(once docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null) || {
       [ $? -eq 137 ] || return 0
       continue
     }
     case $state in exited|dead) once docker rm "$1" >/dev/null 2>&1; return 0 ;; esac
-    if [ "$seen" = created ] && [ "$state" = created ]; then
-      once docker rm "$1" >/dev/null 2>&1
-      return 0
-    fi
-    seen=$state
-    patience=$(($(now) + REAPER_LEASE_PATIENCE))
-    while [ "$(now)" -lt "$patience" ]; do
-      [ "$(now)" -ge "$deadline" ] && return 1
-      once docker inspect "$1" >/dev/null 2>&1 || [ $? -eq 137 ] || return 0
-      sleep $tick
-    done
+    sleep $tick
   done
+  return 1
 }
 
-# Takes the sweep lease of the fingerprint $1: a cat that ends with this reaper.
+# Takes the sweep lease of the fingerprint $1, as acquire() of
+# @zukhruf/docker-lease does: a cat that ends with this reaper, renamed to the
+# name of the lease once it runs. The engine gives a name to one container.
 # The - after the image: socktainer 1.6.1 runs the image's own Cmd when the
 # command is empty (#4205).
 lease() {
   name="${sweepLeaseName('$1')}"
   fifo=/tmp/lease-$1
   deadline=$(($(now) + REAPER_SWEEP_WAIT))
+  rm -f "$fifo" "$fifo.id"
+  mkfifo "$fifo"
+  docker run -i --rm --cidfile "$fifo.id" --label "${DOCKER_LEASE_LABEL}" --label "${LEASE_LABEL}=sweep" --label "${LEASED_SERVER_LABEL}=$1" --entrypoint cat ${LEASE_IMAGE} - < "$fifo" > /dev/null 2>&1 &
+  job=$!
+  exec 9> "$fifo"
+  started=$(($(now) + REAPER_REQUEST_TIMEOUT))
+  until [ -s "$fifo.id" ] && [ "$(once docker inspect -f '{{.State.Status}}' "$(head -n 1 "$fifo.id")" 2>/dev/null)" = running ]; do
+    kill -0 "$job" 2>/dev/null && [ "$(now)" -lt "$started" ] || { release; return 1; }
+    sleep $tick
+  done
   tries=0
   while [ "$tries" -lt "$REAPER_SWEEP_TRIES" ]; do
     tries=$((tries + 1))
-    rm -f "$fifo" "$fifo.id" "$fifo.err"
-    mkfifo "$fifo"
-    docker run -i --rm --name "$name" --cidfile "$fifo.id" --label "${LEASE_LABEL}=sweep" --label "${LEASED_SERVER_LABEL}=$1" --entrypoint cat ${LEASE_IMAGE} - < "$fifo" > /dev/null 2> "$fifo.err" &
-    job=$!
-    exec 9> "$fifo"
-    started=$(($(now) + REAPER_REQUEST_TIMEOUT))
-    while kill -0 "$job" 2>/dev/null && [ "$(now)" -lt "$started" ]; do
-      [ -s "$fifo.id" ] && [ "$(once docker inspect -f '{{.State.Status}}' "$(head -n 1 "$fifo.id")" 2>/dev/null)" = running ] && return 0
-      sleep $tick
-    done
-    exec 9>&-
-    wait "$job"
-    grep -q Conflict "$fifo.err" || return 1
-    gone "$name" || return 1
+    refusal=$(once docker rename "$(head -n 1 "$fifo.id")" "$name" 2>&1) && return 0
+    case $refusal in *Conflict*) ;; *) break ;; esac
+    gone "$name" || break
   done
+  release
   return 1
+}
+
+# Ends the container of lease().
+release() {
+  exec 9>&-
+  wait "$job"
 }
 
 sweep() {
@@ -466,8 +482,7 @@ sweep() {
   if held=$(once docker ps -q --filter "label=${LEASE_LABEL}=process" --filter "label=${LEASED_SERVER_LABEL}=$2") && [ -z "$held" ]; then
     once docker rm -f -v "$1" >/dev/null 2>&1
   fi
-  exec 9>&-
-  wait "$job"
+  release
 }
 
 # Succeeds when the container $1 is older than $2 ms, from its Created time.
@@ -542,15 +557,15 @@ revive() {
   done
 }
 
-# Removes each creator lease, of any run, that stayed created for longer than
-# REAPER_LEASE_PATIENCE (ADR 0033, #7238): its process died between the
-# create and the start, before it created its run's reaper, so no reaper of
-# that run ever removes it. A waiter gives a created lease the same time
-# (EngineLease.gone). With no -f: the engine lets only one of this removal and
-# the start of the lease succeed, and a creator whose start lost takes a new
-# lease. The list gives the time of each create in UTC, as in forget().
+# Removes each lease, of any kind and any run, that stayed created for longer
+# than REAPER_LEASE_PATIENCE (ADR 0033, #7238): its process died between the
+# create and the start. No reaper comes for a creator lease, whose process had
+# no hold yet, or for a sweep lease, which has no run. With no -f: the engine
+# lets only one of this removal and the start of the lease succeed. hold() of
+# @zukhruf/docker-lease then takes a new lease, and a sweep keeps its server.
+# The list gives the time of each create in UTC, as in forget().
 abandoned() {
-  stale=$(once docker ps -a --no-trunc --filter "label=${LEASE_LABEL}=creator" --filter status=created --format '{{.ID}} {{.CreatedAt}}') || return 0
+  stale=$(once docker ps -a --no-trunc --filter "label=${LEASE_LABEL}" --filter status=created --format '{{.ID}} {{.CreatedAt}}') || return 0
   echo "$stale" | while read -r id day time rest; do
     [ -n "$id" ] || continue
     born=$(date -u -D '%Y-%m-%d %H:%M:%S' -d "$day $time" +%s) || continue
@@ -821,18 +836,20 @@ async function creatorLease(
   runId: string,
   signal: AbortSignal,
   steps: HoldSteps,
-): Promise<EngineLease> {
-  const labels = { [TEST_RUN_LABEL]: runId, [LEASE_LABEL]: 'creator' };
-  for (;;) {
-    try {
-      const lease = await EngineLease.take(docker, labels, { signal });
-      if (lease !== undefined) return lease;
-    } catch (error) {
-      if (!(error instanceof ImageNotFoundError)) throw error;
-      steps.begin(`the pull of the image ${error.image}`);
-      await docker.images.pull(error.image, { signal });
-      steps.begin('the creator lease of the reaper');
-    }
+): Promise<DockerLease> {
+  const leases = new DockerLeases({
+    docker,
+    image: LEASE_IMAGE,
+    labels: { [TEST_RUN_LABEL]: runId, [LEASE_LABEL]: 'creator' },
+  });
+  try {
+    return await leases.hold({ signal });
+  } catch (error) {
+    if (!(error instanceof ImageNotFoundError)) throw error;
+    steps.begin(`the pull of the image ${error.image}`);
+    await docker.images.pull(error.image, { signal });
+    steps.begin('the creator lease of the reaper');
+    return leases.hold({ signal });
   }
 }
 

@@ -75,16 +75,12 @@ A SQL Server login that `login()` of a database handle creates for one test, wit
 _Avoid_: Account, read-only user (what it may do is the test's grants)
 
 **Lease**:
-A container that runs `cat` on the standard input of the attach of its holder process. When the holder exits for any reason, the attach closes and the engine removes the lease. A process lease tells a reaper that a test process uses one shared server now. `reuse()` takes one for each process and shared server. A creator lease tells a new reaper that the process that created it lives, until that process holds it (ADR 0033).
+A container of `@zukhruf/docker-lease` that lives as long as its holder process. When the holder exits for any reason, its connection closes and the engine removes the lease. A process lease tells a reaper that a test process uses one shared server now. `reuse()` takes one for each process and shared server. A creator lease tells a new reaper that the process that created it lives, until that process holds it (ADR 0033).
 _Avoid_: Heartbeat, lock, Ryuk session
 
 **Sweep lease**:
-The lease that a reaper holds while it looks for the process leases of one shared server and removes that server. Its name comes from the fingerprint of the server, so one reaper at a time sweeps a server. A test process of that server waits until the sweep lease is gone.
+The lease that a reaper holds while it looks for the process leases of one shared server and removes that server. Its name comes from the fingerprint of the server, and it gets that name once it runs, so one reaper at a time sweeps a server. A test process of that server waits until the sweep lease is gone.
 _Avoid_: Sweep lock
-
-**Build lease**:
-The lease that a test process holds while it builds an image that the engine does not have, such as the image with Full-Text Search of `SqlServer`. Its name comes from the tag of the image, so one process at a time builds that image. Another process waits until the build lease is gone, and then finds the image.
-_Avoid_: Build lock
 
 **Full-Text Search image**:
 The one image of `SqlServer`, which it builds on the engine: SQL Server 2025 CU11 by digest with the package `mssql-server-fts` of the same server version. Its tag holds the hash of the Dockerfile, which names the base by digest (ADR 0027, ADR 0051).

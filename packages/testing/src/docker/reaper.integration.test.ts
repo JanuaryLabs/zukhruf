@@ -20,6 +20,7 @@ import {
   ContainerNotFoundError,
   Docker,
 } from '@zukhruf/docker';
+import { DockerLeases } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import {
@@ -38,9 +39,9 @@ import { childEnvironment } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
-import { EngineLease, LEASE_IMAGE } from './engine-lease.ts';
 import { DockerTestbed } from './index.ts';
 import {
+  LEASE_IMAGE,
   REAPER_DEFAULTS,
   REAPER_IMAGE,
   REAPER_LABEL,
@@ -527,7 +528,7 @@ async function within<T>(
 
 /** The name of the sweep lease of `fingerprint`: the name each reaper and each test process of that server agree on (ADR 0014). */
 const sweepLease = (fingerprint: string): string =>
-  `zukhruf-testing-sweep-${fingerprint}`;
+  `zukhruf-testing-server-sweep-${fingerprint}`;
 
 /** A container with the name and the label of the reaper of `run` that exited and stays, unlike a real one, which removes itself at its end. */
 async function staleReaper(run: string): Promise<string> {
@@ -1883,7 +1884,7 @@ exec sleep 3600`,
       );
       const proxy = stack.use(await EngineProxy.start(engine));
       // Another holder of the sweep lease, such as a reaper of another run,
-      // takes it again before each create of the reaper under test, and lets
+      // takes it again before each rename of the reaper under test, and lets
       // it go when that reaper looks for its end. The sweep lease of each
       // other shared server is refused, so the test keeps them all.
       proxy.sweepOnly([fingerprint]);
@@ -1893,10 +1894,7 @@ exec sleep 3600`,
       // bounds each request by its requestTimeout, and polls until the lease
       // is gone.
       let removal: Promise<void> | undefined;
-      proxy.intercept('POST', '/containers/create', async ({ body }) => {
-        const { Labels: labels }: { Labels: Record<string, string> } =
-          JSON.parse(body);
-        if (labels['dev.zukhruf.testing.lease'] !== 'sweep') return;
+      proxy.intercept('POST', /^\/containers\/[^/]+\/rename$/, async () => {
         await removal;
         removal = undefined;
         events.push('try');
@@ -2595,7 +2593,7 @@ exec sleep 3600`,
     );
   });
 
-  test('a reaper removes each creator lease, of any run, that stayed created for longer than the lease patience, and keeps a younger one (#7238)', async (t) => {
+  test('a reaper removes each lease, of any kind and any run, that stayed created for longer than the lease patience, and keeps a younger one (#7238)', async (t) => {
     const run = randomUUID();
     const other = randomUUID();
     await using cleanup = new AsyncDisposableStack();
@@ -2611,20 +2609,24 @@ exec sleep 3600`,
       leasePatience: 30_000,
       requestTimeout: 60_000,
     };
-    // A creator lease as EngineLease.take creates it, whose process died
-    // before its start: no reaper of its run ever comes.
-    const lease = () =>
+    // A creator lease as DockerLeases.hold() creates it, and a sweep lease as
+    // the script of a reaper creates it, whose process died before the start:
+    // no reaper ever comes for them.
+    const creator = { [RUN_LABEL]: other, [LEASE_KIND_LABEL]: 'creator' };
+    const sweep = { [LEASE_KIND_LABEL]: 'sweep' };
+    const lease = (Labels: Record<string, string>) =>
       docker.containers.create({
         Image: LEASE_IMAGE,
         Cmd: ['cat'],
         OpenStdin: true,
         StdinOnce: true,
-        Labels: { [RUN_LABEL]: other, [LEASE_KIND_LABEL]: 'creator' },
+        Labels,
         HostConfig: { AutoRemove: true },
       });
-    const abandoned = await lease();
+    const abandoned = await lease(creator);
+    await using swept = await lease(sweep);
     await delay(settings.leasePatience + 2_000);
-    const young = await lease();
+    const young = await lease(creator);
     const reaper = await docker.containers.create(
       reaperRequest(
         run,
@@ -2642,9 +2644,10 @@ exec sleep 3600`,
     assert.deepEqual(
       {
         abandoned: await exists(abandoned.id),
+        swept: await exists(swept.id),
         young: await exists(young.id),
       },
-      { abandoned: false, young: true },
+      { abandoned: false, swept: false, young: true },
     );
   });
 
@@ -3057,11 +3060,11 @@ exec sleep 3600`,
       const owned = await object(run);
       // The test is the creator: its lease has the run's label, so removeRun
       // removes it when the test fails before it ends it.
-      const lease = await EngineLease.take(docker, {
-        [RUN_LABEL]: run,
-        [LEASE_KIND_LABEL]: 'creator',
-      });
-      assert.ok(lease);
+      const lease = await new DockerLeases({
+        docker,
+        image: LEASE_IMAGE,
+        labels: { [RUN_LABEL]: run, [LEASE_KIND_LABEL]: 'creator' },
+      }).hold();
       const proxy = stack.use(await EngineProxy.start(engine));
       const { id } = await proxiedReaper(stack, proxy, run, quick, lease.id);
       // The reaper's one look at its creator lease reached the engine, and its
@@ -3750,7 +3753,7 @@ group('the reaper over SSH', () => {
 });
 
 /**
- * A process that takes the engine lease `name`, with the run label of `run`,
+ * A process that takes the lease `name` of DockerLeases, with the run label of `run`,
  * through its own SSH connection to `host`, as the `DockerTestbed` of each
  * test process does (ADR 0050), prints `held`, and lives until it is killed.
  * No reaper holds `run`, so only the end of the lease's attach ends the lease.
@@ -3762,9 +3765,10 @@ function sshLeaseHolder(
 ): Promise<Program> {
   return program(
     `
-      import { EngineLease } from ${JSON.stringify(new URL('./engine-lease.ts', import.meta.url).href)};
+      import { DockerLeases } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker-lease'))};
       const docker = await Docker.connect({ clock: globalThis, environment: process.env, sshFlags: ${JSON.stringify(flags)} });
-      const lease = await EngineLease.take(docker, { ${JSON.stringify(RUN_LABEL)}: ${JSON.stringify(run)} }, { name: ${JSON.stringify(name)} });
+      const leases = new DockerLeases({ docker, image: ${JSON.stringify(LEASE_IMAGE)}, labels: { ${JSON.stringify(RUN_LABEL)}: ${JSON.stringify(run)} } });
+      const lease = await leases.tryAcquire(${JSON.stringify(name)});
       if (lease === undefined) throw new Error('Another holder has the lease');
       console.log('held');
       setInterval(() => {}, 60_000);
@@ -3773,12 +3777,12 @@ function sshLeaseHolder(
   );
 }
 
-group('an engine lease over SSH', () => {
+group('a Docker lease over SSH', () => {
   // The wait ends at the time limit of the test target, 300 s, with the start
   // of the SSH server and the lease. With a keep-alive byte each 15 s and about
   // 12.6 s of retransmissions, it ends in about 30 s; with no keep-alive byte,
   // TCP keep-alive of the engine's host waits 2 h.
-  test('an engine lease whose holder reaches the engine over SSH, and whose network and then holder go away with no close, ends within the keep-alive interval and the retransmission limit of the engine’s host', async (t) => {
+  test('a Docker lease whose holder reaches the engine over SSH, and whose network and then holder go away with no close, ends within the keep-alive interval and the retransmission limit of the engine’s host', async (t) => {
     const run = randomUUID();
     const name = `zukhruf-testing-lease-${run}`;
     await present(LEASE_IMAGE);

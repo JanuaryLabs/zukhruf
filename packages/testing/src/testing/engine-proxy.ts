@@ -19,7 +19,7 @@ import type { Duplex } from 'node:stream';
 import { Cond } from '@zukhruf/async';
 import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
 
-import { LEASED_SERVER_LABEL, LEASE_LABEL } from '../docker/engine-lease.ts';
+import { LEASED_SERVER_LABEL, LEASE_LABEL } from '../docker/reaper.ts';
 
 /** A request that reached the proxy whole. `path` has no API version and no query. */
 export interface ProxiedRequest {

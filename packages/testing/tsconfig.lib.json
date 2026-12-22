@@ -21,6 +21,9 @@
       "path": "../fs/tsconfig.lib.json"
     },
     {
+      "path": "../docker-lease/tsconfig.lib.json"
+    },
+    {
       "path": "../docker/tsconfig.lib.json"
     },
     {

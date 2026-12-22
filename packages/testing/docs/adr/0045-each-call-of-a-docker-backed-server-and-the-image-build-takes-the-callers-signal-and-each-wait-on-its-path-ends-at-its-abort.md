@@ -1,5 +1,7 @@
 # Each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort
 
+Superseded in part on 2026-12-22 (#8564) for the leases. There is no build lease: each caller of `DockerTestbed.image()` that finds no image runs its own build with its own signal, and an abort ends that build only. `EngineLease` is gone: `hold()` and `released()` of [`@zukhruf/docker-lease`](../../../docker-lease/README.md) take the signal, and an abort during the create of a lease removes the container that still comes.
+
 Status: Accepted 2026-12-03 (backlog #6218).
 
 Decision-makers: Ezz decided the scope, "every server": `database()` and `start()` of each Docker-backed server and `DockerTestbed.image()` take `{ signal }`, threaded through every wait of the call (2026-12-03). The zukhruf session of #6218 built it.
