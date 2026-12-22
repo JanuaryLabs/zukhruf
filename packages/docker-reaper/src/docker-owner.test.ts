@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdir } from 'node:fs/promises';
 import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe } from 'node:test';
@@ -16,6 +17,7 @@ const IMAGE = 'busybox:1.37.0';
 const IMAGES = { lease: IMAGE, reaper: 'docker:28.5.2-cli' };
 const TEST_LABEL = 'dev.zukhruf.docker-reaper.test';
 const OWNER_LABEL = 'dev.zukhruf.docker-reaper.owner.v1';
+const REAPER_LABEL = 'dev.zukhruf.docker-reaper.reaper.v1';
 
 /** Why a test with a relay cannot run: the relay needs an engine on a Unix socket. */
 const skip = await (async () => {
@@ -35,25 +37,38 @@ async function engine(signal: AbortSignal) {
     environment: process.env,
     signal,
   });
-  if ((await docker.images.inspect(IMAGE, { signal })) === undefined)
-    await docker.images.pull(IMAGE, { signal });
+  for (const image of Object.values(IMAGES))
+    if ((await docker.images.inspect(image, { signal })) === undefined)
+      await docker.images.pull(image, { signal });
   const run = randomUUID();
   const labels = { [TEST_LABEL]: run };
-  const containers = () =>
-    docker.containers.list({
-      all: true,
-      filters: { label: [`${TEST_LABEL}=${run}`] },
-    });
+  const filters = { label: [`${TEST_LABEL}=${run}`] };
+  const containers = () => docker.containers.list({ all: true, filters });
+  const volumes = () => docker.volumes.list({ filters });
+  const networks = () => docker.networks.list({ filters });
+  const images = () => docker.images.list({ filters });
   return {
     docker,
     run,
     labels,
     containers,
+    /** What is left of the kinds that have no process. */
+    objects: async () => [
+      ...(await volumes()).map(({ Name }) => Name),
+      ...(await networks()).map(({ Name }) => Name),
+      ...(await images()).map(({ Id }) => Id),
+    ],
     async [Symbol.asyncDispose]() {
       for (const { Id } of await containers())
         await (
           await docker.containers.find(Id)
         )?.remove({ force: true, v: true });
+      for (const { Name } of await volumes())
+        await (await docker.volumes.find(Name))?.remove();
+      for (const { Id } of await networks())
+        await (await docker.networks.find(Id ?? ''))?.remove();
+      for (const { Id } of await images())
+        await docker.images.remove(Id, { force: true });
       await docker[Symbol.asyncDispose]();
     },
   };
@@ -78,6 +93,7 @@ function owner(
   body: string,
   { labels }: { labels: Record<string, string> },
   signal: AbortSignal,
+  environment: Record<string, string> = {},
 ) {
   const program = `
     import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
@@ -88,7 +104,11 @@ function owner(
   return new Command(
     process.execPath,
     ['--input-type=module', '--eval', program],
-    { name: 'the owner', env: CHILD_VARIABLES, clock: globalThis },
+    {
+      name: 'the owner',
+      env: { ...CHILD_VARIABLES, ...environment },
+      clock: globalThis,
+    },
   ).start({ stderr: 'inherit', signal });
 }
 
@@ -100,6 +120,16 @@ async function left(
 ) {
   while ((await containers()).length > count) signal.throwIfAborted();
   assert.equal((await containers()).length, count);
+}
+
+/** Waits until only the objects `names` are left of the kinds that have no process. */
+async function objectsLeft(
+  { objects }: { objects(): Promise<unknown[]> },
+  names: readonly string[],
+  signal: AbortSignal,
+) {
+  while ((await objects()).length > names.length) signal.throwIfAborted();
+  assert.deepEqual(await objects(), names);
 }
 
 async function aborted(signal: AbortSignal, limit: AbortSignal) {
@@ -116,14 +146,16 @@ async function removeOutside(docker: Docker, id: string | undefined) {
  * A relay to the engine's Unix socket. From `keepBack(marker)` on, it keeps
  * back what the engine sends on each connection whose client sent `marker`,
  * before or after the call, and also the end of that connection, until
- * `pass()`. `seen` resolves when the engine has sent such an answer.
+ * `pass()`. With `hold: 'output'`, the first chunk still passes: it is the
+ * answer that opens an attach. `seen` resolves when the engine has sent such an answer.
  */
 async function relayTo(engineHost: string, directory: string) {
-  const markers = new Set<string>();
+  const markers = new Map<string, 'answer' | 'output'>();
   const seen = Promise.withResolvers<void>();
   const passed = Promise.withResolvers<void>();
   const sockets = new Set<Socket>();
-  const server = createServer((client) => {
+  // An attach with no input ends its side at once, and the output still comes.
+  const server = createServer({ allowHalfOpen: true }, (client) => {
     const target = connectSocket(new URL(engineHost).pathname);
     for (const socket of [client, target]) {
       sockets.add(socket);
@@ -133,14 +165,20 @@ async function relayTo(engineHost: string, directory: string) {
       });
     }
     let sent = '';
-    const isKept = () =>
-      markers.values().some((marker) => sent.includes(marker));
+    let opened = false;
+    const isKept = () => markers.keys().some((marker) => sent.includes(marker));
+    const opens = () =>
+      !opened &&
+      markers
+        .entries()
+        .some(([marker, hold]) => hold === 'output' && sent.includes(marker));
     client.on('data', (chunk: Buffer) => {
       sent += chunk.toString('latin1');
       target.write(chunk);
     });
     target.on('data', (chunk: Buffer) => {
-      if (!isKept()) {
+      if (!isKept() || opens()) {
+        opened = isKept();
         client.write(chunk);
         return;
       }
@@ -157,7 +195,8 @@ async function relayTo(engineHost: string, directory: string) {
   await once(server, 'listening');
   return {
     host: `unix://${path}`,
-    keepBack: (marker: string) => void markers.add(marker),
+    keepBack: (marker: string, hold: 'answer' | 'output' = 'answer') =>
+      void markers.set(marker, hold),
     seen: seen.promise,
     pass: () => passed.resolve(),
     /** Ends each open connection. */
@@ -176,7 +215,95 @@ async function relayTo(engineHost: string, directory: string) {
 /** What only the start of the exec that holds a lease has in its request. */
 const EXEC_START = '/exec/';
 
+/** Only the attach to a reaper has no input. */
+const REAPER_ATTACH = 'stdin=0';
+
 const SLEEP = { Image: IMAGE, Cmd: ['sleep', '600'] };
+
+const DIND_IMAGE = 'docker:29.9.3-dind';
+
+/** Why a test with an engine of its own cannot run: it reaches the socket of an engine in a container through a folder. */
+const skipOwnEngine =
+  skip ||
+  (process.platform === 'linux'
+    ? false
+    : 'a folder of this machine does not share a socket with a container');
+
+/**
+ * A dockerd with live-restore in a container of its own, with the socket at
+ * `socket` in it. `kill()` ends only the daemon, and the containers on it run on.
+ */
+async function engineOfItsOwn(
+  { docker, labels }: { docker: Docker; labels: Record<string, string> },
+  {
+    directory,
+    mountedAt = directory,
+    binds = [],
+  }: { directory: string; mountedAt?: string; binds?: readonly string[] },
+  signal: AbortSignal,
+) {
+  if ((await docker.images.inspect(DIND_IMAGE, { signal })) === undefined)
+    await docker.images.pull(DIND_IMAGE, { signal });
+  await mkdir(directory, { recursive: true });
+  const container = await docker.containers.create({
+    Image: DIND_IMAGE,
+    Entrypoint: ['sleep'],
+    Cmd: ['infinity'],
+    Labels: labels,
+    // Init collects the killed daemon, else its pid stays.
+    HostConfig: {
+      Privileged: true,
+      Init: true,
+      Binds: [`${directory}:${mountedAt}`, ...binds],
+    },
+  });
+  await container.start();
+  const run = async (script: string) => {
+    const { exitCode, output } = await container.exec(
+      { Cmd: ['sh', '-c', script] },
+      { signal },
+    );
+    assert.equal(exitCode, 0, output);
+  };
+  const socket = `unix://${mountedAt}/docker.sock`;
+  const boot = () =>
+    run(`
+      dockerd --live-restore --group ${process.getgid?.() ?? 0} --pidfile /run/engine.pid --host ${socket} > /tmp/engine.log 2>&1 &
+      until docker --host ${socket} info > /dev/null 2>&1; do
+        kill -0 $! || { cat /tmp/engine.log; exit 1; }
+        sleep 0.1
+      done`);
+  await boot();
+  const inner = await Docker.connect({
+    clock: globalThis,
+    host: `unix://${join(directory, 'docker.sock')}`,
+  });
+  await inner.images.load(await docker.images.save(Object.values(IMAGES)));
+  return {
+    docker: inner,
+    containers: () => inner.containers.list({ all: true }),
+    boot,
+    kill: () =>
+      run(`
+        pid=$(cat /run/engine.pid)
+        kill -9 $pid
+        while kill -0 $pid 2> /dev/null; do sleep 0.05; done
+        rm -f /run/engine.pid`),
+    [Symbol.asyncDispose]: () => inner[Symbol.asyncDispose](),
+  };
+}
+
+/** What a process creates with the labels of its owner, one of each kind. The container never starts. */
+const CREATE_EACH_KIND = `
+  const Labels = await owner.labels();
+  await docker.volumes.create({ Labels });
+  await docker.networks.create({ Name: 'reaper-' + process.pid + '-' + Date.now(), Labels });
+  const created = await docker.containers.create({ Image: ${JSON.stringify(IMAGE)}, Labels });
+  await created.commit();
+  const first = await owner.container(${JSON.stringify(SLEEP)}, { firstProcess: true });
+  await first.container.start();`;
+
+const STAY = `await new Promise((resolve) => process.stdin.resume().on('end', resolve));`;
 
 describe('the end of a process', () => {
   test('by SIGKILL leaves neither its running container nor a lease', async (t) => {
@@ -190,7 +317,8 @@ describe('the end of a process', () => {
       t.signal,
     );
     await child.lines()[Symbol.asyncIterator]().next();
-    assert.equal((await scene.containers()).length, 3);
+    // The container with its lease, and the lease of the owner with its reaper.
+    assert.equal((await scene.containers()).length, 4);
 
     // Act
     child.signal('SIGKILL');
@@ -288,7 +416,7 @@ describe('a container', () => {
     await leased.container.start();
 
     // Assert
-    await left(scene, 1, t.signal);
+    await left(scene, 2, t.signal);
     assert.equal(leased.signal.aborted, false);
     assert.equal(mine.signal.aborted, false);
   });
@@ -303,7 +431,7 @@ describe('a container', () => {
     await removeOutside(scene.docker, leased.container.id);
 
     // Assert
-    await left(scene, 1, t.signal);
+    await left(scene, 2, t.signal);
     assert.equal(leased.signal.aborted, false);
   });
 
@@ -323,7 +451,7 @@ describe('a container', () => {
         await scene.docker.containers.find(leased.container.id),
         undefined,
       );
-      await left(scene, 1, t.signal);
+      await left(scene, 2, t.signal);
       assert.equal(leased.signal.aborted, false);
     }),
   );
@@ -347,8 +475,8 @@ describe('a container', () => {
     // Assert
     await aborted(cut.signal, t.signal);
     assert.ok(cut.signal.reason instanceof LeaseLostError);
-    // The other container with its lease, and the lease of the owner.
-    await left(scene, 3, t.signal);
+    // The other container with its lease, and the lease of the owner with its reaper.
+    await left(scene, 4, t.signal);
     const { State } = await other.container.inspect();
     assert.equal(State?.Running, true);
     assert.equal(other.signal.aborted, false);
@@ -438,7 +566,7 @@ describe('a container', () => {
 
     // Assert
     await assert.rejects(creating, ImageNotFoundError);
-    await left(scene, 1, t.signal);
+    await left(scene, 2, t.signal);
   });
 
   test(
@@ -465,7 +593,7 @@ describe('a container', () => {
       const reason = new Error('the caller stopped waiting');
       const creating = mine.container(SLEEP, { signal: controller.signal });
       await relay.seen;
-      assert.equal((await scene.containers()).length, 3);
+      assert.equal((await scene.containers()).length, 4);
 
       // Act
       controller.abort(reason);
@@ -473,7 +601,7 @@ describe('a container', () => {
       // Assert
       await assert.rejects(creating, reason);
       relay.pass();
-      await left(scene, 1, t.signal);
+      await left(scene, 2, t.signal);
       assert.equal(mine.signal.aborted, false);
     },
   );
@@ -495,7 +623,7 @@ describe('a container', () => {
     const { HostConfig } = await leased.container.inspect();
     assert.equal(HostConfig?.PidMode, '');
     assert.equal(HostConfig?.AutoRemove, false);
-    assert.equal((await scene.containers()).length, 2);
+    assert.equal((await scene.containers()).length, 3);
   });
 });
 
@@ -585,30 +713,34 @@ describe('an owner', () => {
       one.Config?.Labels?.[OWNER_LABEL],
       two.Config?.Labels?.[OWNER_LABEL],
     );
-    // Two containers with a lease each, and the lease of the owner.
-    await left(scene, 5, t.signal);
+    // Two containers with a lease each, and the lease of the owner with its reaper.
+    await left(scene, 6, t.signal);
   });
 
-  test('whose lease did not start takes one at the next call', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const image = `zukhruf-reaper-test:${scene.run}`;
-    await using mine = new DockerOwner({
-      ...scene,
-      images: { ...IMAGES, lease: image },
-    });
-    await assert.rejects(mine.container(SLEEP), ImageNotFoundError);
-    await using cleanup = new AsyncDisposableStack();
-    await scene.docker.images.tag(IMAGE, image);
-    cleanup.defer(() => scene.docker.images.remove(image));
+  void test.each([['lease'], ['reaper']] as const, ([part]) =>
+    test(`whose ${part} did not start leaves nothing, and starts at the next call`, async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      const image = `zukhruf-reaper-test:${scene.run}`;
+      await using mine = new DockerOwner({
+        ...scene,
+        images: { ...IMAGES, [part]: image },
+      });
+      await assert.rejects(mine.container(SLEEP), ImageNotFoundError);
+      await left(scene, 0, t.signal);
+      await using cleanup = new AsyncDisposableStack();
+      await scene.docker.images.tag(IMAGES[part], image);
+      cleanup.defer(() => scene.docker.images.remove(image, { force: true }));
 
-    // Act
-    await using leased = await mine.container(SLEEP);
+      // Act
+      await using leased = await mine.container(SLEEP);
 
-    // Assert
-    const { State } = await leased.container.inspect();
-    assert.equal(State?.Status, 'created');
-  });
+      // Assert
+      const { State } = await leased.container.inspect();
+      assert.equal(State?.Status, 'created');
+      assert.equal(mine.signal.aborted, false);
+    }),
+  );
 
   test('that is disposed ends its running container, and a later call rejects', async (t) => {
     // Arrange
@@ -742,4 +874,226 @@ describe('an owner', () => {
     await assert.rejects(mine.container(SLEEP), mine.signal.reason);
     await left(scene, 0, t.signal);
   });
+});
+
+describe('the reaper of an owner', () => {
+  void test.each(
+    [
+      ['a SIGKILL of the process', 'SIGKILL'],
+      ['the disposal in a process that lives on', 'SIGUSR2'],
+    ] as const,
+    ([end, signal]) =>
+      test(`removes what has the labels after ${end}, then itself, and leaves the volume of another owner`, async (t) => {
+        // Arrange
+        await using scene = await engine(t.signal);
+        await using other = new DockerOwner({ ...scene, images: IMAGES });
+        const kept = await scene.docker.volumes.create({
+          Labels: await other.labels(),
+        });
+        await using child = await owner(
+          `process.on('SIGUSR2', () => owner[Symbol.asyncDispose]());
+           ${CREATE_EACH_KIND} console.log('created'); ${STAY}`,
+          scene,
+          t.signal,
+        );
+        await child.lines()[Symbol.asyncIterator]().next();
+        assert.equal((await scene.objects()).length, 4);
+
+        // Act
+        child.signal(signal);
+
+        // Assert
+        await objectsLeft(scene, [kept.name], t.signal);
+        // The lease of the other owner, and its reaper.
+        await left(scene, 2, t.signal);
+        child.signal('SIGKILL');
+        assert.equal((await child.ended).signal, 'SIGKILL');
+      }),
+  );
+
+  test('answers before the labels are given', { skip }, async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using scratch = await new TemporaryFiles().directory(
+      'docker-reaper-',
+    );
+    await using relay = await relayTo(scene.docker.host, scratch.path);
+    relay.keepBack(REAPER_ATTACH, 'output');
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: relay.host,
+    });
+    await using mine = new DockerOwner({
+      docker,
+      images: IMAGES,
+      labels: scene.labels,
+    });
+    let given = false;
+
+    // Act
+    const labels = mine.labels().finally(() => (given = true));
+    await relay.seen;
+
+    // Assert
+    assert.equal(given, false);
+    relay.pass();
+    const { [OWNER_LABEL]: lease = '', ...rest } = await labels;
+    assert.deepEqual(rest, scene.labels);
+    const { State } = (await scene.docker.containers.inspect(lease)) ?? {};
+    assert.equal(State?.Running, true);
+  });
+
+  void test.each(
+    [
+      [
+        'reaches another engine',
+        (host: string) => [`${new URL(host).pathname}:/var/run/docker.sock`],
+        /^\/var\/run\/docker\.sock: the socket reaches an engine that does not run this reaper$/m,
+      ],
+      [
+        'is missing',
+        () => [],
+        /^\/var\/run\/docker\.sock: .*bind source path does not exist/m,
+      ],
+    ] as const,
+    ([state, binds, result]) =>
+      test(
+        `whose socket ${state} is gone, and the call names each socket with its result`,
+        { skip: skipOwnEngine },
+        async (t) => {
+          // Arrange
+          await using scene = await engine(t.signal);
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-reaper-',
+          );
+          const directory = join(scratch.path, 'engine');
+          // The path of the client is not a path of this engine.
+          await using own = await engineOfItsOwn(
+            scene,
+            {
+              directory,
+              mountedAt: '/engine',
+              binds: binds(scene.docker.host),
+            },
+            t.signal,
+          );
+          await using mine = new DockerOwner({ ...own, images: IMAGES });
+
+          // Act
+          const labels = mine.labels();
+
+          // Assert
+          await assert.rejects(labels, (error) => {
+            assert.ok(Error.isError(error));
+            assert.match(error.message, result);
+            assert.ok(error.message.includes(`\n${directory}/docker.sock: `));
+            return true;
+          });
+          await left(own, 0, t.signal);
+        },
+      ),
+  );
+
+  test('removes a volume that somebody else used at the event of its release', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const Labels = await mine.labels();
+    const volume = await scene.docker.volumes.create({ Labels });
+    const user = await scene.docker.containers.create({
+      ...SLEEP,
+      Labels: scene.labels,
+      HostConfig: {
+        Mounts: [{ Type: 'volume', Source: volume.name, Target: '/data' }],
+      },
+    });
+    const [reaper] = await scene.docker.containers.list({
+      filters: { label: [`${REAPER_LABEL}=${Labels[OWNER_LABEL]}`] },
+    });
+    const container = await scene.docker.containers.find(reaper?.Id ?? '');
+    assert.ok(container);
+
+    // Act
+    await mine[Symbol.asyncDispose]();
+
+    // Assert
+    const turns: string[] = [];
+    for await (const { data } of container.followLogs({ signal: t.signal }))
+      for (const line of data.toString().split('\n'))
+        if (/ left, again /.test(line) && turns.push(line) === 1)
+          await user.remove();
+    assert.match(turns.at(-1) ?? '', /again at the event: /);
+    await objectsLeft(scene, [], t.signal);
+    await left(scene, 0, t.signal);
+  });
+
+  test(
+    'does not keep a process running that disposed nothing, while the engine answers no removal',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      relay.keepBack('DELETE /');
+
+      // Act
+      await using child = await owner(
+        'await owner.labels();',
+        scene,
+        t.signal,
+        { DOCKER_HOST: relay.host },
+      );
+
+      // Assert
+      assert.equal((await child.ended).exitCode, 0);
+      await left(scene, 0, t.signal);
+    },
+  );
+
+  test(
+    'removes everything when the owner dies while a live-restore engine is down',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using own = await engineOfItsOwn(
+        scene,
+        { directory: join(scratch.path, 'engine') },
+        t.signal,
+      );
+      await using child = await owner(
+        `${CREATE_EACH_KIND}
+         const { container } = await owner.container(${JSON.stringify(SLEEP)});
+         await container.start(); console.log('started'); ${STAY}`,
+        scene,
+        t.signal,
+        { DOCKER_HOST: own.docker.host },
+      );
+      await child.lines()[Symbol.asyncIterator]().next();
+      const filters = { label: [`${TEST_LABEL}=${scene.run}`] };
+      const objects = async () => [
+        ...(await own.docker.volumes.list({ filters })),
+        ...(await own.docker.networks.list({ filters })),
+        ...(await own.docker.images.list({ filters })),
+      ];
+      assert.equal((await objects()).length, 3);
+      assert.equal((await own.containers()).length, 6);
+
+      // Act
+      await own.kill();
+      child.signal('SIGKILL');
+      await child.ended;
+      await own.boot();
+
+      // Assert
+      await left(own, 0, t.signal);
+      assert.deepEqual(await objects(), []);
+    },
+  );
 });

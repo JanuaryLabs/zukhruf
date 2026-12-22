@@ -4,23 +4,17 @@ import { Future, IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
   type Docker,
-  DockerError,
   type EngineApi,
-  type OwnedContainer,
 } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import type { Lease } from '@zukhruf/lease';
 
+import { createContainer } from './create-container.ts';
 import { FirstProcessContainer } from './first-process-container.ts';
+import { OWNER_LABEL, OWNER_LEASE_LABEL } from './labels.ts';
 import type { LeasedContainer } from './leased-container.ts';
 import { NamespacedContainer } from './namespaced-container.ts';
-
-/**
- * Its value is the id of the lease of the owner. The number is the protocol of
- * the package, so a reaper never judges an owner of a form that it does not
- * know (ADR 0002).
- */
-const OWNER_LABEL = 'dev.zukhruf.docker-reaper.owner.v1';
+import { startReaper } from './start-reaper.ts';
 
 export interface DockerOwnerOptions {
   /** The client of the engine. The caller owns it, and it must live longer than the owner. */
@@ -36,13 +30,23 @@ export interface DockerOwnerOptions {
   labels?: Readonly<Record<string, string>>;
 }
 
-/** Whether a call asked for the lease of the owner. A start that failed gives `none` again. */
-type Start = { phase: 'none' } | { phase: 'begun'; lease: Future<DockerLease> };
+/** What an owner has once its lease is held and its reaper answered. */
+interface Started {
+  /** The labels of each object of the owner. */
+  labels: Readonly<Record<string, string>> & {
+    readonly [OWNER_LABEL]: string;
+  };
+  /** Gives the leases of its containers. */
+  leases: DockerLeases;
+}
+
+/** Whether a call asked for the start of the owner. A start that failed gives `none` again. */
+type Start = { phase: 'none' } | { phase: 'begun'; started: Future<Started> };
 
 /** What this process creates on one engine goes when the process ends or disposes the owner. */
 export class DockerOwner implements Lease, AsyncDisposable {
   readonly #docker: Docker;
-  readonly #leases: DockerLeases;
+  readonly #images: DockerOwnerOptions['images'];
   readonly #labels: Readonly<Record<string, string>>;
   readonly #lost = new AbortController();
   /** Aborts at the loss and at the disposal. Its reason is the one of each later call. */
@@ -51,7 +55,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
 
   constructor({ docker, images, labels = {} }: DockerOwnerOptions) {
     this.#docker = docker;
-    this.#leases = new DockerLeases({ docker, image: images.lease, labels });
+    this.#images = images;
     this.#labels = labels;
   }
 
@@ -74,22 +78,25 @@ export class DockerOwner implements Lease, AsyncDisposable {
   ): Promise<LeasedContainer> {
     using _waiting = waits.hold();
     const ended = this.#ended.signal;
-    const cancel =
-      signal === undefined ? ended : AbortSignal.any([signal, ended]);
-    cancel.throwIfAborted();
-    const owner = await untilAborted(this.#lease().wait(), cancel);
+    const cancel = this.#cancel(signal);
+    const { labels, leases } = await this.#started(cancel);
     const labelled = {
       ...body,
-      Labels: { ...this.#labels, ...body.Labels, [OWNER_LABEL]: owner.id },
+      Labels: {
+        ...labels,
+        ...body.Labels,
+        [OWNER_LABEL]: labels[OWNER_LABEL],
+      },
     };
     if (firstProcess)
       return new FirstProcessContainer(
-        await this.#create(labelled, cancel),
+        await createContainer(this.#docker, labelled, cancel),
         ended,
       );
-    const lease = await this.#leases.hold({ signal: cancel });
+    const lease = await leases.hold({ signal: cancel });
     try {
-      const container = await this.#create(
+      const container = await createContainer(
+        this.#docker,
         {
           ...labelled,
           HostConfig: {
@@ -107,66 +114,91 @@ export class DockerOwner implements Lease, AsyncDisposable {
     }
   }
 
-  /** Gives the leases up. Does not wait for the engine. */
+  /**
+   * The labels that give a volume, a network or an image to this owner, so
+   * that it goes with this process. Resolves when the reaper answered.
+   */
+  async labels({ signal }: CancelOptions = {}): Promise<
+    Readonly<Record<string, string>>
+  > {
+    using _waiting = waits.hold();
+    return (await this.#started(this.#cancel(signal))).labels;
+  }
+
+  /** Gives the leases up. Does not wait for the engine or the reaper. */
   async [Symbol.asyncDispose](): Promise<void> {
     this.#ended.abort(
       new Error('The owner is disposed. Make a new DockerOwner.'),
     );
   }
 
-  /** The lease of the owner. All calls share its start. */
-  #lease(): Future<DockerLease> {
-    if (this.#start.phase === 'begun') return this.#start.lease;
-    const lease = Future.run(() => this.#hold());
-    this.#start = { phase: 'begun', lease };
-    return lease;
+  /** What ends the wait of one caller: its own signal, or the end of the owner. */
+  #cancel(signal: AbortSignal | undefined): AbortSignal {
+    const ended = this.#ended.signal;
+    return signal === undefined ? ended : AbortSignal.any([signal, ended]);
+  }
+
+  /** All calls share one start. */
+  async #started(cancel: AbortSignal): Promise<Started> {
+    cancel.throwIfAborted();
+    if (this.#start.phase === 'none')
+      this.#start = {
+        phase: 'begun',
+        started: Future.run(() => this.#begin()),
+      };
+    return untilAborted(this.#start.started.wait(), cancel);
   }
 
   /** Only the end of the owner cancels it, because all callers wait for it. */
-  async #hold(): Promise<DockerLease> {
-    const ended = this.#ended.signal;
+  async #begin(): Promise<Started> {
     try {
-      const lease = await this.#leases.hold({ signal: ended });
-      addAbortListener(lease.signal, () => {
-        const { reason } = lease.signal;
-        // First, so that a call from a listener of the owner's signal rejects.
-        this.#ended.abort(reason);
-        this.#lost.abort(reason);
-      });
-      addAbortListener(ended, () => lease.abandon());
-      return lease;
+      const lease = await this.#hold();
+      const labels = { ...this.#labels, [OWNER_LABEL]: lease.id };
+      return {
+        labels,
+        leases: new DockerLeases({
+          docker: this.#docker,
+          image: this.#images.lease,
+          labels,
+        }),
+      };
     } catch (error) {
       this.#start = { phase: 'none' };
       throw error;
     }
   }
 
-  /**
-   * The create itself takes no signal: the engine can finish a create whose
-   * request ended, and nobody would know its container. An abort ends the
-   * wait, and the container that still comes is removed.
-   */
-  async #create(
-    body: EngineApi.ContainerCreateRequest,
-    cancel: AbortSignal,
-  ): Promise<OwnedContainer> {
-    const creating = this.#docker.containers.create(body, { ref: false });
+  /** The lease of the owner, with a reaper that waits for its end. */
+  async #hold(): Promise<DockerLease> {
+    const ended = this.#ended.signal;
+    const lease = await new DockerLeases({
+      docker: this.#docker,
+      image: this.#images.lease,
+      labels: { ...this.#labels, [OWNER_LEASE_LABEL]: 'true' },
+    }).hold({ signal: ended });
+    addAbortListener(lease.signal, () => {
+      const { reason } = lease.signal;
+      // First, so that a call from a listener of the owner's signal rejects.
+      this.#ended.abort(reason);
+      this.#lost.abort(reason);
+    });
+    const abandoning = addAbortListener(ended, () => lease.abandon());
     try {
-      return await untilAborted(creating, cancel);
+      await startReaper(
+        {
+          docker: this.#docker,
+          image: this.#images.reaper,
+          labels: this.#labels,
+          owner: lease.id,
+        },
+        ended,
+      );
+      return lease;
     } catch (error) {
-      // The caller already has its reason, so a create that failed says nothing new.
-      creating.then(discard, () => undefined);
+      abandoning[Symbol.dispose]();
+      lease.abandon();
       throw error;
     }
-  }
-}
-
-/** Removes a container that no caller knows. When that fails, it still has the label of its owner, by which others find it. */
-async function discard(container: OwnedContainer): Promise<void> {
-  try {
-    await container.remove({ force: true, v: true, ref: false });
-  } catch (error) {
-    if (!(error instanceof DockerError)) throw error;
   }
 }
 
