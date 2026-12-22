@@ -11,7 +11,8 @@ Today `@zukhruf/mutex` and `@zukhruf/testing` create the container with its name
 1. The package creates the container with no name of the caller, attaches, and starts it. It reads the first byte of the container, so it knows that the lease runs.
 2. Then it renames the container to the name. The engine lets one container have a name and answers 409 to the others. Thus a container with the name of a lease runs or has ended, and is never one that did not start.
 3. A waiter waits for the end of the container that has the name (`wait` with the condition `not-running`), removes it when the engine did not, and renames its own container. No step waits for a time.
-4. `@zukhruf/docker` gets `container.rename(name)`.
+4. Each lease has the label `dev.zukhruf.docker-lease`. A container that has the name and not this label is no lease: each call rejects with `NameTakenError` and leaves it, so a waiter never removes the stopped container of somebody else.
+5. `@zukhruf/docker` gets `container.rename(name)`.
 
 ## Considered Options
 

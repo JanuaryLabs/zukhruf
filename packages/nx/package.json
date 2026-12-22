@@ -102,6 +102,7 @@
       "@zukhruf/database",
       "@zukhruf/diagram",
       "@zukhruf/docker",
+      "@zukhruf/docker-lease",
       "@zukhruf/election",
       "@zukhruf/embeddings",
       "@zukhruf/errors",

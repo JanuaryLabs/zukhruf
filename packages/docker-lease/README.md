@@ -1,7 +1,5 @@
 # @zukhruf/docker-lease
 
-> **Design accepted, not built.** This folder is the API on paper, with no code and no `package.json`. The owner approved the name, the API and a public release on 2026-12-22 (backlog #8564).
-
 Hold a container on a Docker engine for exactly as long as this process lives. When the process ends, for any reason, SIGKILL too, the engine removes the container. Other processes on the same engine see from the container that its owner lives, and wait for its end.
 
 A **lease** is that container. It runs `cat` on the standard input of a connection that its owner keeps open. The kernel closes the connection when the owner ends, `cat` reads the end of its input, and the engine removes the container (`AutoRemove`). A lease can have a **name**. The engine gives a name to one container at a time, so one process at a time holds a named lease.
@@ -27,7 +25,7 @@ const leases = new DockerLeases({ docker, image: 'busybox:1.37.0' });
 
 ## Show that this process lives
 
-`hold()` gives a lease with no name. Another process finds it by its labels, and its container is gone soon after this process ends.
+`hold()` gives a lease with no name. Another process finds it by its labels, or by the label `dev.zukhruf.docker-lease` of each lease, and its container is gone soon after this process ends.
 
 ```ts
 const users = new DockerLeases({
@@ -51,7 +49,7 @@ await migrate({ signal: lease.signal });
 
 ## Wait for the end of a lease
 
-`released()` waits until no process has the name, and does not take it.
+`released()` waits for the end of the lease that has the name now, and does not take the name. With no such lease, it ends at once.
 
 ```ts
 await leases.released('example-migrate', { signal });
@@ -64,18 +62,27 @@ await leases.released('example-migrate', { signal });
 | `hold()`             | Creates the container with no name of its own, attaches, starts it, and reads its first byte: the lease runs                                                                                                                                                                              |
 | `acquire(name)`      | Does what `hold()` does, then renames the container to `name`. When the name is taken, it waits for the end of the container that has it and renames again. The waiter keeps its own running container meanwhile ([ADR 0002](./docs/adr/0002-a-lease-gets-its-name-only-once-it-runs.md)) |
 | `tryAcquire(name)`   | Looks for the name first, and starts nothing when it is taken. Else as `acquire()`, with one rename                                                                                                                                                                                       |
-| `released(name)`     | Finds the container by its name, waits for its end by its id, and removes it when the engine did not                                                                                                                                                                                      |
+| `released(name)`     | Finds the container that has the name now, waits for its end by its id, and removes it when the engine did not                                                                                                                                                                            |
 | Disposal of a lease  | Removes the container by its id, so it never removes the lease of a later owner                                                                                                                                                                                                           |
 | The process ends     | The kernel closes the connection, `cat` ends, and the engine removes the container                                                                                                                                                                                                        |
 | The machine vanishes | The container writes one byte each 15 s, so the kernel of the engine's host ends the dead connection ([root ADR 0012](../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md))     |
 
 ## Errors
 
-| Error                | When                                                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `LeaseLostError`     | The reason of `lease.signal`: the lease ended before its disposal. It is the class of `@zukhruf/lease`                    |
-| `ImageNotFoundError` | The engine does not have `image`. The package never pulls. It is the class of `@zukhruf/docker`; pull the image and retry |
-| `Error`              | The image has no `sh`, `cat`, `head` or `timeout`. The message names the image                                            |
+| Error                | When                                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LeaseLostError`     | The reason of `lease.signal`: the lease ended before its disposal. It is the class of `@zukhruf/lease`                                                          |
+| `ImageNotFoundError` | The engine does not have `image`. The package never pulls. It is the class of `@zukhruf/docker`; pull the image and retry                                       |
+| `NameTakenError`     | The name belongs to a container that is no lease. No wait frees it, and the package does not touch that container. `takenName` and `container` tell which       |
+| `Error`              | The image has no `cat`, `head` or `timeout`: the message names the image. With no `sh`, the engine refuses the start with a `DockerEngineError` that names `sh` |
+
+## Warnings
+
+A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md).
+
+| Warning              | Code                                 | Detail            | When                                                                                                               |
+| -------------------- | ------------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `DockerLeaseWarning` | `ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED` | `container: <id>` | A caller aborted while the engine created the container, and the removal of that container fails. It never started |
 
 ## What the package does not do
 
@@ -134,6 +141,18 @@ export class DockerLease implements Lease, AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
+/** The name belongs to a container that is no lease, so no wait frees it. */
+export class NameTakenError extends Error {
+  readonly takenName: string;
+  readonly container: string;
+}
+
+/** The type of a process warning about a container of an aborted call that the engine did not remove. */
+export class DockerLeaseWarning extends Error {
+  readonly code = 'ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED';
+  readonly detail: string;
+}
+
 export { LeaseLostError } from '@zukhruf/lease';
 ```
 
@@ -147,7 +166,18 @@ export { LeaseLostError } from '@zukhruf/lease';
 
 ## Documentation
 
+- [Copied code](./docs/copied-code.md)
 - [ADR 0001: A lease that ends with its process is a package on top of the Docker client](./docs/adr/0001-a-lease-that-ends-with-its-process-is-a-package-on-top-of-the-docker-client.md)
 - [ADR 0002: A lease gets its name only once it runs](./docs/adr/0002-a-lease-gets-its-name-only-once-it-runs.md)
 - [ADR 0003: The container of a lease stops with SIGKILL](./docs/adr/0003-the-container-of-a-lease-stops-with-sigkill.md)
 - [ADR 0004: A lease never keeps its process running](./docs/adr/0004-a-lease-never-keeps-its-process-running.md)
+
+## Development
+
+```sh
+npx nx run docker-lease:build
+npx nx run docker-lease:test
+npx nx run docker-lease:typecheck
+```
+
+The tests need a Docker engine on a Unix socket. `src/docker-leases.ts` has the calls, `src/lease-container.ts` has the container with its script, and `src/docker-lease.ts` has the lease that a caller gets.

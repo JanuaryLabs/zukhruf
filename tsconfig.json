@@ -72,6 +72,9 @@
       "path": "./packages/docker"
     },
     {
+      "path": "./packages/docker-lease"
+    },
+    {
       "path": "./packages/sqlite/queue"
     },
     {
