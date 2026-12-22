@@ -33,7 +33,7 @@ _Avoid_: Timer (a timer is one wait on the clock), time provider, scheduler
 _Avoid_: Clock context (the context is private to this package), wrapper
 
 **Spinner**:
-The indicator that turns while the delay has passed and the button is still loading. It takes the place of the icon. By default it is the `Spinner` of `@zukhruf/shadcn`; the `spinner` prop replaces it. It is hidden from assistive technology, so the name of a loading button stays its label.
+The indicator that turns while the delay has passed and the button is still loading. It takes the place of the icon. By default it is the `Spinner` of `@zukhruf/shadcn`; the `spinner` prop replaces it. It is hidden from assistive technology, so the name of a loading button stays its label. It is in the page only while it shows and during its 300 ms slide-out, so an idle button runs no animation: an infinite animation that opacity hides still runs, and Chromium drew it at about 12% of a CPU core (#9625).
 _Avoid_: Loader (Lucide names its icons loaders), progress (a progress bar shows an amount)
 
 **Icon**:

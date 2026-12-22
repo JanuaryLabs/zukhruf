@@ -13,11 +13,11 @@ test('while loading, the spinner shows only after the delay, and each new load w
   const clock = createClock();
   await using root = dom.createRoot();
   // Happy DOM runs no CSS, so the opacity class of the wrapper of the
-  // spinner tells whether it shows.
+  // spinner tells whether it shows; a spinner not in the document does not.
   const spinnerShows = () =>
     document
       .querySelector('svg.animate-spin')
-      ?.parentElement?.classList.contains('opacity-100');
+      ?.parentElement?.classList.contains('opacity-100') === true;
   const render = (loading: boolean) =>
     act(async () => {
       root.render(
@@ -40,6 +40,8 @@ test('while loading, the spinner shows only after the delay, and each new load w
   await render(true);
   const atNextStart = spinnerShows();
   await render(false);
+  // The spinner of the first load slides out for 300 ms; after it no timer is left.
+  await act(() => clock.tickAsync(300));
 
   // Assert
   assert.deepEqual(

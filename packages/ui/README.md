@@ -76,6 +76,8 @@ With `size="icon"` (or another `icon-*` size), the button shows only the icon, a
 
 While loading, the name of the button stays its label, for example "Save", and a screen reader reads the button as disabled. The spinner is hidden from screen readers (`aria-hidden`), also when you give your own `spinner`, so its label does not join the name of the button. MUI, Mantine and Radix Themes name a disabled loading button the same way.
 
+The spinner is in the page only while it shows and while it slides out (300 ms), so an idle button runs no animation. A spinner that only opacity hides keeps turning, and Chromium draws it: about 12% of a CPU core for one idle button.
+
 ## Editable
 
 `Editable` edits a saved text value in place, for example the title of a chat or a report. It has two parts: `Editable.Preview`, a button that shows the value, and `Editable.Input`, a bare input that edits a draft. The root renders no element of its own. Each part shows and hides itself: the Preview while not editing, the Input while editing. It needs no `ClockProvider`: it waits only on `requestAnimationFrame` and a microtask, which are not timers of `UiClock`.
@@ -334,7 +336,7 @@ test('while loading, the spinner shows only after the delay, and each new load w
     const spinnerShows = () =>
       document
         .querySelector('svg.animate-spin')
-        ?.parentElement?.classList.contains('opacity-100');
+        ?.parentElement?.classList.contains('opacity-100') === true;
     const render = (loading: boolean) =>
       act(async () => {
         root.render(
@@ -361,6 +363,7 @@ test('while loading, the spinner shows only after the delay, and each new load w
       await render(true);
       const atNextStart = spinnerShows();
       await render(false);
+      await act(() => clock.tickAsync(300));
 
       // Assert
       assert.deepEqual(
@@ -384,6 +387,6 @@ test('while loading, the spinner shows only after the delay, and each new load w
 ```
 
 - The test moves the time to 1 ms before the delay. A test on real time can not do this.
-- `clock.countTimers()` shows that the end of a load stops the timer. A test on real time can only sleep and hope.
+- `clock.countTimers()` shows that the end of a load stops the delay timer, and that the 300 ms slide-out of a spinner that showed leaves no timer once the test moves the time past it. A test on real time can only sleep and hope.
 - The other three tests of the file render `TheButton` too. Each one puts it in a `ClockProvider` with `createClock()`, and does not move the time.
 - The test of the missing provider gives a function to `assert.rejects`: `assert.rejects(async () => { await act(…); }, /ClockProvider/)`. `act` returns a thenable and not a `Promise`, so `assert.rejects(act(…))` fails with `ERR_INVALID_ARG_TYPE`.
