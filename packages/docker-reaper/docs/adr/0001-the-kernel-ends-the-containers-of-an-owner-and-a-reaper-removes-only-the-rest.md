@@ -1,6 +1,6 @@
 # The kernel ends the containers of an owner, and a reaper removes only the rest
 
-Status: Accepted 2026-12-22 (backlog #5785). Not built.
+Status: Accepted 2026-12-22 (backlog #5785). `DockerOwner.container()` is built: items 1 and 5, `firstProcess` of item 2, and `signal` with `LeaseLostError` of item 4. The reaper of items 2 to 4 is not.
 
 Decision-makers: the session of 2026-12-22, from the probes below. Ezz decided on 2026-12-22 that containers of one process do not see each other ("keep it strict"), that a live process may lose its objects when its connection is cut ("Yes, fail with the reason"), and that `container()` returns the created container. The owner ruled on 2026-11-18 that a lifetime ends when a connection closes, never by a timer.
 
@@ -14,7 +14,7 @@ When the first process of a process namespace ends, the kernel kills each proces
 2. A container whose image must be the first process of its namespace, or that stops and starts again, takes `firstProcess: true`. It has no `AutoRemove`, and the reaper removes it.
 3. Each owner has a reaper from its first use, before the call resolves. When the reaper of a living owner is removed, or ends in a way that its restart policy does not repair, the owner starts a new one. It starts with the socket that worked. After three failures in a row, with a pause that doubles, the owner ends with the reason.
 4. When the lease of the owner ends, the owner ends, also when the process lives. Its containers end, the reaper removes the rest, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. The process needs a new owner. After a restart of the daemon with `live-restore` no lease ends by itself (proven in 4 of 4 cases). So the reaper of the owner removes the leases of its owner by their ids, and the kernel then ends the containers. A living owner removes them too ([docker-lease ADR 0005](../../../docker-lease/docs/adr/0005-the-owner-holds-its-lease-by-an-exec-because-an-engine-forgets-an-attach-at-its-restart.md)).
-5. When only the lease of one container ends, that container ends, and the `signal` of its object aborts.
+5. When only the lease of one container ends, that container ends, and the `signal` of its object aborts. The end of the container and the end of the lease reach the process in no promised order. So when the container is gone, the object asks `lease.isHeld()`: a lease that is held means that the program ended by itself, and one that is not held is a loss. The engine promises no order for that answer either: it was right in 490 of 490 probes on devbox (2026-12-22).
 
 ## Considered Options
 

@@ -37,6 +37,8 @@ The body gets `AutoRemove`, so the container is gone once it stops, with its out
 
 An image that must be the first process of its container, such as one with s6 or systemd, takes `{ firstProcess: true }`. So does a container that stops and starts again or has a restart policy, because Docker refuses a restart policy together with `AutoRemove`. Such a container has no `AutoRemove`, and the reaper removes it.
 
+The object has a `signal`. It aborts with `LeaseLostError` when the owner is lost or disposed, and when the lease of the container ends before its program. It does not abort when the program ends by itself or when you dispose the object.
+
 ## Create a volume, a network or an image that goes with this process
 
 ```ts
@@ -109,7 +111,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 - When the connection of the process to the engine is cut, its containers end, the reaper removes its other objects, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. Make a new owner to go on.
 - An abort of `signal` in the options ends the wait of that caller only, and leaves no object without an owner. An error names the step that did not finish.
 - A disposal of an undo step whose command fails rejects and keeps the step, so the reaper tries it again.
-- The client `docker` must live longer than the owner. Nothing of the package keeps the process alive.
+- The client `docker` must live longer than the owner. A call that waits keeps the process running until it settles. Leases, containers and everything in the background do not.
 - `HostConfig.Init` has no effect in the namespace of a lease. Inside the container, process 1 is the lease. The shell of the lease reaps the orphans: 1,000 of them left no zombie.
 - A reaper works for at most 10 minutes after its owner ended. What is left then belongs to the next reaper. No single call has a time limit.
 - A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. That container goes with the last leftover.

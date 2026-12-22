@@ -32,7 +32,7 @@ export class NamespacedContainer implements LeasedContainer {
     return this.#controller.signal;
   }
 
-  #lose(cause: unknown): void {
+  #lose(cause?: unknown): void {
     this.#controller.lose(cause);
     this.#giveUp();
   }
@@ -44,9 +44,10 @@ export class NamespacedContainer implements LeasedContainer {
   }
 
   /**
-   * A lease of a container that is gone would run until the process ends. When
-   * the lease ends first, its own signal comes first: the engine tells of the
-   * removal only after it removed the container.
+   * A lease of a container that is gone would run until the process ends. The
+   * end of the lease also removes the container, and the engine does not
+   * promise which of the two this process learns first, so only an answer
+   * about the lease tells a loss from a program that ended by itself.
    */
   async #endWithContainer(): Promise<void> {
     try {
@@ -56,7 +57,14 @@ export class NamespacedContainer implements LeasedContainer {
       // then ends with its own connection, the disposal or the process.
       if (!(error instanceof ContainerNotFoundError)) return;
     }
-    this.#giveUp();
+    const [held] = await Promise.allSettled([
+      this.#lease.isHeld({ ref: false }),
+    ]);
+    // With no answer, nobody knows which one ended first. The lease then ends
+    // with its own connection, which its signal tells, the disposal or the process.
+    if (held.status === 'rejected') return;
+    if (held.value) this.#giveUp();
+    else this.#lose();
   }
 
   /** The lease ends also when the engine does not answer the removal. */

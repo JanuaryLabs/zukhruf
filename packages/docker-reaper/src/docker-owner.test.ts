@@ -113,11 +113,13 @@ async function removeOutside(docker: Docker, id: string | undefined) {
 }
 
 /**
- * A relay to the engine's Unix socket that keeps back the answer of the create
- * whose body has `marker` until `pass()`. `seen` resolves when the engine has
- * answered.
+ * A relay to the engine's Unix socket. From `keepBack(marker)` on, it keeps
+ * back what the engine sends on each connection whose client sent `marker`,
+ * before or after the call, and also the end of that connection, until
+ * `pass()`. `seen` resolves when the engine has sent such an answer.
  */
-async function relayTo(engineHost: string, directory: string, marker: string) {
+async function relayTo(engineHost: string, directory: string) {
+  const markers = new Set<string>();
   const seen = Promise.withResolvers<void>();
   const passed = Promise.withResolvers<void>();
   const sockets = new Set<Socket>();
@@ -130,13 +132,15 @@ async function relayTo(engineHost: string, directory: string, marker: string) {
         target.destroy();
       });
     }
-    let kept = false;
+    let sent = '';
+    const isKept = () =>
+      markers.values().some((marker) => sent.includes(marker));
     client.on('data', (chunk: Buffer) => {
-      kept ||= chunk.includes(marker);
+      sent += chunk.toString('latin1');
       target.write(chunk);
     });
     target.on('data', (chunk: Buffer) => {
-      if (!kept) {
+      if (!isKept()) {
         client.write(chunk);
         return;
       }
@@ -145,7 +149,7 @@ async function relayTo(engineHost: string, directory: string, marker: string) {
     });
     client.on('end', () => target.end());
     target.on('end', () => {
-      if (!kept) client.end();
+      if (!isKept()) client.end();
     });
   });
   const path = join(directory, 'engine.sock');
@@ -153,8 +157,13 @@ async function relayTo(engineHost: string, directory: string, marker: string) {
   await once(server, 'listening');
   return {
     host: `unix://${path}`,
+    keepBack: (marker: string) => void markers.add(marker),
     seen: seen.promise,
     pass: () => passed.resolve(),
+    /** Ends each open connection. */
+    cut: () => {
+      for (const socket of sockets) socket.destroy();
+    },
     async [Symbol.asyncDispose]() {
       const closed = once(server, 'close');
       server.close();
@@ -163,6 +172,9 @@ async function relayTo(engineHost: string, directory: string, marker: string) {
     },
   };
 }
+
+/** What only the start of the exec that holds a lease has in its request. */
+const EXEC_START = '/exec/';
 
 const SLEEP = { Image: IMAGE, Cmd: ['sleep', '600'] };
 
@@ -343,6 +355,79 @@ describe('a container', () => {
     assert.equal(mine.signal.aborted, false);
   });
 
+  test(
+    'whose lease somebody removes ends with LeaseLostError, also when the end of the lease does not reach the process',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        host: relay.host,
+      });
+      await using mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels: scene.labels,
+      });
+      await using leased = await mine.container(SLEEP);
+      await leased.container.start();
+      const { HostConfig } = await leased.container.inspect();
+      relay.keepBack(EXEC_START);
+
+      // Act
+      await removeOutside(
+        scene.docker,
+        HostConfig?.PidMode?.replace('container:', ''),
+      );
+
+      // Assert
+      await aborted(leased.signal, t.signal);
+      assert.ok(leased.signal.reason instanceof LeaseLostError);
+      assert.equal(mine.signal.aborted, false);
+    },
+  );
+
+  test(
+    'that exits while the engine does not tell about its lease loses it with the client',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      const docker = await Docker.connect({
+        clock: globalThis,
+        host: relay.host,
+      });
+      await using mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels: scene.labels,
+      });
+      const leased = await mine.container({ Image: IMAGE, Cmd: ['true'] });
+      const { HostConfig } = await leased.container.inspect();
+      const lease = HostConfig?.PidMode?.replace('container:', '');
+      relay.keepBack(`/containers/${lease}/json`);
+      await leased.container.start();
+      await relay.seen;
+
+      // Act
+      await docker[Symbol.asyncDispose]();
+
+      // Assert
+      await aborted(leased.signal, t.signal);
+      assert.ok(leased.signal.reason instanceof LeaseLostError);
+      await left(scene, 0, t.signal);
+    },
+  );
+
   test('whose image is missing rejects with ImageNotFoundError, and leaves no lease of its own', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
@@ -365,11 +450,8 @@ describe('a container', () => {
       await using scratch = await new TemporaryFiles().directory(
         'docker-reaper-',
       );
-      await using relay = await relayTo(
-        scene.docker.host,
-        scratch.path,
-        '"PidMode":"container:',
-      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      relay.keepBack('"PidMode":"container:');
       await using docker = await Docker.connect({
         clock: globalThis,
         host: relay.host,
@@ -413,8 +495,57 @@ describe('a container', () => {
     const { HostConfig } = await leased.container.inspect();
     assert.equal(HostConfig?.PidMode, '');
     assert.equal(HostConfig?.AutoRemove, false);
-    assert.equal(leased.signal, mine.signal);
     assert.equal((await scene.containers()).length, 2);
+  });
+});
+
+describe('a container with firstProcess', () => {
+  test('ends with LeaseLostError at the disposal of its owner', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const leased = await mine.container(SLEEP, { firstProcess: true });
+
+    // Act
+    await mine[Symbol.asyncDispose]();
+
+    // Assert
+    assert.ok(leased.signal.reason instanceof LeaseLostError);
+    assert.equal(mine.signal.aborted, false);
+  });
+
+  test('ends with LeaseLostError when somebody removes the lease of its owner', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    const leased = await mine.container(SLEEP, { firstProcess: true });
+    const { Config } = await leased.container.inspect();
+
+    // Act
+    await removeOutside(scene.docker, Config?.Labels?.[OWNER_LABEL]);
+
+    // Assert
+    await aborted(leased.signal, t.signal);
+    assert.ok(leased.signal.reason instanceof LeaseLostError);
+  });
+
+  test('is gone after its own disposal with no loss, also when its owner is disposed later', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const leased = await mine.container(SLEEP, { firstProcess: true });
+    await leased.container.start();
+
+    // Act
+    await leased[Symbol.asyncDispose]();
+
+    // Assert
+    assert.equal(
+      await scene.docker.containers.find(leased.container.id),
+      undefined,
+    );
+    await mine[Symbol.asyncDispose]();
+    assert.equal(leased.signal.aborted, false);
   });
 });
 
@@ -506,11 +637,8 @@ describe('an owner', () => {
       await using scratch = await new TemporaryFiles().directory(
         'docker-reaper-',
       );
-      await using relay = await relayTo(
-        scene.docker.host,
-        scratch.path,
-        scene.run,
-      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      relay.keepBack(scene.run);
       await using docker = await Docker.connect({
         clock: globalThis,
         host: relay.host,
@@ -560,6 +688,40 @@ describe('an owner', () => {
     assert.ok(leased.signal.reason instanceof LeaseLostError);
     await left(scene, 0, t.signal);
   });
+
+  test(
+    'whose connections are cut loses its lease and its containers',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using relay = await relayTo(scene.docker.host, scratch.path);
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        host: relay.host,
+      });
+      const mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels: scene.labels,
+      });
+      const leased = await mine.container(SLEEP);
+      await leased.container.start();
+
+      // Act
+      relay.cut();
+
+      // Assert
+      await aborted(mine.signal, t.signal);
+      await aborted(leased.signal, t.signal);
+      assert.ok(mine.signal.reason instanceof LeaseLostError);
+      assert.ok(leased.signal.reason instanceof LeaseLostError);
+      await left(scene, 0, t.signal);
+    },
+  );
 
   test('whose lease somebody removes ends its containers, and each call rejects with LeaseLostError', async (t) => {
     // Arrange

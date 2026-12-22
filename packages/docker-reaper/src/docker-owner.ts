@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 
-import { Future, RefCount, untilAborted } from '@zukhruf/async';
+import { Future, IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
   type Docker,
@@ -11,6 +11,7 @@ import {
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import type { Lease } from '@zukhruf/lease';
 
+import { FirstProcessContainer } from './first-process-container.ts';
 import type { LeasedContainer } from './leased-container.ts';
 import { NamespacedContainer } from './namespaced-container.ts';
 
@@ -81,14 +82,11 @@ export class DockerOwner implements Lease, AsyncDisposable {
       ...body,
       Labels: { ...this.#labels, ...body.Labels, [OWNER_LABEL]: owner.id },
     };
-    if (firstProcess) {
-      const container = await this.#create(labelled, cancel);
-      return {
-        container,
-        signal: this.signal,
-        [Symbol.asyncDispose]: () => container[Symbol.asyncDispose](),
-      };
-    }
+    if (firstProcess)
+      return new FirstProcessContainer(
+        await this.#create(labelled, cancel),
+        ended,
+      );
     const lease = await this.#leases.hold({ signal: cancel });
     try {
       const container = await this.#create(
@@ -176,12 +174,4 @@ async function discard(container: OwnedContainer): Promise<void> {
  * Keeps the process running while a call waits, because no request of the
  * package does: a create that its caller left can stay without an answer.
  */
-const waits = new RefCount(idlePort());
-
-/** A port that keeps no message and, once ref'd, keeps this process running. */
-function idlePort(): MessagePort {
-  const { port1 } = new MessageChannel();
-  port1.start();
-  port1.unref();
-  return port1;
-}
+const waits = new RefCount(new IdleHandle());
