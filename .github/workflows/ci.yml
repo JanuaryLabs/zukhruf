@@ -442,7 +442,8 @@ jobs:
           # A shell or a real wrapper that is missing, or at another version or
           # owner, fails its rows instead of skipping them, as in mvdan/sh's CI.
           REQUIRE_SHELLS: '1'
-          # The CPU seconds of each test file, which tools/test-split plans from.
+          # The CPU and wall seconds of each test file, which tools/test-split
+          # plans from.
           ZUKHRUF_TEST_CPU_REPORT: '1'
 
       # Only a machine whose tests passed ran each tofu init to its end, and
