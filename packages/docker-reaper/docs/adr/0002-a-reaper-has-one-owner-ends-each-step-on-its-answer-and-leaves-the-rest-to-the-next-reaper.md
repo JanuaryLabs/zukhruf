@@ -1,6 +1,6 @@
 # A reaper has one owner, ends each step on its answer, and leaves the rest to the next reaper
 
-Status: Proposed 2026-12-22 (backlog #5785).
+Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. Not built.
 
 Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit per call: one outer bound, a retry on the next event or after a growing pause, and a removal of orphans by every reaper. This record takes those decisions over and adds the restart policy. The other points come from the bugs of the reaper of `@zukhruf/testing`.
 

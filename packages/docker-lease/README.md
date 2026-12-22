@@ -94,12 +94,12 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 
 ## Who uses it
 
-| Consumer                        | How                                                                                                                                 | Record              |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                        | #8564, #3147, #6210 |
-| `@zukhruf/testing`              | The process lease of a shared server and the creator lease of a reaper; the reaper's script takes its sweep lease by the same rules | #8564               |
-| The reaper package (planned)    | It will watch the lease of a process, and clean up at its end                                                                       | #5785               |
-| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                           | deepagents #9620    |
+| Consumer                        | How                                                                                                                                                     | Record              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                                            | #8564, #3147, #6210 |
+| `@zukhruf/testing`              | The process lease of a shared server and the creator lease of a reaper; the reaper's script takes its sweep lease by the same rules                     | #8564               |
+| The reaper package (planned)    | A lease for each process, one for each of its containers, which runs in the process namespace of that lease, and one for each use of a shared container | #5785               |
+| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                                               | deepagents #9620    |
 
 ## The same concepts in other systems
 

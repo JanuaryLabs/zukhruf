@@ -1,6 +1,6 @@
 # A change inside a shared container is undone by a command that its owner records first
 
-Status: Proposed 2026-12-22 (backlog #5785).
+Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. Not built.
 
 Decision-makers: the session of 2026-12-22. It takes over the database records of [testing ADR 0032](../../../testing/docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md).
 
