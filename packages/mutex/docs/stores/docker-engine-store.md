@@ -85,7 +85,7 @@ The first rename that the engine receives after the release gets the key. The ot
 
 Each waiter keeps one running container while it waits: 2.7 MiB and 5 processes, measured by `@zukhruf/docker-lease`. That container has the labels of the store and no name of the store.
 
-A cancel aborts the signal of the wait. The store removes the container of the waiter, and the call rejects with `signal.reason`.
+A cancel aborts the signal of the wait. The call closes the connection of its container and rejects at once with `signal.reason`, also when the engine stopped answering; the engine then removes the container by itself.
 
 ### An ended claim
 

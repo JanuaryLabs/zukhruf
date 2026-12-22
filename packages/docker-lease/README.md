@@ -81,9 +81,9 @@ await leases.released('example-migrate', { signal });
 
 A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md).
 
-| Warning              | Code                                 | Detail            | When                                                                                                               |
-| -------------------- | ------------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `DockerLeaseWarning` | `ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED` | `container: <id>` | A caller aborted while the engine created the container, and the removal of that container fails. It never started |
+| Warning              | Code                                 | Detail            | When                                                                                                                                                                 |
+| -------------------- | ------------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DockerLeaseWarning` | `ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED` | `container: <id>` | A call failed or was aborted before its container ran, and the removal of that container, which no caller waits for, fails too. A container that never started stays |
 
 ## What the package does not do
 
@@ -148,7 +148,7 @@ export class NameTakenError extends Error {
   readonly container: string;
 }
 
-/** The type of a process warning about a container of an aborted call that the engine did not remove. */
+/** The type of a process warning about the container of a call that failed, which the engine did not remove. */
 export class DockerLeaseWarning extends Error {
   readonly code = 'ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED';
   readonly detail: string;
