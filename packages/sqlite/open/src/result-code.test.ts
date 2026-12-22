@@ -15,6 +15,7 @@ import {
   SQLITE_CONSTRAINT_TRIGGER,
   SQLITE_CONSTRAINT_UNIQUE,
   SQLITE_ERROR,
+  SQLITE_MISMATCH,
   sqliteResultCode,
 } from './index.ts';
 
@@ -89,6 +90,21 @@ test('a STRICT table refusing a value of the wrong type reads as the constraint 
   assert.deepStrictEqual(sqliteResultCode(error), {
     code: SQLITE_CONSTRAINT,
     extendedCode: SQLITE_CONSTRAINT_DATATYPE,
+  });
+});
+
+test('a value that is no integer in an INTEGER PRIMARY KEY reads as the mismatch code', () => {
+  // Arrange
+  using database = new DatabaseSync(':memory:');
+  database.exec('CREATE TABLE item (id INTEGER PRIMARY KEY) STRICT');
+
+  // Act
+  const error = thrownBy(() => database.exec('INSERT INTO item VALUES (1.5)'));
+
+  // Assert
+  assert.deepStrictEqual(sqliteResultCode(error), {
+    code: SQLITE_MISMATCH,
+    extendedCode: SQLITE_MISMATCH,
   });
 });
 

@@ -6,6 +6,12 @@ export const SQLITE_BUSY = 5;
 export const SQLITE_READONLY = 8;
 export const SQLITE_CANTOPEN = 14;
 export const SQLITE_CONSTRAINT = 19;
+/**
+ * A value that is no integer reached an INTEGER PRIMARY KEY, the alias of the
+ * rowid, which refuses it with this code even in a STRICT table, not with
+ * {@link SQLITE_CONSTRAINT_DATATYPE}.
+ */
+export const SQLITE_MISMATCH = 20;
 export const SQLITE_NOTADB = 26;
 export const SQLITE_CONSTRAINT_CHECK = 275;
 export const SQLITE_CONSTRAINT_FOREIGNKEY = 787;

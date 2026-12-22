@@ -89,6 +89,9 @@ export const SQLITE_CONSTRAINT_UNIQUE = 2067;
 // @public (undocumented)
 export const SQLITE_ERROR = 1;
 
+// @public
+export const SQLITE_MISMATCH = 20;
+
 // @public (undocumented)
 export const SQLITE_NOTADB = 26;
 
