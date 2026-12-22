@@ -21,7 +21,7 @@
       }
     },
     "test": {
-      "dependsOn": ["helper"]
+      "dependsOn": ["^build", "build", "helper"]
     },
     "lint": {
       "options": {
