@@ -9,7 +9,7 @@ A shared server goes today when it is older than one day, nobody uses it, and th
 ## Decision
 
 1. A shared container runs in the process namespace of its keeper, so the end of the keeper, for any reason, ends it.
-2. A user first takes a lease that names the request, and then looks for the keeper. The keeper first gives up its name, and then lists the running leases. A lease that was created and never started is no user. So one of the two always sees the other, as in [testing ADR 0014](../../../testing/docs/adr/0014-a-test-process-holds-a-process-lease-and-the-global-teardown-keeps-the-shared-servers-of-a-version-that-has-one.md). The keeper reads the clock of the engine, opens the events since that time, and then lists the running leases. An open stream alone does not prove that events arrive. It does the three again after each break of the stream. It lists again at each event of a lease. An event only says "look again"; the list is the truth.
+2. A user first takes a lease that names the request, and then looks for the keeper. The keeper first gives up its name, and then lists the living leases. A lease that was created and never started is no user, and neither is one whose owner died around a restart. So one of the two always sees the other, as in [testing ADR 0014](../../../testing/docs/adr/0014-a-test-process-holds-a-process-lease-and-the-global-teardown-keeps-the-shared-servers-of-a-version-that-has-one.md). The keeper reads the clock of the engine, opens the events since that time, and then lists the living leases. An open stream alone does not prove that events arrive. When the stream breaks, it does the three again. When it cannot reach the engine any more, the daemon restarted and cut every user, so it ends, and its container with it. It lists again at each event of a lease. An event only says "look again"; the list is the truth.
 3. When there is no lease, the keeper gives up its name at once, lists once more, and ends when there is still none. A new user cannot find it by its name any more and starts another keeper. When the list has leases, the keeper waits for the end of those leases only, by their ids, and then ends.
 4. There is no timer. A time to live (an age from the create) and a time to idle (a time from the end of the last use) come later as options (#7411).
 5. Two calls share a container when the body and the number of the keeper's protocol are equal. The name of the keeper is a hash of the two, with no effect of the order of keys and no version of the package. The number changes only when two versions of the package could remove each other's container, so a release does not end all shared containers.
@@ -30,7 +30,7 @@ A shared server goes today when it is older than one day, nobody uses it, and th
 - The keeper is a watcher, but it polls nothing and waits for no time: it waits for the events of the engine.
 - A keeper that finds users after it gave up its name stays until those users end. For that time there can be two containers of one kind.
 - A caller that removes a shared container that does not answer ends it for all its users. The package cannot tell a slow container from a dead one.
-- After a restart of the engine, keeper and container are both gone. With `live-restore` both run on, and the keeper opens the events again.
+- After a restart of the engine, keeper and container are both gone. With `live-restore` both run on, no user has its connection any more, and the keeper ends them.
 
 ## Confirmation
 

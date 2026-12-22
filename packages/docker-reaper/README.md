@@ -150,7 +150,7 @@ The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confir
 export interface DockerOwnerOptions {
   docker: Docker;
   images: {
-    /** `sh`, `cat`, `head` and `timeout`, for leases. */
+    /** `sh`, `cat`, `head`, `timeout` and `mkfifo`, for leases. */
     lease: string;
     /** The Docker CLI and `sh`, for reapers, keepers and the helper that removes a folder. */
     reaper: string;
