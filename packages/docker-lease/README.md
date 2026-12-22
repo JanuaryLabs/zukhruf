@@ -161,9 +161,9 @@ export { LeaseLostError } from '@zukhruf/lease';
 
 ## Now, later, never
 
-| Now                                                          | Later                                                                                                      | Never                                                                                      |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `hold`, `acquire`, `tryAcquire`, `released`, the loss signal | What the end of a lease does when the engine does not answer, which the reaper package needs first (#9632) | Fencing tokens, order of arrival, permits, a time to live, pulls, cleanup of other objects |
+| Now                                                          | Later                                                                                                                             | Never                                                                                      |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `hold`, `acquire`, `tryAcquire`, `released`, the loss signal | A call that gives a lease up by closing its connection, with no wait for the engine, which the reaper package needs first (#9632) | Fencing tokens, order of arrival, permits, a time to live, pulls, cleanup of other objects |
 
 ## Documentation
 

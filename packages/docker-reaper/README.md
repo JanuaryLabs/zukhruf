@@ -117,7 +117,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 
 ## What it needs first
 
-`@zukhruf/docker-lease` ends a lease with a request to the engine, and waits for the answer with no limit, so a disposal on an engine that does not answer hangs. What a disposal does there is decided in #9632, before this package uses it.
+The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confirms the end, as most lease clients do. On an engine that does not answer it waits with no limit. So `@zukhruf/docker-lease` first gets a second call that only closes the connection, as `Orphan` beside `Close` in etcd, and the disposal of an owner uses that one (#9632).
 
 ## What the package does not do
 
