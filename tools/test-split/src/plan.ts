@@ -2,18 +2,26 @@
 //
 // Every test file of a machine runs on one of its `cpus` permits, however many
 // Nx tasks run at once (packages/nx ADR 0030), so the tasks of a machine share
-// its CPUs. A task has two measures. Its work is the time of its test files,
-// added up. Its CPU is the CPU time of its test files' processes and of every
-// process their tests started, which the runner of @zukhruf/nx/test writes on
-// Linux: a test that starts git, npm or an Nx build takes CPUs beyond its
-// file's permit, and on 2026-12-21 the machines of such projects ran about
-// twice as long as their work planned (#9503). A machine takes the longest of
-// its work over `cpus`, its CPU over `cpus`, and the floor of each task: its
-// work over `cpus - 1`, as one `node --test` starts at most
-// os.availableParallelism() - 1 files at once, or its CPU over `cpus`. A task
-// with no CPU measure counts by its work alone. A task with `parallelism:
-// false` runs with no other task beside it, so it adds its floor. The wall
-// time of a task is no measure: it depends on the tasks that ran beside it.
+// its CPUs. A task has two measures, both of which the runner of
+// @zukhruf/nx/test writes on Linux for each test file. Its work is the wall
+// time of its test files' processes, added up, less each one's wait for a
+// permit. The times of the top-level suites of its JUnit report leave out the
+// start-up of each file's process and the loading of its modules: on manual
+// run 51013482680, model-middleware took 194.5 s on its machine against 36.0 s
+// of suite time over 31 files, and machines of many small projects ran about
+// 1.5 times their plan (#9597). The wait is left out because it depends on the
+// files that ran beside it. A run whose lines of a task lack the wall time
+// gives the time of its suites instead. Its CPU is the CPU time of its test
+// files' processes and of every process their tests started: a test that
+// starts git, npm or an Nx build takes CPUs beyond its file's permit, and on
+// 2026-12-21 the machines of such projects ran about twice as long as their
+// work planned (#9503). A machine takes the longest of its work over `cpus`,
+// its CPU over `cpus`, and the floor of each task: its work over `cpus - 1`,
+// as one `node --test` starts at most os.availableParallelism() - 1 files at
+// once, or its CPU over `cpus`. A task with no CPU measure counts by its work
+// alone. A task with `parallelism: false` runs with no other task beside it,
+// so it adds its floor. The span of a task in Nx is no measure: it depends on
+// the tasks that ran beside it.
 //
 // A task whose floor is longer than the target, whose target is `node --test`,
 // is split with `--test-shard=i/k` into k pieces, each on a machine of its own:
@@ -84,7 +92,11 @@ export type Machine =
 
 /** What the tests of a project took in a run, in milliseconds. */
 export interface Measure {
-  /** The time of its test files, added up. */
+  /**
+   * The wall time of its test files' processes less their waits for a permit,
+   * added up; the time of its top-level suites when a report of the run came
+   * without it.
+   */
   readonly work: number;
   /**
    * The CPU time of its test files' processes and of the processes they
@@ -142,7 +154,8 @@ const reported = new Set([
  * reports. A result from the cache counts: Nx restores the reports of the run
  * that made it, with that run's times, and only CI on main writes the remote
  * cache. A task that failed or was skipped does not. The reports of its shards
- * add up, and its CPU counts only when every one of them has it.
+ * add up, its CPU counts only when every one of them has it, and its wall time
+ * only when every line of them has it.
  */
 export function measured(
   runs: readonly Run[],
@@ -167,19 +180,26 @@ export function measured(
         kept.length > 0 &&
         tasks.every((event) => reported.has(event.args?.status ?? ''))
       ) {
-        const work = kept.reduce((sum, { xml }) => sum + fileTime(xml), 0);
-        const cpuLines = kept.flatMap(({ cpu }) =>
-          cpu === undefined ? [] : [cpu],
+        const suites = () =>
+          kept.reduce((sum, { xml }) => sum + suiteTime(xml), 0);
+        const lines = kept.flatMap(({ cpu }) =>
+          cpu === undefined ? [] : [fileLines(cpu)],
         );
-        works.set(
-          project,
-          cpuLines.length === kept.length
-            ? {
-                work,
-                cpu: cpuLines.reduce((sum, lines) => sum + cpuTime(lines), 0),
-              }
-            : { work },
+        if (lines.length < kept.length) {
+          works.set(project, { work: suites() });
+          continue;
+        }
+        const files = lines.flat();
+        const walls = files.flatMap(({ wall }) =>
+          wall === undefined ? [] : [wall],
         );
+        works.set(project, {
+          work:
+            walls.length === files.length
+              ? walls.reduce((sum, wall) => sum + wall, 0)
+              : suites(),
+          cpu: files.reduce((sum, { cpu }) => sum + cpu, 0),
+        });
       }
     }
   }
@@ -221,7 +241,8 @@ function newest(events: readonly TraceEvent[]) {
 // The <testsuite> elements of the top level of a report of `node --test`. The
 // preload of @zukhruf/nx/test puts each synchronous batch of a file's
 // top-level tests in a suite (packages/nx ADR 0026), and the batches of a file
-// run one after another, so they add up to the time of its files.
+// run one after another, so they add up to the time of its tests, without the
+// start-up of its process.
 const junit = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '',
@@ -234,7 +255,7 @@ interface JUnitReport {
     { readonly testsuite?: { readonly time?: string }[] } | '';
 }
 
-function fileTime(report: string) {
+function suiteTime(report: string) {
   const { testsuites }: JUnitReport = junit.parse(report);
   const suites = (testsuites || {}).testsuite ?? [];
   return suites.reduce((sum, { time }) => {
@@ -247,12 +268,13 @@ function fileTime(report: string) {
 }
 
 // The lines that the runner of @zukhruf/nx/test writes to test-cpu.jsonl, one
-// for each test file: `{"file": <path>, "cpu": <seconds>}`.
-function cpuTime(lines: string) {
+// for each test file: `{"file": <path>, "cpu": <seconds>, "wall": <seconds>}`.
+// The times come out in milliseconds. A runner older than `wall` writes none.
+function fileLines(lines: string): { cpu: number; wall?: number }[] {
   return lines
     .split('\n')
     .filter((line) => line.trim() !== '')
-    .reduce((sum, line) => {
+    .map((line) => {
       const entry: unknown = JSON.parse(line);
       if (
         typeof entry !== 'object' ||
@@ -263,8 +285,16 @@ function cpuTime(lines: string) {
       ) {
         throw new Error(`A line of test-cpu.jsonl has no CPU seconds: ${line}`);
       }
-      return sum + entry.cpu * 1000;
-    }, 0);
+      if (!('wall' in entry)) {
+        return { cpu: entry.cpu * 1000 };
+      }
+      if (typeof entry.wall !== 'number' || !Number.isFinite(entry.wall)) {
+        throw new Error(
+          `A line of test-cpu.jsonl has no wall seconds: ${line}`,
+        );
+      }
+      return { cpu: entry.cpu * 1000, wall: entry.wall * 1000 };
+    });
 }
 
 /**

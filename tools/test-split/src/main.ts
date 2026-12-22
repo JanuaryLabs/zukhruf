@@ -7,8 +7,9 @@
 //
 // A run's folder holds a folder for each artifact, as gh run download lays
 // them out, with the Nx profile `.nx/nx-profile.json`, and the JUnit report
-// `<project root>/test-results.xml` and the CPU seconds of each test file
-// `<project root>/test-cpu.jsonl` of each project that its machine tested.
+// `<project root>/test-results.xml` and the CPU and wall seconds of each test
+// file `<project root>/test-cpu.jsonl` of each project that its machine
+// tested.
 // The profile tells which tasks ran or came from the cache, and so have their
 // reports, and which failed or were skipped; the reports give the work and the
 // CPU of their tests (plan.ts, packages/nx ADR 0030).

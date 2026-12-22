@@ -68,13 +68,16 @@ function taskGraph(projects: readonly Project[]) {
 
 // A test task that a machine of a run ran: `work` is the time of its test
 // files, added up, `cpu` the CPU time of their processes, when the runner
-// wrote it, and `wall` the time of the task, in minutes; `at` orders the runs.
+// wrote it, `fileWall` the wall time of their processes, which a runner that
+// writes `cpu` may write beside it, and `wall` the time of the task, in
+// minutes; `at` orders the runs.
 // A task of another `target`, such as a build, has only its event.
 interface Ran {
   readonly project: string;
   readonly target?: string;
   readonly work: number;
   readonly cpu?: number;
+  readonly fileWall?: number;
   readonly wall?: number;
   readonly at?: number;
   readonly status?: string;
@@ -88,11 +91,16 @@ function report(minutes: number) {
   return `<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n${file(minutes * 20)}\n${file(minutes * 40)}\n\t<!-- tests 2 -->\n</testsuites>\n`;
 }
 
-// The test-cpu.jsonl of the runner of @zukhruf/nx/test for two test files.
-function cpuLines(minutes: number) {
-  const file = (name: string, seconds: number) =>
-    `${JSON.stringify({ file: `src/${name}.test.ts`, cpu: seconds })}\n`;
-  return file('a', minutes * 15) + file('b', minutes * 45);
+// The test-cpu.jsonl of the runner of @zukhruf/nx/test for two test files,
+// with their wall time when `wall` is given.
+function cpuLines(minutes: number, wall?: number) {
+  const file = (name: string, share: number) =>
+    `${JSON.stringify({
+      file: `src/${name}.test.ts`,
+      cpu: minutes * 60 * share,
+      ...(wall === undefined ? {} : { wall: wall * 60 * share }),
+    })}\n`;
+  return file('a', 0.25) + file('b', 0.75);
 }
 
 // The files of the runs as gh run download lays out their artifacts: the Nx
@@ -129,7 +137,7 @@ function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
         ],
         ...tasks
           .filter(({ target = 'test' }) => target === 'test')
-          .flatMap(({ project, work, cpu }) => [
+          .flatMap(({ project, work, cpu, fileWall }) => [
             [
               `${run}/${artifact}/packages/${project}/test-results.xml`,
               report(work),
@@ -139,7 +147,7 @@ function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
               : [
                   [
                     `${run}/${artifact}/packages/${project}/test-cpu.jsonl`,
-                    cpuLines(cpu),
+                    cpuLines(cpu, fileWall),
                   ],
                 ]),
           ]),
@@ -605,6 +613,89 @@ test('a task whose run wrote no CPU lines counts by its work alone', async () =>
   // Assert
   assert.deepStrictEqual(plan.include, [
     { machine: 1, projects: 'a,b', shard: '' },
+  ]);
+});
+
+void test.each(
+  [
+    {
+      lines:
+        'with the wall time of each file, its work is their wall time, as its suites leave out the start-up of each file',
+      fileWall: 8,
+      include: [
+        { machine: 1, projects: 'a,c', shard: '' },
+        { machine: 2, projects: 'b,d', shard: '' },
+      ],
+    },
+    {
+      lines:
+        'without the wall time of each file, its work is the time of its suites',
+      fileWall: undefined,
+      include: [{ machine: 1, projects: 'a,b,c,d', shard: '' }],
+    },
+  ],
+  (row) =>
+    test(`a task whose CPU lines come ${row.lines}`, async () => {
+      // Arrange: four tasks of 1 minute of suite time and CPU each. On 4 CPUs
+      // their suites take 4 / 4 = 1 minute on one machine; 8 minutes of wall
+      // time each take 32 / 4 = 8, over the target of 5, and 16 / 4 = 4 on
+      // each of two.
+      const projects = ['a', 'b', 'c', 'd'];
+      await using folder = await new TemporaryFiles().directory('test-split-', {
+        files: artifacts({
+          '101': {
+            'test-1': projects.map((project) => ({
+              project,
+              work: 1,
+              cpu: 1,
+              ...(row.fileWall === undefined ? {} : { fileWall: row.fileWall }),
+            })),
+          },
+        }),
+      });
+
+      // Act
+      const plan = await split(
+        taskGraph(projects.map((name) => ({ name }))),
+        folder.path,
+        { cpus: 4 },
+      );
+
+      // Assert
+      assert.deepStrictEqual(plan.include, row.include);
+    }),
+);
+
+test('a task whose CPU lines of one run have the wall time of only some files counts by the time of its suites', async () => {
+  // Arrange: each task ran in two shards, of half a minute of suite time each,
+  // and only the lines of the first have 8 minutes of wall time. On 4 CPUs
+  // their suites take 4 / 4 = 1 minute on one machine; the wall time of the
+  // lines that have it would take 32 / 4 = 8, two machines.
+  const projects = ['a', 'b', 'c', 'd'];
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
+      '101': {
+        'test-1': projects.map((project) => ({
+          project,
+          work: 0.5,
+          cpu: 1,
+          fileWall: 8,
+        })),
+        'test-2': projects.map((project) => ({ project, work: 0.5, cpu: 1 })),
+      },
+    }),
+  });
+
+  // Act
+  const plan = await split(
+    taskGraph(projects.map((name) => ({ name }))),
+    folder.path,
+    { cpus: 4 },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    { machine: 1, projects: 'a,b,c,d', shard: '' },
   ]);
 });
 
