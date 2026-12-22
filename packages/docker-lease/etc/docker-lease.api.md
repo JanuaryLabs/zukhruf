@@ -8,6 +8,7 @@ import { CancelOptions } from '@zukhruf/docker';
 import { Docker } from '@zukhruf/docker';
 import { Lease } from '@zukhruf/lease';
 import { LeaseLostError } from '@zukhruf/lease';
+import { RequestOptions } from '@zukhruf/docker';
 
 // @public
 export class DockerLease implements Lease, AsyncDisposable {
@@ -16,7 +17,7 @@ export class DockerLease implements Lease, AsyncDisposable {
     constructor(container: HeldContainer, subject: string);
     abandon(): void;
     get id(): string;
-    isHeld(options?: CancelOptions): Promise<boolean>;
+    isHeld(options?: RequestOptions): Promise<boolean>;
     get signal(): AbortSignal;
 }
 
@@ -25,7 +26,7 @@ export class DockerLeases {
     constructor(input: DockerLeasesOptions);
     acquire(name: string, options?: CancelOptions): Promise<DockerLease>;
     hold(options?: CancelOptions): Promise<DockerLease>;
-    isHeld(name: string, options?: CancelOptions): Promise<boolean>;
+    isHeld(name: string, options?: RequestOptions): Promise<boolean>;
     released(name: string, options?: CancelOptions): Promise<void>;
     tryAcquire(name: string, options?: CancelOptions): Promise<DockerLease | undefined>;
 }

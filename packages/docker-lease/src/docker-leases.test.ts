@@ -510,6 +510,32 @@ describe('the end of an owner', () => {
   });
 });
 
+/** The questions of the package, as code of a process that has `lease`. */
+const QUESTIONS = [
+  {
+    name: 'lease.isHeld',
+    with: (options: string) => `lease.isHeld(${options})`,
+  },
+  {
+    name: 'leases.isHeld',
+    with: (options: string) => `leases.isHeld(lease.id, ${options})`,
+  },
+];
+
+/**
+ * A process that has a lease. SIGUSR2 leaves it no other work than `question`,
+ * and it writes `runs` only when something keeps it, because its timer does not.
+ */
+const asking = (question: string) =>
+  `const lease = await leases.hold();
+   const running = setInterval(() => {}, 1_000);
+   process.once('SIGUSR2', () => {
+     void ${question};
+     clearInterval(running);
+     setTimeout(() => console.log('runs'), 200).unref();
+   });
+   console.log('held');`;
+
 describe('a name', () => {
   test('is with one of five rivals at a time', async (t) => {
     // Arrange
@@ -632,6 +658,75 @@ describe('a name', () => {
     assert.deepEqual(during, [true, true]);
     assert.deepEqual(after, [false, false]);
   });
+
+  void test.each(QUESTIONS, (question) =>
+    test(
+      `that a process asks about by ${question.name} with ref: false does not keep it running on an engine that does not answer`,
+      { skip },
+      async (t) => {
+        // Arrange
+        await using scene = await engine(t.signal);
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-lease-',
+        );
+        await using relay = await relayTo(
+          scene.docker.host,
+          scratch.path,
+          RENAME,
+        );
+        await using child = await owner(
+          asking(question.with('{ ref: false }')),
+          scene,
+          t.signal,
+          { DOCKER_HOST: relay.host },
+        );
+        const lines = child.lines()[Symbol.asyncIterator]();
+        await lines.next();
+        relay.silence();
+
+        // Act
+        child.signal('SIGUSR2');
+
+        // Assert
+        assert.equal((await lines.next()).done, true);
+        assert.equal((await child.ended).exitCode, 0);
+      },
+    ),
+  );
+
+  void test.each(QUESTIONS, (question) =>
+    test(
+      `that a process asks about by ${question.name} keeps it running on an engine that does not answer`,
+      { skip },
+      async (t) => {
+        // Arrange
+        await using scene = await engine(t.signal);
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-lease-',
+        );
+        await using relay = await relayTo(
+          scene.docker.host,
+          scratch.path,
+          RENAME,
+        );
+        await using child = await owner(
+          asking(question.with('{}')),
+          scene,
+          t.signal,
+          { DOCKER_HOST: relay.host },
+        );
+        const lines = child.lines()[Symbol.asyncIterator]();
+        await lines.next();
+        relay.silence();
+
+        // Act
+        child.signal('SIGUSR2');
+
+        // Assert
+        assert.equal((await lines.next()).value, 'runs');
+      },
+    ),
+  );
 
   test('that a living owner has rejects a waiter whose events the engine ends, and the owner keeps it', async (t) => {
     // Arrange

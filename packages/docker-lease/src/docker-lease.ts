@@ -1,4 +1,4 @@
-import type { CancelOptions } from '@zukhruf/docker';
+import type { RequestOptions } from '@zukhruf/docker';
 import { type Lease, LeaseController } from '@zukhruf/lease';
 
 /** The container that a lease stands for. */
@@ -7,7 +7,7 @@ interface HeldContainer extends AsyncDisposable {
   /** Aborts when the container ends and this process did not end it. */
   readonly lost: AbortSignal;
   /** Whether the container runs and the engine still has the connection of the owner. */
-  isHeld(options: CancelOptions): Promise<boolean>;
+  isHeld(options: RequestOptions): Promise<boolean>;
   /** Closes the connection of the owner, with no request. */
   abandon(): void;
 }
@@ -42,8 +42,9 @@ export class DockerLease implements Lease, AsyncDisposable {
    * Asks the engine whether this process still has the lease. `signal` tells a
    * loss as soon as the connection ends. A connection that stopped with no end
    * tells nothing, and this call then does.
+   * With `ref: false`, the question does not keep the process running.
    */
-  async isHeld(options: CancelOptions = {}): Promise<boolean> {
+  async isHeld(options: RequestOptions = {}): Promise<boolean> {
     return (
       !this.#abandoned.signal.aborted &&
       !this.signal.aborted &&

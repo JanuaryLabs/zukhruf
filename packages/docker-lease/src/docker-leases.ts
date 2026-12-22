@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 
-import { RefCount } from '@zukhruf/async';
+import { IdleHandle, RefCount } from '@zukhruf/async';
 import {
   type CancelOptions,
   ClientDisposedError,
@@ -8,6 +8,7 @@ import {
   ContainerNotFoundError,
   type Docker,
   DockerEngineError,
+  type RequestOptions,
 } from '@zukhruf/docker';
 
 import { DockerLeaseWarning } from './docker-lease-warning.ts';
@@ -79,7 +80,7 @@ export class DockerLeases {
   }
 
   /** Whether a living owner has the name now. A name of a container that is no lease rejects with NameTakenError. */
-  async isHeld(name: string, options: CancelOptions = {}): Promise<boolean> {
+  async isHeld(name: string, options: RequestOptions = {}): Promise<boolean> {
     const container = await this.#docker.containers.find(name, options);
     return (
       container !== undefined &&
@@ -141,7 +142,7 @@ export class DockerLeases {
   async #state(
     container: Container,
     name: string,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<LeaseState | undefined> {
     try {
       const inspected = await container.inspect(options);
@@ -270,12 +271,4 @@ function leftOn(docker: Docker): Set<Container> {
  * Keeps the process running while a call waits: the connection of a lease
  * never does (ADR 0004), and the first byte comes on that connection.
  */
-const waits = new RefCount(idlePort());
-
-/** A port that keeps no message and, once ref'd, keeps this process running. */
-function idlePort(): MessagePort {
-  const { port1 } = new MessageChannel();
-  port1.start();
-  port1.unref();
-  return port1;
-}
+const waits = new RefCount(new IdleHandle());

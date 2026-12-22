@@ -11,6 +11,7 @@ import {
   type ExecProcess,
   NameConflictError,
   type OwnedContainer,
+  type RequestOptions,
 } from '@zukhruf/docker';
 
 import { DockerLease } from './docker-lease.ts';
@@ -169,9 +170,9 @@ export class LeaseContainer implements AsyncDisposable {
     return this.lost.aborted ? 'ended' : 'claimed';
   }
 
-  async isHeld(cancel: CancelOptions): Promise<boolean> {
+  async isHeld(options: RequestOptions): Promise<boolean> {
     try {
-      const inspected = await this.#container.inspect(cancel);
+      const inspected = await this.#container.inspect(options);
       return inspected.State?.Running === true && this.#isListed(inspected);
     } catch (error) {
       if (error instanceof ContainerNotFoundError) return false;

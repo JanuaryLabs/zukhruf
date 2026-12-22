@@ -60,7 +60,7 @@ process.once('SIGTERM', () => lease.abandon());
 
 ## Ask who holds a lease
 
-`leases.isHeld(name)` tells whether a living process has the name. `lease.isHeld()` asks the engine whether this process still has its lease. Both only look. Do not judge a lease by the state of its container: after a restart of the engine, the container of a dead owner can still run.
+`leases.isHeld(name)` tells whether a living process has the name. `lease.isHeld()` asks the engine whether this process still has its lease. Both only look, and with `{ ref: false }` the question does not keep the process running. Do not judge a lease by the state of its container: after a restart of the engine, the container of a dead owner can still run.
 
 ```ts
 await leases.isHeld('example-migrate');
@@ -170,7 +170,7 @@ export class DockerLeases {
     name: string,
     options?: CancelOptions,
   ): Promise<DockerLease | undefined>;
-  isHeld(name: string, options?: CancelOptions): Promise<boolean>;
+  isHeld(name: string, options?: RequestOptions): Promise<boolean>;
   released(name: string, options?: CancelOptions): Promise<void>;
 }
 
@@ -179,7 +179,7 @@ export class DockerLease implements Lease, AsyncDisposable {
   readonly id: string;
   /** Aborts once with LeaseLostError when the lease ends before its owner gave it up. */
   readonly signal: AbortSignal;
-  isHeld(options?: CancelOptions): Promise<boolean>;
+  isHeld(options?: RequestOptions): Promise<boolean>;
   /** Gives the lease up by closing its connection: no request and no wait. A disposal after it does nothing more. */
   abandon(): void;
   /** Closes the connection, removes the container, and waits until it is gone. */
