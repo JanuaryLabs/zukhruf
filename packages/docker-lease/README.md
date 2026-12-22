@@ -1,6 +1,6 @@
 # @zukhruf/docker-lease
 
-> **Design for review.** This folder is the API on paper, with no code and no `package.json`. It was written on 2026-12-22 for backlog #8564. The owner decided on that day that this is a package of its own, on top of `@zukhruf/docker`. The name and the API wait for his review.
+> **Design accepted, not built.** This folder is the API on paper, with no code and no `package.json`. The owner approved the name, the API and a public release on 2026-12-22 (backlog #8564).
 
 Hold a container on a Docker engine for exactly as long as this process lives. When the process ends, for any reason, SIGKILL too, the engine removes the container. Other processes on the same engine see from the container that its owner lives, and wait for its end.
 

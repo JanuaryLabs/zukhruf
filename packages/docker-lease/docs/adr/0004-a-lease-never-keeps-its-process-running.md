@@ -1,6 +1,6 @@
 # A lease never keeps its process running
 
-Status: Proposed 2026-12-22 (backlog #8564).
+Status: Accepted 2026-12-22 (backlog #8564).
 
 Decision-makers: the session of 2026-12-22.
 

@@ -1,6 +1,6 @@
 # A lease gets its name only once it runs
 
-Status: Proposed 2026-12-22 (backlog #8564).
+Status: Accepted 2026-12-22 (backlog #8564).
 
 Decision-makers: the session of 2026-12-22, from the probe below and the owner's rule that a lifetime never ends by a timer (2026-11-18).
 
