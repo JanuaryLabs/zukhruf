@@ -48,16 +48,10 @@ export class DockerLeases {
   ): Promise<DockerLease> {
     using _waiting = waits.hold();
     for (;;) {
-      await using attempt = new AsyncDisposableStack();
-      const container = attempt.use(await this.#start(options));
-      let claim = await container.claim(name, options);
-      while (claim === 'taken') {
-        await this.released(name, options);
-        claim = await container.claim(name, options);
-      }
-      if (claim === 'ended') continue;
-      attempt.move();
-      return container.lease(name);
+      const lease = await this.#claim(name, options, () =>
+        this.released(name, options),
+      );
+      if (lease !== undefined) return lease;
     }
   }
 
@@ -67,18 +61,10 @@ export class DockerLeases {
     options: CancelOptions = {},
   ): Promise<DockerLease | undefined> {
     using _waiting = waits.hold();
-    for (;;) {
-      const owner = await this.#owner(name, options);
-      if (owner?.running === true) return undefined;
-      if (owner !== undefined) await this.released(name, options);
-      await using attempt = new AsyncDisposableStack();
-      const container = attempt.use(await this.#start(options));
-      const claim = await container.claim(name, options);
-      if (claim === 'taken') return undefined;
-      if (claim === 'ended') continue;
-      attempt.move();
-      return container.lease(name);
-    }
+    const owner = await this.#owner(name, options);
+    if (owner?.running === true) return undefined;
+    if (owner !== undefined) await this.released(name, options);
+    return await this.#claim(name, options);
   }
 
   /** Waits for the end of the lease that has the name now, and takes nothing. */
@@ -92,6 +78,35 @@ export class DockerLeases {
       throw error;
     }
     await owner.container.remove({ v: true, ...options });
+  }
+
+  /**
+   * Starts a container and gives it the name. While another one has the name,
+   * it calls `wait` and tries again; with no `wait`, it gives undefined. When
+   * its own container ended before it had the name, it starts another one.
+   */
+  async #claim(
+    name: string,
+    options: CancelOptions,
+    wait?: () => Promise<void>,
+  ): Promise<DockerLease | undefined> {
+    for (;;) {
+      const container = await this.#start(options);
+      let claim;
+      try {
+        claim = await container.claim(name, options);
+        while (claim === 'taken' && wait !== undefined) {
+          await wait();
+          claim = await container.claim(name, options);
+        }
+      } catch (error) {
+        container.abandon();
+        throw error;
+      }
+      if (claim === 'claimed') return container.lease(name);
+      await container[Symbol.asyncDispose]();
+      if (claim === 'taken') return undefined;
+    }
   }
 
   #start(options: CancelOptions): Promise<LeaseContainer> {

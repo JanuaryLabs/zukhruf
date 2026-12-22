@@ -48,10 +48,17 @@ export class LeaseContainer implements AsyncDisposable {
   readonly #container: OwnedContainer;
   /** Aborts when the container ended or its connection failed. */
   readonly #ended: AbortSignal;
+  /** Its abort ends the connection of the owner. */
+  readonly #attachment: AbortController;
 
-  constructor(container: OwnedContainer, ended: AbortSignal) {
+  constructor(
+    container: OwnedContainer,
+    ended: AbortSignal,
+    attachment: AbortController,
+  ) {
     this.#container = container;
     this.#ended = ended;
+    this.#attachment = attachment;
   }
 
   /** The lease of the caller. Its loss names `subject`, by default the id of the container. */
@@ -72,6 +79,16 @@ export class LeaseContainer implements AsyncDisposable {
       throw error;
     }
     return this.#ended.aborted ? 'ended' : 'claimed';
+  }
+
+  /**
+   * Gives the container up with no request, as the end of the process does: the
+   * engine removes it once the connection ended. A call that fails uses it, so
+   * an engine that stopped answering cannot hold back the failure, and a
+   * removal that fails cannot replace it.
+   */
+  abandon(): void {
+    this.#attachment.abort();
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -157,7 +174,7 @@ export async function startLeaseContainer(
       );
       await container.start(cancel);
       if ((await untilAborted(first, cancel.signal)).done !== true)
-        return new LeaseContainer(container, ended.signal);
+        return new LeaseContainer(container, ended.signal, attachment);
       const [code] = await finished;
       throw new Error(
         code === TOOL_MISSING
@@ -167,7 +184,8 @@ export async function startLeaseContainer(
     } catch (error) {
       attachment.abort();
       if (error instanceof ContainerNotFoundError) continue;
-      await container[Symbol.asyncDispose]();
+      // The end of the attach removes only a container that started.
+      void removeLate(Promise.resolve(container));
       cancel.signal?.throwIfAborted();
       throw error;
     }

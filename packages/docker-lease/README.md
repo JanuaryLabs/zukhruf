@@ -64,6 +64,7 @@ await leases.released('example-migrate', { signal });
 | `tryAcquire(name)`   | Looks for the name first, and starts nothing when it is taken. Else as `acquire()`, with one rename                                                                                                                                                                                       |
 | `released(name)`     | Finds the container that has the name now, waits for its end by its id, and removes it when the engine did not                                                                                                                                                                            |
 | Disposal of a lease  | Removes the container by its id, so it never removes the lease of a later owner                                                                                                                                                                                                           |
+| A call that fails    | Closes the connection of its own container and rejects at once with the failure or the reason of the abort. The engine then removes the container by itself, so an engine that stopped answering cannot hold the call back                                                                |
 | The process ends     | The kernel closes the connection, `cat` ends, and the engine removes the container                                                                                                                                                                                                        |
 | The machine vanishes | The container writes one byte each 15 s, so the kernel of the engine's host ends the dead connection ([root ADR 0012](../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md))     |
 
@@ -91,14 +92,14 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 - **It has no time to live.** A lease ends with its owner, not after a time.
 - **It does not remove a container that never started.** A process that is killed between the create and the start leaves one. It has no name of the caller, so it blocks nobody, and it runs nothing. Find it by its labels and the status `created`.
 
-## Who will use it
+## Who uses it
 
-| Consumer              | How                                                                          | Record              |
-| --------------------- | ---------------------------------------------------------------------------- | ------------------- |
-| `@zukhruf/mutex`      | The claim of `DockerEngineStore`; the store adds the token and the heartbeat | #8564, #3147, #6210 |
-| `@zukhruf/testing`    | The process lease of a shared server and the creator lease of a reaper       | #8564               |
-| The reaper package    | It watches the lease of a process, and cleans up at its end                  | #5785               |
-| `@deepagents/sandbox` | One build of a sandbox template at a time                                    | #9147               |
+| Consumer                        | How                                                                                                                                 | Record              |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `@zukhruf/mutex`                | The claim of `DockerEngineStore`; the store adds the token and the heartbeat                                                        | #8564, #3147, #6210 |
+| `@zukhruf/testing`              | The process lease of a shared server and the creator lease of a reaper; the reaper's script takes its sweep lease by the same rules | #8564               |
+| The reaper package (planned)    | It will watch the lease of a process, and clean up at its end                                                                       | #5785               |
+| `@deepagents/sandbox` (planned) | One build of a sandbox template at a time                                                                                           | deepagents #9620    |
 
 ## The same concepts in other systems
 

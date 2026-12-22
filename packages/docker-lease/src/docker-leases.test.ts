@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { Docker, ImageNotFoundError } from '@zukhruf/docker';
+import {
+  ClientDisposedError,
+  Docker,
+  ImageNotFoundError,
+} from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -113,12 +117,18 @@ async function running(
   }
 }
 
-/** Waits until no container of the test is left. */
-async function gone(
-  { containers }: { containers(): Promise<unknown[]> },
+/** Waits until the test has no other containers than `ids`. */
+async function left(
+  { containers }: { containers(): Promise<{ Id: string }[]> },
+  ids: readonly string[],
   signal: AbortSignal,
 ) {
-  while ((await containers()).length > 0) signal.throwIfAborted();
+  while ((await containers()).some(({ Id }) => !ids.includes(Id)))
+    signal.throwIfAborted();
+  assert.deepEqual(
+    (await containers()).map(({ Id }) => Id),
+    ids,
+  );
 }
 
 const START = /^POST \S*\/containers\/\w+\/start/;
@@ -142,6 +152,7 @@ async function relayTo(
   const passed = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const sockets = new Set<Socket>();
+  const silenced = new AbortController();
   const server = createServer((client) => {
     const target = connectSocket(new URL(engineHost).pathname);
     for (const socket of [client, target]) {
@@ -155,6 +166,7 @@ async function relayTo(
     let answers = 0;
     let starts = false;
     target.on('data', (chunk: Buffer) => {
+      if (silenced.signal.aborted) return;
       const passes =
         matched === undefined ||
         (hold !== 'answer' && hold !== 'output') ||
@@ -170,6 +182,7 @@ async function relayTo(
     });
     target.on('end', () => client.end());
     client.on('data', (chunk: Buffer) => {
+      if (silenced.signal.aborted) return;
       const request = chunk.toString('latin1').split('\r\n', 1)[0] ?? '';
       starts ||= START.test(request);
       if (matched !== undefined || !pattern.test(request)) {
@@ -196,6 +209,8 @@ async function relayTo(
     /** Settles when the client has the answer of a start. */
     started: started.promise,
     pass: () => passed.resolve(),
+    /** From now on, no byte passes, and no connection ends: an engine that stopped answering. */
+    silence: () => silenced.abort(),
     async [Symbol.asyncDispose]() {
       passed.resolve();
       for (const socket of sockets) socket.destroy();
@@ -241,7 +256,7 @@ describe('the end of an owner', () => {
     // Act
     child.signal('SIGKILL');
     await child.ended;
-    await gone(scene, t.signal);
+    await left(scene, [], t.signal);
 
     // Assert
     assert.equal(await scene.docker.containers.find(scene.name), undefined);
@@ -328,7 +343,7 @@ describe('the end of an owner', () => {
     // Assert
     assert.equal(end.exitCode, 0);
     assert.equal(typeof id, 'string');
-    await gone(scene, t.signal);
+    await left(scene, [], t.signal);
   });
 });
 
@@ -381,11 +396,7 @@ describe('a name', () => {
       assert.equal(call.reason.takenName, scene.name);
       assert.equal(call.reason.container, stranger.id);
     }
-    const left = await scene.containers();
-    assert.deepEqual(
-      left.map(({ Id }) => Id),
-      [stranger.id],
-    );
+    await left(scene, [stranger.id], t.signal);
   });
 
   test('that another lease has gives tryAcquire undefined, and starts no container', async (t) => {
@@ -591,7 +602,7 @@ describe('a lease', () => {
 
     // Act
     await container.stop({ t: 600, signal: t.signal });
-    await gone(scene, t.signal);
+    await left(scene, [], t.signal);
 
     // Assert
     assert.ok(lease.signal.reason instanceof LeaseLostError);
@@ -780,13 +791,72 @@ describe('a call that waits', () => {
 
         // Assert
         await assert.rejects(waiting, reason);
-        assert.deepEqual(
-          (await scene.containers()).map(({ Id }) => Id),
-          [lease.id],
-        );
+        await left(scene, [lease.id], t.signal);
         assert.equal(lease.signal.aborted, false);
       },
     ),
+  );
+
+  test(
+    'acquire() on an engine that stopped answering ends at the abort of its signal, with the reason',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using lease = await scene.leases.acquire(scene.name);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-lease-',
+      );
+      {
+        await using relay = await relayTo(
+          scene.docker.host,
+          scratch.path,
+          WAITS,
+        );
+        const { leases } = await through(relay, scene);
+        const controller = new AbortController();
+        const reason = new Error('the caller stopped waiting');
+        const waiting = leases.acquire(scene.name, {
+          signal: controller.signal,
+        });
+        await relay.seen;
+        relay.silence();
+
+        // Act
+        controller.abort(reason);
+
+        // Assert
+        await assert.rejects(waiting, reason);
+      }
+      await left(scene, [lease.id], t.signal);
+      assert.equal(lease.signal.aborted, false);
+    },
+  );
+
+  test(
+    'acquire() whose client is disposed while it waits rejects with ClientDisposedError',
+    { skip },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using lease = await scene.leases.acquire(scene.name);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-lease-',
+      );
+      await using relay = await relayTo(scene.docker.host, scratch.path, WAITS);
+      const other = await through(relay, scene);
+      const waiting = other.leases.acquire(scene.name, { signal: t.signal });
+      const rejected = assert.rejects(waiting, ClientDisposedError);
+      await relay.seen;
+
+      // Act
+      await other[Symbol.asyncDispose]();
+
+      // Assert
+      await rejected;
+      await left(scene, [lease.id], t.signal);
+      assert.equal(lease.signal.aborted, false);
+    },
   );
 
   void test.each(
@@ -834,7 +904,7 @@ describe('a call that waits', () => {
           // Assert
           await assert.rejects(cut, reason);
           relay.pass();
-          await gone(scene, t.signal);
+          await left(scene, [], t.signal);
         },
       ),
   );
@@ -958,7 +1028,7 @@ describe('an image', () => {
             ? /"sh"/
             : new RegExp(`${image}" has no \`cat\`, \`head\` or \`timeout\``),
         );
-        assert.deepEqual(await scene.containers(), []);
+        await left(scene, [], t.signal);
       } finally {
         await scene.docker.images.remove(image, { force: true });
       }
