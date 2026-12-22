@@ -430,31 +430,6 @@ jobs:
         id: tree-before
         run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
 
-      # A probe, removed after its runs (#9597): every 5 s, the machine's CPU
-      # (/proc/stat) and each Docker container's CPU (its cgroup's cpu.stat),
-      # and every 30 s each container's image, so the machines that run over
-      # their plan show whether their CPUs were full and how much went to the
-      # containers that no test-cpu.jsonl line counts. .nx is git-ignored.
-      - name: Sample the machine's and the containers' CPU
-        id: cpu-sampler
-        background: true
-        run: |
-          mkdir -p .nx
-          {
-            docker info --format 'D {{.CgroupDriver}} {{.CgroupVersion}}' || true
-            while [ ! -e .nx/cpu-sampler.stop ] && [ "$SECONDS" -lt 2400 ]; do
-              t=$(date +%s)
-              echo "T $t $(head -1 /proc/stat)"
-              for f in /sys/fs/cgroup/system.slice/docker-*.scope/cpu.stat; do
-                [ -e "$f" ] && echo "C $t $(basename "$(dirname "$f")") $(awk '/^usage_usec/ {print $2}' "$f")"
-              done
-              if [ $((t % 30)) -lt 5 ]; then
-                docker ps --no-trunc --format '{{.ID}} {{.Image}}' | sed "s/^/I $t /" || true
-              fi
-              sleep 5
-            done
-          } >> .nx/machine-cpu.log 2>&1
-
       # The plan job reads this profile in the next runs: keep the artifact
       # name test-<machine>.
       - name: Test this machine's projects
@@ -500,10 +475,6 @@ jobs:
             exit 1
           fi
 
-      - name: Stop the CPU sampler
-        if: always()
-        run: mkdir -p .nx && touch .nx/cpu-sampler.stop
-
       - name: Keep the task profile and test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -513,7 +484,6 @@ jobs:
           name: test-${{ matrix.machine }}
           path: |
             .nx/nx-profile.json
-            .nx/machine-cpu.log
             packages/**/test-results.xml
             apps/**/test-results.xml
             tools/**/test-results.xml
