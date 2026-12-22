@@ -4,6 +4,7 @@ import { type IncomingMessage, request } from 'node:http';
 import { json } from 'node:stream/consumers';
 import { test } from 'node:test';
 
+import fetchCookie from 'fetch-cookie';
 import {
   createRemoteJWKSet,
   decodeProtectedHeader,
@@ -140,25 +141,13 @@ test('an authorization request with no login_hint gets a sign-in page whose POST
     code_challenge_method: 'S256',
   }))
     authorization.searchParams.set(name, value);
-  const cookies = new Map<string, string>();
-  const browse = async (url: URL, form?: URLSearchParams) => {
-    const response = await fetch(url, {
+  const browser = fetchCookie(fetch);
+  const browse = (url: URL, form?: URLSearchParams) =>
+    browser(url, {
       ...(form === undefined ? {} : { method: 'POST', body: form }),
       redirect: 'manual',
-      headers: {
-        cookie: [...cookies]
-          .map(([name, value]) => `${name}=${value}`)
-          .join('; '),
-      },
       signal: t.signal,
     });
-    for (const cookie of response.headers.getSetCookie()) {
-      const [pair = ''] = cookie.split(';');
-      const at = pair.indexOf('=');
-      cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1));
-    }
-    return response;
-  };
   const location = (response: Response, from: URL) => {
     const target = response.headers.get('location');
     assert.ok(

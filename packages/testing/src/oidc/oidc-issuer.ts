@@ -1,6 +1,8 @@
 import { hash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
+import fetchCookie from 'fetch-cookie';
+
 import type { CancelOptions } from '@zukhruf/docker';
 
 import { type DedicatedServer, urlHost } from '../docker/service-container.ts';
@@ -422,24 +424,10 @@ export async function authorize(
 ): Promise<URL> {
   const start = new URL(authorizationUrl);
   start.searchParams.set('login_hint', email);
-  const cookies = new Map<string, string>();
+  const browse = fetchCookie(fetch);
   let next = start;
   for (let redirect = 0; redirect < MAX_REDIRECTS; redirect++) {
-    const response = await fetch(next, {
-      redirect: 'manual',
-      headers: {
-        cookie: [...cookies]
-          .map(([name, value]) => `${name}=${value}`)
-          .join('; '),
-      },
-      ...cancel,
-    });
-    for (const cookie of response.headers.getSetCookie()) {
-      const pair = /^([^=;]+)=([^;]*)/.exec(cookie);
-      if (pair?.[1] === undefined || pair[2] === undefined)
-        throw new Error(`The issuer set a cookie with no name: ${cookie}`);
-      cookies.set(pair[1].trim(), pair[2]);
-    }
+    const response = await browse(next, { redirect: 'manual', ...cancel });
     const location = response.headers.get('location');
     if (location === null)
       throw new Error(
