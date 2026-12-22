@@ -39,8 +39,10 @@ export class SqlServerError extends Error {
 
 /** A duplicate key: 2601, 2627, 1505. */
 export class SqlServerUniqueConstraintViolationError extends SqlServerError {}
-/** A foreign key refuses the change: 547. */
+/** A foreign key refuses the change: 547 that names a FOREIGN KEY or REFERENCE constraint. */
 export class SqlServerForeignKeyConstraintViolationError extends SqlServerError {}
+/** A CHECK constraint refuses the change: 547 that names a CHECK constraint. */
+export class SqlServerCheckConstraintViolationError extends SqlServerError {}
 /** A NULL in a NOT NULL column: 515. */
 export class SqlServerNullConstraintViolationError extends SqlServerError {}
 /** The table or view is not there: 208. */
@@ -63,6 +65,8 @@ export class SqlServerTooManyConnectionsError extends SqlServerError {}
 export class SqlServerLengthMismatchError extends SqlServerError {}
 /** A value cannot convert to uniqueidentifier: 8169. */
 export class SqlServerInconsistentColumnDataError extends SqlServerError {}
+/** A value does not convert to the type it goes to: 8114, 245, 241. */
+export class SqlServerInvalidInputValueError extends SqlServerError {}
 /** A value is out of range for its type: Prisma's 57 numbers. */
 export class SqlServerValueOutOfRangeError extends SqlServerError {}
 /** The lock timeout of the session passed: 1222. */
@@ -103,14 +107,15 @@ const VALUE_OUT_OF_RANGE = [
 ];
 
 /**
- * Each number of a kind of Prisma's mapDriverError, the other numbers of a
- * refused login, and our two own kinds.
+ * Each number of a kind of Prisma's mapDriverError but 547, which
+ * `conflictKind` reads; the other numbers of a refused login; the conversion
+ * failures, under the kind that Prisma gives Postgres's 22P02; and our two own
+ * kinds.
  */
 const KINDS = new Map<number, typeof SqlServerError>([
   [2601, SqlServerUniqueConstraintViolationError],
   [2627, SqlServerUniqueConstraintViolationError],
   [1505, SqlServerUniqueConstraintViolationError],
-  [547, SqlServerForeignKeyConstraintViolationError],
   [515, SqlServerNullConstraintViolationError],
   [208, SqlServerTableDoesNotExistError],
   [207, SqlServerColumnNotFoundError],
@@ -128,6 +133,9 @@ const KINDS = new Map<number, typeof SqlServerError>([
   [5828, SqlServerTooManyConnectionsError],
   [2628, SqlServerLengthMismatchError],
   [8169, SqlServerInconsistentColumnDataError],
+  [8114, SqlServerInvalidInputValueError],
+  [245, SqlServerInvalidInputValueError],
+  [241, SqlServerInvalidInputValueError],
   ...VALUE_OUT_OF_RANGE.map(
     (number) => [number, SqlServerValueOutOfRangeError] as const,
   ),
@@ -142,6 +150,34 @@ const KINDS = new Map<number, typeof SqlServerError>([
   // such as VIEW SERVER PERFORMANCE STATE.
   [300, SqlServerPermissionDeniedError],
 ]);
+
+/**
+ * SQL Server raises 547 for a CHECK and a FOREIGN KEY alike; its message
+ * names which: "The %ls statement conflicted with the %ls constraint
+ * \"%.*ls\". …" (sys.messages 547, us_english, the language tedious gives
+ * each session). The second %ls is the engine's own word for the kind, as
+ * the message of each constraint shows: CHECK; FOREIGN KEY on an INSERT or
+ * UPDATE of the child; REFERENCE on a DELETE or UPDATE of the parent; FOREIGN
+ * KEY SAME TABLE and SAME TABLE REFERENCE when a table refers to itself.
+ * A session that runs in another language reads another sentence, so its 547
+ * gives the base class.
+ */
+const CONSTRAINT_CONFLICT = 547;
+const CONFLICT =
+  /^The .+? statement conflicted with the (?<kind>.+?) constraint "/;
+const CONFLICT_KINDS = new Map<string, typeof SqlServerError>([
+  ['CHECK', SqlServerCheckConstraintViolationError],
+  ['FOREIGN KEY', SqlServerForeignKeyConstraintViolationError],
+  ['REFERENCE', SqlServerForeignKeyConstraintViolationError],
+  ['FOREIGN KEY SAME TABLE', SqlServerForeignKeyConstraintViolationError],
+  ['SAME TABLE REFERENCE', SqlServerForeignKeyConstraintViolationError],
+]);
+
+function conflictKind(message: string): typeof SqlServerError {
+  const kind = CONFLICT.exec(message)?.groups?.['kind'];
+  if (kind === undefined) return SqlServerError;
+  return CONFLICT_KINDS.get(kind) ?? SqlServerError;
+}
 
 // The case list of EF Core's SqlServerTransientExceptionDetector.ShouldRetryOn,
 // without 203: EF Core counts 203 only when its inner exception is a
@@ -286,7 +322,10 @@ export function mapDriverError(error: unknown): unknown {
   if (kill) return new SqlServerConnectionClosedError(kill.message, error);
   const [first] = messages;
   if (first) {
-    const Kind = KINDS.get(first.number) ?? SqlServerError;
+    const Kind =
+      first.number === CONSTRAINT_CONFLICT
+        ? conflictKind(first.message)
+        : (KINDS.get(first.number) ?? SqlServerError);
     return new Kind(first, error);
   }
   if (

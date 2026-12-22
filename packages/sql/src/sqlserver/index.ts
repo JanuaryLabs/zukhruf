@@ -1,6 +1,7 @@
 export { quoteIdentifier } from './quote-identifier.ts';
 export {
   SqlServerAuthenticationFailedError,
+  SqlServerCheckConstraintViolationError,
   SqlServerColumnNotFoundError,
   SqlServerConnectionClosedError,
   SqlServerDatabaseAlreadyExistsError,
@@ -9,6 +10,7 @@ export {
   SqlServerError,
   SqlServerForeignKeyConstraintViolationError,
   SqlServerInconsistentColumnDataError,
+  SqlServerInvalidInputValueError,
   SqlServerLengthMismatchError,
   SqlServerLockTimeoutError,
   SqlServerNullConstraintViolationError,
