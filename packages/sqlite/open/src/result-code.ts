@@ -1,4 +1,4 @@
-// The SQLite result codes that zukhruf reads, by their names in SQLite
+// The SQLite result codes that zukhruf and its hosts read, by their names in SQLite
 // (https://www.sqlite.org/rescode.html). A primary code fits in the low byte;
 // an extended code keeps its primary code in that byte.
 export const SQLITE_ERROR = 1;
