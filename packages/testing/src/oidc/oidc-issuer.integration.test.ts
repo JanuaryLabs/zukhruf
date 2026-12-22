@@ -12,8 +12,11 @@ import {
   jwtVerify,
 } from 'jose';
 
+import type { Container } from '@zukhruf/docker';
+
+import { waitFor } from '../async/index.ts';
 import { DockerTestbed } from '../docker/index.ts';
-import { forLogMessage } from '../docker/wait-strategy.ts';
+import { type WaitStrategy, forLogMessage } from '../docker/wait-strategy.ts';
 import {
   OidcIssuer,
   type StartedOidcIssuer,
@@ -405,4 +408,76 @@ test('the service of the settings, run as a compose file runs it, is an issuer t
   assert.equal(callback.searchParams.get('state'), state);
   assert.equal(callback.searchParams.get('iss'), `${origin}/`);
   assert.ok(callback.searchParams.get('code'));
+});
+
+/** Waits until the engine reports the healthcheck of the container healthy, as `docker compose up --wait` does. */
+const forHealthy: WaitStrategy<{ container: Container }> = async (
+  { container },
+  signal,
+) => {
+  await waitFor(
+    async () => {
+      const { State } = await container.inspect({ signal });
+      assert.equal(State?.Health?.Status, 'healthy');
+    },
+    { signal, interval: 100 },
+  );
+};
+
+test('the healthcheck of the image is healthy once the issuer serves discovery, so a compose service can wait on it with up --wait or service_healthy', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const definition = await new OidcIssuer({
+    environment: process.env,
+  }).service(SETTINGS, { signal: t.signal });
+
+  // Act
+  await using service = await testbed.serve(
+    {
+      Image: definition.image,
+      Env: Object.entries(definition.environment).map(
+        ([name, value]) => `${name}=${value}`,
+      ),
+    },
+    {
+      internalPort: 8080,
+      wait: { until: forHealthy, timeout: 60_000 },
+      signal: t.signal,
+    },
+  );
+
+  // Assert
+  const origin = `http://${service.host}:${service.port}`;
+  const response = await fetch(`${origin}/.well-known/openid-configuration`, {
+    signal: t.signal,
+  });
+  assert.equal(response.status, 200);
+  const discovery = await jsonObject(response.json());
+  assert.equal(discovery['issuer'], `${origin}/`);
+});
+
+test('the healthcheck of the image fails while nothing serves discovery, so the container is not healthy before the issuer listens', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const definition = await new OidcIssuer({
+    environment: process.env,
+  }).service(SETTINGS, { signal: t.signal });
+  await using service = await testbed.serve(
+    { Image: definition.image, Cmd: ['sleep', '300'] },
+    { internalPort: 8080, signal: t.signal },
+  );
+  const { Config } = await service.container.inspect({ signal: t.signal });
+  const [form, ...probe] = Config?.Healthcheck?.Test ?? [];
+  assert.equal(form, 'CMD');
+
+  // Act
+  const { exitCode, output } = await service.container.exec(
+    { Cmd: probe },
+    { signal: t.signal },
+  );
+
+  // Assert
+  assert.notEqual(exitCode, 0, output);
+  const { State } = await service.container.inspect({ signal: t.signal });
+  assert.notEqual(State?.Health?.Status, 'healthy');
 });

@@ -13,4 +13,12 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY host.mjs host.mjs
 USER node
 EXPOSE 8080 8443
+# Healthy when the issuer serves discovery, at the container's own origin,
+# which host.mjs makes before it listens and keeps out of the cap of origins.
+# The image, not the service of OidcIssuer, holds it, so a compose file that
+# builds this folder gets it too: `up --wait` and `condition:
+# service_healthy` wait on it. busybox wget fails on a refused connection and
+# on a status of 400 or more. A check every 500 ms until the first success.
+HEALTHCHECK --start-period=60s --start-interval=500ms --interval=10s --timeout=3s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/.well-known/openid-configuration"]
 CMD ["node", "host.mjs"]

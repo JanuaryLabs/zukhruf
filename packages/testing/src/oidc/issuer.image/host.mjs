@@ -116,11 +116,28 @@ const scopes = [
 ];
 const cookieKeys = [randomBytes(32).toString('base64url')];
 
+/**
+ * The origin of the container's own requests, its healthcheck's: an issuer
+ * made before the listener opens, outside the cap of MAX_ORIGINS, so that the
+ * check takes no origin of a client.
+ */
+const OWN_ORIGIN = `http://127.0.0.1:${PORT}`;
+
+/** The issuers of the origins of clients, by origin. */
 const providers = new Map();
 
+/** The issuer of a client's origin, made on its first request; undefined when the issuer serves MAX_ORIGINS others. */
 function providerFor(origin) {
   const known = providers.get(origin);
   if (known !== undefined) return known;
+  if (providers.size >= MAX_ORIGINS) return undefined;
+  const provider = createProvider(origin);
+  providers.set(origin, provider);
+  log('provider.created', { origin, providers: providers.size });
+  return provider;
+}
+
+function createProvider(origin) {
   const provider = new Provider(`${origin}/`, {
     jwks: { keys: [jwk] },
     clients: [],
@@ -187,10 +204,10 @@ function providerFor(origin) {
         });
       log(name, { origin, chain });
     });
-  providers.set(origin, provider);
-  log('provider.created', { origin, providers: providers.size });
   return provider;
 }
+
+const own = createProvider(OWN_ORIGIN);
 
 /**
  * The sign-in page of a request with no login_hint, as a browser gets it from
@@ -275,7 +292,8 @@ const issuer = createServer((request, response) => {
   if (host === undefined)
     return refuse(response, 400, 'The request has no Host header');
   const origin = `http://${host}`;
-  if (!providers.has(origin) && providers.size >= MAX_ORIGINS) {
+  const provider = origin === OWN_ORIGIN ? own : providerFor(origin);
+  if (provider === undefined) {
     log('origin.refused', { origin, providers: providers.size });
     return refuse(
       response,
@@ -283,7 +301,6 @@ const issuer = createServer((request, response) => {
       `The test issuer serves at most ${MAX_ORIGINS} origins, and ${origin} would be one more`,
     );
   }
-  const provider = providerFor(origin);
   const fail = (error) => {
     log('request.failed', { origin, url: request.url, error: String(error) });
     response.statusCode = 500;

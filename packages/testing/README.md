@@ -759,7 +759,7 @@ test('a signed-in user reads their profile', async (t) => {
 });
 ```
 
-- **The issuer is the origin a request reached.** The image keeps one oidc-provider `Provider` for each origin, on one key, so a token's `iss` is the origin its client used: `issuer.url` (the published port) from the test process, `http://issuer:8080/` for a service on a compose network. One issuer serves at most 32 origins; a request from one more answers 421 with an `invalid_request` that names the cap.
+- **The issuer is the origin a request reached.** The image keeps one oidc-provider `Provider` for each origin, on one key, so a token's `iss` is the origin its client used: `issuer.url` (the published port) from the test process, `http://issuer:8080/` for a service on a compose network. One issuer serves at most 32 origins; a request from one more answers 421 with an `invalid_request` that names the cap. The container's own origin, `http://127.0.0.1:8080`, which its healthcheck reaches, is one more issuer outside the cap.
 - **The client documents.** The issuer serves each client document of the settings at `https://localhost:8443/clients/<name>`, as a native client whose loopback redirect URIs match on any port; by default one, `test`, that redirects to `http://127.0.0.1/callback` and `http://localhost/callback`. Its own fetch trusts only the certificate it made for that listener. Any other client_id is fetched with oidc-provider's guard against private addresses on, and an `http` client_id is refused.
 - **A client that drives the flow itself**, such as the MCP SDK, gives its authorization URL to `authorize(url, { email, fetch, signal })`, which adds `login_hint`, follows the issuer's redirects with their cookies, and gives the redirect to the client's `redirect_uri`, with `code`, `state` and `iss`.
 - **A client in a browser**, such as Claude Code, sends no `login_hint`: the issuer answers its authorization request with the sign-in page, and the form's POST signs that email in and redirects to the client's `redirect_uri`. An empty email gets the page again, with 400.
@@ -767,7 +767,7 @@ test('a signed-in user reads their profile', async (t) => {
 
 ### Run the issuer in a compose file
 
-`await issuer.service(settings, { signal })` gives the service of an issuer for `settings`: `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }`. `start()` runs the same service. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready. A laptop's compose file builds the same image from the installed package, with no registry:
+`await issuer.service(settings, { signal })` gives the service of an issuer for `settings`: `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }`. `start()` runs the same service. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready. The image declares a `HEALTHCHECK`: the service is healthy when it serves discovery, checked every 500 ms until then, so `docker compose up --wait` and a service's `depends_on: { issuer: { condition: service_healthy } }` wait for it. A laptop's compose file builds the same image from the installed package, with no registry:
 
 ```yaml
 services:
@@ -776,6 +776,11 @@ services:
     environment:
       OIDC_ISSUER_CONFIG: '{"resources":[{"resource":"http://127.0.0.1:3000/mcp","scopes":["openid","email"],"identityClaims":["email"]}],"clients":[{"name":"test","redirectUris":["http://127.0.0.1/callback","http://localhost/callback"]}],"accessTokenTtlSeconds":3600}'
     ports: ['127.0.0.1:4100:8080']
+  server:
+    build: .
+    depends_on:
+      issuer:
+        condition: service_healthy
 ```
 
 ## Run promptfoo in a folder
