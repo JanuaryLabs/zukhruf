@@ -185,7 +185,10 @@ jobs:
       # as test-<machine>; a run from before the split ran the tests in the ci
       # job, which uploaded its profile under the action's default name,
       # artifact. Without them, every task counts as the target, and the plan
-      # still runs every test.
+      # still runs every test. It also takes the test-* profiles of the newest
+      # finished manual or scheduled run, whatever its result: the only runs
+      # that skip the cache, so the only ones where every build really runs and
+      # has its time (#9581); measured() still weighs each task by its status.
       - name: Download the task profiles of the last green runs
         id: profiles
         background: true
@@ -201,6 +204,10 @@ jobs:
           for run in $runs; do
             gh run download "$run" --pattern 'test-*' --pattern artifact --dir "$PROFILES/$run" || echo "Run $run has no task profile of its tests"
           done
+          full="$(gh run list --workflow ci.yml --branch main --status completed --limit 10 --json databaseId,event --jq '[.[] | select(.event == "workflow_dispatch" or .event == "schedule")][0].databaseId // empty')" || full=''
+          if [ -n "$full" ] && ! grep -qx "$full" <<< "$runs"; then
+            gh run download "$full" --pattern 'test-*' --dir "$PROFILES/$full" || echo "Run $full has no task profile of its tests"
+          fi
 
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
