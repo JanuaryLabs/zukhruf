@@ -35,7 +35,7 @@ When the first process of a process namespace ends, the kernel kills each proces
 
 ## Confirmation
 
-Postgres, SQL Server, MySQL, MariaDB, ClickHouse and Docker in Docker, 3 runs each on devbox: gone 150 to 287 ms after a SIGKILL of the owner. 12 owners killed during 20 starts left nothing. These ran with one lease for all containers. With a lease for each container, 10 Postgres at once, 2 runs: each saw its own 9 processes, and all were gone 1.2 s after the SIGKILL. Not probed: a restart of the engine in this mode, images with s6 and systemd, the whole suite of `@zukhruf/testing`, an ssh:// engine, Docker Desktop, Windows, Podman, a rootless engine and one with user namespaces. The first step of the build proves them.
+Postgres, SQL Server, MySQL, MariaDB, ClickHouse and Docker in Docker, 3 runs each on devbox: gone 150 to 287 ms after a SIGKILL of the owner. 12 owners killed during 20 starts left nothing. These ran with one lease for all containers. With a lease for each container, 10 Postgres at once, 2 runs: each saw its own 9 processes, and all were gone 1.2 s after the SIGKILL. Over ssh:// (one run each): both the lease and the container were gone 203 ms after a SIGKILL of the owner, and 153 ms after the SSH server was killed, which the owner was told. After a restart of the engine with `live-restore` they stay, as item 4 says. Not probed: images with s6 and systemd, the whole suite of `@zukhruf/testing`, Docker Desktop, Windows, Podman, a rootless engine and one with user namespaces. The first step of the build proves them.
 
 ## When a connection is cut
 

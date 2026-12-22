@@ -16,6 +16,7 @@ A shared server goes today when it is older than one day, nobody uses it, and th
 6. The name of the container comes from the id of its keeper. Each user that finds no container creates it, the engine lets one create win, and the others take that one. So a process that dies between the two creates blocks nobody. A user that finds a container that never started starts it. A user whose keeper or container is gone at the start begins again. It never gets a container that is being removed. The keeper gets its name only once it runs. A name that belongs to something else rejects with `NameTakenError`.
 7. The `signal` of a user aborts when the keeper ends.
 8. The keeper follows points 6 and 9 of [ADR 0002](./0002-a-reaper-has-one-owner-ends-each-step-on-its-answer-and-leaves-the-rest-to-the-next-reaper.md).
+9. The keeper is process 1 of its container's namespace, so it collects the ended processes of that container. Its shell does so only while it waits for a command, a job or a pipeline. So the keeper never waits in the builtin `read` alone: 200 of 200 ended processes stayed as zombies then, and 0 in the other three forms (one run each, 2026-12-22).
 
 ## Considered Options
 
@@ -34,4 +35,4 @@ A shared server goes today when it is older than one day, nobody uses it, and th
 
 ## Confirmation
 
-A probe with an idle time of 2 s held the moment of the end open for 0.5 s: 0 of 65 uses lost their server, and 14 of 66 without the rename. A test must hold that moment open too: without it, the form without the rename lost nothing either. Not probed: the end with no idle time; how much longer the suites of `@zukhruf/testing` and its consumers take when a server ends between two test files; whether a keeper, as process 1 of the namespace, collects the ended processes of its container, as a lease does.
+A probe with an idle time of 2 s held the moment of the end open for 0.5 s: 0 of 65 uses lost their server, and 14 of 66 without the rename. A test must hold that moment open too: without it, the form without the rename lost nothing either. Not probed: the end with no idle time; how much longer the suites of `@zukhruf/testing` and its consumers take when a server ends between two test files.
