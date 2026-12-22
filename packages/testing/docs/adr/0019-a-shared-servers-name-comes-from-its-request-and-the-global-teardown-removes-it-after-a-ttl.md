@@ -1,6 +1,8 @@
 # A shared server's name comes from its request, and the global teardown removes it after a TTL
 
-Amended on 2026-12-06 (#7394): the TTL is 1 day, until time-to-idle replaces it (#7411).
+Amended on 2026-12-22 (#5785): when this package uses `@zukhruf/docker-reaper`, a shared server ends with its last user, and the TTL goes. A time to live and a time to idle are later options of that package (#7411).
+
+Amended on 2026-12-06 (#7394): the TTL is 1 day.
 
 Amended on 2026-11-14 by [ADR 0020](./0020-a-reaper-container-removes-a-runs-engine-objects-when-the-attach-that-holds-it-closes-and-recovery-keeps-the-local-records.md), item 9: the reaper of a run that used Docker removes the expired shared servers, after the pass of its run. The TTL of 7 days stays a constant of the package's API; the reaper takes it as an input of its own.
 
