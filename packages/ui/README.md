@@ -387,6 +387,6 @@ test('while loading, the spinner shows only after the delay, and each new load w
 ```
 
 - The test moves the time to 1 ms before the delay. A test on real time can not do this.
-- `clock.countTimers()` shows that the end of a load stops the timer. A test on real time can only sleep and hope.
+- `clock.countTimers()` shows that the end of a load stops the delay timer, and that the 300 ms slide-out of a spinner that showed leaves no timer once the test moves the time past it. A test on real time can only sleep and hope.
 - The other three tests of the file render `TheButton` too. Each one puts it in a `ClockProvider` with `createClock()`, and does not move the time.
 - The test of the missing provider gives a function to `assert.rejects`: `assert.rejects(async () => { await act(…); }, /ClockProvider/)`. `act` returns a thenable and not a `Promise`, so `assert.rejects(act(…))` fails with `ERR_INVALID_ARG_TYPE`.
