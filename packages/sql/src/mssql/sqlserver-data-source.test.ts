@@ -489,6 +489,13 @@ void test.each<{
       ),
     },
     {
+      Kind: SqlServerPermissionDeniedError,
+      number: 297,
+      act: statement(
+        "EXEC (N'CREATE SCHEMA reports'); EXEC (N'CREATE VIEW reports.v AS SELECT 1 AS a'); CREATE USER reader WITHOUT LOGIN; ALTER ROLE db_owner ADD MEMBER reader; DENY ALTER ON SCHEMA::reports TO reader; EXECUTE AS USER = 'reader'; EXEC sp_refreshview N'reports.v'",
+      ),
+    },
+    {
       // SQL Server 2022 and later send 300 and then 297.
       Kind: SqlServerPermissionDeniedError,
       number: 300,

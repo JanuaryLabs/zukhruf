@@ -135,6 +135,9 @@ const KINDS = new Map<number, typeof SqlServerError>([
   [229, SqlServerPermissionDeniedError],
   [230, SqlServerPermissionDeniedError],
   [262, SqlServerPermissionDeniedError],
+  // A permission an action needs, such as ALTER on the schema of a view that
+  // sp_refreshview refreshes.
+  [297, SqlServerPermissionDeniedError],
   // SQL Server 2022 and later send 300 before 297 for a server permission,
   // such as VIEW SERVER PERFORMANCE STATE.
   [300, SqlServerPermissionDeniedError],
