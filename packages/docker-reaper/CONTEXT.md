@@ -13,7 +13,7 @@ A container that removes what an ended owner left and the kernel does not end.
 _Avoid_: garbage collector, sweeper
 
 **Orphan**:
-An object whose owner has no lease any more.
+An object whose owner has no living lease any more. After a restart of the engine the lease of a dead owner can still run.
 _Avoid_: leak
 
 **Undo step**:

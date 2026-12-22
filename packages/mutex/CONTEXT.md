@@ -117,7 +117,7 @@ A reach that includes all processes on all machines that reach one server, for e
 _Avoid_: Distributed, global, cluster, remote
 
 **Session**:
-A connection to the server of a network lock store. The server keeps the lock of a key while the session that holds it lasts, and releases the lock when the session ends. `PostgresStore` reserves the session of each held or waited key from its database. `SqlServerStore` keeps no lock on a session: it runs each statement on the queryable of its database, and its keys are lease rows. For a Docker engine lock store, the session of a holder is its attach to its claim. For a socket lock store, a session is one `SocketStore` object across failovers: a random id, a record in the folder `sessions` of the directory and a presence, from before its first connection until the store is disposed. Each new leader waits for the recorded sessions in its recovery (see [ADR 0033](docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
+A connection to the server of a network lock store. The server keeps the lock of a key while the session that holds it lasts, and releases the lock when the session ends. `PostgresStore` reserves the session of each held or waited key from its database. `SqlServerStore` keeps no lock on a session: it runs each statement on the queryable of its database, and its keys are lease rows. For a Docker engine lock store, the session of a holder is the connection of its exec in its claim. For a socket lock store, a session is one `SocketStore` object across failovers: a random id, a record in the folder `sessions` of the directory and a presence, from before its first connection until the store is disposed. Each new leader waits for the recorded sessions in its recovery (see [ADR 0033](docs/adr/0033-a-new-leader-grants-nothing-until-each-recorded-session-reasserted-its-keys-stopped-or-missed-its-lease.md)).
 _Avoid_: Connection pool, client
 
 **Lease row**:
@@ -133,7 +133,7 @@ The longest silence that the others accept from a holder or a process before it 
 _Avoid_: TTL, timeout
 
 **Claim**:
-The named container that holds a key on a Docker engine: a lease of `@zukhruf/docker-lease`. Its name comes from the namespace and the key, so one key has at most one claim. The claim lasts while the attach of its holder lasts. When the attach ends, the claim stops and the engine removes it. The container of a waiter is no claim: it gets the name of the key once the claim before it ended.
+The named container that holds a key on a Docker engine: a lease of `@zukhruf/docker-lease`. Its name comes from the namespace and the key, so one key has at most one claim. The claim lasts while the connection of its holder lasts: an exec in the claim. When the connection ends, the claim stops and the engine removes it. A claim that runs with no exec has no holder. The container of a waiter is no claim: it gets the name of the key once the claim before it ended.
 _Avoid_: Lock container, lock file, marker
 
 **Heartbeat**:

@@ -67,14 +67,15 @@ export const SERVER_LABEL = 'dev.zukhruf.testing.server';
 /**
  * The kind of a lease: `process` for a test process that reuses shared
  * servers, `sweep` for a reaper that removes them, `creator` for the
- * process that creates the reaper of its run, until its first hold.
+ * process that creates the reaper of its run, until its first hold, `build`
+ * for the process that builds an image that the engine does not have.
  */
 export const LEASE_LABEL = 'dev.zukhruf.testing.lease';
 
 /** The fingerprint of the shared server that a lease is for (ADR 0019). */
 export const LEASED_SERVER_LABEL = 'dev.zukhruf.testing.lease.server';
 
-/** The smallest image with `sh`, `cat`, `head` and `timeout`. A missing image is pulled by the caller. */
+/** The smallest image with `sh`, `cat`, `head`, `timeout` and `mkfifo`. A missing image is pulled by the caller. */
 export const LEASE_IMAGE = 'busybox:1.37.0';
 
 /**
@@ -441,9 +442,10 @@ gone() {
   return 1
 }
 
-# Takes the sweep lease of the fingerprint $1, as acquire() of
-# @zukhruf/docker-lease does: a cat that ends with this reaper, renamed to the
-# name of the lease once it runs. The engine gives a name to one container.
+# Takes the sweep lease of the fingerprint $1, for which released() of
+# @zukhruf/docker-lease waits: a cat that ends with this reaper, renamed to the
+# name of the lease once it runs. No exec holds it and its label says so, so
+# that package never calls it dead (its ADR 0005). The engine gives a name to one container.
 # The - after the image: socktainer 1.6.1 runs the image's own Cmd when the
 # command is empty (#4205).
 lease() {
@@ -867,7 +869,7 @@ async function creatorLease(
  * A process that creates the reaper takes a creator lease first, and the
  * reaper names it, as Kubernetes writes the owner of an object when it
  * creates it. A process that finds the reaper takes none: most holds find
- * it, and a lease costs a create, an attach and a start (about 250 ms).
+ * it, and a lease costs a create, an attach, a start and an exec.
  */
 async function running(
   docker: Docker,
@@ -1306,7 +1308,7 @@ class CreatorLeaseReleases {
     const pending = this.#pending.add();
     void release()
       .catch((error: unknown) => {
-        // The disposal of the client closed the lease's attach, so the engine
+        // The disposal of the client closed the lease's connection, so the engine
         // removes the lease: the release that it stopped did not fail.
         if (error instanceof ClientDisposedError) return;
         this.#failures.push(

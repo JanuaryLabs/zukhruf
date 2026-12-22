@@ -115,9 +115,9 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 - A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. That container goes with the last leftover.
 - An image tag has no label, so `labels()` does not cover it.
 
-## What it needs first
+## How an owner gives its leases up
 
-The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confirms the end, as most lease clients do. On an engine that does not answer it waits with no limit. So `@zukhruf/docker-lease` first gets a second call that only closes the connection, as `Orphan` beside `Close` in etcd, and the disposal of an owner uses that one (#9632).
+The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confirms the end, as most lease clients do. On an engine that does not answer it waits with no limit. So the disposal of an owner uses `lease.abandon()`, which only closes the connection, as `Orphan` beside `Close` in etcd (#9632).
 
 ## What the package does not do
 

@@ -277,7 +277,7 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | Warning                    | Code                                              | Detail                             | When                                                                                                                                                |
 | -------------------------- | ------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MutexWarning`             | `ZUKHRUF_MUTEX_GIVE_BACK_FAILED`                  | `key: <key>`                       | A caller cancelled, the acquire then got a lease, and its give-back fails.                                                                          |
-| `DockerEngineStoreWarning` | `ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED`        | `key: <key>` and `container: <id>` | The removal of a lost claim fails for a reason other than an engine out of reach. The claim ends with its attach.                                   |
+| `DockerEngineStoreWarning` | `ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED`        | `key: <key>` and `container: <id>` | The removal of a lost claim fails for a reason other than an engine out of reach. The claim ends with the connection of its holder.                 |
 | `LockServerWarning`        | `ZUKHRUF_MUTEX_LOCK_SERVER_RECOVERY_CHECK_FAILED` | `session: <id>`                    | The leader of a socket store fails to check the presence of a recovering session. It ends its term, and the next leader recovers the same sessions. |
 
 ## Who uses it

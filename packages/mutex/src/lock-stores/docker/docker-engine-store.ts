@@ -17,7 +17,7 @@ import { keyDigest } from '../../shared/key-digest.ts';
 import { DockerEngineStoreWarning } from './docker-engine-store-warning.ts';
 
 export interface DockerEngineStoreOptions {
-  /** The client of the engine. The caller owns it; its disposal ends each attach, so each held key is lost. */
+  /** The client of the engine. The caller owns it; its disposal ends each connection, so each held key is lost. */
   docker: Docker;
   /** The image of each claim. It must be on the engine and have `sh`, `cat`, `head`, `timeout` and `mkfifo` on its `PATH`; the store never pulls it. */
   image: string;
@@ -255,7 +255,7 @@ class Claim {
 
   /**
    * An engine out of reach, or a client disposed meanwhile, leaves the claim
-   * to the end of its attach. Nobody is left to tell of another failure, so
+   * to the end of its connection. Nobody is left to tell of another failure, so
    * it is a process warning.
    */
   async #removeLost(): Promise<void> {
