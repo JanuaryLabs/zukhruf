@@ -24,11 +24,24 @@
 // the tasks that ran beside it.
 //
 // A task whose floor is longer than the target, whose target is `node --test`,
-// is split with `--test-shard=i/k` into k pieces, each on a machine of its own:
-// one nx command cannot give a flag to one task only. The plan takes the
-// fewest machines that keep each within the target. When no plan within the
-// cap does, it takes the one whose longest machine is the shortest, so that
-// the machines finish together.
+// is split into k pieces, each on a machine of its own: one nx command cannot
+// give a flag to one task only. The plan takes the fewest machines that keep
+// each within the target. When no plan within the cap does, it takes the one
+// whose longest machine is the shortest, so that the machines finish
+// together.
+//
+// Node's `--test-shard=i/k` deals the files blind to their cost, so on manual
+// run 51027259858 the shard 1/3 of `testing` took 8.4 minutes against 5.4
+// planned, with its SQL Server and Docker tests, and its shard 3/3 took 4.4
+// (#9597). So when the task's target selects its files by globs, and the run
+// that measured it has the wall time of each file, the plan deals the files
+// that the globs find at the checkout into the k pieces as CircleCI's
+// timing-based split and Knapsack Pro do: longest first, each to the piece of
+// the least wall time so far. A file that the run did not measure counts as
+// its average file, and a file that it measured and that is gone is left out,
+// so every file runs once. Each piece takes the floor of its own files. A
+// task without the wall time of its files is split with `--test-shard`, as
+// though its files took the same time.
 //
 // Before its tests, a machine runs the tasks that they depend on: the builds,
 // and the `native` and `compile` targets. A run that uses the Nx cache restores
@@ -49,14 +62,24 @@ export interface Task {
   readonly project: string;
   /** Nx runs it with no other task beside it (`parallelism: false`). */
   readonly alone: boolean;
-  /** Its target runs `node --test`, which takes `--test-shard`. */
-  readonly shardable: boolean;
+  readonly runner: Runner;
   /**
    * The ids of the tasks other than tests that it needs, and those that they
    * need: the builds that run before it.
    */
   readonly dependencies: readonly string[];
 }
+
+/**
+ * What runs the tests of a task: a runner that cannot be split, `node --test`,
+ * which takes `--test-shard`, or `node --test` that selects its files by globs
+ * and so also takes the files that they find, as forwarded test files, by
+ * their paths from the project root.
+ */
+export type Runner =
+  | { readonly kind: 'other' }
+  | { readonly kind: 'node-test' }
+  | { readonly kind: 'selection'; readonly files: readonly string[] };
 
 /**
  * Where the tasks that the tests depend on come from: the Nx cache, or a run
@@ -85,6 +108,13 @@ export type Machine =
       readonly duration: number;
     }
   | {
+      readonly kind: 'files';
+      readonly project: string;
+      /** Its test files, by their paths from the project root. */
+      readonly files: readonly string[];
+      readonly duration: number;
+    }
+  | {
       readonly kind: 'tasks';
       readonly tasks: readonly Weighed[];
       readonly duration: number;
@@ -103,6 +133,16 @@ export interface Measure {
    * waited for, added up; none when a report of the run came without it.
    */
   readonly cpu?: number;
+  /**
+   * The wall and CPU time of each test file by its path from the project
+   * root, when every line of the run has its wall time.
+   */
+  readonly files?: ReadonlyMap<string, FileTime>;
+}
+
+interface FileTime {
+  readonly wall: number;
+  readonly cpu: number;
 }
 
 interface Weighed extends Measure {
@@ -190,15 +230,28 @@ export function measured(
           continue;
         }
         const files = lines.flat();
-        const walls = files.flatMap(({ wall }) =>
-          wall === undefined ? [] : [wall],
+        const timed = files.flatMap(({ file, cpu, wall }) =>
+          wall === undefined ? [] : [{ file, cpu, wall }],
         );
+        const cpu = files.reduce((sum, { cpu }) => sum + cpu, 0);
+        if (timed.length < files.length) {
+          works.set(project, { work: suites(), cpu });
+          continue;
+        }
         works.set(project, {
-          work:
-            walls.length === files.length
-              ? walls.reduce((sum, wall) => sum + wall, 0)
-              : suites(),
-          cpu: files.reduce((sum, { cpu }) => sum + cpu, 0),
+          work: timed.reduce((sum, { wall }) => sum + wall, 0),
+          cpu,
+          files: new Map(
+            Map.groupBy(timed, ({ file }) => file)
+              .entries()
+              .map(([file, runs]) => [
+                file,
+                {
+                  wall: runs.reduce((sum, { wall }) => sum + wall, 0),
+                  cpu: runs.reduce((sum, { cpu }) => sum + cpu, 0),
+                },
+              ]),
+          ),
         });
       }
     }
@@ -270,7 +323,9 @@ function suiteTime(report: string) {
 // The lines that the runner of @zukhruf/nx/test writes to test-cpu.jsonl, one
 // for each test file: `{"file": <path>, "cpu": <seconds>, "wall": <seconds>}`.
 // The times come out in milliseconds. A runner older than `wall` writes none.
-function fileLines(lines: string): { cpu: number; wall?: number }[] {
+function fileLines(
+  lines: string,
+): { file: string; cpu: number; wall?: number }[] {
   return lines
     .split('\n')
     .filter((line) => line.trim() !== '')
@@ -279,6 +334,12 @@ function fileLines(lines: string): { cpu: number; wall?: number }[] {
       if (
         typeof entry !== 'object' ||
         entry === null ||
+        !('file' in entry) ||
+        typeof entry.file !== 'string'
+      ) {
+        throw new Error(`A line of test-cpu.jsonl has no file: ${line}`);
+      }
+      if (
         !('cpu' in entry) ||
         typeof entry.cpu !== 'number' ||
         !Number.isFinite(entry.cpu)
@@ -286,14 +347,18 @@ function fileLines(lines: string): { cpu: number; wall?: number }[] {
         throw new Error(`A line of test-cpu.jsonl has no CPU seconds: ${line}`);
       }
       if (!('wall' in entry)) {
-        return { cpu: entry.cpu * 1000 };
+        return { file: entry.file, cpu: entry.cpu * 1000 };
       }
       if (typeof entry.wall !== 'number' || !Number.isFinite(entry.wall)) {
         throw new Error(
           `A line of test-cpu.jsonl has no wall seconds: ${line}`,
         );
       }
-      return { cpu: entry.cpu * 1000, wall: entry.wall * 1000 };
+      return {
+        file: entry.file,
+        cpu: entry.cpu * 1000,
+        wall: entry.wall * 1000,
+      };
     });
 }
 
@@ -381,19 +446,70 @@ export function plan(
 function cut(weighed: readonly Weighed[], size: number, options: Options) {
   const { machines, cpus } = options;
   const long = (entry: Weighed) =>
-    entry.task.shardable && floor(entry, cpus) > size;
+    entry.task.runner.kind !== 'other' && floor(entry, cpus) > size;
   return {
-    shards: weighed.filter(long).flatMap((entry) => {
+    shards: weighed.filter(long).flatMap((entry): Machine[] => {
+      const { task, files: fileTimes } = entry;
       const count = Math.min(Math.ceil(floor(entry, cpus) / size), machines);
-      return Array.from({ length: count }, (_, index): Machine => ({
+      if (
+        task.runner.kind === 'selection' &&
+        task.runner.files.length > 0 &&
+        fileTimes !== undefined &&
+        fileTimes.size > 0
+      ) {
+        return pieces(task.runner.files, fileTimes, count).map(
+          ({ files, work, cpu }) => ({
+            kind: 'files',
+            project: task.project,
+            files: files.toSorted(),
+            duration: floor({ work, cpu }, cpus) + building([task], options),
+          }),
+        );
+      }
+      return Array.from({ length: count }, (_, index) => ({
         kind: 'shard',
-        project: entry.task.project,
+        project: task.project,
         shard: `${index + 1}/${count}`,
-        duration: floor(entry, cpus) / count + building([entry.task], options),
+        duration: floor(entry, cpus) / count + building([task], options),
       }));
     }),
     whole: weighed.filter((entry) => !long(entry)),
   };
+}
+
+// The files dealt into `count` pieces, no more than the files: longest first,
+// each to the piece of the least wall time so far. A file with no measure
+// takes the average of the measured ones.
+function pieces(
+  files: readonly string[],
+  measured: ReadonlyMap<string, FileTime>,
+  count: number,
+) {
+  const known = [...measured.values()];
+  const average = {
+    wall: known.reduce((sum, { wall }) => sum + wall, 0) / known.length,
+    cpu: known.reduce((sum, { cpu }) => sum + cpu, 0) / known.length,
+  };
+  const bins = Array.from(
+    { length: Math.min(count, files.length) },
+    (): { files: string[]; work: number; cpu: number } => ({
+      files: [],
+      work: 0,
+      cpu: 0,
+    }),
+  );
+  const timed = files
+    .map((file) => ({ file, ...(measured.get(file) ?? average) }))
+    .toSorted((a, b) => b.wall - a.wall || a.file.localeCompare(b.file));
+  for (const { file, wall, cpu } of timed) {
+    const least = bins.reduce((best, bin) =>
+      bin.work < best.work ? bin : best,
+    );
+    least.files.push(file);
+    least.work += wall;
+    least.cpu += cpu;
+  }
+  return bins;
 }
 
 // Longest first, each task to the machine that it lengthens least.

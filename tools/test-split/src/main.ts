@@ -21,16 +21,24 @@
 //
 // It prints `matrix=<json>` and `machines=<count>` for GITHUB_OUTPUT, and the
 // plan to stderr. Each entry of the matrix has `projects`, for
-// `nx run-many -t test --projects`, and `shard`, empty or the `i/k` of
-// `--test-shard` for its one project.
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+// `nx run-many -t test --projects`, `shard`, empty or the `i/k` of
+// `--test-shard` for its one project, and `files`, empty or the test files
+// of its one project, by their paths from the project root and split by
+// spaces, to forward after `--`. The files are a piece of a project whose
+// test files the plan deals by their wall time, as --test-shard deals them
+// blind to it (#9597, plan.ts): the files that the `--selection` globs of its
+// test command find in the project root, as Node's test runner globs them, at
+// the checkout that it runs in, which must be the workspace root.
+import { glob, readFile, readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 
 import {
   type Builds,
+  type Machine,
   type Run,
+  type Runner,
   type Task,
   type TraceEvent,
   building,
@@ -48,6 +56,9 @@ const cpuReport = 'test-cpu.jsonl';
 // which passes its flags to `node --test`. Node flags can come first.
 const nodeTest =
   /^node(?: -\S+)*(?: "[^"]*[/\\]test[/\\]scripts[/\\]run\.[jt]s")? --test(?: |$)/;
+// The globs that the test target of @zukhruf/nx/test gives its runner, which
+// runs them when it is forwarded no test file.
+const selection = /--selection=(?:"([^"]*)"|(\S+))/g;
 
 const { values } = parseArgs({
   options: {
@@ -91,21 +102,24 @@ interface TaskGraphOutput {
 }
 
 const { graph, tasks }: TaskGraphOutput = JSON.parse(await text(process.stdin));
-const testTasks: Task[] = Object.entries(tasks.tasks)
-  .filter(([, task]) => task.target.target === target)
-  .map(([id, { target: task, parallelism }]) => ({
-    project: task.project,
-    alone: !parallelism,
-    shardable: nodeTest.test(
-      graph.nodes[task.project]?.data.targets[target]?.options?.command ?? '',
-    ),
-    dependencies: needs(id),
-  }));
 const roots = new Map(
   Object.entries(graph.nodes).map(([project, { data }]) => [
     project,
     data.root,
   ]),
+);
+const testTasks: Task[] = await Promise.all(
+  Object.entries(tasks.tasks)
+    .filter(([, task]) => task.target.target === target)
+    .map(async ([id, { target: task, parallelism }]) => ({
+      project: task.project,
+      alone: !parallelism,
+      runner: await runner(
+        graph.nodes[task.project]?.data.targets[target]?.options?.command ?? '',
+        roots.get(task.project) ?? '',
+      ),
+      dependencies: needs(id),
+    })),
 );
 
 const earlier = await runs(profiles);
@@ -129,17 +143,9 @@ const options = {
 const machines = plan(testTasks, works, options);
 
 for (const [index, machine] of machines.entries()) {
-  const names =
-    machine.kind === 'shard'
-      ? `${machine.project} (shard ${machine.shard})`
-      : machine.tasks
-          .map(
-            ({ task, work, cpu }) =>
-              `${task.project} (${works.has(task.project) ? `${minutes(work)} min of work, ${cpu === undefined ? 'no CPU measure' : `${minutes(cpu)} min of CPU`}` : 'not measured'})`,
-          )
-          .join(', ');
+  const names = describe(machine);
   const own =
-    machine.kind === 'shard'
+    machine.kind !== 'tasks'
       ? testTasks.filter(({ project }) => project === machine.project)
       : machine.tasks.map(({ task }) => task);
   const dependencyBuilds =
@@ -154,10 +160,11 @@ for (const [index, machine] of machines.entries()) {
 const include = machines.map((machine, index) => ({
   machine: index + 1,
   projects:
-    machine.kind === 'shard'
-      ? machine.project
-      : machine.tasks.map(({ task }) => task.project).join(','),
+    machine.kind === 'tasks'
+      ? machine.tasks.map(({ task }) => task.project).join(',')
+      : machine.project,
   shard: machine.kind === 'shard' ? machine.shard : '',
+  files: machine.kind === 'files' ? machine.files.join(' ') : '',
 }));
 process.stdout.write(
   `matrix=${JSON.stringify({ include })}\nmachines=${include.length}\n`,
@@ -180,6 +187,43 @@ function needs(id: string): string[] {
     }
   }
   return [...found];
+}
+
+function describe(machine: Machine): string {
+  switch (machine.kind) {
+    case 'shard':
+      return `${machine.project} (shard ${machine.shard})`;
+    case 'files':
+      return `${machine.project} (${machine.files.length} test files)`;
+    case 'tasks':
+      return machine.tasks
+        .map(
+          ({ task, work, cpu }) =>
+            `${task.project} (${works.has(task.project) ? `${minutes(work)} min of work, ${cpu === undefined ? 'no CPU measure' : `${minutes(cpu)} min of CPU`}` : 'not measured'})`,
+        )
+        .join(', ');
+  }
+}
+
+async function runner(command: string, root: string): Promise<Runner> {
+  if (!nodeTest.test(command)) {
+    return { kind: 'other' };
+  }
+  const globs = command
+    .matchAll(selection)
+    .map(([, quoted, bare]) => quoted ?? bare ?? '')
+    .toArray();
+  if (globs.length === 0) {
+    return { kind: 'node-test' };
+  }
+  // As Node's test runner globs its patterns: no file under node_modules.
+  const files = await Array.fromAsync(
+    glob(globs, {
+      cwd: root,
+      exclude: (path) => basename(path) === 'node_modules',
+    }),
+  );
+  return { kind: 'selection', files: [...new Set(files)] };
 }
 
 function positive(name: 'minutes' | 'machines' | 'cpus') {

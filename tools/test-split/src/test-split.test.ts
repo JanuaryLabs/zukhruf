@@ -70,7 +70,9 @@ function taskGraph(projects: readonly Project[]) {
 // files, added up, `cpu` the CPU time of their processes, when the runner
 // wrote it, `fileWall` the wall time of their processes, which a runner that
 // writes `cpu` may write beside it, and `wall` the time of the task, in
-// minutes; `at` orders the runs.
+// minutes; `at` orders the runs. `files` gives the CPU lines of its test
+// files instead of `cpu` and `fileWall`: the wall time of each by its path
+// from the project root, in minutes, with as much CPU time.
 // A task of another `target`, such as a build, has only its event.
 interface Ran {
   readonly project: string;
@@ -78,6 +80,7 @@ interface Ran {
   readonly work: number;
   readonly cpu?: number;
   readonly fileWall?: number;
+  readonly files?: Readonly<Record<string, number>>;
   readonly wall?: number;
   readonly at?: number;
   readonly status?: string;
@@ -137,11 +140,24 @@ function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
         ],
         ...tasks
           .filter(({ target = 'test' }) => target === 'test')
-          .flatMap(({ project, work, cpu, fileWall }) => [
+          .flatMap(({ project, work, cpu, fileWall, files }) => [
             [
               `${run}/${artifact}/packages/${project}/test-results.xml`,
               report(work),
             ],
+            ...(files === undefined
+              ? []
+              : [
+                  [
+                    `${run}/${artifact}/packages/${project}/test-cpu.jsonl`,
+                    Object.entries(files)
+                      .map(
+                        ([file, wall]) =>
+                          `${JSON.stringify({ file, cpu: wall * 60, wall: wall * 60 })}\n`,
+                      )
+                      .join(''),
+                  ],
+                ]),
             ...(cpu === undefined
               ? []
               : [
@@ -159,7 +175,20 @@ function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
 async function split(
   graph: ReturnType<typeof taskGraph>,
   folder: string,
-  { minutes = 5, machines = 8, cpus = 1, cache = 'used' } = {},
+  {
+    minutes = 5,
+    machines = 8,
+    cpus = 1,
+    cache = 'used',
+    workspace,
+  }: {
+    minutes?: number;
+    machines?: number;
+    cpus?: number;
+    cache?: string;
+    /** The folder that it runs in: the workspace root of the task graph. */
+    workspace?: string;
+  } = {},
 ) {
   const { exitCode, stdout, stderr } = await new Command(
     process.execPath,
@@ -181,6 +210,7 @@ async function split(
         NX_SKIP_NX_CACHE: cache === 'skipped' ? 'true' : 'false',
       },
       clock: globalThis,
+      ...(workspace === undefined ? {} : { cwd: workspace }),
     },
   ).run({ input: JSON.stringify(graph) });
   assert.equal(exitCode, 0, stderr);
@@ -194,7 +224,12 @@ async function split(
       ]),
   );
   const matrix: {
-    include: { machine: number; projects: string; shard: string }[];
+    include: {
+      machine: number;
+      projects: string;
+      shard: string;
+      files: string;
+    }[];
   } = JSON.parse(output['matrix'] ?? '');
   return { machines: Number(output['machines']), include: matrix.include };
 }
@@ -205,13 +240,13 @@ async function split(
 const reporters =
   '--test-timeout=300000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml --selection="src/**/*.test.ts" {args}';
 const sharded = [
-  { machine: 1, projects: 'nx', shard: '1/2' },
-  { machine: 2, projects: 'nx', shard: '2/2' },
-  { machine: 3, projects: 'async', shard: '' },
+  { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+  { machine: 2, projects: 'nx', shard: '2/2', files: '' },
+  { machine: 3, projects: 'async', shard: '', files: '' },
 ];
 const whole = [
-  { machine: 1, projects: 'nx', shard: '' },
-  { machine: 2, projects: 'async', shard: '' },
+  { machine: 1, projects: 'nx', shard: '', files: '' },
+  { machine: 2, projects: 'async', shard: '', files: '' },
 ];
 
 void test.each(
@@ -291,8 +326,8 @@ test('the plan takes the fewest machines that keep each within the target, and r
   assert.deepStrictEqual(plan, {
     machines: 2,
     include: [
-      { machine: 1, projects: 'a,d', shard: '' },
-      { machine: 2, projects: 'b,c', shard: '' },
+      { machine: 1, projects: 'a,d', shard: '', files: '' },
+      { machine: 2, projects: 'b,c', shard: '', files: '' },
     ],
   });
 });
@@ -321,8 +356,8 @@ test('a machine of many tasks takes their work over its CPUs, not their wall tim
   assert.deepStrictEqual(plan, {
     machines: 2,
     include: [
-      { machine: 1, projects: 'p1,p3,p5,p7', shard: '' },
-      { machine: 2, projects: 'p2,p4,p6,p8', shard: '' },
+      { machine: 1, projects: 'p1,p3,p5,p7', shard: '', files: '' },
+      { machine: 2, projects: 'p2,p4,p6,p8', shard: '', files: '' },
     ],
   });
 });
@@ -331,14 +366,14 @@ void test.each(
   [
     {
       work: 14,
-      include: [{ machine: 1, projects: 'nx,async', shard: '' }],
+      include: [{ machine: 1, projects: 'nx,async', shard: '', files: '' }],
     },
     {
       work: 18,
       include: [
-        { machine: 1, projects: 'nx', shard: '1/2' },
-        { machine: 2, projects: 'nx', shard: '2/2' },
-        { machine: 3, projects: 'async', shard: '' },
+        { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+        { machine: 2, projects: 'nx', shard: '2/2', files: '' },
+        { machine: 3, projects: 'async', shard: '', files: '' },
       ],
     },
   ],
@@ -401,8 +436,8 @@ test('a task that Nx runs alone adds its own time to its machine', async () => {
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'testing', shard: '' },
-    { machine: 2, projects: 'a,b,c,d', shard: '' },
+    { machine: 1, projects: 'testing', shard: '', files: '' },
+    { machine: 2, projects: 'a,b,c,d', shard: '', files: '' },
   ]);
 });
 
@@ -429,8 +464,8 @@ test('the newest run with the reports of a task gives its work, the reports of i
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'nx', shard: '1/2' },
-    { machine: 2, projects: 'nx', shard: '2/2' },
+    { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+    { machine: 2, projects: 'nx', shard: '2/2', files: '' },
   ]);
 });
 
@@ -458,8 +493,8 @@ test('a task with no measurement does the average work of the measured ones', as
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a', shard: '' },
-    { machine: 2, projects: 'new,b', shard: '' },
+    { machine: 1, projects: 'a', shard: '', files: '' },
+    { machine: 2, projects: 'new,b', shard: '', files: '' },
   ]);
 });
 
@@ -504,9 +539,9 @@ test('when the shards would need more machines than allowed, each shard is large
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'nx', shard: '1/2' },
-    { machine: 2, projects: 'nx', shard: '2/2' },
-    { machine: 3, projects: 'async', shard: '' },
+    { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+    { machine: 2, projects: 'nx', shard: '2/2', files: '' },
+    { machine: 3, projects: 'async', shard: '', files: '' },
   ]);
 });
 
@@ -551,10 +586,10 @@ test('when no plan within the cap meets the target, the plan whose longest machi
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'nx', shard: '1/3' },
-    { machine: 2, projects: 'nx', shard: '2/3' },
-    { machine: 3, projects: 'nx', shard: '3/3' },
-    { machine: 4, projects: 'a,b', shard: '' },
+    { machine: 1, projects: 'nx', shard: '1/3', files: '' },
+    { machine: 2, projects: 'nx', shard: '2/3', files: '' },
+    { machine: 3, projects: 'nx', shard: '3/3', files: '' },
+    { machine: 4, projects: 'a,b', shard: '', files: '' },
   ]);
 });
 
@@ -582,8 +617,8 @@ test('a machine takes the CPU of its tasks over its CPUs when that is longer tha
   assert.deepStrictEqual(plan, {
     machines: 2,
     include: [
-      { machine: 1, projects: 'a,c', shard: '' },
-      { machine: 2, projects: 'b,d', shard: '' },
+      { machine: 1, projects: 'a,c', shard: '', files: '' },
+      { machine: 2, projects: 'b,d', shard: '', files: '' },
     ],
   });
 });
@@ -612,7 +647,7 @@ test('a task whose run wrote no CPU lines counts by its work alone', async () =>
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a,b', shard: '' },
+    { machine: 1, projects: 'a,b', shard: '', files: '' },
   ]);
 });
 
@@ -623,15 +658,15 @@ void test.each(
         'with the wall time of each file, its work is their wall time, as its suites leave out the start-up of each file',
       fileWall: 8,
       include: [
-        { machine: 1, projects: 'a,c', shard: '' },
-        { machine: 2, projects: 'b,d', shard: '' },
+        { machine: 1, projects: 'a,c', shard: '', files: '' },
+        { machine: 2, projects: 'b,d', shard: '', files: '' },
       ],
     },
     {
       lines:
         'without the wall time of each file, its work is the time of its suites',
       fileWall: undefined,
-      include: [{ machine: 1, projects: 'a,b,c,d', shard: '' }],
+      include: [{ machine: 1, projects: 'a,b,c,d', shard: '', files: '' }],
     },
   ],
   (row) =>
@@ -695,7 +730,7 @@ test('a task whose CPU lines of one run have the wall time of only some files co
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a,b,c,d', shard: '' },
+    { machine: 1, projects: 'a,b,c,d', shard: '', files: '' },
   ]);
 });
 
@@ -725,8 +760,8 @@ test('the CPU lines of a task from the cache count, and those of a task that fai
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'nx', shard: '1/2' },
-    { machine: 2, projects: 'nx', shard: '2/2' },
+    { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+    { machine: 2, projects: 'nx', shard: '2/2', files: '' },
   ]);
 });
 
@@ -735,11 +770,14 @@ void test.each(
     {
       cache: 'skipped',
       include: [
-        { machine: 1, projects: 'a', shard: '' },
-        { machine: 2, projects: 'b', shard: '' },
+        { machine: 1, projects: 'a', shard: '', files: '' },
+        { machine: 2, projects: 'b', shard: '', files: '' },
       ],
     },
-    { cache: 'used', include: [{ machine: 1, projects: 'a,b', shard: '' }] },
+    {
+      cache: 'used',
+      include: [{ machine: 1, projects: 'a,b', shard: '', files: '' }],
+    },
   ],
   (row) =>
     test(`with the cache ${row.cache}, a machine ${row.cache === 'skipped' ? 'takes the time of the native build that its tests need' : 'takes no time for the builds, which the cache restores'}`, async () => {
@@ -805,7 +843,7 @@ test('with the cache skipped, a build that two tasks of a machine need counts on
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a,b', shard: '' },
+    { machine: 1, projects: 'a,b', shard: '', files: '' },
   ]);
 });
 
@@ -854,8 +892,8 @@ test('with the cache skipped, a build takes the time of the newest run that ran 
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a', shard: '' },
-    { machine: 2, projects: 'b', shard: '' },
+    { machine: 1, projects: 'a', shard: '', files: '' },
+    { machine: 2, projects: 'b', shard: '', files: '' },
   ]);
 });
 
@@ -903,7 +941,7 @@ test('with the cache skipped, a build that every run restored from the cache cou
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a,b', shard: '' },
+    { machine: 1, projects: 'a,b', shard: '', files: '' },
   ]);
 });
 
@@ -935,7 +973,154 @@ test('with the cache skipped, a build takes its own time however many CPUs the m
 
   // Assert
   assert.deepStrictEqual(plan.include, [
-    { machine: 1, projects: 'a', shard: '' },
-    { machine: 2, projects: 'b', shard: '' },
+    { machine: 1, projects: 'a', shard: '', files: '' },
+    { machine: 2, projects: 'b', shard: '', files: '' },
+  ]);
+});
+
+// A test command of @zukhruf/nx/test that selects its files by a glob.
+const selecting =
+  'node --test --no-warnings --selection="src/**/*.test.ts" {args}';
+
+// A checkout of the workspace with the files, empty, at their paths.
+function checkout(files: readonly string[]) {
+  return new TemporaryFiles().directory('test-split-checkout-', {
+    files: Object.fromEntries(files.map((file) => [file, ''])),
+  });
+}
+
+test('a task split by the wall time of its files gets pieces of balanced time that --test-shard would not deal, and the matrix carries the files of each piece', async () => {
+  // Arrange: nx's files take 7, 5, 4, 3 and 1 minutes, 20 in all, which take
+  // two pieces of 10 within the target of 10. Longest first, a and d take 10
+  // and b, c and e take 10; --test-shard=i/2 would deal a, c and e (12) and b
+  // and d (8).
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
+      '101': {
+        'test-1': [
+          {
+            project: 'nx',
+            work: 20,
+            files: {
+              'src/a.test.ts': 7,
+              'src/b.test.ts': 5,
+              'src/c.test.ts': 4,
+              'src/d.test.ts': 3,
+              'src/e.test.ts': 1,
+            },
+          },
+          { project: 'async', work: 1 },
+        ],
+      },
+    }),
+  });
+  await using workspace = await checkout(
+    names.map((name) => `packages/nx/src/${name}.test.ts`),
+  );
+
+  // Act
+  const plan = await split(
+    taskGraph([{ name: 'nx', command: selecting }, { name: 'async' }]),
+    folder.path,
+    { minutes: 10, workspace: workspace.path },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    {
+      machine: 1,
+      projects: 'nx',
+      shard: '',
+      files: 'src/a.test.ts src/d.test.ts',
+    },
+    {
+      machine: 2,
+      projects: 'nx',
+      shard: '',
+      files: 'src/b.test.ts src/c.test.ts src/e.test.ts',
+    },
+    { machine: 3, projects: 'async', shard: '', files: '' },
+  ]);
+});
+
+test('the pieces of a task split by its files hold each test file of the checkout once: a file with no measure counts as the average file, and a measured file that is gone is left out', async () => {
+  // Arrange: a, b, c and gone took 4 minutes each, so new counts as 4. Their
+  // 16 minutes take two pieces of 8. util.ts is no test file, and the glob
+  // finds no file under node_modules, as Node's test runner does not.
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
+      '101': {
+        'test-1': [
+          {
+            project: 'nx',
+            work: 16,
+            files: {
+              'src/a.test.ts': 4,
+              'src/b.test.ts': 4,
+              'src/c.test.ts': 4,
+              'src/gone.test.ts': 4,
+            },
+          },
+        ],
+      },
+    }),
+  });
+  await using workspace = await checkout([
+    'packages/nx/src/a.test.ts',
+    'packages/nx/src/b.test.ts',
+    'packages/nx/src/c.test.ts',
+    'packages/nx/src/new.test.ts',
+    'packages/nx/src/util.ts',
+    'packages/nx/src/node_modules/dependency/d.test.ts',
+  ]);
+
+  // Act
+  const plan = await split(
+    taskGraph([{ name: 'nx', command: selecting }]),
+    folder.path,
+    { minutes: 8, workspace: workspace.path },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    {
+      machine: 1,
+      projects: 'nx',
+      shard: '',
+      files: 'src/a.test.ts src/c.test.ts',
+    },
+    {
+      machine: 2,
+      projects: 'nx',
+      shard: '',
+      files: 'src/b.test.ts src/new.test.ts',
+    },
+  ]);
+});
+
+test('a task that selects its files but whose run has no wall time of each file is split with --test-shard', async () => {
+  // Arrange: 8 minutes of work and CPU take two shards of the target of 5.
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
+      '101': { 'test-1': [{ project: 'nx', work: 8, cpu: 8 }] },
+    }),
+  });
+  await using workspace = await checkout([
+    'packages/nx/src/a.test.ts',
+    'packages/nx/src/b.test.ts',
+  ]);
+
+  // Act
+  const plan = await split(
+    taskGraph([{ name: 'nx', command: selecting }]),
+    folder.path,
+    { workspace: workspace.path },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    { machine: 1, projects: 'nx', shard: '1/2', files: '' },
+    { machine: 2, projects: 'nx', shard: '2/2', files: '' },
   ]);
 });

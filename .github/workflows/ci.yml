@@ -459,10 +459,14 @@ jobs:
       # name test-<machine>.
       - name: Test this machine's projects
         id: tests
-        run: npx nx run-many -t test --projects="$PROJECTS" ${SHARD:+"--test-shard=$SHARD"}
+        run: npx nx run-many -t test --projects="$PROJECTS" ${SHARD:+"--test-shard=$SHARD"} ${FILES:+-- $FILES}
         env:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
+          # The test files of a piece of one project, split by spaces, which
+          # the shell splits into one argument each: no test file name has a
+          # space (tools/test-split).
+          FILES: ${{ matrix.files }}
           NX_PROFILE: .nx/nx-profile.json
           # A shell or a real wrapper that is missing, or at another version or
           # owner, fails its rows instead of skipping them, as in mvdan/sh's CI.
