@@ -60,6 +60,9 @@
       "path": "../docker/tsconfig.lib.json"
     },
     {
+      "path": "../docker-lease/tsconfig.lib.json"
+    },
+    {
       "path": "../json/tsconfig.lib.json"
     }
   ]

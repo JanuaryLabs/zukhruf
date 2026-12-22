@@ -133,7 +133,7 @@ The longest silence that the others accept from a holder or a process before it 
 _Avoid_: TTL, timeout
 
 **Claim**:
-The named container that holds a key on a Docker engine. Its name comes from the namespace and the key, so one key has at most one claim. The claim lasts while the attach of its holder lasts. When the attach ends, the claim stops and the engine removes it.
+The named container that holds a key on a Docker engine: a lease of `@zukhruf/docker-lease`. Its name comes from the namespace and the key, so one key has at most one claim. The claim lasts while the attach of its holder lasts. When the attach ends, the claim stops and the engine removes it. The container of a waiter is no claim: it gets the name of the key once the claim before it ended.
 _Avoid_: Lock container, lock file, marker
 
 **Heartbeat**:
@@ -177,7 +177,7 @@ The step in which a lock store gets the fencing token of a granted key. A networ
 _Avoid_: Generate, issue
 
 **Ladder**:
-The named volumes that give the fencing tokens of a Docker engine lock store. Each volume is a rung, and the number in its name is a token. To get a token, a holder creates the rung with the higher of two numbers: the engine time of its claim in microseconds, and the highest rung + 1. Then it removes the lower rungs. The engine time keeps the tokens higher than all earlier tokens when somebody removes the ladder.
+The named volumes that give the fencing tokens of a Docker engine lock store. Each volume is a rung, and the number in its name is a token. To get a token, a holder creates the rung with the higher of two numbers: the time of the engine in microseconds, read once it has the claim, and the highest rung + 1. Then it removes the lower rungs. The engine time keeps the tokens higher than all earlier tokens when somebody removes the ladder.
 _Avoid_: Sequence, counter volume
 
 **Fenced resource**:

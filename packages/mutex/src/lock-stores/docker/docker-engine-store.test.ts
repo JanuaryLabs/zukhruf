@@ -11,13 +11,14 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
-import { Docker, type EngineApi } from '@zukhruf/docker';
+import { ClientDisposedError, Docker, type EngineApi } from '@zukhruf/docker';
+import { NameTakenError } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError, NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
-import { Mutex } from '../../index.ts';
+import { LeaseLostError, Mutex } from '../../index.ts';
 import { hold } from '../../testing/hold.ts';
 import {
   engineProxy,
@@ -26,9 +27,9 @@ import {
 import { DockerEngineStore, DockerEngineStoreWarning } from './index.ts';
 
 /**
- * The first sixteen tests are the design errors that the probes of
- * DockerEngineStore found. The name of each test says what the wrong design
- * broke. The tests after them are the contract of a lock store.
+ * The first tests are the design errors that the probes of DockerEngineStore
+ * found. The name of each test says what the wrong design broke. The tests
+ * after them are the contract of a lock store.
  */
 
 const image = 'node:lts-alpine';
@@ -315,7 +316,7 @@ test("a key whose holder machine reaches the engine over SSH and goes away with 
   assert.ok(token > BigInt(String(holding?.token)));
 });
 
-test('an acquire whose claim image has sh and no cat rejects with the code 127 and the image', async (t) => {
+test('an acquire whose claim image has sh and no cat rejects with the image and the missing program', async (t) => {
   // Arrange: an image that has sh and no cat.
   await using fixture = await engine();
   if (!(await fixture.docker.images.inspect('busybox:1.37.0'))) {
@@ -341,7 +342,7 @@ test('an acquire whose claim image has sh and no cat rejects with the code 127 a
     // Assert
     await assert.rejects(settled, {
       message: new RegExp(
-        `exited with the code 127: the image ${RegExp.escape(JSON.stringify(noCat))} `,
+        `The image ${RegExp.escape(JSON.stringify(noCat))} has no \`cat\``,
       ),
     });
   } finally {
@@ -350,10 +351,10 @@ test('an acquire whose claim image has sh and no cat rejects with the code 127 a
 });
 
 test(
-  'a waiter wakes when the holder releases between the create of the waiter and its wait',
+  'a waiter wakes when the holder releases between the rename of the waiter and its wait',
   { skip: proxyless },
   async (t) => {
-    // Arrange: the waiter reaches the engine through a proxy that holds its requests after its create gets the name conflict.
+    // Arrange: the waiter reaches the engine through a proxy that holds its requests after its rename gets the name conflict.
     await using fixture = await engine();
     await using proxy = await engineProxy(fixture.docker);
     await using waiterClient = await Docker.connect({
@@ -379,10 +380,92 @@ test(
 );
 
 test(
-  'a key whose caller stopped between the create and the start goes to the next waiter after heartbeatInterval',
+  'a cancelled acquire on an engine that stopped answering rejects with the reason of its signal',
   { skip: proxyless },
   async (t) => {
-    // Arrange: a caller created its claim, and the proxy keeps its start from the engine.
+    // Arrange: the waiter reaches the engine through a proxy that stops forwarding while it waits for the holder.
+    await using fixture = await engine();
+    await using proxy = await engineProxy(fixture.docker);
+    await using waiterClient = await Docker.connect({
+      clock: globalThis,
+      host: proxy.host,
+    });
+    await using _holder = await fixture.store().acquire('report:daily');
+    const waits = proxy.holdAfterNameConflict();
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped waiting');
+    const waiting = fixture
+      .store(waiterClient)
+      .acquire('report:daily', { signal: controller.signal });
+    await waits.reached;
+    proxy.partition();
+
+    // Act
+    controller.abort(reason);
+
+    // Assert
+    await assert.rejects(untilAborted(waiting, t.signal), reason);
+  },
+);
+
+test(
+  'an acquire whose client is disposed while it waits or mints rejects with ClientDisposedError',
+  { skip: proxyless },
+  async (t) => {
+    // Arrange: one caller waits for a held key, and the proxy keeps the ladder of a free key from another caller.
+    await using fixture = await engine();
+    await using _holder = await fixture.store().acquire('report:daily');
+    const connect = (host: string) =>
+      Docker.connect({ clock: globalThis, host });
+    await using waiterProxy = await engineProxy(fixture.docker);
+    await using minterProxy = await engineProxy(fixture.docker);
+    const waiter = await connect(waiterProxy.host);
+    const minter = await connect(minterProxy.host);
+    const waits = waiterProxy.holdAfterNameConflict();
+    const mints = minterProxy.holdRequestsFrom(/^GET \S*\/volumes\?/);
+    const rejected = [
+      fixture.store(waiter).acquire('report:daily'),
+      fixture.store(minter).acquire('report:weekly'),
+    ].map((acquire) =>
+      assert.rejects(untilAborted(acquire, t.signal), ClientDisposedError),
+    );
+    await Promise.all([waits.reached, mints.reached]);
+
+    // Act
+    await waiter[Symbol.asyncDispose]();
+    await minter[Symbol.asyncDispose]();
+
+    // Assert
+    await Promise.all(rejected);
+  },
+);
+
+test('a holder whose client is disposed loses the key, and the cause is the end of the client', async (t) => {
+  // Arrange
+  await using fixture = await engine();
+  const client = await Docker.connect({
+    clock: globalThis,
+    environment: process.env,
+  });
+  const handle = await fixture.store(client).acquire('report:daily');
+
+  // Act
+  await client[Symbol.asyncDispose]();
+  if (!handle.signal.aborted)
+    await once(handle.signal, 'abort', { signal: t.signal });
+
+  // Assert
+  const { reason } = handle.signal;
+  assert.ok(reason instanceof LeaseLostError);
+  assert.equal(reason.subject, 'report:daily');
+  assert.ok(reason.cause instanceof ClientDisposedError);
+});
+
+test(
+  'a caller that stopped between the create and the start keeps the key from nobody',
+  { skip: proxyless },
+  async (t) => {
+    // Arrange: a caller created its container, and the proxy keeps its start from the engine.
     await using fixture = await engine();
     await using proxy = await engineProxy(fixture.docker);
     await using stoppedClient = await Docker.connect({
@@ -400,29 +483,21 @@ test(
     await beforeStart.reached;
 
     // Act
-    const started = performance.now();
-    const waited = await untilAborted(
-      new Mutex(fixture.store()).acquire(
-        'report:daily',
-        async () => performance.now() - started,
-      ),
+    const outcome = await untilAborted(
+      new Mutex(fixture.store()).acquire('report:daily', async () => 'ran'),
       t.signal,
     );
 
-    // Assert: the waiter removed the created claim that nobody starts, and not
-    // before heartbeatInterval; load on the engine can only make the wait longer.
-    assert.ok(
-      waited >= heartbeatInterval,
-      `The waiter got the key ${waited.toFixed(0)} ms after it asked, before heartbeatInterval`,
-    );
+    // Assert
+    assert.equal(outcome, 'ran');
   },
 );
 
 test(
-  'a caller whose claim a waiter removed before the start tries again',
+  'a caller whose container was removed before the start waits for the next holder and gets a higher token',
   { skip: proxyless },
   async (t) => {
-    // Arrange: a slow caller's start is held until a waiter removed its created claim and took the key.
+    // Arrange: the proxy keeps a slow caller's start until a cleanup removed its created container and another caller took the key.
     await using fixture = await engine();
     await using proxy = await engineProxy(fixture.docker);
     await using slowClient = await Docker.connect({
@@ -438,29 +513,35 @@ test(
     );
     slow.catch(() => {});
     await beforeStart.reached;
-    const waiter = await hold(new Mutex(fixture.store()), 'report:daily');
+    const [created] = await fixture.docker.containers.list({
+      all: true,
+      filters: { label: [`${namespaceLabel}=${fixture.namespace}`] },
+    });
+    assert.ok(created);
+    await (await fixture.docker.containers.find(created.Id))?.remove();
+    const other = await hold(new Mutex(fixture.store()), 'report:daily');
 
-    // Act: the start of the slow caller arrives after the removal of its claim,
-    // and the waiter releases once the slow caller's next create met its claim.
+    // Act: the start of the slow caller arrives after the removal of its container,
+    // and the other caller releases once the slow caller met its claim.
     beforeStart.release();
     const afterConflict = proxy.holdAfterNameConflict();
     await untilAborted(
       Promise.race([afterConflict.reached, slow.catch(() => {})]),
       t.signal,
     );
-    await waiter.release();
+    await other.release();
     afterConflict.release();
     const token = await untilAborted(slow, t.signal);
 
-    // Assert: the start that lost to a removal sent the caller back to the create.
-    assert.ok(token > waiter.token);
+    // Assert: the start that lost to a removal sent the caller to a new container.
+    assert.ok(token > other.token);
   },
 );
 
 /**
  * Takes the key in its own process, reports how its acquire settled, and
  * keeps nothing else alive. `atStart` runs once, with `request` and `report`,
- * when the store makes the request of the start of its first claim, before
+ * when the store makes the request of the start of its first container, before
  * the request goes out.
  */
 const startedCallerSource = (
@@ -491,8 +572,8 @@ const startedCallerSource = (
 	}
 `;
 
-test('a caller whose claim a rival removed before its start takes the key with a new claim, and its process exits by itself', async (t) => {
-  // Arrange: the caller's start of its first claim reaches the engine after the removal of that claim, as a waiter removes a claim that stays created.
+test('a caller whose container a cleanup removed before its start takes the key with a new one, and its process exits by itself', async (t) => {
+  // Arrange: the caller's start of its first container reaches the engine after the removal of that container, as `docker container prune` removes a container that stays created.
   await using fixture = await engine();
   await using caller = await new NodeCommand(
     startedCallerSource(
@@ -506,7 +587,7 @@ test('a caller whose claim a rival removed before its start takes the key with a
 
   // Act
   const settled = await caller.next('settled', { signal: t.signal });
-  // The attach of a claim whose start found no container ends, so the
+  // The attach of a container whose start found no container ends, so the
   // process exits once it released the key.
   const end = await untilAborted(caller.process.ended, t.signal);
 
@@ -515,13 +596,13 @@ test('a caller whose claim a rival removed before its start takes the key with a
   assert.equal(
     typeof settled.removed,
     'string',
-    'The rival must remove the first claim at its start',
+    'The cleanup must remove the first container at its start',
   );
   assert.deepEqual(end, { exitCode: 0 }, caller.process.stderrTail());
 });
 
 test('a caller whose start fails before it reaches the engine rejects with that failure, and its process exits by itself', async (t) => {
-  // Arrange: the request of the start of the caller's claim fails before the engine gets it, as a dropped connection fails it, so the claim never starts.
+  // Arrange: the request of the start of the caller's container fails before the engine gets it, as a dropped connection fails it, so the container never starts.
   await using fixture = await engine();
   await using caller = await new NodeCommand(
     startedCallerSource(
@@ -534,7 +615,7 @@ test('a caller whose start fails before it reaches the engine rejects with that 
 
   // Act
   const settled = await caller.next('settled', { signal: t.signal });
-  // The attach of a claim whose start failed ends, so the process exits once
+  // The attach of a container whose start failed ends, so the process exits once
   // its acquire rejected.
   const end = await untilAborted(caller.process.ended, t.signal);
 
@@ -579,7 +660,7 @@ test(
     ran.push(`next ${next.token}`);
 
     // Act: the stale holder creates its rung while the next holder holds, and
-    // its next create meets the claim of the next holder, or its task runs.
+    // its next rename meets the claim of the next holder, or its task runs.
     beforeRung.release();
     const afterConflict = proxy.holdAfterNameConflict();
     await untilAborted(
@@ -691,32 +772,205 @@ test('a rung above the engine time still gives a higher token', async () => {
   assert.equal(token, high + 1n);
 });
 
-test('a token is the engine time of the claim in microseconds', async () => {
+test(
+  'the tokens increase when the container of a waiter is older than the grant of the holder before it and the ladder is removed in between',
+  { skip: proxyless },
+  async (t) => {
+    // Arrange: the container of a waiter runs, and the proxy keeps its rename from the engine.
+    await using fixture = await engine();
+    await using proxy = await engineProxy(fixture.docker);
+    await using waiterClient = await Docker.connect({
+      clock: globalThis,
+      host: proxy.host,
+    });
+    const beforeRename = proxy.holdRequestsFrom(
+      /^POST \S*\/containers\/[0-9a-f]+\/rename\?/,
+    );
+    const waiting = new Mutex(fixture.store(waiterClient)).acquire(
+      'report:daily',
+      async (lease) => lease.token.value,
+    );
+    waiting.catch(() => {});
+    await untilAborted(beforeRename.reached, t.signal);
+
+    // Arrange: a later caller gets the key first, and an operator removes the ladder.
+    const holder = await hold(new Mutex(fixture.store()), 'report:daily');
+    const rungs = await fixture.docker.volumes.list({
+      filters: { label: [`${namespaceLabel}=${fixture.namespace}`] },
+    });
+    assert.equal(rungs.length, 1);
+    for (const { Name } of rungs) {
+      await (await fixture.docker.volumes.find(Name))?.remove();
+    }
+
+    // Act
+    beforeRename.release();
+    await holder.release();
+    const token = await untilAborted(waiting, t.signal);
+
+    // Assert
+    assert.ok(
+      token > holder.token,
+      `The waiter got ${token} after ${holder.token}, so a stale holder can still write`,
+    );
+  },
+);
+
+test('a token is an engine time between the acquire and the grant', async () => {
   // Arrange
   await using fixture = await engine();
-  const holder = await hold(new Mutex(fixture.store()), 'report:daily');
+  const milliseconds = async () =>
+    BigInt(Date.parse((await fixture.docker.info()).SystemTime ?? ''));
+
+  // Act
+  const before = await milliseconds();
+  const token = await new Mutex(fixture.store()).acquire(
+    'report:daily',
+    async (lease) => lease.token.value,
+  );
+  const after = await milliseconds();
+
+  // Assert
+  assert.ok(
+    token >= before * 1000n && token < (after + 1n) * 1000n,
+    `The token ${token} is not between ${before} ms and ${after} ms`,
+  );
+});
+
+test(
+  'a token has the microseconds of the engine time, also when the engine writes the offset of its time zone',
+  { skip: proxyless },
+  async () => {
+    // Arrange: the proxy answers GET /info, because no operation of the store sets the clock or the time zone of the engine.
+    await using fixture = await engine();
+    await using proxy = await engineProxy(fixture.docker);
+    await using client = await Docker.connect({
+      clock: globalThis,
+      host: proxy.host,
+    });
+    const info = JSON.stringify({
+      SystemTime: '2026-12-22T17:04:05.12345678+03:00',
+    });
+    proxy.answerRequestsWith(
+      /^GET \S*\/info /,
+      `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(info)}\r\n\r\n${info}`,
+    );
+
+    // Act
+    const token = await new Mutex(fixture.store(client)).acquire(
+      'report:daily',
+      async (lease) => lease.token.value,
+    );
+
+    // Assert
+    assert.equal(
+      token,
+      BigInt(Date.parse('2026-12-22T14:04:05Z')) * 1000n + 123_456n,
+    );
+  },
+);
+
+test('a claim name that a container which is no lease has rejects with NameTakenError, and that container stays', async (t) => {
+  // Arrange: a container with the name of the claim and the labels of the store, and not the label of a lease, as the claim of an older version of the store.
+  await using fixture = await engine();
+  const store = fixture.store();
+  const labelled = { label: [`${namespaceLabel}=${fixture.namespace}`] };
+  const holder = await hold(new Mutex(store), 'report:daily');
   const [claim] = await fixture.docker.containers.list({
     all: true,
+    filters: labelled,
+  });
+  const name = claim?.Names?.[0]?.slice(1);
+  assert.ok(name);
+  await holder.release();
+  const foreign = await fixture.docker.containers.create(
+    {
+      Image: image,
+      Entrypoint: ['true'],
+      Labels: { ...fixture.labels, [namespaceLabel]: fixture.namespace },
+    },
+    { name },
+  );
+
+  // Act
+  const settled = await untilAborted(
+    Promise.allSettled([
+      new Mutex(store).acquire('report:daily', async () => 'ran', {
+        signal: t.signal,
+      }),
+      fixture.store().tryAcquire('report:daily'),
+    ]),
+    t.signal,
+  );
+
+  // Assert
+  for (const outcome of settled) {
+    assert.ok(outcome.status === 'rejected');
+    assert.ok(outcome.reason instanceof NameTakenError);
+    assert.equal(outcome.reason.takenName, name);
+    assert.equal(outcome.reason.container, foreign.id);
+  }
+  // The engine removes the container of a refused caller once its connection ended.
+  await waitFor(
+    async () => {
+      const left = await fixture.docker.containers.list({
+        all: true,
+        filters: labelled,
+      });
+      assert.deepEqual(
+        left.map(({ Id }) => Id),
+        [foreign.id],
+      );
+    },
+    { signal: t.signal, interval: 50 },
+  );
+});
+
+/** Holds the key as the only work of its process, and reports the loss of the key. */
+const idleHolderSource = (namespace: string) => `
+	import { once } from 'node:events';
+	import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
+	import { DockerTestbed } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/docker'))};
+	import { DockerEngineStore } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+	const docker = await Docker.connect({ clock: globalThis, environment: process.env });
+	const { Labels: labels } = await new DockerTestbed({ environment: process.env }).defaults();
+	const store = new DockerEngineStore({ docker, image: ${JSON.stringify(image)}, namespace: ${JSON.stringify(namespace)}, heartbeatInterval: ${heartbeatInterval}, labels, clock: globalThis });
+	const { signal } = await store.acquire('report:daily');
+	process.send({ type: 'holding' });
+	await once(signal, 'abort');
+	process.send({ type: 'lost', error: signal.reason.name, subject: signal.reason.subject });
+`;
+
+test('a process whose only work is a held key keeps running until it loses the key', async (t) => {
+  // Arrange
+  await using fixture = await engine();
+  await using holder = await new NodeCommand(
+    idleHolderSource(fixture.namespace),
+    { name: 'idle-holder', env: process.env, clock: globalThis },
+  ).start({ ready: { message: 'holding' }, signal: t.signal });
+  const [claim] = await fixture.docker.containers.list({
     filters: { label: [`${namespaceLabel}=${fixture.namespace}`] },
   });
   assert.ok(claim);
 
-  // Act
-  const created = (
-    await (await fixture.docker.containers.find(claim.Id))?.inspect()
-  )?.Created;
-  await holder.release();
+  // Act: several heartbeats pass, and then the claim goes.
+  const whileHeld = await Promise.race([
+    holder.process.ended.then(() => 'ended'),
+    delay(4 * heartbeatInterval, 'running'),
+  ]);
+  await (
+    await fixture.docker.containers.find(claim.Id)
+  )?.remove({ force: true });
+  const lost = await holder.next('lost', { signal: t.signal });
+  const end = await untilAborted(holder.process.ended, t.signal);
 
-  // Assert: the engine writes RFC 3339 in UTC with up to nine digits of a fraction.
-  const [, seconds, fraction = ''] =
-    /^(.+?)(?:\.(\d+))?Z$/.exec(created ?? '') ?? [];
-  assert.ok(seconds, `The claim has the Created time ${created}`);
-  assert.equal(
-    holder.token,
-    BigInt(Date.parse(`${seconds}Z`)) * 1000n +
-      BigInt(fraction.padEnd(6, '0').slice(0, 6)),
-    `The token ${holder.token} is not the Created time ${created} in microseconds`,
+  // Assert
+  assert.equal(whileHeld, 'running');
+  assert.deepEqual(
+    [lost.error, lost.subject],
+    ['LeaseLostError', 'report:daily'],
   );
+  assert.deepEqual(end, { exitCode: 0 }, holder.process.stderrTail());
 });
 
 test('a waiter gets the key when the released claim stays dead after a failed removal', async (t) => {
@@ -1035,10 +1289,18 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
       (error: unknown) => error,
     );
     await holder.release();
+    const left = await fixture.docker.containers.list({
+      all: true,
+      filters: { label: [`${namespaceLabel}=${fixture.namespace}`] },
+    });
 
     // Assert
     assert.equal(failure, reason);
     assert.equal(await fixture.store().isHeld('report:daily'), false);
+    assert.deepEqual(
+      left.map(({ Id }) => Id),
+      [],
+    );
   } finally {
     unsubscribe('http.client.request.created', onRequest);
   }

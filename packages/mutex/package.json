@@ -59,10 +59,14 @@
     "@zukhruf/sqlite-open": "^0.8.70"
   },
   "peerDependencies": {
-    "@zukhruf/docker": "^0.8.70"
+    "@zukhruf/docker": "^0.8.70",
+    "@zukhruf/docker-lease": "^0.8.70"
   },
   "peerDependenciesMeta": {
     "@zukhruf/docker": {
+      "optional": true
+    },
+    "@zukhruf/docker-lease": {
       "optional": true
     }
   },
@@ -72,6 +76,7 @@
     "@types/pg": "^8.23.1",
     "@zukhruf/chaos": "^0.8.70",
     "@zukhruf/docker": "^0.8.70",
+    "@zukhruf/docker-lease": "^0.8.70",
     "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",

@@ -262,9 +262,9 @@ export async function engineProxy(docker: Docker) {
     answerRequestsWith: (request: RegExp, answer: string) => {
       answers.push({ request, answer });
     },
-    /** Holds from the first create of a container that gets 409: a name conflict. */
+    /** Holds from the first rename of a container that gets 409: a name conflict. */
     holdAfterNameConflict: () =>
-      holdFrom({ conflictOf: /^POST \S*\/containers\/create\?/ }),
+      holdFrom({ conflictOf: /^POST \S*\/containers\/[0-9a-f]+\/rename\?/ }),
     [Symbol.asyncDispose]: async () => {
       for (const socket of sockets) socket.destroy();
       server.close();

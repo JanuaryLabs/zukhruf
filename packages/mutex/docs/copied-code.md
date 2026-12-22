@@ -51,7 +51,7 @@ Since backlog #9490, `SocketConnection` (`socket/socket-connection.ts`) reads th
 
 Backlog #2899 is about this code. A third dialect with a pool is the time to move it into the session core.
 
-**Not counted: the lifecycle of a Docker engine claim.** `Claim` of `DockerEngineStore` (`docker/docker-engine-store.ts`) has a heartbeat, a lost lease, and a release, as the key session of the session core has. But a claim is a container, not a session: it attaches, it climbs a ladder for its token, and a waiter can remove it. Thus it differs in kind, and it stays in its store. It uses only the in-process turn (`shared/in-process-turns.ts`) and the key digest (`shared/key-digest.ts`).
+**Not counted: the lifecycle of a Docker engine claim.** `Claim` of `DockerEngineStore` (`docker/docker-engine-store.ts`) has a heartbeat, a lost lease, and a release, as the key session of the session core has. But a claim is a container, not a session: it is a lease of `@zukhruf/docker-lease`, and it climbs a ladder for its token. Thus it differs in kind, and it stays in its store. It uses only the in-process turn (`shared/in-process-turns.ts`) and the key digest (`shared/key-digest.ts`).
 
 **The magic numbers of the network file systems.**
 
@@ -152,8 +152,6 @@ Backlog #4919 extracts the predicate at a third place.
 ## In more than two places
 
 The Rule of Three asks to extract the code below. It is not extracted yet. Until it is, a fix to one place goes into each place, and the commit names each file.
-
-**The keep-alive byte of a holder on a Docker engine.** Five places in three packages, as copies by the owner's choice ("All three, as copies", root ADR 0012, #5543; the docker test reaper added two in c71664f6); the extraction waits for his go (#5575, #8564). The note of `@zukhruf/testing` records them ([copied-code.md](../../testing/docs/copied-code.md)). The place in this package is `claimCommand` and `drained` in `docker/docker-engine-store.ts`.
 
 **The class of a warning of a failure that no caller hears.** Eleven places in this repository and two in another, one class for each type, by the maintainer's choice (#3619, backlog #4938; the shape of root ADR 0010, #5472; a class for each type, root ADR 0011, #5474).
 
