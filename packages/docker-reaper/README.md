@@ -128,12 +128,12 @@ The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confir
 
 ## Who will use it
 
-| Consumer                       | What it replaces                                                                                           | Record                   |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `@zukhruf/testing`             | The reaper with its script of about 390 lines, its database and login records, the sweep of shared servers | #5852 to #5858, #7411    |
-| The tests of `@zukhruf/docker` | Their copy of that reaper, once they have a project of their own and the package removes image tags        | #5575                    |
-| finetuning                     | The removal of containers of dead processes at the next start                                              | to file with the release |
-| Meddit's test stack            | The owner record of a Compose project                                                                      | #6605                    |
+| Consumer                       | What it replaces                                                                                           | Record                       |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `@zukhruf/testing`             | The reaper with its script of about 390 lines, its database and login records, the sweep of shared servers | #5739, #5852, #5854 to #5858 |
+| The tests of `@zukhruf/docker` | Their copy of that reaper, once they have a project of their own and the package removes image tags        | #5575                        |
+| finetuning                     | The removal of containers of dead processes at the next start                                              | to file with the release     |
+| Meddit's test stack            | The owner record of a Compose project                                                                      | #6605                        |
 
 ## The same concepts in other systems
 
