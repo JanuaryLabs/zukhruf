@@ -67,6 +67,31 @@ function useDelayedLoading(loading: boolean | undefined, delay: number) {
   return isLoading && delayPassed;
 }
 
+/** The time of the spinner's slide, the `duration-300` of its classes. */
+const SLIDE_MS = 300;
+
+// The spinner is in the document only while it shows and while it slides out.
+// An infinite CSS animation runs as long as its element is in the document,
+// also when opacity hides it: Chromium drew the hidden spinner of an idle
+// button at about 12% of a CPU core (#9625).
+function useSpinnerMounted(showSpinner: boolean) {
+  const clock = useClock();
+  const [mounted, setMounted] = useState(showSpinner);
+  if (showSpinner && !mounted) {
+    setMounted(true);
+  }
+
+  useEffect(() => {
+    if (showSpinner || !mounted) {
+      return;
+    }
+    const timerId = clock.setTimeout(() => setMounted(false), SLIDE_MS);
+    return () => clock.clearTimeout(timerId);
+  }, [clock, showSpinner, mounted]);
+
+  return mounted;
+}
+
 function isComponent(
   value: unknown,
 ): value is React.ComponentType<{ className?: string }> {
@@ -101,6 +126,7 @@ function IconButtonContent({
   spinner: React.ReactNode;
   showSpinner: boolean;
 }) {
+  const spinnerMounted = useSpinnerMounted(showSpinner);
   return (
     <span className="relative size-4 overflow-hidden">
       {icon && (
@@ -115,17 +141,19 @@ function IconButtonContent({
           <IconRenderer icon={icon} />
         </span>
       )}
-      <span
-        aria-hidden
-        className={cn(
-          'absolute inset-0 transition-all duration-300 ease-in-out',
-          showSpinner
-            ? 'translate-x-0 opacity-100'
-            : 'translate-x-full opacity-0',
-        )}
-      >
-        {spinner}
-      </span>
+      {spinnerMounted && (
+        <span
+          aria-hidden
+          className={cn(
+            'absolute inset-0 transition-all duration-300 ease-in-out starting:translate-x-full starting:opacity-0',
+            showSpinner
+              ? 'translate-x-0 opacity-100'
+              : 'translate-x-full opacity-0',
+          )}
+        >
+          {spinner}
+        </span>
+      )}
     </span>
   );
 }
@@ -141,6 +169,7 @@ function TextButtonContent({
   showSpinner: boolean;
   children: React.ReactNode;
 }) {
+  const spinnerMounted = useSpinnerMounted(showSpinner);
   return (
     <span className="inline-flex items-center gap-2">
       {icon && (
@@ -153,16 +182,18 @@ function TextButtonContent({
           <IconRenderer icon={icon} />
         </span>
       )}
-      <span
-        aria-hidden
-        className={cn(
-          'overflow-hidden transition-all duration-300 ease-in-out',
-          showSpinner ? 'w-4 opacity-100' : '-ms-2 w-0 opacity-0',
-          icon ? '-ms-2' : '',
-        )}
-      >
-        {spinner}
-      </span>
+      {spinnerMounted && (
+        <span
+          aria-hidden
+          className={cn(
+            'overflow-hidden transition-all duration-300 ease-in-out starting:-ms-2 starting:w-0 starting:opacity-0',
+            showSpinner ? 'w-4 opacity-100' : '-ms-2 w-0 opacity-0',
+            icon ? '-ms-2' : '',
+          )}
+        >
+          {spinner}
+        </span>
+      )}
       {children}
     </span>
   );
