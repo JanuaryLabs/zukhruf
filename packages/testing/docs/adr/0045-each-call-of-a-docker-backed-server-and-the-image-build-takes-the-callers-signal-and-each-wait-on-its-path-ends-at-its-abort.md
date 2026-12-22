@@ -1,6 +1,6 @@
 # Each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort
 
-Superseded in part on 2026-12-22 (#8564) for the leases. There is no build lease: each caller of `DockerTestbed.image()` that finds no image runs its own build with its own signal, and an abort ends that build only. `EngineLease` is gone: `hold()` and `released()` of [`@zukhruf/docker-lease`](../../../docker-lease/README.md) take the signal, and an abort during the create of a lease removes the container that still comes.
+Superseded in part on 2026-12-22 (#8564, #9656) for the leases. The build lease is a lease of `@zukhruf/docker-lease`: the abort of a waiter ends its wait, and the abort of the builder ends its build and frees the lease with no wait for the engine, so the next caller builds. `EngineLease` is gone: `hold()`, `acquire()` and `released()` of [`@zukhruf/docker-lease`](../../../docker-lease/README.md) take the signal, and an abort during the create of a lease removes the container that still comes.
 
 Status: Accepted 2026-12-03 (backlog #6218).
 

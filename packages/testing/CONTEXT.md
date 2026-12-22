@@ -82,6 +82,10 @@ _Avoid_: Heartbeat, lock, Ryuk session
 The lease that a reaper holds while it looks for the process leases of one shared server and removes that server. Its name comes from the fingerprint of the server, and it gets that name once it runs, so one reaper at a time sweeps a server. A test process of that server waits until the sweep lease is gone.
 _Avoid_: Sweep lock
 
+**Build lease**:
+The lease that a test process holds while it builds an image that the engine does not have, such as the image with Full-Text Search of `SqlServer`. Its name comes from the tag of the image, so one process at a time builds that image. Another process waits for the end of the build lease, and then finds the image.
+_Avoid_: Build lock
+
 **Full-Text Search image**:
 The one image of `SqlServer`, which it builds on the engine: SQL Server 2025 CU11 by digest with the package `mssql-server-fts` of the same server version. Its tag holds the hash of the Dockerfile, which names the base by digest (ADR 0027, ADR 0051).
 _Avoid_: FTS variant, custom image

@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 import { aborted } from 'node:util';
 
 import pg from 'pg';
 
-import { type CancelOptions, ConnectionFailedError } from '@zukhruf/docker';
+import { untilAborted } from '@zukhruf/async';
+import { ConnectionFailedError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady } from '../async/index.ts';
 import { library } from '../testing/child-process.ts';
-import { engine, engineAddress } from '../testing/current-engine.ts';
+import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
+import { EngineProxy } from '../testing/engine-proxy.ts';
 import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 import { runId } from './run-records.ts';
 
@@ -408,10 +409,11 @@ test('two processes that reuse one configuration get one server, which runs on a
   }
 });
 
-test('two processes that need one absent image at once both get it from one run of its build step, and a caller that comes later builds nothing', async () => {
-  // Arrange: the step writes a value of its own each time it runs, so two
-  // runs of it give two values. Each build tags its image also with a tag of
-  // its own process, so a second image does not hide the first.
+test('of two processes that need one absent image at once, one builds it and the other waits and gets that image, and a caller that comes later builds nothing (#9656)', async () => {
+  // Arrange: each build tags its image also with a tag of its own process, so
+  // the tags on the engine tell which processes built. The step takes longer
+  // than the start of the second process. BuildKit runs it once also for two
+  // builds, so its value tells only that both processes got one image.
   const testbed = new DockerTestbed({ environment: process.env });
   const client = await testbed.client();
   await client.images.pull('busybox:1.37.0');
@@ -472,76 +474,119 @@ test('two processes that need one absent image at once both get it from one run 
     );
 
     // Assert
-    const built = new Set<string>();
-    for (const name of [own(0), own(1)]) {
-      if ((await client.images.inspect(name)) === undefined) continue;
-      const { stdout } = await testbed.run({ Image: name, Cmd: read });
-      built.add(stdout.trim());
-    }
-    assert.equal(built.size, 1, 'the build step ran once');
-    const [value] = built;
-    assert.match(String(value), /^[\da-f-]{36}$/);
-    assert.deepEqual(seen, [value, value]);
+    const builds = await Promise.all(
+      [own(0), own(1)].map((name) => client.images.inspect(name)),
+    );
+    assert.equal(
+      builds.filter((built) => built !== undefined).length,
+      1,
+      'one process built the image',
+    );
+    assert.match(String(seen[0]), /^[\da-f-]{36}$/);
+    assert.equal(seen[1], seen[0]);
   } finally {
     for (const reference of [tag, own(0), own(1)])
       await client.images.remove(reference, { force: true });
   }
 });
 
-test('a caller whose signal aborts while it and another caller build one absent image settles before that build ends, and the other caller gets the image (#6218)', async () => {
+test(
+  'a caller that waits for an image that another caller builds settles when its signal aborts, before that build ends (#6218)',
+  { skip: proxyless },
+  async (t) => {
+    // Arrange: the waiter reaches the engine through a proxy, which tells when
+    // it waits: it opens the events of the lease of the builder, and then
+    // inspects that lease. The proxy intercepts the inspect, because its
+    // disposal waits for the end of each request that it intercepted. The
+    // builder builds only after the waiter settled.
+    const builder = new DockerTestbed({ environment: process.env });
+    const client = await builder.client();
+    await client.images.pull('busybox:1.37.0');
+    const scope = randomUUID();
+    const tag = `zukhruf-testing-build-verification:${scope}`;
+    await using proxy = await EngineProxy.start(engine);
+    const waiting = Promise.withResolvers<void>();
+    proxy.intercept('GET', /^\/containers\/[^/]+\/json$/, () => {
+      if (proxy.requests.some(({ path }) => path === '/events'))
+        waiting.resolve();
+    });
+    const waiter = new DockerTestbed({
+      environment: {
+        ...process.env,
+        DOCKER_CONTEXT: undefined,
+        DOCKER_HOST: proxy.host,
+      },
+    });
+    const controller = new AbortController();
+    const events: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    const building = builder.image(tag, async (docker) => {
+      started.resolve();
+      await untilAborted(settled.promise, t.signal);
+      await docker.images.build(
+        { files: [{ path: 'Dockerfile', data: 'FROM busybox:1.37.0\n' }] },
+        { t: tag, labels: { 'dev.zukhruf.testing.verification': scope } },
+      );
+      events.push('build ended');
+    });
+    try {
+      await started.promise;
+
+      // Act
+      const leaving = waiter
+        .image(tag, () => assert.fail('the waiter builds no image'), {
+          signal: controller.signal,
+        })
+        .then(
+          () => 'resolved',
+          (error: unknown) => (Error.isError(error) ? error.name : error),
+        );
+      await untilAborted(waiting.promise, t.signal);
+      controller.abort();
+      const outcome = await untilAborted(leaving, t.signal);
+      events.push('waiter settled');
+      settled.resolve();
+      await building;
+
+      // Assert
+      assert.deepEqual(events, ['waiter settled', 'build ended']);
+      assert.equal(outcome, 'AbortError');
+    } finally {
+      settled.resolve();
+      await building.catch(() => undefined);
+      await client.images.remove(tag, { force: true });
+    }
+  },
+);
+
+test('a caller whose build of an absent image fails rejects with that failure, and the next caller builds the image', async (t) => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
   const client = await testbed.client();
   await client.images.pull('busybox:1.37.0');
   const scope = randomUUID();
   const tag = `zukhruf-testing-build-verification:${scope}`;
-  const started = [
-    Promise.withResolvers<void>(),
-    Promise.withResolvers<void>(),
-  ] as const;
-  const build =
-    (index: 0 | 1) =>
-    (docker: SharedDocker, cancel: CancelOptions): Promise<unknown> => {
-      started[index].resolve();
-      return docker.images.build(
-        {
-          files: [
-            {
-              path: 'Dockerfile',
-              data: `FROM busybox:1.37.0\nRUN sleep 6 && echo ${scope} > /scope\n`,
-            },
-          ],
-        },
-        {
-          t: tag,
-          labels: { 'dev.zukhruf.testing.verification': scope },
-          ...cancel,
-        },
-      );
-    };
-  const controller = new AbortController();
-  const events: string[] = [];
+  const failure = new Error('the build failed');
   try {
     // Act
-    const other = testbed
-      .image(tag, build(0))
-      .then(() => events.push('build ended'));
-    const leaving = testbed
-      .image(tag, build(1), { signal: controller.signal })
-      .then(
-        () => 'resolved',
-        (error: unknown) => (Error.isError(error) ? error.name : error),
-      )
-      .finally(() => events.push('the caller settled'));
-    await Promise.all(started.map(({ promise }) => promise));
-    // The engine gets both builds in this time, and the step takes longer.
-    await setTimeout(2_000);
-    controller.abort();
-    const [outcome] = await Promise.all([leaving, other]);
+    const first = testbed.image(tag, () => Promise.reject(failure));
+    await assert.rejects(first, failure);
+    await testbed.image(
+      tag,
+      (docker, cancel) =>
+        docker.images.build(
+          { files: [{ path: 'Dockerfile', data: 'FROM busybox:1.37.0\n' }] },
+          {
+            t: tag,
+            labels: { 'dev.zukhruf.testing.verification': scope },
+            ...cancel,
+          },
+        ),
+      { signal: t.signal },
+    );
 
     // Assert
-    assert.deepEqual(events, ['the caller settled', 'build ended']);
-    assert.equal(outcome, 'AbortError');
     assert.notEqual(await client.images.inspect(tag), undefined);
   } finally {
     await client.images.remove(tag, { force: true });

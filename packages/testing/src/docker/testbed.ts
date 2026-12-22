@@ -63,6 +63,10 @@ export interface ServiceOptions extends CancelOptions {
   startupAttempts?: number;
 }
 
+/** The name of the build lease of the image `tag` on an engine: a tag has characters that a container name cannot have. */
+const buildLeaseName = (tag: string): string =>
+  `zukhruf-testing-image-build-${hash('sha256', tag)}`;
+
 export interface DockerTestbedOptions {
   /** The environment of this process, such as `process.env`: it selects the engine. */
   environment: Environment;
@@ -504,10 +508,12 @@ export class DockerTestbed {
   }
 
   /**
-   * Makes sure that the engine has the image `tag`, and builds it when it has
-   * none. `build` must tag the image `tag`. Processes that build one image at
-   * the same time share one build: BuildKit runs identical steps once. The
-   * signal ends each wait, also the build that `build` runs with it.
+   * Makes sure that the engine has the image `tag`, and builds it once across
+   * processes when it has none: one caller builds, and each other one waits
+   * and then finds the image. `build` must tag the image `tag`. BuildKit runs
+   * identical steps once, but each build pulls the base, unpacks it and
+   * exports the image itself (#9656). The signal ends each wait, also the
+   * build that `build` runs with it.
    */
   async image(
     tag: string,
@@ -515,8 +521,24 @@ export class DockerTestbed {
     cancel: CancelOptions = {},
   ): Promise<void> {
     const engine = await untilAborted(this.#engine(), cancel.signal);
-    if ((await engine.client.images.inspect(tag, cancel)) === undefined)
-      await build(engine.client, cancel);
+    const isMissing = async () =>
+      (await engine.client.images.inspect(tag, cancel)) === undefined;
+    if (!(await isMissing())) return;
+    const leases = new DockerLeases({
+      docker: engine.client,
+      image: LEASE_IMAGE,
+      labels: { ...this.#defaults().Labels, [LEASE_LABEL]: 'build' },
+    });
+    const lease = await this.#creating(
+      engine,
+      () => leases.acquire(buildLeaseName(tag), cancel),
+      cancel,
+    );
+    try {
+      if (await isMissing()) await build(engine.client, cancel);
+    } finally {
+      lease.abandon();
+    }
   }
 
   /** The process lease of this process for the shared server of `fingerprint`: a sweep keeps that server while it runs. */

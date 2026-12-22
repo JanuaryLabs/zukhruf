@@ -38,7 +38,7 @@ import { Postgres } from '../databases/postgres.ts';
 import { childEnvironment } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
-import { EngineProxy } from '../testing/engine-proxy.ts';
+import { EngineProxy, type ProxiedRequest } from '../testing/engine-proxy.ts';
 import { DockerTestbed } from './index.ts';
 import {
   LEASE_IMAGE,
@@ -305,6 +305,19 @@ const reapers = async (run: string, client = docker): Promise<string[]> =>
     })
   ).map(({ Id }) => Id);
 
+/** The path of an exec create. */
+const EXEC = /^\/containers\/[^/]+\/exec$/;
+
+/**
+ * Accepts the exec create of a hold of the reaper of `run`. A process holds
+ * its lease with an exec too, so the first exec create of a process that
+ * creates the reaper is the one of its creator lease.
+ */
+const inReaper =
+  (run: string) =>
+  async ({ path }: ProxiedRequest): Promise<boolean> =>
+    (await reapers(run)).some((id) => path === `/containers/${id}/exec`);
+
 /** The PIDs of the `cat` processes in the reaper `id` on the engine of `client`: one for each holder. */
 async function holdersOf(id: string, client = docker): Promise<string[]> {
   const reaper = await client.containers.find(id);
@@ -345,13 +358,17 @@ const gone = (t: TestContext, check: () => Promise<void>) =>
  * The state of the exec `id` on the engine of this process, from its
  * GET /exec/{id}/json: `Pid` is 0 until the engine starts its process.
  */
-async function execState(id: string): Promise<{ Pid: number }> {
+async function execState(
+  id: string,
+): Promise<{ Pid: number; ContainerID: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
   getHttp(
     { socketPath: new URL(engine).pathname, path: `/exec/${id}/json` },
     resolve,
   ).once('error', reject);
-  const state: { Pid: number } = JSON.parse(await text(await promise));
+  const state: { Pid: number; ContainerID: string } = JSON.parse(
+    await text(await promise),
+  );
   return state;
 }
 
@@ -602,17 +619,17 @@ const shortSocket = () => `/tmp/zt-${randomUUID().slice(0, 8)}.sock`;
 /**
  * A relay at a socket path of its own to the engine at the unix socket
  * `engine`, behind an EngineProxy, which sends each request on a connection
- * of its own. It answers the first exec start as Moby answers the start of an
- * exec whose container's process ended after the exec's create: `refuse` runs
- * and gives that container's id, then the relay sends the upgrade, the
- * engine's refusal as a frame of standard output, and the end of the
- * connection. Moby writes the refusal into the hijacked output
+ * of its own. It answers one exec start as Moby answers the start of an exec
+ * whose container's process ended after the exec's create: `refuse` gets the
+ * id of each exec until it gives the id of that container, and undefined lets
+ * an exec start. The relay then sends the upgrade, the engine's refusal as a
+ * frame of standard output, and the end of the connection. Moby writes the refusal into the hijacked output
  * (`postContainerExecStart`); measured on Moby 29.9.3, which leaves that exec
  * with exit code 128 and no process (#7344).
  */
 async function refusingRelay(
   engine: string,
-  refuse: () => Promise<string>,
+  refuse: (exec: string) => Promise<string | undefined>,
 ): Promise<{ path: string; refused: () => number } & AsyncDisposable> {
   const path = shortSocket();
   let refused = 0;
@@ -638,6 +655,14 @@ async function refusingRelay(
       ]),
     );
   };
+  const forward = (client: Socket, head: Buffer) => {
+    const upstream = connect(engine);
+    track(upstream);
+    upstream.write(head);
+    client.on('error', () => upstream.destroy());
+    upstream.on('error', () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  };
   const relay = createServer((client) => {
     track(client);
     client.on('error', () => client.destroy());
@@ -648,21 +673,23 @@ async function refusingRelay(
       client.off('data', read);
       client.pause();
       const line = head.subarray(0, head.indexOf('\r\n')).toString();
-      if (refused === 0 && /^POST \/v[\d.]+\/exec\/[^/]+\/start /.test(line)) {
-        refused += 1;
-        refuse().then(
-          (id) => answer(client, id),
-          (error: unknown) =>
-            client.destroy(Error.isError(error) ? error : undefined),
-        );
+      const exec = /^POST \/v[\d.]+\/exec\/([^/]+)\/start /.exec(line)?.[1];
+      if (refused > 0 || exec === undefined) {
+        forward(client, head);
         return;
       }
-      const upstream = connect(engine);
-      track(upstream);
-      upstream.write(head);
-      client.on('error', () => upstream.destroy());
-      upstream.on('error', () => client.destroy());
-      client.pipe(upstream).pipe(client);
+      refuse(exec).then(
+        (id) => {
+          if (id === undefined) {
+            forward(client, head);
+            return;
+          }
+          refused += 1;
+          answer(client, id);
+        },
+        (error: unknown) =>
+          client.destroy(Error.isError(error) ? error : undefined),
+      );
     };
     client.on('data', read);
   });
@@ -1362,12 +1389,14 @@ exec sleep 3600`,
           let ended: string | undefined;
           await using relay = await refusingRelay(
             docker.host.slice('unix://'.length),
-            async () => {
-              [ended] = await reapers(run);
-              assert.ok(ended);
-              const reaper = await docker.containers.find(ended);
+            async (exec) => {
+              const { ContainerID } = await execState(exec);
+              // The creator lease is held by an exec too.
+              if (!(await reapers(run)).includes(ContainerID)) return undefined;
+              const reaper = await docker.containers.find(ContainerID);
               assert.ok(reaper);
               await end(reaper);
+              ended = ContainerID;
               return ended;
             },
           );
@@ -1473,10 +1502,10 @@ exec sleep 3600`,
           environment: { DOCKER_HOST: proxy.host },
         }),
       );
-      // The first exec create is the hold that take() takes. The second is
-      // the hold that is taken again after the cut: held here, so that hold
-      // is in flight when held() joins it.
-      const again = proxy.hold('POST', /^\/containers\/[^/]+\/exec$/, 2);
+      // The first exec create in the reaper is the hold that take() takes. The
+      // second is the hold that is taken again after the cut: held here, so
+      // that hold is in flight when held() joins it.
+      const again = proxy.hold('POST', EXEC, 2, inReaper(run));
       stack.defer(() => again.release());
       const hold = await ReaperHold.take(
         client,
@@ -2806,15 +2835,12 @@ exec sleep 3600`,
       // The hold of the process waits until the process is gone, and then
       // never reaches the engine.
       const holding = Promise.withResolvers<void>();
-      proxy.intercept(
-        'POST',
-        /^\/containers\/[^/]+\/exec$/,
-        async (_request, left) => {
-          holding.resolve();
-          if (!left.aborted) await once(left, 'abort');
-          throw new Error('The process that holds is gone.');
-        },
-      );
+      proxy.intercept('POST', EXEC, async (request, left) => {
+        if (!(await inReaper(run)(request))) return;
+        holding.resolve();
+        if (!left.aborted) await once(left, 'abort');
+        throw new Error('The process that holds is gone.');
+      });
       const worker = await program(
         `
         const docker = await Docker.connect({ clock: globalThis, environment: process.env });

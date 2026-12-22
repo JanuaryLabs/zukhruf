@@ -1,7 +1,5 @@
 # A test OIDC issuer is oidc-provider in an image of the package, and each origin that a request reaches is an issuer
 
-Superseded in part on 2026-12-22 (#8564) for the build lease of item 1: `testbed.image()` builds a missing image with no lease ([ADR 0027](./0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md)).
-
 Changed on 2026-12-22 (#9595) for item 4: a request with no `login_hint` gets a sign-in page with one email field, whose POST signs that email in through the same grant as `login_hint`; an empty email gets the page again, with 400. A request with `login_hint` still signs in with no page. A real client such as Claude Code sends no `login_hint`, and Ezz ruled that the image supports a client as production does, where Auth0 shows its sign-in page. The page is the host program's, not oidc-provider's `devInteractions`, which the library marks development-only, asks for a login and then a consent on two pages, and serves `/interaction/:uid` from its own routes, beside the host program's headless path. The rest of the decision stands.
 
 Status: Accepted 2026-12-22 (backlog #9552).
