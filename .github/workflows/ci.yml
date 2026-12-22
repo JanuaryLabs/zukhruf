@@ -161,7 +161,8 @@ jobs:
 
   # Deals the affected test tasks to the test machines by the work of each, the
   # time of its test files added up, and by their CPU seconds with the processes
-  # they started, in the last green runs on main (tools/test-split). The
+  # they started, in the last green push runs on main and the newest run by
+  # hand or by schedule (tools/test-split). The
   # workflow names no project: a project with no measurement yet counts as the
   # average. It also tells the darwin job whether a platform:darwin project
   # changed.
