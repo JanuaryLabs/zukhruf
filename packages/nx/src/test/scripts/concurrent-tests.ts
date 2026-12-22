@@ -29,13 +29,18 @@ const holder = 'ZUKHRUF_TEST_PERMIT_HOLDER';
 const run = process.env.ZUKHRUF_TEST_PERMITS;
 
 // Node sets NODE_TEST_CONTEXT in the process of each test file, not in the
-// process that starts them.
-if (
+// process that starts them. `waited` is the milliseconds that the process
+// waited for its permit: none when it asked for none.
+const waited =
   process.env.NODE_TEST_CONTEXT !== undefined &&
   process.env[holder] === undefined &&
   run !== undefined
-) {
-  const permit = connect({ path: run });
+    ? await takePermit(run)
+    : 0;
+
+async function takePermit(path: string): Promise<number> {
+  const asked = performance.now();
+  const permit = connect({ path });
   await once(permit, 'connect');
   await new Promise<void>((resolve, reject) => {
     permit.once('data', () => resolve());
@@ -47,11 +52,13 @@ if (
       ),
     );
   });
+  const granted = performance.now();
   // The run ends after its files, so the pipe never keeps this process alive;
   // an error of a run that ended first changes nothing for the tests.
   permit.on('error', () => {});
   permit.unref();
   process.env[holder] = String(process.pid);
+  return granted - asked;
 }
 
 // Node ends the process of a test file only when no ref'd handle is left
@@ -106,11 +113,17 @@ if (process.env.NODE_TEST_CONTEXT !== undefined) {
 // clock ticks, which Linux reports to user space at 100 a second (USER_HZ).
 // A process that a test starts does not write a line of its own: its CPU is
 // in the line of its test file.
+//
+// The line also holds `wall`, the seconds the process ran less its wait for a
+// permit: from its start to its exit, which holds its start-up and the loading
+// of its modules, which the times of its suites leave out (#9597). The wait
+// depends on the files that ran beside it, so it is no measure of the file.
 const cpuFile = process.env.ZUKHRUF_TEST_CPU;
 if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
   delete process.env.ZUKHRUF_TEST_CPU;
   const file = relative(dirname(cpuFile), process.argv[1] ?? '');
   process.once('exit', () => {
+    const wall = process.uptime() - waited / 1000;
     const stat = readFileSync('/proc/self/stat', 'utf8');
     // The second field is the name of the program in parentheses, which can
     // hold spaces; the third field starts after its closing one.
@@ -118,7 +131,10 @@ if (process.env.NODE_TEST_CONTEXT !== undefined && cpuFile !== undefined) {
     const ticks = fields
       .slice(14 - 3, 17 - 3 + 1)
       .reduce((sum, field) => sum + Number(field), 0);
-    appendFileSync(cpuFile, `${JSON.stringify({ file, cpu: ticks / 100 })}\n`);
+    appendFileSync(
+      cpuFile,
+      `${JSON.stringify({ file, cpu: ticks / 100, wall })}\n`,
+    );
   });
 }
 
