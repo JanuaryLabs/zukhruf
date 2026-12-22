@@ -84,6 +84,79 @@ test('a request of the child that no handler answers fails in the child with a n
   );
 });
 
+test('a request that no handler answers fails with a network error also in a child that replaces the global Response class, as @hono/node-server does', async () => {
+  await using interception = new Msw().intercept();
+
+  const printed = await child(
+    interception.preload,
+    `
+    // @hono/node-server 2.1.5 binds its own Response class, whose prototype extends the native one, to the global.
+    Object.defineProperty(globalThis, 'Response', {
+      value: class Response extends globalThis.Response {},
+    });
+    print(await failure(() => fetch('https://api.example.invalid/unknown')));
+    `,
+  );
+
+  assert.deepEqual(printed, { name: 'TypeError', message: 'fetch failed' });
+});
+
+test('a child that aborts a request whose handler never answers gets the abort, the handler gets the abort in its request signal, and the child ends', async () => {
+  const held = Promise.withResolvers<void>();
+  const aborted = Promise.withResolvers<void>();
+  await using interception = new Msw().intercept(
+    http.get('https://api.example.invalid/held', ({ request }) => {
+      request.signal.addEventListener('abort', () => aborted.resolve());
+      held.resolve();
+      return new Promise<never>(() => {});
+    }),
+    http.get('https://api.example.invalid/held-started', async () => {
+      await held.promise;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  const printed = await child(
+    interception.preload,
+    `
+    const controller = new AbortController();
+    const sent = failure(() => fetch('https://api.example.invalid/held', { signal: controller.signal }));
+    await fetch('https://api.example.invalid/held-started');
+    controller.abort();
+    print(await sent);
+    `,
+  );
+  await aborted.promise;
+
+  assert.deepEqual(printed, {
+    name: 'AbortError',
+    message: 'This operation was aborted',
+  });
+});
+
+test('a WebSocket connection of the child gets an error and then closes', async () => {
+  await using interception = new Msw().intercept();
+
+  const printed = await child(
+    interception.preload,
+    `
+    const events = [];
+    const socket = new WebSocket('wss://api.example.invalid/socket');
+    await new Promise((resolve) => {
+      socket.addEventListener('open', () => events.push('open'));
+      socket.addEventListener('error', () => events.push('error'));
+      socket.addEventListener('close', ({ code }) => {
+        events.push(\`close \${code}\`);
+        resolve();
+      });
+    });
+    print(events);
+    `,
+  );
+
+  assert.deepEqual(printed, ['error', 'close 1011']);
+});
+
 test('a child whose preload URL has another token gets a network error for a request that a handler answers, and the interception records no request', async () => {
   await using interception = new Msw().intercept(
     http.get('https://api.example.invalid/user', () =>

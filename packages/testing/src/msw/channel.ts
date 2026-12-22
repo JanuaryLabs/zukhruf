@@ -124,6 +124,11 @@ export class ChannelSource extends NetworkSource {
     request: AsyncIterable<Uint8Array>,
     response: ServerResponse,
   ): Promise<void> {
+    // A child that aborts its request, or ends, closes the channel response before its end: the handler gets the abort in the signal of its request.
+    const closed = new AbortController();
+    response.on('close', () => {
+      if (!response.writableFinished) closed.abort();
+    });
     const [head, body] = await readHead<RequestHead>(request);
     const frame = new ChannelFrame(
       new Request(head.url, {
@@ -131,6 +136,7 @@ export class ChannelSource extends NetworkSource {
         headers: head.headers,
         body: head.body ? body : null,
         duplex: 'half',
+        signal: closed.signal,
       }),
       response,
     );

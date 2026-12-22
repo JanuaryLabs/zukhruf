@@ -718,10 +718,12 @@ test('the app sends the token', async (t) => {
 - Only the handlers of this interception answer a request of the child. Another interception that is open at the same time does not answer it.
 - `requests` and `server.events` record each request of the child, as they record a request of the test.
 - The interception is strict for the child too. A request of the child that no handler answers fails in the child with a network error (`fetch` rejects with `TypeError: fetch failed`). The test process prints the msw error and emits `request:unhandled`.
+- The network error does not depend on the global `Response` class of the child. A child that replaces it, as `@hono/node-server` does, gets the same network error.
+- A child that aborts a request ends its channel request. The handler gets the abort in the signal of its request, also when it never answers.
 - A handler that throws also fails the request of the child with a network error. In the test process, the same handler gives a 500 response.
 - The child gets the body of a response chunk by chunk, as the handler writes it. Thus a stream of server-sent events reaches the child event by event.
 - After the disposal of the interception, each request of the child fails with a network error. The disposal closes each connection of the channel, also one that still streams a body.
-- The child gets no WebSocket connection: each one fails.
+- The child gets no WebSocket connection: each one gets an `error` event and then closes with code 1011.
 - The guard of this process does not reach the child. A passthrough handler sends a request of the child to the network from the child.
 - The preload URL holds the path of a socket and a token. Give it to one child, or put `--import=<preload URL>` in `NODE_OPTIONS` to reach each Node.js process that the child starts with its environment.
 
