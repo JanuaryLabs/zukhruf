@@ -154,7 +154,7 @@ export interface DockerOwnerOptions {
   images: {
     /** `sh`, `cat`, `head`, `timeout` and `mkfifo`, for leases. */
     lease: string;
-    /** The Docker CLI and `sh`, for reapers, keepers and the helper that removes a folder. */
+    /** The Docker CLI and the tools of BusyBox, as `docker:<version>-cli` has them, for reapers, keepers and the helper that removes a folder. */
     reaper: string;
   };
   /** On each object, to tell whose leftover it is, for example the repository. */
