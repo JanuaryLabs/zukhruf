@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { RefCount, untilAborted } from '@zukhruf/async';
+import { IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
 
 import {
   BindSourceNotFoundError,
@@ -760,18 +760,10 @@ export async function holdReaper(signal: AbortSignal): Promise<void> {
   await untilAborted(processHold ?? hold(undefined), signal);
 }
 
-/** A port that keeps no message and, once ref'd, keeps this process running. */
-function idlePort(): MessagePort {
-  const { port1 } = new MessageChannel();
-  port1.start();
-  port1.unref();
-  return port1;
-}
-
 /**
  * Keeps this process running while a caller waits for its hold. The exec of a
  * hold and the attach of its creator lease keep no process running (`ref:
  * false`), so a process whose only work is that wait would exit before the
  * reaper answered (the readiness timer of testing's hold is ref'd for this).
  */
-const waiters = new RefCount(idlePort());
+const waiters = new RefCount(new IdleHandle());
