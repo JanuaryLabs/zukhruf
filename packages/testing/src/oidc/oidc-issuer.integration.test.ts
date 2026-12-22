@@ -1,0 +1,324 @@
+import assert from 'node:assert/strict';
+import { hash, randomBytes } from 'node:crypto';
+import { type IncomingMessage, request } from 'node:http';
+import { json } from 'node:stream/consumers';
+import { test } from 'node:test';
+
+import {
+  createRemoteJWKSet,
+  decodeProtectedHeader,
+  errors,
+  jwtVerify,
+} from 'jose';
+
+import { DockerTestbed } from '../docker/index.ts';
+import { forLogMessage } from '../docker/wait-strategy.ts';
+import {
+  OidcIssuer,
+  type StartedOidcIssuer,
+  authorize,
+} from './oidc-issuer.ts';
+
+const RESOURCE = 'https://api.test/mcp';
+
+const SETTINGS = {
+  resources: [
+    {
+      resource: RESOURCE,
+      scopes: ['openid', 'email'],
+      identityClaims: ['email'],
+    },
+  ],
+} as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The JSON object of a body. */
+async function jsonObject(
+  body: Promise<unknown>,
+): Promise<Record<string, unknown>> {
+  const value = await body;
+  assert.ok(isRecord(value), `${JSON.stringify(value)} is not a JSON object`);
+  return value;
+}
+
+/** The discovery document of the origin `host`, reached through the published port of `issuer` with that Host, as a compose alias reaches it. */
+async function discoveryAt(
+  issuer: StartedOidcIssuer,
+  host: string,
+  signal: AbortSignal,
+): Promise<{ status: number | undefined; body: Record<string, unknown> }> {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    request(
+      {
+        host: issuer.server.host,
+        port: issuer.server.port,
+        path: '/.well-known/openid-configuration',
+        headers: { host },
+        signal,
+      },
+      resolve,
+    )
+      .on('error', reject)
+      .end();
+  });
+  return {
+    status: response.statusCode,
+    body: await jsonObject(json(response)),
+  };
+}
+
+async function keySet(issuer: StartedOidcIssuer, signal: AbortSignal) {
+  const response = await fetch(
+    new URL('.well-known/openid-configuration', issuer.url),
+    { signal },
+  );
+  const discovery = await jsonObject(response.json());
+  return {
+    discovery,
+    jwks: createRemoteJWKSet(new URL(String(discovery['jwks_uri']))),
+  };
+}
+
+test('signIn signs an email in through the test client document with no page, and its access token is an RFC 9068 JWT for the resource that verifies against the key set of discovery', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(SETTINGS, { signal: t.signal });
+  const { discovery, jwks } = await keySet(issuer, t.signal);
+
+  // Act
+  const token = await issuer.signIn(
+    { email: 'someone@example.com', resource: RESOURCE },
+    { signal: t.signal },
+  );
+
+  // Assert
+  const { payload, protectedHeader } = await jwtVerify(
+    token.accessToken,
+    jwks,
+    {
+      issuer: issuer.url.href,
+      audience: RESOURCE,
+      typ: 'at+jwt',
+      requiredClaims: ['azp'],
+    },
+  );
+  assert.equal(discovery['issuer'], issuer.url.href);
+  assert.equal(protectedHeader.alg, 'RS256');
+  assert.equal(payload.azp, issuer.client().href);
+  assert.equal(payload['client_id'], 'https://localhost:8443/clients/test');
+  assert.equal(payload.sub, 'someone@example.com');
+  assert.equal(payload['email'], 'someone@example.com');
+  assert.equal(payload['scope'], 'openid email');
+  assert.equal(token.scope, 'openid email');
+  assert.equal(token.expiresIn, 3600);
+  assert.equal(token.refreshToken, undefined);
+});
+
+test('the issuer refuses dynamic client registration and a client_id that is not https, and advertises client ID metadata documents', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(SETTINGS, { signal: t.signal });
+  const { discovery } = await keySet(issuer, t.signal);
+  const authorization = new URL(String(discovery['authorization_endpoint']));
+  for (const [name, value] of Object.entries({
+    client_id: 'http://localhost:8443/clients/test',
+    response_type: 'code',
+    redirect_uri: 'http://127.0.0.1/callback',
+    scope: 'openid email',
+    resource: RESOURCE,
+    code_challenge: hash('sha256', 'verifier', 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+
+  // Act
+  const registration = await fetch(new URL('reg', issuer.url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: ['http://127.0.0.1/callback'] }),
+    signal: t.signal,
+  });
+  const httpClient = authorize(authorization, {
+    email: 'someone@example.com',
+    signal: t.signal,
+  });
+
+  // Assert
+  assert.equal(discovery['registration_endpoint'], undefined);
+  assert.equal(discovery['client_id_metadata_document_supported'], true);
+  assert.equal(registration.status, 404);
+  await assert.rejects(httpClient, /answered .* with 400 and no redirect/);
+});
+
+test('each origin that a request reaches is an issuer of its own on the one key, and an issuer serves at most 32 origins', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(SETTINGS, { signal: t.signal });
+  const published = await keySet(issuer, t.signal);
+  const aliases = Array.from(
+    { length: 31 },
+    (_, index) => `issuer-${index}:8080`,
+  );
+
+  // Act
+  const answers = [];
+  for (const alias of aliases)
+    answers.push(await discoveryAt(issuer, alias, t.signal));
+  const refused = await discoveryAt(issuer, 'one-more:8080', t.signal);
+  const known = await discoveryAt(issuer, 'issuer-0:8080', t.signal);
+
+  // Assert
+  assert.deepEqual(
+    answers.map(({ status, body }) => [status, body['issuer']]),
+    aliases.map((alias) => [200, `http://${alias}/`]),
+  );
+  assert.equal(known.status, 200);
+  assert.equal(refused.status, 421);
+  assert.match(
+    String(refused.body['error_description']),
+    /serves at most 32 origins, and http:\/\/one-more:8080 would be one more/,
+  );
+  const keys = await (
+    await fetch(String(published.discovery['jwks_uri']), { signal: t.signal })
+  ).json();
+  const aliasKeys = await fetch(new URL('jwks', issuer.url), {
+    signal: t.signal,
+  }).then(async (response) => response.json());
+  assert.deepEqual(keys, aliasKeys);
+});
+
+test('issueToken signs exactly the claims it is given with the issuer key, so a verifier rejects an expired token, a wrong iss or aud and a missing azp for that reason', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(SETTINGS, { signal: t.signal });
+  const { jwks } = await keySet(issuer, t.signal);
+  const now = Math.floor(Date.now() / 1000);
+  const valid = {
+    iss: issuer.url.href,
+    aud: RESOURCE,
+    azp: issuer.client().href,
+    sub: 'someone@example.com',
+    iat: now,
+    exp: now + 60,
+  };
+  const verify = (token: string) =>
+    jwtVerify(token, jwks, {
+      issuer: issuer.url.href,
+      audience: RESOURCE,
+      typ: 'at+jwt',
+      requiredClaims: ['azp'],
+    });
+  const mint = (claims: Record<string, unknown>) =>
+    issuer.issueToken(claims, { signal: t.signal });
+  const { azp: _azp, ...withoutAzp } = valid;
+
+  // Act
+  const token = await mint(valid);
+  const expired = await mint({ ...valid, iat: now - 120, exp: now - 60 });
+  const wrongIssuer = await mint({ ...valid, iss: 'http://other.test/' });
+  const wrongAudience = await mint({ ...valid, aud: 'https://other.test/mcp' });
+  const noAzp = await mint(withoutAzp);
+
+  // Assert
+  assert.deepEqual((await verify(token)).payload, valid);
+  assert.equal(
+    decodeProtectedHeader(token).kid,
+    decodeProtectedHeader(
+      (
+        await issuer.signIn(
+          { email: 'someone@example.com', resource: RESOURCE },
+          { signal: t.signal },
+        )
+      ).accessToken,
+    ).kid,
+  );
+  await assert.rejects(verify(expired), errors.JWTExpired);
+  await assert.rejects(
+    verify(wrongIssuer),
+    (error) =>
+      error instanceof errors.JWTClaimValidationFailed && error.claim === 'iss',
+  );
+  await assert.rejects(
+    verify(wrongAudience),
+    (error) =>
+      error instanceof errors.JWTClaimValidationFailed && error.claim === 'aud',
+  );
+  await assert.rejects(
+    verify(noAzp),
+    (error) =>
+      error instanceof errors.JWTClaimValidationFailed && error.claim === 'azp',
+  );
+});
+
+test('the service of the settings, run as a compose file runs it, is an issuer that authorize completes a client request against', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const definition = await new OidcIssuer({
+    environment: process.env,
+  }).service(
+    {
+      resources: SETTINGS.resources,
+      clients: [
+        {
+          name: 'claude',
+          clientName: 'Claude',
+          redirectUris: ['http://localhost/callback'],
+        },
+      ],
+    },
+    { signal: t.signal },
+  );
+  await using service = await testbed.serve(
+    {
+      Image: definition.image,
+      Env: Object.entries(definition.environment).map(
+        ([name, value]) => `${name}=${value}`,
+      ),
+    },
+    {
+      internalPort: 8080,
+      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
+      signal: t.signal,
+    },
+  );
+  const origin = `http://${service.host}:${service.port}`;
+  const discovery = await jsonObject(
+    fetch(`${origin}/.well-known/openid-configuration`, {
+      signal: t.signal,
+    }).then(async (response) => response.json()),
+  );
+  const state = randomBytes(8).toString('base64url');
+  const authorization = new URL(String(discovery['authorization_endpoint']));
+  for (const [name, value] of Object.entries({
+    client_id: 'https://localhost:8443/clients/claude',
+    response_type: 'code',
+    redirect_uri: 'http://localhost:33418/callback',
+    scope: 'openid email',
+    resource: RESOURCE,
+    state,
+    code_challenge: hash('sha256', 'verifier', 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+
+  // Act
+  const callback = await authorize(authorization, {
+    email: 'someone@example.com',
+    signal: t.signal,
+  });
+
+  // Assert
+  assert.equal(discovery['issuer'], `${origin}/`);
+  assert.equal(callback.origin, 'http://localhost:33418');
+  assert.equal(callback.pathname, '/callback');
+  assert.equal(callback.searchParams.get('state'), state);
+  assert.equal(callback.searchParams.get('iss'), `${origin}/`);
+  assert.ok(callback.searchParams.get('code'));
+});
