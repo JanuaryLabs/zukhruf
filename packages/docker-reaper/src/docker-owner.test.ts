@@ -6,7 +6,7 @@ import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
-import { Docker, ImageNotFoundError } from '@zukhruf/docker';
+import { type Container, Docker, ImageNotFoundError } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -302,6 +302,68 @@ const CREATE_EACH_KIND = `
   await created.commit();
   const first = await owner.container(${JSON.stringify(SLEEP)}, { firstProcess: true });
   await first.container.start();`;
+
+/** A volume with `Labels`, and a container of somebody else that uses it. */
+async function volumeInUse(
+  docker: Docker,
+  Labels: Record<string, string>,
+  labels: Record<string, string>,
+) {
+  const volume = await docker.volumes.create({ Labels });
+  const user = await docker.containers.create({
+    ...SLEEP,
+    Labels: labels,
+    HostConfig: {
+      Mounts: [{ Type: 'volume', Source: volume.name, Target: '/data' }],
+    },
+  });
+  return { volume, user };
+}
+
+/** The only reaper of the owner that gave `Labels`. */
+async function findReaper(docker: Docker, Labels: Record<string, string>) {
+  const reapers = await docker.containers.list({
+    filters: { label: [`${REAPER_LABEL}=${Labels[OWNER_LABEL]}`] },
+  });
+  assert.equal(reapers.length, 1);
+  const reaper = await docker.containers.find(reapers[0]?.Id ?? '');
+  assert.ok(reaper);
+  return reaper;
+}
+
+/** The lines of a reaper for each try that failed and for each event that starts a new one, but for those of a container. */
+async function* readTurns(reaper: Container, signal: AbortSignal) {
+  for await (const { data } of reaper.followLogs({ signal }))
+    for (const line of data.toString().split('\n'))
+      if (/ left, again /.test(line) && !line.startsWith('container/'))
+        yield line;
+}
+
+/** Containers of somebody else that start and go, one after the other, until the disposal. */
+function traffic(docker: Docker, Labels: Record<string, string>) {
+  const stop = new AbortController();
+  let gone = 0;
+  const ended = (async () => {
+    while (!stop.signal.aborted) {
+      const container = await docker.containers.create({
+        Image: IMAGE,
+        Cmd: ['true'],
+        Labels,
+      });
+      await container.start();
+      await container.remove({ force: true });
+      gone++;
+    }
+  })();
+  return {
+    /** How many are gone. */
+    gone: () => gone,
+    async [Symbol.asyncDispose]() {
+      stop.abort();
+      await ended;
+    },
+  };
+}
 
 const STAY = `await new Promise((resolve) => process.stdin.resume().on('end', resolve));`;
 
@@ -1026,6 +1088,175 @@ describe('the reaper of an owner', () => {
     await objectsLeft(scene, [], t.signal);
     await left(scene, 0, t.signal);
   });
+
+  test(
+    'tries again only after its pauses while a volume stays in use and other containers go',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using own = await engineOfItsOwn(
+        scene,
+        { directory: join(scratch.path, 'engine') },
+        t.signal,
+      );
+      const mine = new DockerOwner({ ...own, images: IMAGES });
+      const Labels = await mine.labels();
+      const { volume } = await volumeInUse(own.docker, Labels, scene.labels);
+      const reaper = await findReaper(own.docker, Labels);
+      await using others = traffic(own.docker, scene.labels);
+
+      // Act
+      await mine[Symbol.asyncDispose]();
+
+      // Assert
+      const before = others.gone();
+      const turns: string[] = [];
+      for await (const line of readTurns(reaper, t.signal))
+        if (turns.push(line) === 4) break;
+      assert.deepEqual(
+        turns,
+        [1, 2, 4, 8].map(
+          (pause) => `volume/${volume.name} left, again in ${pause} s`,
+        ),
+      );
+      assert.ok(others.gone() - before > turns.length);
+    },
+  );
+
+  test(
+    'removes a volume at the event of its last user while other containers go',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using own = await engineOfItsOwn(
+        scene,
+        { directory: join(scratch.path, 'engine') },
+        t.signal,
+      );
+      const mine = new DockerOwner({ ...own, images: IMAGES });
+      const Labels = await mine.labels();
+      const { volume, user } = await volumeInUse(
+        own.docker,
+        Labels,
+        scene.labels,
+      );
+      const reaper = await findReaper(own.docker, Labels);
+      await using _others = traffic(own.docker, scene.labels);
+      await mine[Symbol.asyncDispose]();
+      const turns: string[] = [];
+
+      // Act
+      for await (const line of readTurns(reaper, t.signal))
+        if (turns.push(line) === 1) await user.remove();
+
+      // Assert
+      assert.equal(
+        turns.at(-1),
+        `volume/${volume.name} left, again at the event: destroy ${user.id}`,
+      );
+      assert.equal(await own.docker.volumes.find(volume.name), undefined);
+    },
+  );
+
+  test('does its work beside another reaper of its owner', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const Labels = await mine.labels();
+    await scene.docker.volumes.create({ Labels });
+    const first = await findReaper(scene.docker, Labels);
+    const { Config, HostConfig } = await first.inspect();
+    const program = await first.exec(
+      { Cmd: ['cat', '/reaper.sh'] },
+      { signal: t.signal },
+    );
+    const second = await scene.docker.containers.create({
+      Image: IMAGES.reaper,
+      Entrypoint: ['sh'],
+      Cmd: ['/reaper.sh'],
+      Env: [`OWNER=${Labels[OWNER_LABEL]}`],
+      Labels: Config?.Labels ?? {},
+      HostConfig: { Mounts: HostConfig?.Mounts ?? [] },
+    });
+    await second.writeFiles([{ path: '/reaper.sh', data: program.output }]);
+    await second.start();
+    for await (const { data } of second.followLogs({ signal: t.signal })) {
+      assert.equal(data.toString(), 'ready\n');
+      break;
+    }
+    await first.remove({ force: true });
+
+    // Act
+    await mine[Symbol.asyncDispose]();
+
+    // Assert
+    await objectsLeft(scene, [], t.signal);
+    await left(scene, 0, t.signal);
+  });
+
+  test(
+    'removes the rest while the removals of a container and of a volume never get an answer',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      // This engine has no socket at the usual path, so the reaper gets the relay too.
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        host: relay.host,
+      });
+      const mine = new DockerOwner({ docker, images: IMAGES });
+      const Labels = await mine.labels();
+      const reaper = await findReaper(own.docker, Labels);
+      const container = await own.docker.containers.create({
+        Image: IMAGE,
+        Labels,
+      });
+      await container.commit();
+      await own.docker.networks.create({ Name: 'reaper-network', Labels });
+      const silent = await own.docker.volumes.create({ Labels });
+      const { user } = await volumeInUse(own.docker, Labels, scene.labels);
+      const filters = {
+        label: [`${OWNER_LABEL}=${Labels[OWNER_LABEL]}`],
+      };
+      const objects = async () => [
+        ...(await own.docker.volumes.list({ filters })),
+        ...(await own.docker.networks.list({ filters })),
+        ...(await own.docker.images.list({ filters })),
+      ];
+      assert.equal((await objects()).length, 4);
+      relay.keepBack(`/containers/${container.id}?`);
+      relay.keepBack(`/volumes/${silent.name}`);
+
+      // Act
+      await mine[Symbol.asyncDispose]();
+      await relay.seen;
+      for await (const _ of readTurns(reaper, t.signal)) {
+        await user.remove();
+        break;
+      }
+
+      // Assert
+      await objectsLeft({ objects }, [], t.signal);
+      // The reaper still waits for the two answers.
+      await left(own, 1, t.signal);
+      assert.equal((await reaper.inspect()).State?.Running, true);
+    },
+  );
 
   test(
     'does not keep a process running that disposed nothing, while the engine answers no removal',

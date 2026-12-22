@@ -1,6 +1,6 @@
 import { LEASE_STATE_SCRIPT } from '@zukhruf/docker-lease';
 
-import { OWNER_LABEL, REAPER_LABEL } from './labels.ts';
+import { OWNER_LABEL } from './labels.ts';
 
 /** The first line of a reaper that reached its engine. Any other first line says why it did not. */
 export const READY = 'ready';
@@ -39,61 +39,91 @@ watch() {
   event=
 }
 
-# A file in /left names an object, or a list, that did not end well, and has
-# the last answer of the engine. remove <kind> <id> <options of rm>
+# insist <kind>/<name> <command>
+# Runs the command until it succeeds: again at the next event that is for it,
+# else after a pause that doubles. Its folder in /left has the last answer, and
+# the pipe that the main program writes such an event to. The folder is also the
+# claim that keeps a second look from the same work.
+insist() (
+  mkdir "/left/$1" 2> /dev/null || exit 0
+  cd "/left/$1"
+  mkfifo wake
+  # Open in both directions, so that no end waits for the other.
+  exec 3<> wake
+  name=$1 pause=1
+  shift
+  until "$@" > answer 2>&1; do
+    echo "$name left, again in $pause s" >&4
+    if read -r -t "$pause" event <&3; then
+      echo "$name left, again at the event: $event" >&4
+    else
+      pause=$((pause * 2))
+    fi
+    # One try answers all events that came before it.
+    while read -r -t 0 <&3; do read -r event <&3; done
+  done
+  rm -rf "/left/$name"
+  wait
+)
+
+# owned <kind>
+owned() {
+  case $1 in
+    container) set -- container ls --all --no-trunc ;;
+    volume) set -- volume ls ;;
+    *) set -- "$1" ls --no-trunc ;;
+  esac
+  docker "$@" --quiet --filter "label=${OWNER_LABEL}=$OWNER"
+}
+
+# remove <kind> <filter of the containers that hold it> <id> <options of rm>
 remove() {
-  kind=$1 id=$2
-  shift 2
-  echo 'no answer' > "/left/$kind $id"
-  if answer=$(docker "$kind" rm "$@" "$id" 2>&1); then
-    rm "/left/$kind $id"
-  else
-    echo "$answer" > "/left/$kind $id"
-  fi
+  kind=$1 holds=$2 id=$3
+  shift 3
+  # Before the try, because a holder that goes after it must start the next one.
+  { echo "$id"; docker container ls --all --quiet --no-trunc --filter "$holds=$id"; } > holders
+  docker "$kind" rm "$@" "$id" && return
+  # Another reaper can be faster. A missing object is an error only for a volume,
+  # whose --force would also forget a volume that the engine could not delete.
+  [ "$kind" = volume ] && ids=$(owned volume) && ! echo "$ids" | grep -qxF "$id"
 }
 
-# remove_all <kind> <options of ls> <options of rm>
-remove_all() {
-  kind=$1 list=$2
+# look <kind> <filter of the containers that hold it> <options of rm>
+look() {
+  kind=$1 holds=$2
   shift 2
-  echo 'no answer' > "/left/list of $kind"
-  if ids=$(docker "$kind" ls "$list" --filter "label=${OWNER_LABEL}=$OWNER" 2> "/tmp/$kind"); then
-    rm "/left/list of $kind"
-  else
-    mv "/tmp/$kind" "/left/list of $kind"
-  fi
-  # An image with two tags is two times in its list.
-  echo "$ids" | sort -u | {
-    while read -r id; do [ -z "$id" ] || remove "$kind" "$id" "$@" & done
-    wait
-  }
+  ids=$(owned "$kind") || return
+  while read -r id; do
+    [ -z "$id" ] || insist "$kind/$id" remove "$kind" "$holds" "$id" "$@" &
+  done << END
+$ids
+END
 }
 
-# Succeeds when nothing is left. The containers go first, because they use the
-# rest. The shell waits for a job, so that the alarm can end a call that hangs.
-sweep() {
-  rm -rf /left
-  mkdir /left
-  {
-    remove container "$OWNER" --force --volumes &
-    remove_all container -aq --force --volumes &
-    wait
-    remove_all network -q &
-    remove_all volume -q &
-    remove_all image -q --force &
-    wait
-  } &
-  wait "$!"
-  [ -z "$(ls /left)" ]
-}
+# All beside each other, so that a call that hangs holds back only its own object.
+sweep() (
+  insist "container/$OWNER" remove container id "$OWNER" --force --volumes &
+  insist list/container look container id --force --volumes &
+  insist list/network look network network --force &
+  insist list/volume look volume volume &
+  insist list/image look image ancestor --force &
+  wait
+)
 
 report() {
   cd /left
-  for left in *; do echo "$left: $(cat "$left")"; done
+  for left in */*; do
+    # What went in the meantime has no answer file.
+    answer=$(cat "$left/answer" 2> /dev/null) || continue
+    [ -n "$answer" ] || answer='no answer'
+    echo "$left: $answer"
+  done
   exit 0
 }
 
-self=$(docker container ls --all --quiet --no-trunc --filter "label=${REAPER_LABEL}=$OWNER" 2> /tmp/why) || fail "$(tr '\n' ' ' < /tmp/why)"
+# The engine gives a container its id as the host name. The label does not tell
+# this reaper from a second one of the same owner.
+self=$(docker container ls --all --quiet --no-trunc --filter "id=$(hostname)" 2> /tmp/why) || fail "$(tr '\n' ' ' < /tmp/why)"
 [ -n "$self" ] || fail 'the socket reaches an engine that does not run this reaper'
 echo ${READY}
 
@@ -104,23 +134,27 @@ while state=$(lease_state "$OWNER") && [ "$state" = living ]; do next_event; don
 
 # The file outlives a restart of the reaper, so that the time does not begin again.
 [ -f /ended ] || date +%s > /ended
+rm -rf /left
+mkdir -p /left/list /left/container /left/network /left/volume /left/image
 trap report ALRM
 { sleep "$(($(cat /ended) + 600 - $(date +%s)))"; kill -ALRM $$; } &
 
-# From here on any object that goes can be what a removal waits for.
 watch --filter event=destroy --filter event=disconnect --filter event=delete
-pause=1
-# The engine can finish a create after its client is gone, so a second look comes later.
-until sweep && sleep 2 && sweep; do
-  if next_event -t "$pause"; then
-    echo "$(ls /left | wc -l) left, again at the event: $event"
-  else
-    echo "$(ls /left | wc -l) left, again after $pause s"
-    pause=$((pause * 2))
-  fi
-  # One look answers all events that came before it.
-  while read -r -t 0 <&3; do next_event; done
+exec 4>&1
+{
+  # The engine can finish a create after its client is gone, so a second look
+  # comes later. One comes without a wait for what is stuck.
+  { sleep 2; sweep; } &
+  sweep
+  sleep 2
+  sweep
+  wait
+  insist "container/$self" docker container rm --force --volumes "$self"
+} &
+while next_event; do
+  # Only what waits for this object, or for a container that holds it, tries again.
+  grep -lxsF "${'$'}{event##* }" /left/*/*/holders | while read -r holders; do
+    echo "$event" 1<> "$(dirname "$holders")/wake"
+  done
 done
-
-docker container rm --force --volumes "$self"
 `;
