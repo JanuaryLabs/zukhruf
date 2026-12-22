@@ -13,6 +13,7 @@ import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
 
 import {
   SqlServerAuthenticationFailedError,
+  SqlServerCheckConstraintViolationError,
   SqlServerColumnNotFoundError,
   SqlServerConnectionClosedError,
   SqlServerDatabaseAlreadyExistsError,
@@ -21,6 +22,7 @@ import {
   SqlServerError,
   SqlServerForeignKeyConstraintViolationError,
   SqlServerInconsistentColumnDataError,
+  SqlServerInvalidInputValueError,
   SqlServerLengthMismatchError,
   SqlServerLockTimeoutError,
   SqlServerNullConstraintViolationError,
@@ -334,10 +336,17 @@ void test.each<{
       ),
     },
     {
-      Kind: SqlServerForeignKeyConstraintViolationError,
+      Kind: SqlServerCheckConstraintViolationError,
       number: 547,
       act: statement(
         'CREATE TABLE #t (v int CHECK (v > 0)); INSERT INTO #t VALUES (0)',
+      ),
+    },
+    {
+      Kind: SqlServerForeignKeyConstraintViolationError,
+      number: 547,
+      act: statement(
+        'CREATE TABLE dbo.parent (id int PRIMARY KEY); CREATE TABLE dbo.child (parent_id int REFERENCES dbo.parent (id)); INSERT INTO dbo.child VALUES (1)',
       ),
     },
     {
@@ -445,6 +454,28 @@ void test.each<{
       act: statement("SELECT CAST('x' AS uniqueidentifier) AS id"),
     },
     {
+      Kind: SqlServerInvalidInputValueError,
+      number: 8114,
+      act: statement("SELECT CAST(N'1.5' AS bigint) AS v"),
+    },
+    {
+      Kind: SqlServerInvalidInputValueError,
+      number: 245,
+      act: statement("SELECT CAST(N'1.5' AS bit) AS v"),
+    },
+    {
+      Kind: SqlServerInvalidInputValueError,
+      number: 241,
+      act: statement("SELECT CAST(N'nope' AS date) AS v"),
+    },
+    {
+      Kind: SqlServerError,
+      number: 206,
+      act: statement(
+        'CREATE TABLE #t (v datetimeoffset); INSERT INTO #t VALUES (CAST(1 AS bigint))',
+      ),
+    },
+    {
       Kind: SqlServerValueOutOfRangeError,
       number: 220,
       act: statement('SELECT CAST(300 AS tinyint) AS small'),
@@ -486,6 +517,13 @@ void test.each<{
       number: 262,
       act: statement(
         "CREATE USER reader WITHOUT LOGIN; EXECUTE AS USER = 'reader'; CREATE TABLE dbo.refused (id int)",
+      ),
+    },
+    {
+      Kind: SqlServerPermissionDeniedError,
+      number: 297,
+      act: statement(
+        "EXEC (N'CREATE SCHEMA reports'); EXEC (N'CREATE VIEW reports.v AS SELECT 1 AS a'); CREATE USER reader WITHOUT LOGIN; ALTER ROLE db_owner ADD MEMBER reader; DENY ALTER ON SCHEMA::reports TO reader; EXECUTE AS USER = 'reader'; EXEC sp_refreshview N'reports.v'",
       ),
     },
     {

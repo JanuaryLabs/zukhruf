@@ -111,6 +111,12 @@
       "import": "./dist/promptfoo/index.js",
       "default": "./dist/promptfoo/index.js"
     },
+    "./oidc": {
+      "@zukhruf/source": "./src/oidc/oidc-issuer.ts",
+      "types": "./dist/oidc/oidc-issuer.d.ts",
+      "import": "./dist/oidc/oidc-issuer.js",
+      "default": "./dist/oidc/oidc-issuer.js"
+    },
     "./preload": {
       "@zukhruf/source": "./src/preload/index.ts",
       "types": "./dist/preload/index.d.ts",
@@ -137,6 +143,7 @@
     "@zukhruf/chaos": "^0.8.70",
     "@zukhruf/net": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
+    "jose": "^6.3.1",
     "mariadb": "^3.5.5",
     "mssql": "^12.8.4",
     "msw": "^3.0.13",

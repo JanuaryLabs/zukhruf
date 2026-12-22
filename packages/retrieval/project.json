@@ -13,6 +13,9 @@
         "{projectRoot}/scripts/build-native.ts",
         {
           "runtime": "zig version"
+        },
+        {
+          "externalDependencies": ["execa"]
         }
       ],
       "outputs": ["{projectRoot}/lib"],

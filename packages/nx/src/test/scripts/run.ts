@@ -24,10 +24,10 @@
 // puts each test in a suite (ADR 0026). A green run deletes the file, so the
 // run after it is one run of every test (ADR 0027).
 //
-// With ZUKHRUF_TEST_CPU_REPORT set, a run on Linux writes the CPU seconds of
-// each test file to test-cpu.jsonl in the project root. It is opt-in, as a
-// reporter of node --test is: zukhruf's CI planner reads it, and a repo that
-// does not ask gets no new file.
+// With ZUKHRUF_TEST_CPU_REPORT set, a run on Linux writes the CPU and wall
+// seconds of each test file to test-cpu.jsonl in the project root. It is
+// opt-in, as a reporter of node --test is: zukhruf's CI planner reads it, and
+// a repo that does not ask gets no new file.
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { availableParallelism, tmpdir, userInfo } from 'node:os';
@@ -205,12 +205,13 @@ await using permits =
   process.env[holder] === undefined ? await lender() : undefined;
 
 // The process of each test file adds the CPU time of itself and of the
-// processes it waited for to test-cpu.jsonl at its exit, one JSON line per
-// file. zukhruf's CI planner weighs a project by it beside the time of its
-// files: a test file holds one permit, but the git, npm and Nx processes that
-// its tests start take more CPUs than that (ADR 0030, tools/test-split). Each
-// pass starts the file empty, so it holds the last pass of the run. Off Linux
-// there is no /proc/self/stat to read it from.
+// processes it waited for, and its wall time less its wait for a permit, to
+// test-cpu.jsonl at its exit, one JSON line per file. zukhruf's CI planner
+// weighs a project by it: a test file holds one permit, but the git, npm and
+// Nx processes that its tests start take more CPUs than that, and the times
+// of its suites leave out the start-up of each file's process (ADR 0030,
+// tools/test-split). Each pass starts the file empty, so it holds the last
+// pass of the run. Off Linux there is no /proc/self/stat to read it from.
 const cpuFile =
   process.platform === 'linux' && Boolean(process.env.ZUKHRUF_TEST_CPU_REPORT)
     ? join(process.cwd(), 'test-cpu.jsonl')

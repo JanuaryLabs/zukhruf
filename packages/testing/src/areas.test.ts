@@ -41,7 +41,16 @@ const drivers: [string, ...string[]] = [
 ];
 
 void test.each(
-  ['async', 'clock', 'docker', 'clickhouse', 'sqlite', 'streams', 'preload'],
+  [
+    'async',
+    'clock',
+    'docker',
+    'clickhouse',
+    'sqlite',
+    'streams',
+    'preload',
+    'oidc',
+  ],
   (area) =>
     test(`the ${area} area, which has no driver, imports when no driver is installed`, async () => {
       await importArea(area, drivers);

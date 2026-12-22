@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11.
 
+Amended on 2026-12-22 (#9581, 2c72dbe0): the plan job also reads the test profiles of the newest finished run by hand or by schedule, because only those runs build every dependency and so give the dependency builds their times. The consequence below that a full run's profile never moves the plan of a push run no longer holds: a task takes its measure from the newest run that has it, which can be that full run.
+
 Amended on 2026-12-15 (#6687, Ezz chose a weekly run): `ci.yml` also runs this full run on a schedule, each Monday at 04:43 UTC. Nx keys a cached test by its files, so a test of a database whose image tag floats (`mysql:lts`, `mariadb:lts`, `postgres:18-alpine`) would replay an old pass after the tag moves to a new server version; the weekly run tests that version. A scheduled run, like a run by hand, writes nothing to the shared cache.
 
 Decision-makers: Ezz, who ruled on 2026-12-11 that the production go of `@zukhruf/sql` needs five full CI runs in a row that pass, each of which tests every project and not only what changed, with the open CI flakes fixed.

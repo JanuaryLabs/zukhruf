@@ -1,0 +1,11 @@
+{
+  "name": "zukhruf-testing-oidc-issuer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "jose": "6.3.1",
+    "oidc-provider": "9.16.2",
+    "selfsigned": "5.5.0",
+    "undici": "8.14.1"
+  }
+}

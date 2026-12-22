@@ -35,6 +35,13 @@ export const EVALS = ['**/eval/**'];
 export const BENCHMARKS = ['**/bench/**'];
 /** An end-to-end check is not shipped: it drives a generated workspace with its tools and prints each step (Nx's `e2e` projects). */
 export const E2E = ['**/e2e/**'];
+/**
+ * The build context of a container image, a folder `<name>.image/` that holds
+ * its `Dockerfile` and what the image needs. Its code runs in the image, as a
+ * program of its own, and the image installs what it imports from the
+ * context's own manifest: neither is the package's code or dependency.
+ */
+export const IMAGES = ['**/*.image/**'];
 /** Config files run at build time on the developer's environment. */
 export const CONFIG_FILES = ['**/*.config.{js,cjs,mjs,ts,mts,cts}'];
 export const PACKAGE_JSON = ['**/package.json'];

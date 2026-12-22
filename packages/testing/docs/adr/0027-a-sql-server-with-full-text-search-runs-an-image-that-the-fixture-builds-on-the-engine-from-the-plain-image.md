@@ -1,5 +1,7 @@
 # A SQL Server with Full-Text Search runs an image that the fixture builds on the engine from the plain image
 
+Amended on 2026-12-22 (#9552): the Dockerfile moved to `src/databases/sqlserver-full-text-search.image/Dockerfile`, the build context of the image, and the build copies it to `dist/databases/sqlserver-full-text-search.image/Dockerfile`: every image of the package is a folder `<name>.image/` (ADR 0059). Its text did not change, so neither did the tag. The paths below are kept as written.
+
 Status: accepted by Ezz on 2026-11-23 ("Accept"). The owner ruled on 2026-11-23 that the image goes into this package ("FTS image in testing (Recommended)"). The code follows it since #5439 ([sqlserver.ts](../../src/databases/sqlserver.ts)); the build changed two points of the proposal, marked in decision 3 and in the consequences.
 
 Superseded in part on 2026-12-10 by [ADR 0051](./0051-a-sql-server-runs-one-image-sql-server-2025-cu11-by-digest-with-full-text-search-as-express.md): the `image` and `fullTextSearch` options and `SQL_SERVER_FULL_IMAGE` are gone, and every `SqlServer` runs the Full-Text Search build. The Dockerfile names its base by digest and the version of its `mssql-server-fts`, so it takes no build arguments, `REPOSITORY` is `mssql-server-2025` alone, and the tag is the hash of the Dockerfile. Decision 3's pull of every acquisition goes: the fixture pulls the base only right before a build, because a digest does not move. Decisions 1 (the Dockerfile in `dist`), 4 (the readiness) and 5 (the population) and the build lease hold.

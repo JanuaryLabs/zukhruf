@@ -264,7 +264,9 @@ An island is an Nx project tagged `layer:island`. Its tags come from its `projec
 
 - `island/dependency-checks` on each island's `package.json`, with `dependencyPolicy()`. Like `manifest/dependency-checks`, it does not check the imports of the island's test support (the `testing/` paragraph below), and it reads the project graph that `nx` caches; without it, it checks nothing.
 
-The library rules (`no-process-env`, `no-console`, `no-ambient-time`, `jsdom-virtual-console` and `no-runtime-ddl`) skip code that is not shipped: tests, `type-tests`, `src/testing`, `scripts/`, config files, and the `eval/`, `bench/` and `e2e/` folders. Such code runs as a program of its own: it reads its environment and the time, prints, and makes the tables it reads.
+The library rules (`no-process-env`, `no-console`, `no-ambient-time`, `jsdom-virtual-console` and `no-runtime-ddl`) skip code that is not shipped: tests, `type-tests`, `src/testing`, `scripts/`, config files, the `eval/`, `bench/` and `e2e/` folders, and the build context of an image. Such code runs as a program of its own: it reads its environment and the time, prints, and makes the tables it reads.
+
+The build context of a container image is a folder `<name>.image/` that holds its `Dockerfile` and what the image needs. Its code runs in the image, which installs what it imports from a manifest in the folder, so it is neither the package's code nor a source of its dependencies: `dependencyPolicy()` ignores `**/*.image/**` and the library rules skip it. Name that manifest other than `package.json` (for example `image.package.json`, copied to `package.json` by the Dockerfile), since `island/dependency-checks` reads each `package.json` of a project as the project's manifest ([ADR 0026](./docs/adr/0026-an-images-build-context-is-a-folder-named-image-and-a-program-of-its-own.md)).
 
 `moduleBoundaries()` adds your entries to the shared options. `dependencyPolicy()` returns the complete policy and takes no files or dependencies to ignore: a file that never ships is a concept of the package, and a dependency that a manifest leaves out is an exception.
 

@@ -28,9 +28,12 @@ runs:
       shell: bash
       run: npm install -g npm@latest # zizmor: ignore[adhoc-packages]
 
+    # No audit report: npm sends one to the registry with each install (npm
+    # docs, `audit`), and in zukhruf's CI npm ci is about 74 s of every test
+    # machine's setup (#9585). The report only printed and never failed a job.
     - name: Install dependencies
       shell: bash
-      run: npm ci
+      run: npm ci --no-audit
 
     # Nx fails the run when a read from its remote cache fails, where it
     # should only miss (nx 24.0.6: cache.js getBatch, http_remote_cache.rs). So

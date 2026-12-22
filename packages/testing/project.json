@@ -6,7 +6,7 @@
   "tags": ["layer:island", "std:tool"],
   "targets": {
     "build": {
-      "command": "tsc --build tsconfig.lib.json && node --eval \"require('node:fs').copyFileSync('src/databases/sqlserver-full-text-search.Dockerfile', 'dist/databases/sqlserver-full-text-search.Dockerfile')\"",
+      "command": "tsc --build tsconfig.lib.json && node --eval \"const { cpSync, globSync } = require('node:fs'); for (const context of globSync('**/*.image', { cwd: 'src' })) cpSync('src/' + context, 'dist/' + context, { recursive: true })\"",
       "cache": true,
       "dependsOn": ["^build"],
       "options": {
@@ -19,7 +19,7 @@
         "{projectRoot}/src/**/*.ts",
         "!{projectRoot}/src/**/*.test.ts",
         "!{projectRoot}/src/testing/**",
-        "{projectRoot}/src/**/*.Dockerfile",
+        "{projectRoot}/src/**/*.image/**",
         {
           "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
           "transitive": true
@@ -31,8 +31,8 @@
         "^{projectRoot}/tsconfig.lib.json"
       ],
       "outputs": [
-        "{projectRoot}/dist/**/*.{js,cjs,mjs,jsx,d.ts,d.cts,d.mts}{,.map}",
-        "{projectRoot}/dist/**/*.Dockerfile",
+        "{projectRoot}/dist/**/*.{js,cjs,jsx,d.ts,d.cts,d.mts}{,.map}",
+        "{projectRoot}/dist/**/*.image/**",
         "{projectRoot}/dist/tsconfig.lib.tsbuildinfo"
       ]
     }

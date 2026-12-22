@@ -54,6 +54,30 @@ test('dependencyPolicy ignores a build script at the project root, which never s
     assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
 });
 
+test('dependencyPolicy ignores the build context of an image, which declares its own dependencies, and still checks the code beside it', () => {
+  const policy = dependencyPolicy();
+
+  const ignored = (path: string) =>
+    policy.ignoredFiles.some((glob) =>
+      matchesGlob(path, glob.replace('{projectRoot}', 'libs/greet')),
+    );
+  for (const context of [
+    'libs/greet/src/oidc/issuer.image/host.mjs',
+    'libs/greet/src/oidc/issuer.image/Dockerfile',
+    'libs/greet/issuer.image/lib/claims.ts',
+  ])
+    assert.ok(
+      ignored(context),
+      `An image's context must be ignored: ${context}`,
+    );
+  for (const shipped of [
+    'libs/greet/src/oidc/issuer.ts',
+    'libs/greet/src/image/build.ts',
+    'libs/greet/src/oidc/issuer.image.ts',
+  ])
+    assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
+});
+
 test('dependencyPolicy lets a project change a switch it names', () => {
   const policy = dependencyPolicy({ includeTransitiveDependencies: true });
 

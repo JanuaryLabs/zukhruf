@@ -10,6 +10,7 @@ import {
   CONFIG_FILES,
   E2E,
   EVALS,
+  IMAGES,
   PACKAGE_JSON,
   SCRIPTS,
   TESTS,
@@ -88,6 +89,7 @@ configs['recommended'] = [
       ...EVALS,
       ...BENCHMARKS,
       ...E2E,
+      ...IMAGES,
     ],
     rules: {
       'island/no-process-env': 'error',

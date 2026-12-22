@@ -12,6 +12,9 @@
         "{projectRoot}/src/native/**",
         {
           "runtime": "zig version"
+        },
+        {
+          "externalDependencies": []
         }
       ],
       "outputs": ["{projectRoot}/lib"],

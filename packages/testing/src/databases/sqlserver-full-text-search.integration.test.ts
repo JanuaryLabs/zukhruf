@@ -211,7 +211,7 @@ test(
       tagEvents.destroy();
     }
     const dockerfile = await readFile(
-      new URL('sqlserver-full-text-search.Dockerfile', import.meta.url),
+      new URL('sqlserver-full-text-search.image/Dockerfile', import.meta.url),
       'utf8',
     );
     assert.equal(

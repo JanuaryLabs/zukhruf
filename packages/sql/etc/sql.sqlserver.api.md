@@ -15,6 +15,10 @@ export class SqlServerAuthenticationFailedError extends SqlServerError {
 }
 
 // @public
+export class SqlServerCheckConstraintViolationError extends SqlServerError {
+}
+
+// @public
 export class SqlServerColumnNotFoundError extends SqlServerError {
 }
 
@@ -90,6 +94,10 @@ export class SqlServerForeignKeyConstraintViolationError extends SqlServerError 
 
 // @public
 export class SqlServerInconsistentColumnDataError extends SqlServerError {
+}
+
+// @public
+export class SqlServerInvalidInputValueError extends SqlServerError {
 }
 
 // @public (undocumented)

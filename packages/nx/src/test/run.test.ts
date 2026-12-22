@@ -1054,7 +1054,9 @@ const cpuLines = async (folder: string) =>
   (await readFile(join(folder, 'test-cpu.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line): { file: string; cpu: number } => JSON.parse(line))
+    .map((line): { file: string; cpu: number; wall: number } =>
+      JSON.parse(line),
+    )
     .toSorted((a, b) => a.file.localeCompare(b.file));
 
 // The variable that asks the runner for test-cpu.jsonl.
@@ -1071,14 +1073,16 @@ void test(
   async (t) => {
     await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
     await mkdir(join(folder.path, 'src'));
-    // A child that keeps one CPU busy for 1.5 s; the lower bound of 0.75 s
-    // leaves room for a slow machine, and the test file alone takes far less.
+    // A child that spins until it has used 1 s of CPU itself, not 1 s of wall
+    // time: on a loaded CI machine a child that spun for 1.5 s of wall time got
+    // only 0.72 s of CPU (run 51008132687). The bound sits just under 1 s for
+    // /proc/self/stat's 10 ms ticks; the test file alone takes far less.
     await writeFile(
       join(folder.path, 'src/busy.test.mjs'),
       [
         "import { spawnSync } from 'node:child_process';",
         "import { test } from 'node:test';",
-        "test('busy', () => { spawnSync(process.execPath, ['-e', 'const end = Date.now() + 1500; while (Date.now() < end);']); });",
+        "test('busy', () => { spawnSync(process.execPath, ['-e', 'const start = process.cpuUsage(); let used; do used = process.cpuUsage(start); while (used.user + used.system < 1e6);']); });",
         '',
       ].join('\n'),
     );
@@ -1099,8 +1103,92 @@ void test(
     assert.equal(busy?.file, join('src', 'busy.test.mjs'));
     assert.equal(idle?.file, join('src', 'idle.test.mjs'));
     assert.deepEqual(rest, []);
-    assert.ok((busy?.cpu ?? 0) >= 0.75, String(busy?.cpu));
+    assert.ok((busy?.cpu ?? 0) >= 0.95, String(busy?.cpu));
     assert.ok((idle?.cpu ?? Infinity) < (busy?.cpu ?? 0), String(idle?.cpu));
+  },
+);
+
+void test(
+  'on Linux, each line of test-cpu.jsonl holds the wall seconds of its file, which count the loading of its module that its suite times leave out',
+  { skip: onlyLinux },
+  async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await mkdir(join(folder.path, 'src'));
+    // Each file writes the milliseconds it saw pass, from its first line to
+    // the end of its test, to a file of its own: a lower bound of its wall
+    // time however loaded the machine is.
+    const seen = (name: string) => join(folder.path, `${name}.ms`);
+    // A module that takes 300 ms to load before it declares its one quick test.
+    await writeFile(
+      join(folder.path, 'src/loading.test.mjs'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { test } from 'node:test';",
+        "import { setTimeout as delay } from 'node:timers/promises';",
+        'const start = performance.now();',
+        'await delay(300);',
+        `test('quick', () => { writeFileSync(${JSON.stringify(seen('loading'))}, String(performance.now() - start)); });`,
+        '',
+      ].join('\n'),
+    );
+    // A test that spins until 300 ms after its module started.
+    await writeFile(
+      join(folder.path, 'src/spinning.test.mjs'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { test } from 'node:test';",
+        'const start = performance.now();',
+        "test('spins', () => {",
+        '  while (performance.now() - start < 300);',
+        `  writeFileSync(${JSON.stringify(seen('spinning'))}, String(performance.now() - start));`,
+        '});',
+        '',
+      ].join('\n'),
+    );
+
+    const { end, lines } = await runIn(
+      folder.path,
+      [
+        '--test-reporter-destination=stdout',
+        '--test-reporter=junit',
+        '--test-reporter-destination=test-results.xml',
+        '--selection=src/**/*.test.mjs',
+      ],
+      t.signal,
+      cpuReport,
+    );
+
+    assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
+    const [loading, spinning, ...rest] = await cpuLines(folder.path);
+    assert.deepEqual(rest, []);
+    const loadingSeen = Number(await readFile(seen('loading'), 'utf8')) / 1000;
+    const spinningSeen =
+      Number(await readFile(seen('spinning'), 'utf8')) / 1000;
+    assert.equal(loading?.file, join('src', 'loading.test.mjs'));
+    assert.ok(
+      (loading?.wall ?? 0) >= Math.max(loadingSeen, 0.3),
+      `${JSON.stringify(loading)}, ${loadingSeen} s seen`,
+    );
+    assert.equal(spinning?.file, join('src', 'spinning.test.mjs'));
+    assert.ok(
+      (spinning?.wall ?? 0) >= spinningSeen && spinningSeen > 0,
+      `${JSON.stringify(spinning)}, ${spinningSeen} s seen`,
+    );
+    // The suite of the loading file leaves out the 300 ms of its loading, and
+    // wall counts it: a bound that grows with the load, not a fixed one (a fixed
+    // CPU bound failed on a loaded CI machine, run 51008132687).
+    const report = await readFile(
+      join(folder.path, 'test-results.xml'),
+      'utf8',
+    );
+    const loadingSuite =
+      /<testsuite [^>]*time="([0-9.]+)"[^>]*>\s*<testcase [^>]*loading\.test\.mjs"/.exec(
+        report,
+      )?.[1];
+    assert.ok(
+      (loading?.wall ?? 0) - Number(loadingSuite) >= 0.3,
+      `${JSON.stringify(loading)}, suite ${loadingSuite} s`,
+    );
   },
 );
 
