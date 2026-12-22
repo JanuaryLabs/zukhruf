@@ -19,7 +19,7 @@ import { DockerEngineStoreWarning } from './docker-engine-store-warning.ts';
 export interface DockerEngineStoreOptions {
   /** The client of the engine. The caller owns it; its disposal ends each attach, so each held key is lost. */
   docker: Docker;
-  /** The image of each claim. It must be on the engine and have `sh`, `cat`, `head` and `timeout` on its `PATH`; the store never pulls it. */
+  /** The image of each claim. It must be on the engine and have `sh`, `cat`, `head`, `timeout` and `mkfifo` on its `PATH`; the store never pulls it. */
   image: string;
   /** The first part of each name and the value of the label `zukhruf.mutex.namespace`. Stores with one namespace on one engine share their locks. */
   namespace: string;
@@ -38,9 +38,6 @@ export interface DockerEngineStoreOptions {
 const namespaceLabel = 'zukhruf.mutex.namespace';
 const keyLabel = 'zukhruf.mutex.key';
 const tokenLabel = 'zukhruf.mutex.token';
-
-/** The states of a claim whose holder can live, so no other caller can take the key. */
-const holdingStates = new Set(['running', 'paused', 'restarting']);
 
 /**
  * Holds a key as a lease of `@zukhruf/docker-lease` on one Docker engine: the
@@ -81,10 +78,7 @@ export class DockerEngineStore implements LockStore {
 
   /** Reads the state of the claim, and never creates a container or mints a token. */
   async isHeld(key: string): Promise<boolean> {
-    const claim = await this.#options.docker.containers.inspect(
-      this.#claimName(key),
-    );
-    return holdingStates.has(claim?.State?.Status ?? '');
+    return await this.#leases(key).isHeld(this.#claimName(key));
   }
 
   #claimName(key: string): string {
@@ -152,15 +146,15 @@ class Claim {
   async hold(): Promise<LockHandle | undefined> {
     const { signal } = this.#lease;
     let token: FencingToken;
-    let state: string | undefined;
+    let held: boolean;
     try {
       token = await this.#mint();
-      state = await this.#state();
+      held = await this.#lease.isHeld();
     } catch (error) {
       void this.#removeLost();
       throw error;
     }
-    if (state !== 'running' || signal.aborted) {
+    if (!held || signal.aborted) {
       void this.#removeLost();
       return undefined;
     }
@@ -179,15 +173,6 @@ class Claim {
       signal: this.#controller.signal,
       [Symbol.asyncDispose]: () => this.#release(),
     };
-  }
-
-  /** The state of the claim on the engine, or undefined when it is gone. */
-  async #state(cancel: CancelOptions = {}): Promise<string | undefined> {
-    const claim = await this.#options.docker.containers.inspect(
-      this.#lease.id,
-      cancel,
-    );
-    return claim?.State?.Status;
   }
 
   /**
@@ -240,7 +225,7 @@ class Claim {
     return new FencingToken(rung);
   }
 
-  /** Inspects the claim each interval. A claim that is gone or does not run, or a failed or late answer, loses the lease. */
+  /** Asks the engine for the claim each interval. A claim that this holder does not have any more, or a failed or late answer, loses the lease. */
   async #beat(): Promise<void> {
     const { heartbeatInterval: interval, clock } = this.#options;
     const done = this.#done.signal;
@@ -248,16 +233,11 @@ class Claim {
       for (;;) {
         await delay(interval, { clock, signal: done });
         using limit = timeout(interval, { clock });
-        const state = await this.#state({
+        const held = await this.#lease.isHeld({
           signal: AbortSignal.any([done, limit.signal]),
         });
-        if (state !== 'running') {
-          throw new Error(
-            state === undefined
-              ? 'The claim is gone.'
-              : `The claim is ${state}.`,
-          );
-        }
+        if (!held)
+          throw new Error('The engine does not show this holder any more.');
       }
     } catch (cause) {
       if (!done.aborted) this.#lose(cause);

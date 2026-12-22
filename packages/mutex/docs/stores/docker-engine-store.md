@@ -65,7 +65,7 @@ Some machines share no database, but they share one Docker engine. For example, 
 }
 ```
 
-The package adds its own label, `dev.zukhruf.docker-lease`, which marks each lease. The package owns the body of the container and its command, with the keep-alive byte each 15 s of [root ADR 0012](../../../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md). The image must have `sh`, `cat`, `head` and `timeout` on its `PATH`.
+The package adds its own label, `dev.zukhruf.docker-lease`, which marks each lease. The package owns the body of the container and its command, with the keep-alive byte each 15 s of [root ADR 0012](../../../../docs/adr/0012-a-holder-on-a-docker-engine-writes-a-keep-alive-byte-each-15-seconds-so-the-engine-host-ends-the-connection-of-a-holder-that-went-away.md). The image must have `sh`, `cat`, `head`, `timeout` and `mkfifo` on its `PATH`.
 
 **Acquire.**
 
@@ -79,7 +79,9 @@ The package adds its own label, `dev.zukhruf.docker-lease`, which marks each lea
 
 ### Waiting
 
-A waiter has a container of its own that runs. It waits for the end of the container that has the name, by the ID of that container, and then renames its own container. The wait by ID has no gap: when the other container ended before the wait, the engine answers at once. No step waits for a time, because a container gets the name only once it runs, so the container that has the name runs or has ended ([docker-lease ADR 0002](../../../docker-lease/docs/adr/0002-a-lease-gets-its-name-only-once-it-runs.md)). A paused claim can have a live holder, so a waiter waits for its end too.
+A waiter has a container of its own that runs. It waits for the end of the container that has the name, by the ID of that container, and then renames its own container. The wait by ID has no gap: the waiter opens the events of that container first, and then looks at it. No step waits for a time, because a container gets the name only once it runs, so the container that has the name runs or has ended ([docker-lease ADR 0002](../../../docker-lease/docs/adr/0002-a-lease-gets-its-name-only-once-it-runs.md)). A paused claim can have a live holder, so a waiter waits for its end too.
+
+A restart of the daemon with `live-restore` leaves the claim of a dead holder running. The waiter sees that no exec holds it, removes it by its ID, and takes the name ([docker-lease ADR 0005](../../../docker-lease/docs/adr/0005-the-owner-holds-its-lease-by-an-exec-because-an-engine-forgets-an-attach-at-its-restart.md)).
 
 The first rename that the engine receives after the release gets the key. The other waiters wait again. Thus the key has no order between processes, and a waiter can wait for a long time if other waiters always rename first.
 
@@ -97,11 +99,11 @@ A container can have the name of a claim and not the label `dev.zukhruf.docker-l
 
 ### The heartbeat
 
-A holder must know when its claim ends. The attach of the holder tells it in most cases: when `cat` exits or the connection ends, the signal of the lease of `@zukhruf/docker-lease` aborts. The store then aborts the signal of the lease of the key with `LeaseLostError`, whose `subject` is the key ([ADR 0013](../adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)).
+A holder must know when its claim ends. The connection of the holder tells it in most cases: when `cat` exits or the connection ends, the signal of the lease of `@zukhruf/docker-lease` aborts. The store then aborts the signal of the lease of the key with `LeaseLostError`, whose `subject` is the key ([ADR 0013](../adr/0013-a-lost-lease-aborts-the-signal-of-the-lease.md)).
 
-A connection that stops silently tells nothing. Thus the holder also inspects its claim by ID each `heartbeatInterval` milliseconds, with a time limit of `heartbeatInterval`. If the claim is gone, if it does not run, if the inspect fails, or if no answer arrives in time, the lease is lost. The store then removes its claim by ID, so that a claim that still runs does not keep the waiters waiting. Nobody waits for that removal. When the engine is out of reach (`ConnectionFailedError`) or the client was disposed (`ClientDisposedError`), the claim stays until its attach ends. Any other failure of the removal is a process warning (`process.emitWarning`). A late inspect acquires nothing, so a heartbeat that timed out leaves nothing behind.
+A connection that stops silently tells nothing. Thus the holder also inspects its claim by ID each `heartbeatInterval` milliseconds, with a time limit of `heartbeatInterval`. If the claim is gone, if it does not run, if the engine does not know the exec of the holder any more, if the inspect fails, or if no answer arrives in time, the lease is lost. The store then removes its claim by ID, so that a claim that still runs does not keep the waiters waiting. Nobody waits for that removal. When the engine is out of reach (`ConnectionFailedError`) or the client was disposed (`ClientDisposedError`), the claim stays until its attach ends. Any other failure of the removal is a process warning (`process.emitWarning`). A late inspect acquires nothing, so a heartbeat that timed out leaves nothing behind.
 
-The heartbeat asks the engine about the claim, not about the connection. The claim is the lock. While the engine shows the claim as running, no other caller can get the key, also when the attach connection is slow.
+The heartbeat asks the engine whether this holder still has its claim: the claim runs, and the engine lists the exec that holds it. While it does, no other caller can get the key, also when the connection is slow.
 
 The heartbeat also keeps the process running: a lease of `@zukhruf/docker-lease` never does ([its ADR 0004](../../../docker-lease/docs/adr/0004-a-lease-never-keeps-its-process-running.md)), but the timer of the heartbeat does. Thus a process whose only work is a held key runs until it releases or loses the key.
 
@@ -135,10 +137,12 @@ The ladder uses volumes, not containers. `docker container prune` removes each c
 
 ## Holder check
 
-`isHeld(key)` inspects the claim by its name and reads its state. It never creates a container and never mints a token, so it never makes a key busy ([ADR 0015](../adr/0015-a-holder-check-never-acquires-the-key.md)).
+`isHeld(key)` asks `isHeld()` of `@zukhruf/docker-lease` for the name of the claim: a claim that runs with no holder is not held, as a restart of the daemon with `live-restore` can leave it. It never creates a container and never mints a token, so it never makes a key busy ([ADR 0015](../adr/0015-a-holder-check-never-acquires-the-key.md)).
 
 - No claim: `false`.
-- `running`, `paused` or `restarting`: `true`. No other caller can get the key while the claim exists.
+- A claim that runs, also paused, and that an exec holds: `true`. No other caller can get the key while its holder lives.
+- A claim that runs and that no exec holds: `false`. Its holder is dead or was cut off, and the next caller gets the key.
+- A container of another program with the name: `isHeld` rejects with `NameTakenError`, as `acquire` does.
 - `created`, `exited`, `dead` or `removing`: `false`. A claim is never `created`, because it gets its name once it runs. The engine removes an ended claim soon. If the removal of the engine fails, a waiter removes it (see [An ended claim](#an-ended-claim)).
 
 The holder can change before the answer arrives. Show the answer, but do not acquire a key because of it.
@@ -157,14 +161,14 @@ The holder can change before the answer arrives. Show the answer, but do not acq
 - **The engine does not remove an ended claim:** the claim stays `exited` or `dead`. A waiter removes it. See [An ended claim](#an-ended-claim).
 - **A container that is no lease has the name of the claim:** `acquire` and `tryAcquire` reject with `NameTakenError`. See [A name that is no claim](#a-name-that-is-no-claim).
 - **A holder freezes:** waiters wait while the attach lasts. If the connection ends meanwhile, another holder can get the key. The frozen holder sees the lost lease only when it runs again. A [fenced resource](../concepts/fencing-tokens.md) refuses its late writes.
-- **Somebody removes a claim:** for example `docker rm -f` or `docker container prune`. Another caller can get the key at once. The attach of the holder ends, and the holder gets a lost lease.
+- **Somebody removes a claim:** for example `docker rm -f` or `docker container prune`. Another caller can get the key at once. The connection of the holder ends, and the holder gets a lost lease.
 - **Somebody removes the ladder:** for example `docker volume prune -a`, `docker system prune -a --volumes`, a wipe of the engine, or a cleanup by the labels of the caller. The next token is the engine time, which is higher than each earlier token. A fenced resource thus accepts the writes of the next holder and refuses the writes of a stale holder. This is not true if the clock of the engine is also behind the highest earlier token at that time. See [The token](#the-token).
 - **The clock of the engine goes back:** the ladder keeps the tokens in order, because each token is at least the highest rung + 1.
 - **The image is not on the engine:** the create rejects with `ImageNotFoundError`, and the call rejects. The store never pulls an image. Pull it before the app starts.
 - **The image has no `sh`:** the start fails, and the call rejects.
-- **The image has `sh`, and no `cat`, `head` or `timeout`:** the container exits before its first byte, and the call rejects with an error that names the image. The store does not try again: a new container would end the same way.
+- **The image has `sh`, and no `cat`, `head`, `timeout` or `mkfifo`:** the container exits before its first byte, and the call rejects with an error that names the image. The store does not try again: a new container would end the same way.
 - **Other software uses the same names:** two stores with the same `namespace` on one engine share their locks. That is the purpose of `namespace`. Do not give other containers or volumes names that start with it.
-- **The Docker client is disposed:** each attach ends, so each holder gets a lost lease.
+- **The Docker client is disposed:** each connection ends, so each holder gets a lost lease.
 
 See [failure modes](../concepts/failure-modes.md).
 
@@ -173,7 +177,7 @@ See [failure modes](../concepts/failure-modes.md).
 | Option              | Default | Description                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docker`            | —       | A `Docker` client of `@zukhruf/docker`. It selects the engine. The caller owns it and disposes of it; a disposal ends each attach, and each held key is lost.                                                                                                                                                                                                                                                                                         |
-| `image`             | —       | The image of each claim. It must be on the engine, and it must have `sh`, `cat`, `head` and `timeout` on its `PATH`. The store never pulls it. A small image, for example `alpine:3` (8.4 MB), is enough.                                                                                                                                                                                                                                             |
+| `image`             | —       | The image of each claim. It must be on the engine, and it must have `sh`, `cat`, `head`, `timeout` and `mkfifo` on its `PATH`. The store never pulls it. A small image, for example `alpine:3` (8.4 MB), is enough.                                                                                                                                                                                                                                   |
 | `namespace`         | —       | The first part of each name and the value of the label `zukhruf.mutex.namespace`. Stores with the same namespace on one engine share their locks. It must match `[a-zA-Z0-9][a-zA-Z0-9_.-]*`.                                                                                                                                                                                                                                                         |
 | `heartbeatInterval` | —       | Milliseconds between two heartbeats of a holder, and the time limit of each heartbeat. Make it larger than a slow inspect of the engine.                                                                                                                                                                                                                                                                                                              |
 | `clock`             | —       | The clock of the heartbeat. Give `globalThis` in production; a test gives a fake clock, for example `createClock()` of `@sinonjs/fake-timers` ([`@zukhruf/async`](../../../async/README.md#run-a-wait-on-a-clock)).                                                                                                                                                                                                                                   |

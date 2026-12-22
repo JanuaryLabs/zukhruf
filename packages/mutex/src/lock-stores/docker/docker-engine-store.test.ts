@@ -1230,6 +1230,39 @@ test('isHeld tells a held key from a free one and creates nothing', async () => 
   assert.equal(released, false);
 });
 
+test('a claim that runs with no holder, as a restart of the engine can leave it, is not held, and the next caller gets the key', async () => {
+  // Arrange: a claim is a container of its name with the label of a lease, and an exec holds a living one.
+  await using fixture = await engine();
+  const labelled = { label: [`${namespaceLabel}=${fixture.namespace}`] };
+  const holder = await hold(new Mutex(fixture.store()), 'report:daily');
+  const [claim] = await fixture.docker.containers.list({ filters: labelled });
+  const { Image: image, Labels: labels, Names: names } = claim ?? {};
+  const name = names?.[0]?.slice(1);
+  assert.ok(image && labels && name);
+  await holder.release();
+  const orphan = await fixture.docker.containers.create(
+    {
+      Image: image,
+      Cmd: ['sleep', 'infinity'],
+      Labels: labels,
+      HostConfig: { AutoRemove: true },
+    },
+    { name },
+  );
+  await orphan.start();
+
+  // Act
+  const held = await fixture.store().isHeld('report:daily');
+  const ran = await new Mutex(fixture.store()).acquire(
+    'report:daily',
+    async () => 'ran',
+  );
+
+  // Assert
+  assert.equal(held, false);
+  assert.equal(ran, 'ran');
+});
+
 test('the tokens of one key increase', async () => {
   // Arrange
   await using fixture = await engine();
@@ -1267,8 +1300,8 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
       message !== null &&
       'request' in message &&
       message.request instanceof ClientRequest &&
-      message.request.method === 'POST' &&
-      /\/containers\/[^/?]+\/wait(?:\?|$)/.test(message.request.path)
+      message.request.method === 'GET' &&
+      /\/events\?/.test(message.request.path)
     ) {
       waitSent.resolve();
     }
@@ -1289,18 +1322,17 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
       (error: unknown) => error,
     );
     await holder.release();
-    const left = await fixture.docker.containers.list({
-      all: true,
-      filters: { label: [`${namespaceLabel}=${fixture.namespace}`] },
-    });
 
-    // Assert
+    // Assert: the call does not wait for the engine to remove its container.
     assert.equal(failure, reason);
     assert.equal(await fixture.store().isHeld('report:daily'), false);
-    assert.deepEqual(
-      left.map(({ Id }) => Id),
-      [],
-    );
+    const filters = {
+      label: [`${namespaceLabel}=${fixture.namespace}`],
+    };
+    while (
+      (await fixture.docker.containers.list({ all: true, filters })).length > 0
+    )
+      t.signal.throwIfAborted();
   } finally {
     unsubscribe('http.client.request.created', onRequest);
   }
