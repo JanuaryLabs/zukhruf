@@ -1071,14 +1071,16 @@ void test(
   async (t) => {
     await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
     await mkdir(join(folder.path, 'src'));
-    // A child that keeps one CPU busy for 1.5 s; the lower bound of 0.75 s
-    // leaves room for a slow machine, and the test file alone takes far less.
+    // A child that spins until it has used 1 s of CPU itself, not 1 s of wall
+    // time: on a loaded CI machine a child that spun for 1.5 s of wall time got
+    // only 0.72 s of CPU (run 51008132687). The bound sits just under 1 s for
+    // /proc/self/stat's 10 ms ticks; the test file alone takes far less.
     await writeFile(
       join(folder.path, 'src/busy.test.mjs'),
       [
         "import { spawnSync } from 'node:child_process';",
         "import { test } from 'node:test';",
-        "test('busy', () => { spawnSync(process.execPath, ['-e', 'const end = Date.now() + 1500; while (Date.now() < end);']); });",
+        "test('busy', () => { spawnSync(process.execPath, ['-e', 'const start = process.cpuUsage(); let used; do used = process.cpuUsage(start); while (used.user + used.system < 1e6);']); });",
         '',
       ].join('\n'),
     );
@@ -1099,7 +1101,7 @@ void test(
     assert.equal(busy?.file, join('src', 'busy.test.mjs'));
     assert.equal(idle?.file, join('src', 'idle.test.mjs'));
     assert.deepEqual(rest, []);
-    assert.ok((busy?.cpu ?? 0) >= 0.75, String(busy?.cpu));
+    assert.ok((busy?.cpu ?? 0) >= 0.95, String(busy?.cpu));
     assert.ok((idle?.cpu ?? Infinity) < (busy?.cpu ?? 0), String(idle?.cpu));
   },
 );
