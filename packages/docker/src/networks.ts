@@ -7,7 +7,7 @@ import {
   NetworkInUseError,
   NetworkNotFoundError,
 } from './errors.ts';
-import type { CancelOptions, Filters } from './options.ts';
+import type { Filters, RequestOptions } from './options.ts';
 
 /** The networks that the engine defines and never removes: runconfig.IsPreDefinedNetwork of Moby. */
 const PREDEFINED_NETWORKS = new Set(['bridge', 'host', 'none']);
@@ -27,11 +27,14 @@ export class Network {
   }
 
   async inspect(
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<EngineApi.NetworkInspect> {
     const method = 'GET';
     const path = this.#path;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (isSuccess(response)) {
       return parseBody<EngineApi.NetworkInspect>(response);
     }
@@ -45,7 +48,7 @@ export class Network {
   async connect(
     container: Container,
     endpoint?: EngineApi.NetworkConnectRequest['EndpointConfig'],
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<void> {
     const body = { Container: container.id, EndpointConfig: endpoint };
     await this.#endpoint('connect', container, body, options);
@@ -53,7 +56,7 @@ export class Network {
 
   async disconnect(
     container: Container,
-    options: CancelOptions & { force?: boolean } = {},
+    options: RequestOptions & { force?: boolean } = {},
   ): Promise<void> {
     const body = { Container: container.id, Force: options.force };
     await this.#endpoint('disconnect', container, body, options);
@@ -65,14 +68,20 @@ export class Network {
    * have connected containers too, so its name decides first. Only a running
    * container has an endpoint, so only a running one keeps the network.
    */
-  async remove(options: CancelOptions = {}): Promise<void> {
+  async remove(options: RequestOptions = {}): Promise<void> {
     const method = 'DELETE';
     const path = this.#path;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (isSuccess(response) || response.status === 404) return;
     const error = this.#client.error(response, method, path);
     if (response.status !== 403) throw error;
-    const inspect = await this.#client.exchange('GET', path, options);
+    const inspect = await this.#client.exchange('GET', path, {
+      ...options,
+      ref: options.ref,
+    });
     if (inspect.status === 404) return;
     if (!isSuccess(inspect)) throw error;
     const network = parseBody<EngineApi.NetworkInspect>(inspect);
@@ -94,18 +103,22 @@ export class Network {
     action: 'connect' | 'disconnect',
     container: Container,
     body: object,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<void> {
     const method = 'POST';
     const path = `${this.#path}/${action}`;
     const response = await this.#client.exchange(method, path, {
       body,
       signal: options.signal,
+      ref: options.ref,
     });
     if (isSuccess(response)) return;
     const error = this.#client.error(response, method, path);
     if (response.status !== 404 && response.status !== 500) throw error;
-    const inspect = await this.#client.exchange('GET', this.#path, options);
+    const inspect = await this.#client.exchange('GET', this.#path, {
+      ...options,
+      ref: options.ref,
+    });
     if (inspect.status === 404) {
       throw new NetworkNotFoundError(error.message, error, this.id, {
         cause: error,
@@ -137,13 +150,14 @@ export class Networks {
   /** From API 1.44, the engine refuses a taken name with 409: it rejects with NameConflictError. */
   async create(
     body: EngineApi.NetworkCreateRequest,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<OwnedNetwork> {
     const method = 'POST';
     const path = '/networks/create';
     const response = await this.#client.exchange(method, path, {
       body,
       signal: options.signal,
+      ref: options.ref,
     });
     if (isSuccess(response)) {
       const { Id } = parseBody<{ Id: string }>(response);
@@ -165,7 +179,7 @@ export class Networks {
    */
   async createOrGet(
     body: EngineApi.NetworkCreateRequest,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Created<'network', OwnedNetwork, Network>> {
     for (;;) {
       try {
@@ -181,11 +195,14 @@ export class Networks {
   /** One inspect: a handle with the ID of the engine, or undefined for 404. */
   async find(
     nameOrId: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Network | undefined> {
     const method = 'GET';
     const path = `/networks/${encodeURIComponent(nameOrId)}`;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
     const { Id } = parseBody<EngineApi.NetworkInspect>(response);
@@ -193,17 +210,18 @@ export class Networks {
   }
 
   async list(
-    options: CancelOptions & { filters?: Filters } = {},
+    options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.NetworkSummary[]> {
     return this.#client.json<EngineApi.NetworkSummary[]>('GET', '/networks', {
       query: { filters: options.filters },
       signal: options.signal,
+      ref: options.ref,
     });
   }
 
   /** Deletes the networks that `filters` selects, except each one that a container uses. */
   async prune(
-    options: CancelOptions & { filters?: Filters } = {},
+    options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.NetworkPruneResponse> {
     // The engine answers null when it deleted nothing: its report holds a nil Go slice then.
     const { NetworksDeleted } = await this.#client.json<{
@@ -211,6 +229,7 @@ export class Networks {
     }>('POST', '/networks/prune', {
       query: { filters: options.filters },
       signal: options.signal,
+      ref: options.ref,
     });
     return { NetworksDeleted: NetworksDeleted ?? [] };
   }

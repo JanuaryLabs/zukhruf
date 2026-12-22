@@ -11,7 +11,7 @@ import {
   ImageInUseError,
   ImageNotFoundError,
 } from './errors.ts';
-import type { CancelOptions, Filters } from './options.ts';
+import type { Filters, RequestOptions } from './options.ts';
 import { readProgress } from './progress.ts';
 
 /**
@@ -77,9 +77,9 @@ export class Images {
   /** undefined for 404. A platform needs API 1.49. */
   async inspect(
     reference: string,
-    options: CancelOptions & { platform?: EngineApi.OCIPlatform } = {},
+    options: RequestOptions & { platform?: EngineApi.OCIPlatform } = {},
   ): Promise<EngineApi.ImageInspect | undefined> {
-    const { platform, signal } = options;
+    const { platform, signal, ref } = options;
     if (platform !== undefined) {
       this.#client.requireApiVersion(
         '1.49',
@@ -91,6 +91,7 @@ export class Images {
     const response = await this.#client.exchange(method, path, {
       query: { platform: platform && JSON.stringify(platform) },
       signal,
+      ref,
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
@@ -100,12 +101,12 @@ export class Images {
   /** Pulls the image and reads the progress of the engine to its end. */
   async pull(
     reference: string,
-    options: CancelOptions & {
+    options: RequestOptions & {
       platform?: string;
       auth?: EngineApi.AuthConfig;
     } = {},
   ): Promise<void> {
-    const { platform, auth, signal } = options;
+    const { platform, auth, signal, ref } = options;
     const method = 'POST';
     const path = '/images/create';
     const progress = await this.#client
@@ -123,6 +124,7 @@ export class Images {
                   .replaceAll('/', '_'),
               },
         signal,
+        ref,
       })
       .catch((error: unknown) => {
         if (error instanceof DockerEngineError && error.status === 404) {
@@ -139,11 +141,12 @@ export class Images {
   }
 
   list(
-    options: CancelOptions & { all?: boolean; filters?: Filters } = {},
+    options: RequestOptions & { all?: boolean; filters?: Filters } = {},
   ): Promise<EngineApi.ImageSummary[]> {
     return this.#client.json<EngineApi.ImageSummary[]>('GET', '/images/json', {
       query: { all: options.all, filters: options.filters },
       signal: options.signal,
+      ref: options.ref,
     });
   }
 
@@ -151,7 +154,7 @@ export class Images {
   async tag(
     reference: string,
     target: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<void> {
     const method = 'POST';
     const path = `/images/${encodeURIComponent(reference)}/tag`;
@@ -159,6 +162,7 @@ export class Images {
     const response = await this.#client.exchange(method, path, {
       query: { repo: repository, tag },
       signal: options.signal,
+      ref: options.ref,
     });
     if (isSuccess(response)) return;
     const error = this.#client.error(response, method, path);
@@ -178,9 +182,9 @@ export class Images {
    */
   async push(
     reference: string,
-    options: CancelOptions & { auth: EngineApi.AuthConfig },
+    options: RequestOptions & { auth: EngineApi.AuthConfig },
   ): Promise<void> {
-    const { auth, signal } = options;
+    const { auth, signal, ref } = options;
     const { repository, tag = 'latest' } = splitReference(reference);
     const method = 'POST';
     const path = `/images/${encodeURIComponent(repository)}/push`;
@@ -196,6 +200,7 @@ export class Images {
             .replaceAll('/', '_'),
         },
         signal,
+        ref,
       });
       await readProgress(progress, { method, path });
     } catch (error) {
@@ -214,7 +219,7 @@ export class Images {
   /** A tar archive of the images, as `docker save` writes it. With a platform, only the content of that platform. */
   async save(
     references: string[],
-    options: CancelOptions & { platform?: PlatformOption } = {},
+    options: RequestOptions & { platform?: PlatformOption } = {},
   ): Promise<ReadableStream<Uint8Array>> {
     const response = await this.#client.stream('GET', '/images/get', {
       query: {
@@ -222,6 +227,7 @@ export class Images {
         platform: this.#platforms(options.platform, 'images.save()'),
       },
       signal: options.signal,
+      ref: options.ref,
     });
     return Readable.toWeb(response);
   }
@@ -229,7 +235,7 @@ export class Images {
   /** Loads the images of a tar archive and reads the progress of the engine to its end. */
   async load(
     archive: ReadableStream<Uint8Array> | Uint8Array,
-    options: CancelOptions & { platform?: PlatformOption } = {},
+    options: RequestOptions & { platform?: PlatformOption } = {},
   ): Promise<void> {
     const method = 'POST';
     const path = '/images/load';
@@ -237,6 +243,7 @@ export class Images {
       query: { platform: this.#platforms(options.platform, 'images.load()') },
       content: { type: 'application/x-tar', data: archive },
       signal: options.signal,
+      ref: options.ref,
     });
     await readProgress(progress, { method, path });
   }
@@ -250,7 +257,7 @@ export class Images {
    */
   async build(
     context: BuildContext,
-    options: CancelOptions & {
+    options: RequestOptions & {
       /** The path of the Dockerfile in the context; 'Dockerfile' by default. */
       dockerfile?: string;
       /** The names of the image, 'name:tag'. */
@@ -264,7 +271,14 @@ export class Images {
       nocache?: boolean;
     } = {},
   ): Promise<EngineApi.ImageID> {
-    const { dockerfile = 'Dockerfile', t, buildargs, labels, signal } = options;
+    const {
+      dockerfile = 'Dockerfile',
+      t,
+      buildargs,
+      labels,
+      signal,
+      ref,
+    } = options;
     const method = 'POST';
     const path = '/build';
     // Never `pull`: it makes BuildKit resolve each base from the registry, and
@@ -285,6 +299,7 @@ export class Images {
         data: buildContextBody(context, dockerfile, this.#clock),
       },
       signal,
+      ref,
     });
     return readBuildProgress(progress, { method, path });
   }
@@ -292,13 +307,14 @@ export class Images {
   /** Resolves for 404. A 409 is an ImageInUseError: a container uses the image, or, by ID, several names refer to it. */
   async remove(
     reference: string,
-    options: CancelOptions & { force?: boolean; noprune?: boolean } = {},
+    options: RequestOptions & { force?: boolean; noprune?: boolean } = {},
   ): Promise<void> {
     const method = 'DELETE';
     const path = `/images/${encodeURIComponent(reference)}`;
     const response = await this.#client.exchange(method, path, {
       query: { force: options.force, noprune: options.noprune },
       signal: options.signal,
+      ref: options.ref,
     });
     if (isSuccess(response) || response.status === 404) return;
     const error = this.#client.error(response, method, path);
@@ -312,7 +328,7 @@ export class Images {
 
   /** Deletes the images that no container uses and that `filters` selects. */
   async prune(
-    options: CancelOptions & { filters?: Filters } = {},
+    options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.ImagePruneResponse> {
     // The engine answers null when it deleted nothing, though its reference says an array (API 1.56).
     const { ImagesDeleted, SpaceReclaimed } = await this.#client.json<{
@@ -321,6 +337,7 @@ export class Images {
     }>('POST', '/images/prune', {
       query: { filters: options.filters },
       signal: options.signal,
+      ref: options.ref,
     });
     return { ImagesDeleted: ImagesDeleted ?? [], SpaceReclaimed };
   }

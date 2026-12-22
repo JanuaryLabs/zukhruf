@@ -150,6 +150,8 @@ export interface HostConfig {
   Dns?: string[];
   /** `none`, `private`, `shareable`, `container:<name|id>` or `host`. */
   IpcMode?: string;
+  /** `container:<name|id>` for the process namespace of another container, or `host`. */
+  PidMode?: string;
   CpuShares?: number;
   Privileged?: boolean;
   ReadonlyRootfs?: boolean;
@@ -240,6 +242,8 @@ export interface ContainerInspectResponse {
   Image?: string;
   Name?: string;
   RestartCount?: number;
+  /** The execs of the container that did not end, also one that never started; null for none. The engine keeps them in memory, so its restart forgets them. */
+  ExecIDs?: string[] | null;
   Platform?: string;
   HostConfig?: HostConfig;
   Mounts?: MountPoint[];

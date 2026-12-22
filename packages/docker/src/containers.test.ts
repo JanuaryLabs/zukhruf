@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createConnection, createServer } from 'node:net';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 
 import {
   BindSourceNotFoundError,
@@ -254,6 +255,56 @@ describe('a removal that is already in progress', () => {
     // Assert
     await assert.rejects(removing, (error: unknown) => error === reason);
   });
+});
+
+describe('container.attach() during a removal', () => {
+  void test.each(['removing', 'dead'] as const, (state) =>
+    test(`of a container that is ${state} rejects with ContainerNotFoundError, as start() does`, async () => {
+      // Arrange
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-test-',
+      );
+      await using engine = await fakeEngine({
+        directory: scratch.path,
+        apiVersion: '1.51',
+        answer: (request, response) => {
+          const refused = request.method === 'POST';
+          response.writeHead(refused ? 409 : 200, {
+            'Content-Type': 'application/json',
+          });
+          response.end(
+            JSON.stringify(
+              refused
+                ? { message: 'container is marked for removal' }
+                : { Id: 'c1', State: { Status: state } },
+            ),
+          );
+        },
+      });
+      await using docker = await Docker.connect({
+        clock: globalThis,
+        host: engine.host,
+      });
+      const container = await docker.containers.find('c1');
+      assert.ok(container);
+
+      // Act
+      const failures = await Promise.all(
+        [container.attach({ stdin: true }), container.start()].map((call) =>
+          call.then(
+            () => undefined,
+            (error: unknown) => error,
+          ),
+        ),
+      );
+
+      // Assert
+      for (const failure of failures) {
+        assert.ok(failure instanceof ContainerNotFoundError);
+        assert.equal(failure.container, 'c1');
+      }
+    }),
+  );
 });
 
 describe('containers.createOrGet()', () => {

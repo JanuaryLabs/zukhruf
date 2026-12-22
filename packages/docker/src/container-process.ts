@@ -5,7 +5,7 @@ import type * as EngineApi from './engine-api.ts';
 import type { HijackedConnection } from './engine-client.ts';
 import { DockerError, IncompleteOutputError } from './errors.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
-import type { CancelOptions } from './options.ts';
+import type { RequestOptions } from './options.ts';
 import { type ExecResult, readOutput } from './output.ts';
 
 export interface ContainerProcessOptions {
@@ -242,7 +242,7 @@ export class ContainerProcess implements AsyncIterable<OutputChunk> {
 /** The options of an exec process: the options of a container process, the ID of the exec and its inspect. */
 export interface ExecProcessOptions extends ContainerProcessOptions {
   id: string;
-  inspect: (options: CancelOptions) => Promise<EngineApi.ExecInspectResponse>;
+  inspect: (options: RequestOptions) => Promise<EngineApi.ExecInspectResponse>;
 }
 
 /**
@@ -269,7 +269,7 @@ export class ExecProcess extends ContainerProcess {
    * container rejects with ContainerNotFoundError.
    */
   async inspect(
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<EngineApi.ExecInspectResponse> {
     return this.#inspect(options);
   }

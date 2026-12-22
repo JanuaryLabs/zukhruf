@@ -8,7 +8,7 @@ import {
   VolumeInUseError,
   VolumeNotFoundError,
 } from './errors.ts';
-import type { CancelOptions, Filters } from './options.ts';
+import type { Filters, RequestOptions } from './options.ts';
 
 /**
  * The creation label. The engine answers a create with a taken name with the
@@ -31,10 +31,13 @@ export class Volume {
     return `/volumes/${encodeURIComponent(this.name)}`;
   }
 
-  async inspect(options: CancelOptions = {}): Promise<EngineApi.Volume> {
+  async inspect(options: RequestOptions = {}): Promise<EngineApi.Volume> {
     const method = 'GET';
     const path = this.#path;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (isSuccess(response)) return parseBody<EngineApi.Volume>(response);
     const error = this.#client.error(response, method, path);
     if (response.status === 404) {
@@ -47,13 +50,14 @@ export class Volume {
 
   /** Resolves for 404. Rejects with VolumeInUseError while a container uses the volume. */
   async remove(
-    options: CancelOptions & { force?: boolean } = {},
+    options: RequestOptions & { force?: boolean } = {},
   ): Promise<void> {
     const method = 'DELETE';
     const path = this.#path;
     const response = await this.#client.exchange(method, path, {
       query: { force: options.force },
       signal: options.signal,
+      ref: options.ref,
     });
     if (isSuccess(response) || response.status === 404) return;
     const error = this.#client.error(response, method, path);
@@ -89,7 +93,7 @@ export class Volumes {
    */
   async create(
     body: EngineApi.VolumeCreateRequest = {},
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<OwnedVolume> {
     const { created, name, status } = await this.#create(body, options);
     if (created) return new OwnedVolume(this.#client, name);
@@ -104,7 +108,7 @@ export class Volumes {
   /** Creates the volume, or gives the one that has the name. The volume that exists wins. */
   async createOrGet(
     body: EngineApi.VolumeCreateRequest & { Name: string },
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Created<'volume', OwnedVolume, Volume>> {
     const { created, name } = await this.#create(body, options);
     return created
@@ -115,23 +119,30 @@ export class Volumes {
   /** One inspect: a handle, or undefined for 404. */
   async find(
     name: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Volume | undefined> {
     const method = 'GET';
     const path = `/volumes/${encodeURIComponent(name)}`;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
     return new Volume(this.#client, parseBody<EngineApi.Volume>(response).Name);
   }
 
   async list(
-    options: CancelOptions & { filters?: Filters } = {},
+    options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.Volume[]> {
     const { Volumes } = await this.#client.json<EngineApi.VolumeListResponse>(
       'GET',
       '/volumes',
-      { query: { filters: options.filters }, signal: options.signal },
+      {
+        query: { filters: options.filters },
+        signal: options.signal,
+        ref: options.ref,
+      },
     );
     return Volumes ?? [];
   }
@@ -139,7 +150,7 @@ export class Volumes {
   /** Sends the create with a new creation label. The label of the answer tells whether this call created the volume. */
   async #create(
     body: EngineApi.VolumeCreateRequest,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<{ created: boolean; name: string; status: number }> {
     const creation = randomUUID();
     const method = 'POST';
@@ -147,6 +158,7 @@ export class Volumes {
     const response = await this.#client.exchange(method, path, {
       body: { ...body, Labels: { ...body.Labels, [CREATION_LABEL]: creation } },
       signal: options.signal,
+      ref: options.ref,
     });
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
     const volume = parseBody<EngineApi.Volume>(response);

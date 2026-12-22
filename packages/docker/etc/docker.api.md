@@ -9,7 +9,7 @@ import { Duplex } from 'node:stream';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
-import { RequestOptions } from 'node:http';
+import { RequestOptions as RequestOptions_2 } from 'node:http';
 import { WallClock } from '@zukhruf/async';
 
 // @public
@@ -99,67 +99,65 @@ export type ConnectOptions = CancelOptions & {
 export class Container {
     // Warning: (ae-forgotten-export) The symbol "EngineClient" needs to be exported by the entry point index.d.ts
     constructor(client: EngineClient, id: string, clock: WallClock);
-    attach(options?: CancelOptions & {
+    attach(options?: RequestOptions & {
         stdin?: boolean;
-        ref?: boolean;
     }): Promise<ContainerProcess>;
-    commit(options?: CancelOptions & {
+    commit(options?: RequestOptions & {
         reference?: string;
         comment?: string;
         changes?: string[];
         pause?: boolean;
     }): Promise<EngineApi_2.ImageID>;
-    exec(body: EngineApi_2.ExecConfig, options?: CancelOptions & {
+    exec(body: EngineApi_2.ExecConfig, options?: RequestOptions & {
         stdin?: string | Uint8Array;
     }): Promise<ExecResult>;
-    followLogs(options?: CancelOptions & LogQuery): AsyncIterable<OutputChunk>;
-    getArchive(path: string, options?: CancelOptions): Promise<ReadableStream<Uint8Array>>;
+    followLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
+    getArchive(path: string, options?: RequestOptions): Promise<ReadableStream<Uint8Array>>;
     // (undocumented)
     readonly id: string;
     // Warning: (ae-forgotten-export) The symbol "EngineApi_2" needs to be exported by the entry point index.d.ts
     //
     // (undocumented)
-    inspect(options?: CancelOptions): Promise<EngineApi_2.ContainerInspectResponse>;
-    kill(processSignal?: string, options?: CancelOptions): Promise<void>;
-    logs(options?: CancelOptions & LogQuery): Promise<Output>;
+    inspect(options?: RequestOptions): Promise<EngineApi_2.ContainerInspectResponse>;
+    kill(processSignal?: string, options?: RequestOptions): Promise<void>;
+    logs(options?: RequestOptions & LogQuery): Promise<Output>;
     // (undocumented)
-    pause(options?: CancelOptions): Promise<void>;
-    port(containerPort: number, protocol?: 'tcp' | 'udp', options?: CancelOptions): Promise<{
+    pause(options?: RequestOptions): Promise<void>;
+    port(containerPort: number, protocol?: 'tcp' | 'udp', options?: RequestOptions): Promise<{
         host: string;
         port: number;
     } | undefined>;
-    putArchive(directory: string, archive: ReadableStream<Uint8Array> | Uint8Array, options?: CancelOptions & {
+    putArchive(directory: string, archive: ReadableStream<Uint8Array> | Uint8Array, options?: RequestOptions & {
         copyUIDGID?: boolean;
         noOverwriteDirNonDir?: boolean;
     }): Promise<void>;
-    readFile(path: string, options?: CancelOptions): Promise<Uint8Array>;
-    remove(options?: CancelOptions & {
+    readFile(path: string, options?: RequestOptions): Promise<Uint8Array>;
+    remove(options?: RequestOptions & {
         force?: boolean;
         v?: boolean;
     }): Promise<void>;
-    rename(name: string, options?: CancelOptions): Promise<void>;
+    rename(name: string, options?: RequestOptions): Promise<void>;
     // (undocumented)
-    restart(options?: CancelOptions & {
+    restart(options?: RequestOptions & {
         t?: number;
     }): Promise<void>;
-    spawn(body: EngineApi_2.ExecConfig, options?: CancelOptions & {
+    spawn(body: EngineApi_2.ExecConfig, options?: RequestOptions & {
         stdin?: boolean;
-        ref?: boolean;
     }): Promise<ExecProcess>;
-    start(options?: CancelOptions): Promise<void>;
-    stat(path: string, options?: CancelOptions): Promise<EngineApi_2.ContainerPathStat | undefined>;
-    stop(options?: CancelOptions & {
+    start(options?: RequestOptions): Promise<void>;
+    stat(path: string, options?: RequestOptions): Promise<EngineApi_2.ContainerPathStat | undefined>;
+    stop(options?: RequestOptions & {
         t?: number;
     }): Promise<void>;
     // (undocumented)
-    unpause(options?: CancelOptions): Promise<void>;
+    unpause(options?: RequestOptions): Promise<void>;
     // (undocumented)
-    wait(options?: CancelOptions & {
+    wait(options?: RequestOptions & {
         condition?: 'not-running' | 'next-exit' | 'removed';
     }): Promise<EngineApi_2.ContainerWaitResponse>;
-    writeFiles(files: ContainerFile[], options?: CancelOptions): Promise<void>;
+    writeFiles(files: ContainerFile[], options?: RequestOptions): Promise<void>;
     // (undocumented)
-    writeFiles(files: ContainerUserFile[], options: CancelOptions & {
+    writeFiles(files: ContainerUserFile[], options: RequestOptions & {
         copyUIDGID: true;
     }): Promise<void>;
 }
@@ -254,6 +252,7 @@ interface ContainerInspectResponse {
     Config?: ContainerConfig;
     // (undocumented)
     Created?: string;
+    ExecIDs?: string[] | null;
     // (undocumented)
     HostConfig?: HostConfig;
     // (undocumented)
@@ -328,22 +327,22 @@ export class ContainerRunningError extends DockerEngineError {
 export class Containers {
     constructor(client: EngineClient, images: Images, clock: WallClock);
     // (undocumented)
-    create(body: EngineApi_2.ContainerCreateRequest, options?: CancelOptions & {
+    create(body: EngineApi_2.ContainerCreateRequest, options?: RequestOptions & {
         name?: string;
         platform?: string;
     }): Promise<OwnedContainer>;
-    createOrGet(body: EngineApi_2.ContainerCreateRequest, options: CancelOptions & {
+    createOrGet(body: EngineApi_2.ContainerCreateRequest, options: RequestOptions & {
         name: string;
         platform?: string;
     }): Promise<Created<'container', OwnedContainer, Container>>;
-    find(nameOrId: string, options?: CancelOptions): Promise<Container | undefined>;
-    inspect(nameOrId: string, options?: CancelOptions): Promise<EngineApi_2.ContainerInspectResponse | undefined>;
+    find(nameOrId: string, options?: RequestOptions): Promise<Container | undefined>;
+    inspect(nameOrId: string, options?: RequestOptions): Promise<EngineApi_2.ContainerInspectResponse | undefined>;
     // (undocumented)
-    list(options?: CancelOptions & {
+    list(options?: RequestOptions & {
         all?: boolean;
         filters?: Filters;
     }): Promise<EngineApi_2.ContainerSummary[]>;
-    run(body: EngineApi_2.ContainerCreateRequest, options?: CancelOptions & {
+    run(body: EngineApi_2.ContainerCreateRequest, options?: RequestOptions & {
         name?: string;
         platform?: string;
     }): Promise<ExecResult>;
@@ -483,7 +482,7 @@ export class Docker implements AsyncDisposable {
     static contexts(options?: {
         environment?: Environment;
     }): Promise<DockerContext[]>;
-    events(options?: CancelOptions & {
+    events(options?: RequestOptions & {
         since?: number;
         filters?: Filters;
     }): AsyncIterable<EngineApi_2.EventMessage>;
@@ -492,12 +491,12 @@ export class Docker implements AsyncDisposable {
     // (undocumented)
     readonly images: Images;
     // (undocumented)
-    info(options?: CancelOptions): Promise<EngineApi_2.SystemInfo>;
+    info(options?: RequestOptions): Promise<EngineApi_2.SystemInfo>;
     // (undocumented)
     readonly networks: Networks;
     // (undocumented)
     readonly volumes: Volumes;
-    watch(options?: CancelOptions & {
+    watch(options?: RequestOptions & {
         since?: number;
         filters?: Filters;
     }): Promise<Readable>;
@@ -662,7 +661,7 @@ export class ExecProcess extends ContainerProcess {
     // Warning: (ae-forgotten-export) The symbol "ExecProcessOptions" needs to be exported by the entry point index.d.ts
     constructor(connection: HijackedConnection, options: ExecProcessOptions);
     readonly id: string;
-    inspect(options?: CancelOptions): Promise<EngineApi_2.ExecInspectResponse>;
+    inspect(options?: RequestOptions): Promise<EngineApi_2.ExecInspectResponse>;
 }
 
 // @public (undocumented)
@@ -712,6 +711,7 @@ interface HostConfig {
     NanoCpus?: number;
     // (undocumented)
     NetworkMode?: string;
+    PidMode?: string;
     // (undocumented)
     PidsLimit?: number;
     // (undocumented)
@@ -803,7 +803,7 @@ interface ImagePruneResponse {
 // @public
 export class Images {
     constructor(client: EngineClient, clock: WallClock);
-    build(context: BuildContext, options?: CancelOptions & {
+    build(context: BuildContext, options?: RequestOptions & {
         dockerfile?: string;
         t?: string | string[];
         buildargs?: Record<string, string>;
@@ -812,35 +812,35 @@ export class Images {
         target?: string;
         nocache?: boolean;
     }): Promise<EngineApi_2.ImageID>;
-    inspect(reference: string, options?: CancelOptions & {
+    inspect(reference: string, options?: RequestOptions & {
         platform?: EngineApi_2.OCIPlatform;
     }): Promise<EngineApi_2.ImageInspect | undefined>;
     // (undocumented)
-    list(options?: CancelOptions & {
+    list(options?: RequestOptions & {
         all?: boolean;
         filters?: Filters;
     }): Promise<EngineApi_2.ImageSummary[]>;
-    load(archive: ReadableStream<Uint8Array> | Uint8Array, options?: CancelOptions & {
+    load(archive: ReadableStream<Uint8Array> | Uint8Array, options?: RequestOptions & {
         platform?: PlatformOption;
     }): Promise<void>;
-    prune(options?: CancelOptions & {
+    prune(options?: RequestOptions & {
         filters?: Filters;
     }): Promise<EngineApi_2.ImagePruneResponse>;
-    pull(reference: string, options?: CancelOptions & {
+    pull(reference: string, options?: RequestOptions & {
         platform?: string;
         auth?: EngineApi_2.AuthConfig;
     }): Promise<void>;
-    push(reference: string, options: CancelOptions & {
+    push(reference: string, options: RequestOptions & {
         auth: EngineApi_2.AuthConfig;
     }): Promise<void>;
-    remove(reference: string, options?: CancelOptions & {
+    remove(reference: string, options?: RequestOptions & {
         force?: boolean;
         noprune?: boolean;
     }): Promise<void>;
-    save(references: string[], options?: CancelOptions & {
+    save(references: string[], options?: RequestOptions & {
         platform?: PlatformOption;
     }): Promise<ReadableStream<Uint8Array>>;
-    tag(reference: string, target: string, options?: CancelOptions): Promise<void>;
+    tag(reference: string, target: string, options?: RequestOptions): Promise<void>;
 }
 
 // @public
@@ -959,16 +959,16 @@ export class NameConflictError extends DockerEngineError {
 export class Network {
     constructor(client: EngineClient, id: string);
     // (undocumented)
-    connect(container: Container, endpoint?: EngineApi_2.NetworkConnectRequest['EndpointConfig'], options?: CancelOptions): Promise<void>;
+    connect(container: Container, endpoint?: EngineApi_2.NetworkConnectRequest['EndpointConfig'], options?: RequestOptions): Promise<void>;
     // (undocumented)
-    disconnect(container: Container, options?: CancelOptions & {
+    disconnect(container: Container, options?: RequestOptions & {
         force?: boolean;
     }): Promise<void>;
     // (undocumented)
     readonly id: string;
     // (undocumented)
-    inspect(options?: CancelOptions): Promise<EngineApi_2.NetworkInspect>;
-    remove(options?: CancelOptions): Promise<void>;
+    inspect(options?: RequestOptions): Promise<EngineApi_2.NetworkInspect>;
+    remove(options?: RequestOptions): Promise<void>;
 }
 
 // @public
@@ -1052,14 +1052,14 @@ interface NetworkPruneResponse {
 // @public
 export class Networks {
     constructor(client: EngineClient);
-    create(body: EngineApi_2.NetworkCreateRequest, options?: CancelOptions): Promise<OwnedNetwork>;
-    createOrGet(body: EngineApi_2.NetworkCreateRequest, options?: CancelOptions): Promise<Created<'network', OwnedNetwork, Network>>;
-    find(nameOrId: string, options?: CancelOptions): Promise<Network | undefined>;
+    create(body: EngineApi_2.NetworkCreateRequest, options?: RequestOptions): Promise<OwnedNetwork>;
+    createOrGet(body: EngineApi_2.NetworkCreateRequest, options?: RequestOptions): Promise<Created<'network', OwnedNetwork, Network>>;
+    find(nameOrId: string, options?: RequestOptions): Promise<Network | undefined>;
     // (undocumented)
-    list(options?: CancelOptions & {
+    list(options?: RequestOptions & {
         filters?: Filters;
     }): Promise<EngineApi_2.NetworkSummary[]>;
-    prune(options?: CancelOptions & {
+    prune(options?: RequestOptions & {
         filters?: Filters;
     }): Promise<EngineApi_2.NetworkPruneResponse>;
 }
@@ -1187,6 +1187,11 @@ export class ReadOnlyPathError extends DockerEngineError {
 }
 
 // @public
+export interface RequestOptions extends CancelOptions {
+    ref?: boolean;
+}
+
+// @public
 export interface SshHost {
     // (undocumented)
     destination: string;
@@ -1267,10 +1272,10 @@ export class UnsupportedHostError extends DockerError {
 export class Volume {
     constructor(client: EngineClient, name: string);
     // (undocumented)
-    inspect(options?: CancelOptions): Promise<EngineApi_2.Volume>;
+    inspect(options?: RequestOptions): Promise<EngineApi_2.Volume>;
     // (undocumented)
     readonly name: string;
-    remove(options?: CancelOptions & {
+    remove(options?: RequestOptions & {
         force?: boolean;
     }): Promise<void>;
 }
@@ -1337,20 +1342,20 @@ export class VolumeNotFoundError extends DockerEngineError {
 // @public
 export class Volumes {
     constructor(client: EngineClient);
-    create(body?: EngineApi_2.VolumeCreateRequest, options?: CancelOptions): Promise<OwnedVolume>;
+    create(body?: EngineApi_2.VolumeCreateRequest, options?: RequestOptions): Promise<OwnedVolume>;
     createOrGet(body: EngineApi_2.VolumeCreateRequest & {
         Name: string;
-    }, options?: CancelOptions): Promise<Created<'volume', OwnedVolume, Volume>>;
-    find(name: string, options?: CancelOptions): Promise<Volume | undefined>;
+    }, options?: RequestOptions): Promise<Created<'volume', OwnedVolume, Volume>>;
+    find(name: string, options?: RequestOptions): Promise<Volume | undefined>;
     // (undocumented)
-    list(options?: CancelOptions & {
+    list(options?: RequestOptions & {
         filters?: Filters;
     }): Promise<EngineApi_2.Volume[]>;
 }
 
 // Warnings were encountered during analysis:
 //
-// src/images.ts:217:32 - (ae-forgotten-export) The symbol "PlatformOption" needs to be exported by the entry point index.d.ts
+// src/images.ts:222:33 - (ae-forgotten-export) The symbol "PlatformOption" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

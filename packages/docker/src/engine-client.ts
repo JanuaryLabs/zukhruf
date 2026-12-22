@@ -32,8 +32,11 @@ export interface EngineRequestOptions {
     { type: string; data: Uint8Array | AsyncIterable<Uint8Array> } | undefined;
   headers?: Record<string, string> | undefined;
   signal?: AbortSignal | undefined;
-  /** With false, the connection of the request does not keep the process running. */
-  ref?: boolean | undefined;
+  /**
+   * With false, the request does not keep the process running, from its send to
+   * the end of its answer. Required, so that no call can drop the option of its caller.
+   */
+  ref: boolean | undefined;
 }
 
 export interface EngineResponse {
@@ -191,7 +194,7 @@ export class EngineClient {
   async request(
     method: string,
     path: string,
-    options: EngineRequestOptions = {},
+    options: EngineRequestOptions,
   ): Promise<EngineResponse> {
     const response = await this.exchange(method, path, options);
     if (!isSuccess(response)) throw this.error(response, method, path);
@@ -202,7 +205,7 @@ export class EngineClient {
   async json<T>(
     method: string,
     path: string,
-    options: EngineRequestOptions = {},
+    options: EngineRequestOptions,
   ): Promise<T> {
     return parseBody<T>(await this.request(method, path, options));
   }
@@ -211,7 +214,7 @@ export class EngineClient {
   async exchange(
     method: string,
     path: string,
-    options: EngineRequestOptions = {},
+    options: EngineRequestOptions,
   ): Promise<EngineResponse> {
     const { response } = await this.#open(method, path, options);
     return {
@@ -229,7 +232,7 @@ export class EngineClient {
   async stream(
     method: string,
     path: string,
-    options: EngineRequestOptions = {},
+    options: EngineRequestOptions,
   ): Promise<IncomingMessage> {
     const { response } = await this.#open(method, path, options);
     const status = response.statusCode ?? 0;
@@ -249,7 +252,7 @@ export class EngineClient {
   async hijack(
     method: string,
     path: string,
-    options: EngineRequestOptions = {},
+    options: EngineRequestOptions,
   ): Promise<HijackedConnection> {
     const { response, upgrade } = await this.#open(
       method,
@@ -276,6 +279,11 @@ export class EngineClient {
       head,
       endInput: () => transport.endInput(socket),
     };
+  }
+
+  /** Lets the process exit while the connection of an open stream or of a hijacked connection is open. */
+  unref(connection: Duplex): void {
+    this.#transport.unref(connection);
   }
 
   /** The DockerEngineError of an answer that is not 2xx. */
@@ -343,6 +351,10 @@ export class EngineClient {
     };
     const send = (sent: ClientRequest) => {
       request = sent;
+      if (ref === false) {
+        // The agent refs a kept connection before this event, so the unref holds on a new and on a kept one (ADR 0021).
+        sent.on('socket', (socket) => this.#transport.unref(socket));
+      }
       sent.on('error', (error) => {
         // Node's keep-alive race: the engine closed an idle connection as the agent gave it to this request. The request goes once more, on a new connection, which is never a kept one (ADR 0020).
         if (
@@ -364,7 +376,6 @@ export class EngineClient {
         );
       });
       sent.on('response', (response) => {
-        if (ref === false) this.#transport.unref(response.socket);
         responses.push(response);
         response.once('close', release);
         resolve({ response });
@@ -372,7 +383,6 @@ export class EngineClient {
       if (upgrades) {
         // The caller owns the socket after the upgrade, and its signal too.
         sent.on('upgrade', (response, socket, head) => {
-          if (ref === false) this.#transport.unref(socket);
           release();
           resolve({ response, upgrade: { socket, head } });
         });

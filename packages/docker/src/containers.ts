@@ -34,7 +34,7 @@ import {
 } from './errors.ts';
 import { type Images, splitReference } from './images.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
-import type { CancelOptions, Filters } from './options.ts';
+import type { Filters, RequestOptions } from './options.ts';
 import { type ExecResult, type Output, readOutput } from './output.ts';
 
 /** A file or a directory for writeFiles(). It belongs to uid:gid, or to 0:0. */
@@ -232,6 +232,129 @@ function networksOf(container: EngineApi.ContainerInspectResponse): string[] {
   return [...networks];
 }
 
+/** A DockerEngineError with 404 as a ContainerNotFoundError; each other error as it is. */
+function notFoundOr(
+  id: string,
+  error: unknown,
+  method: string,
+  path: string,
+): unknown {
+  if (!(error instanceof DockerEngineError) || error.status !== 404) {
+    return error;
+  }
+  return new ContainerNotFoundError(
+    error.message,
+    { status: 404, request: { method, path } },
+    id,
+    { cause: error },
+  );
+}
+
+/** The states of a container that the engine removes, so it never runs again. A start and an attach call it not found. */
+const REMOVED: ReadonlySet<string> = new Set(['removing', 'dead']);
+
+function removed(
+  { id }: Container,
+  state: string,
+  request: { method: string; path: string },
+  cause?: DockerEngineError,
+): ContainerNotFoundError {
+  return new ContainerNotFoundError(
+    `The container ${id} is ${state}.`,
+    { status: cause?.status, request },
+    id,
+    { cause },
+  );
+}
+
+/** The ContainerNotRunningError of a 409, or of a 404 of an exec start, with the state of an inspect. */
+async function notRunning(
+  container: Container,
+  error: DockerEngineError,
+  options: RequestOptions,
+): Promise<ContainerNotRunningError> {
+  const state = (await container.inspect(options)).State?.Status ?? '';
+  return new ContainerNotRunningError(
+    error.message,
+    { status: error.status, request: error.request },
+    container.id,
+    state,
+    { cause: error },
+  );
+}
+
+/**
+ * The attach of `attach()` and of `run()`. `starting` has the `ref` of the
+ * requests until the attach stands, and `options` the one after it.
+ */
+async function attachTo(
+  client: EngineClient,
+  container: Container,
+  options: RequestOptions & { stdin?: boolean },
+  starting: RequestOptions,
+): Promise<ContainerProcess> {
+  const { signal } = options;
+  const containerPath = `/containers/${encodeURIComponent(container.id)}`;
+  const stdin = options.stdin === true;
+  const method = 'POST';
+  const path = `${containerPath}/attach`;
+  const { State, Config } = await container.inspect(starting);
+  const state = State?.Status ?? '';
+  if (REMOVED.has(state)) throw removed(container, state, { method, path });
+  if (state !== 'created' && state !== 'running') {
+    throw new ContainerNotRunningError(
+      `The container ${container.id} is ${state}.`,
+      { status: undefined, request: { method, path } },
+      container.id,
+      state,
+    );
+  }
+  // The engine sends the headers of a wait when the wait is in place, so a
+  // start() after attach() resolves cannot pass before it.
+  const waiting = await client
+    .stream('POST', `${containerPath}/wait`, {
+      query: { condition: state === 'created' ? 'next-exit' : 'not-running' },
+      signal,
+      ref: starting.ref,
+    })
+    .catch((error: unknown) => {
+      throw notFoundOr(container.id, error, 'POST', `${containerPath}/wait`);
+    });
+  if (options.ref === false) client.unref(waiting.socket);
+  const connection = await client
+    .hijack(method, path, {
+      query: { stream: 1, stdout: 1, stderr: 1, stdin: stdin ? 1 : 0 },
+      signal,
+      ref: starting.ref,
+    })
+    .catch(async (error: unknown) => {
+      waiting.destroy();
+      if (error instanceof DockerEngineError && error.status === 409) {
+        const stopped = await notRunning(container, error, starting);
+        throw REMOVED.has(stopped.state)
+          ? removed(container, stopped.state, { method, path }, error)
+          : stopped;
+      }
+      throw notFoundOr(container.id, error, method, path);
+    });
+  if (options.ref === false) client.unref(connection.socket);
+  return new ContainerProcess(connection, {
+    stdin,
+    tty: Config?.Tty ?? false,
+    signal,
+    exitCode: async (outputEnded) => {
+      outputEnded.catch(() => waiting.destroy());
+      const chunks = await Array.fromAsync(waiting, (chunk) =>
+        Buffer.from(chunk),
+      );
+      const answer: EngineApi.ContainerWaitResponse = JSON.parse(
+        Buffer.concat(chunks).toString('utf8'),
+      );
+      return answer.StatusCode;
+    },
+  });
+}
+
 /** A container, by the ID that the engine gave it. It has no disposal. */
 export class Container {
   readonly id: string;
@@ -249,11 +372,14 @@ export class Container {
   }
 
   async inspect(
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<EngineApi.ContainerInspectResponse> {
     const method = 'GET';
     const path = `${this.#path}/json`;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     this.#throwUnless(response, method, path);
     return parseBody<EngineApi.ContainerInspectResponse>(response);
   }
@@ -267,19 +393,20 @@ export class Container {
    * answers a missing network with 500 ("Could not attach to network", probed
    * at API 1.51), so a 500 gets the same lookup.
    */
-  async start(options: CancelOptions = {}): Promise<void> {
-    const { signal } = options;
+  async start(options: RequestOptions = {}): Promise<void> {
+    const { signal, ref } = options;
     const method = 'POST';
     const path = `${this.#path}/start`;
-    const response = await this.#client.exchange(method, path, { signal });
+    const response = await this.#client.exchange(method, path, { signal, ref });
     if (response.status === 304 || isSuccess(response)) return;
     const error = this.#client.error(response, method, path);
-    if (response.status === 409) throw await this.#removedOr(error, signal);
+    if (response.status === 409) throw await this.#removedOr(error, options);
     if (response.status !== 404 && response.status !== 500) {
       throw bindSourceOr(error);
     }
     const inspect = await this.#client.exchange('GET', `${this.#path}/json`, {
       signal,
+      ref,
     });
     if (inspect.status === 404 && response.status === 404) {
       this.#throwUnless(response, method, path);
@@ -290,7 +417,7 @@ export class Container {
       const lookup = await this.#client.exchange(
         'GET',
         `/networks/${encodeURIComponent(network)}`,
-        { signal },
+        { signal, ref },
       );
       if (lookup.status === 404) {
         throw new NetworkNotFoundError(
@@ -305,34 +432,37 @@ export class Container {
   }
 
   /** Resolves for 304 (already stopped). t: seconds before the engine kills the main process. */
-  async stop(options: CancelOptions & { t?: number } = {}): Promise<void> {
+  async stop(options: RequestOptions & { t?: number } = {}): Promise<void> {
     const method = 'POST';
     const path = `${this.#path}/stop`;
     const response = await this.#client.exchange(method, path, {
       query: { t: options.t },
       signal: options.signal,
+      ref: options.ref,
     });
     if (response.status === 304) return;
     this.#throwUnless(response, method, path);
   }
 
-  async restart(options: CancelOptions & { t?: number } = {}): Promise<void> {
+  async restart(options: RequestOptions & { t?: number } = {}): Promise<void> {
     await this.#post('restart', { t: options.t }, options);
   }
 
   /** A 409 means that the container does not run: an inspect gives its state. */
   async kill(
     processSignal = 'SIGKILL',
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<void> {
     const method = 'POST';
     const path = `${this.#path}/kill`;
     const response = await this.#client.exchange(method, path, {
       query: { signal: processSignal },
       signal: options.signal,
+      ref: options.ref,
     });
     if (response.status === 409) {
-      throw await this.#notRunning(
+      throw await notRunning(
+        this,
         this.#client.error(response, method, path),
         options,
       );
@@ -340,21 +470,22 @@ export class Container {
     this.#throwUnless(response, method, path);
   }
 
-  async pause(options: CancelOptions = {}): Promise<void> {
+  async pause(options: RequestOptions = {}): Promise<void> {
     await this.#post('pause', {}, options);
   }
 
-  async unpause(options: CancelOptions = {}): Promise<void> {
+  async unpause(options: RequestOptions = {}): Promise<void> {
     await this.#post('unpause', {}, options);
   }
 
   /** The engine gives a name to one container at a time: a taken name is a NameConflictError, and this container keeps its own. */
-  async rename(name: string, options: CancelOptions = {}): Promise<void> {
+  async rename(name: string, options: RequestOptions = {}): Promise<void> {
     const method = 'POST';
     const path = `${this.#path}/rename`;
     const response = await this.#client.exchange(method, path, {
       query: { name },
       signal: options.signal,
+      ref: options.ref,
     });
     if (response.status === 409) {
       const error = this.#client.error(response, method, path);
@@ -370,7 +501,7 @@ export class Container {
   }
 
   async wait(
-    options: CancelOptions & {
+    options: RequestOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';
     } = {},
   ): Promise<EngineApi.ContainerWaitResponse> {
@@ -379,6 +510,7 @@ export class Container {
     const response = await this.#client.exchange(method, path, {
       query: { condition: options.condition },
       signal: options.signal,
+      ref: options.ref,
     });
     this.#throwUnless(response, method, path);
     return parseBody<EngineApi.ContainerWaitResponse>(response);
@@ -393,14 +525,14 @@ export class Container {
    * commit unless it is false. Images have no owner, so the caller removes it.
    */
   async commit(
-    options: CancelOptions & {
+    options: RequestOptions & {
       reference?: string;
       comment?: string;
       changes?: string[];
       pause?: boolean;
     } = {},
   ): Promise<EngineApi.ImageID> {
-    const { reference, comment, changes, pause, signal } = options;
+    const { reference, comment, changes, pause, signal, ref } = options;
     const { repository, tag } =
       reference === undefined
         ? { repository: undefined, tag: undefined }
@@ -417,6 +549,7 @@ export class Container {
         pause,
       },
       signal,
+      ref,
     });
     this.#throwUnless(response, method, path);
     const { Id } = parseBody<{ Id: string }>(response);
@@ -434,20 +567,22 @@ export class Container {
    * removal, so with `force` the state alone does not tell: it waits.
    */
   async remove(
-    options: CancelOptions & { force?: boolean; v?: boolean } = {},
+    options: RequestOptions & { force?: boolean; v?: boolean } = {},
   ): Promise<void> {
-    const { force, signal } = options;
+    const { force, signal, ref = true } = options;
     const method = 'DELETE';
     const path = this.#path;
     const response = await this.#client.exchange(method, path, {
       query: { force, v: options.v },
       signal,
+      ref,
     });
     if (isSuccess(response) || response.status === 404) return;
     const error = this.#client.error(response, method, path);
     if (response.status !== 409) throw error;
     const inspect = await this.#client.exchange('GET', `${path}/json`, {
       signal,
+      ref,
     });
     if (inspect.status === 404) return;
     const state = parseBody<EngineApi.ContainerInspectResponse>(inspect).State;
@@ -468,6 +603,7 @@ export class Container {
       async () => {
         const current = await this.#client.exchange('GET', `${path}/json`, {
           signal,
+          ref,
         });
         if (current.status === 404) return true;
         if (!isSuccess(current)) {
@@ -480,12 +616,13 @@ export class Container {
         const again = await this.#client.exchange(method, path, {
           query: { force: true, v: options.v },
           signal,
+          ref,
         });
         if (isSuccess(again) || again.status === 404) return true;
         if (again.status === 409) return undefined;
         throw this.#client.error(again, method, path);
       },
-      { interval: REMOVAL_POLL_MS, signal, clock: this.#clock },
+      { interval: REMOVAL_POLL_MS, signal, clock: this.#clock, ref },
     );
   }
 
@@ -493,7 +630,7 @@ export class Container {
   async port(
     containerPort: number,
     protocol: 'tcp' | 'udp' = 'tcp',
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<{ host: string; port: number } | undefined> {
     const { NetworkSettings } = await this.inspect(options);
     const bindings = (
@@ -509,24 +646,23 @@ export class Container {
   }
 
   /** The logs until now. */
-  async logs(options: CancelOptions & LogQuery = {}): Promise<Output> {
+  async logs(options: RequestOptions & LogQuery = {}): Promise<Output> {
     return readOutput(this.#logs(false, options));
   }
 
   /** The logs as the container writes them. The iteration ends when the container stops. */
   followLogs(
-    options: CancelOptions & LogQuery = {},
+    options: RequestOptions & LogQuery = {},
   ): AsyncIterable<OutputChunk> {
     return this.#logs(true, options);
   }
 
   async *#logs(
     follow: boolean,
-    options: CancelOptions & LogQuery,
+    options: RequestOptions & LogQuery,
   ): AsyncGenerator<OutputChunk> {
-    const { tail, since, timestamps, ...cancel } = options;
-    const { signal } = cancel;
-    const tty = (await this.inspect(cancel)).Config?.Tty ?? false;
+    const { tail, since, timestamps, ...request } = options;
+    const tty = (await this.inspect(request)).Config?.Tty ?? false;
     const method = 'GET';
     const path = `${this.#path}/logs`;
     const response = await this.#client
@@ -539,10 +675,11 @@ export class Container {
           since,
           timestamps,
         },
-        signal,
+        signal: request.signal,
+        ref: request.ref,
       })
       .catch((error: unknown) => {
-        throw this.#notFoundOr(error, method, path);
+        throw notFoundOr(this.id, error, method, path);
       });
     yield* outputChunks(response, tty);
   }
@@ -550,13 +687,14 @@ export class Container {
   /** Runs a command in the container and reads its output to the end. stdin is sent, and then the input ends. */
   async exec(
     body: EngineApi.ExecConfig,
-    options: CancelOptions & { stdin?: string | Uint8Array } = {},
+    options: RequestOptions & { stdin?: string | Uint8Array } = {},
   ): Promise<ExecResult> {
     const { stdin } = options;
-    const process = await this.spawn(body, {
-      ...options,
-      stdin: stdin !== undefined,
-    });
+    const process = await this.#spawn(
+      body,
+      { ...options, stdin: stdin !== undefined },
+      options,
+    );
     const input = process.stdin;
     if (input === undefined || stdin === undefined) return process.collect();
     const bytes =
@@ -577,12 +715,22 @@ export class Container {
 
   /**
    * Runs a command in the container and gives its container process while it
-   * runs. With `ref: false`, the process of the command does not keep this
-   * process running, as `attach()` does not.
+   * runs. With `ref: false`, the process of the command and the inspects of
+   * its exit code do not keep this process running. The call itself does until
+   * it resolves, as `attach()` does.
    */
   async spawn(
     body: EngineApi.ExecConfig,
-    options: CancelOptions & { stdin?: boolean; ref?: boolean } = {},
+    options: RequestOptions & { stdin?: boolean } = {},
+  ): Promise<ExecProcess> {
+    return this.#spawn(body, options, { ...options, ref: true });
+  }
+
+  /** `starting` has the `ref` of the requests until the command runs, and `options` the one after it. */
+  async #spawn(
+    body: EngineApi.ExecConfig,
+    options: RequestOptions & { stdin?: boolean },
+    starting: RequestOptions,
   ): Promise<ExecProcess> {
     const { signal, ref } = options;
     const stdin = options.stdin === true;
@@ -596,11 +744,13 @@ export class Container {
         AttachStderr: true,
       },
       signal,
+      ref: starting.ref,
     });
     if (created.status === 409) {
-      throw await this.#notRunning(
+      throw await notRunning(
+        this,
         this.#client.error(created, method, path),
-        options,
+        starting,
       );
     }
     this.#throwUnless(created, method, path);
@@ -616,28 +766,32 @@ export class Container {
       .hijack('POST', `${exec}/start`, {
         body: { Detach: false, Tty: tty },
         signal,
-        ref,
+        ref: starting.ref,
       })
       .catch(async (error: unknown) => {
         if (
           error instanceof DockerEngineError &&
           (error.status === 409 || error.status === 404)
         ) {
-          throw await this.#notRunning(error, options);
+          throw await notRunning(this, error, starting);
         }
         throw error;
       });
+    if (ref === false) this.#client.unref(connection.socket);
     const inspectExec = async (
-      cancel: CancelOptions,
+      request: RequestOptions,
     ): Promise<EngineApi.ExecInspectResponse> => {
-      const response = await this.#client.exchange('GET', execState, cancel);
+      const response = await this.#client.exchange('GET', execState, {
+        ...request,
+        ref: request.ref,
+      });
       if (isSuccess(response)) {
         return parseBody<EngineApi.ExecInspectResponse>(response);
       }
       const error = this.#client.error(response, 'GET', execState);
       // The engine drops an exec with its container: an inspect of the
       // container rejects with ContainerNotFoundError when it is gone.
-      if (response.status === 404) await this.inspect(cancel);
+      if (response.status === 404) await this.inspect(request);
       throw error;
     };
     return new ExecProcess(connection, {
@@ -664,7 +818,7 @@ export class Container {
               state,
             );
           }
-          await delay(EXEC_EXIT_DELAY_MS, { clock: this.#clock, signal });
+          await delay(EXEC_EXIT_DELAY_MS, { clock: this.#clock, signal, ref });
         }
       },
     });
@@ -673,70 +827,18 @@ export class Container {
   /**
    * Attaches to the output of the container. For a created container, the
    * exit code is the code of its next exit, so attach before start(). For a
-   * running container, it is the code when the container stops. An exited or
-   * a paused container rejects with ContainerNotRunningError: Moby gives no
+   * running container, it is the code when the container stops. A container
+   * that the engine removes rejects with ContainerNotFoundError, as start()
+   * does. An exited or a paused container rejects with ContainerNotRunningError: Moby gives no
    * 409 for an attach to an exited container, so the state of an inspect
    * decides. With `ref: false`, the attach does not keep the process
-   * running, as an idle connection does not.
+   * running, as an idle connection does not. The call itself does until it
+   * resolves, so a process that only waits for its attach gets it (ADR 0021).
    */
   async attach(
-    options: CancelOptions & { stdin?: boolean; ref?: boolean } = {},
+    options: RequestOptions & { stdin?: boolean } = {},
   ): Promise<ContainerProcess> {
-    // Only the wait and the attach let the process exit; each inspect keeps it running.
-    const { ref, ...cancel } = options;
-    const { signal } = cancel;
-    const stdin = options.stdin === true;
-    const method = 'POST';
-    const path = `${this.#path}/attach`;
-    const { State, Config } = await this.inspect(cancel);
-    const state = State?.Status ?? '';
-    if (state !== 'created' && state !== 'running') {
-      throw new ContainerNotRunningError(
-        `The container ${this.id} is ${state}.`,
-        { status: undefined, request: { method, path } },
-        this.id,
-        state,
-      );
-    }
-    // The engine sends the headers of a wait when the wait is in place, so a
-    // start() after attach() resolves cannot pass before it.
-    const waiting = await this.#client
-      .stream('POST', `${this.#path}/wait`, {
-        query: { condition: state === 'created' ? 'next-exit' : 'not-running' },
-        signal,
-        ref,
-      })
-      .catch((error: unknown) => {
-        throw this.#notFoundOr(error, 'POST', `${this.#path}/wait`);
-      });
-    const connection = await this.#client
-      .hijack(method, path, {
-        query: { stream: 1, stdout: 1, stderr: 1, stdin: stdin ? 1 : 0 },
-        signal,
-        ref,
-      })
-      .catch(async (error: unknown) => {
-        waiting.destroy();
-        if (error instanceof DockerEngineError && error.status === 409) {
-          throw await this.#notRunning(error, cancel);
-        }
-        throw this.#notFoundOr(error, method, path);
-      });
-    return new ContainerProcess(connection, {
-      stdin,
-      tty: Config?.Tty ?? false,
-      signal,
-      exitCode: async (outputEnded) => {
-        outputEnded.catch(() => waiting.destroy());
-        const chunks = await Array.fromAsync(waiting, (chunk) =>
-          Buffer.from(chunk),
-        );
-        const answer: EngineApi.ContainerWaitResponse = JSON.parse(
-          Buffer.concat(chunks).toString('utf8'),
-        );
-        return answer.StatusCode;
-      },
-    });
+    return attachTo(this.#client, this, options, { ...options, ref: true });
   }
 
   /**
@@ -745,13 +847,14 @@ export class Container {
    */
   async stat(
     path: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<EngineApi.ContainerPathStat | undefined> {
     const method = 'HEAD';
     const requestPath = `${this.#path}/archive`;
     const response = await this.#client.exchange(method, requestPath, {
       query: { path },
       signal: options.signal,
+      ref: options.ref,
     });
     if (response.status === 404) return undefined;
     const stat = isSuccess(response) ? pathStat(response.headers) : undefined;
@@ -769,7 +872,7 @@ export class Container {
   /** The bytes of one regular file. A directory, a link and each other kind of entry reject with NotAFileError. */
   async readFile(
     path: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Uint8Array> {
     const method = 'GET';
     const requestPath = `${this.#path}/archive`;
@@ -820,14 +923,14 @@ export class Container {
    * (Config.User), and so does each directory that the write creates: the
    * archive lists it, because the engine creates an implied directory as root.
    */
-  writeFiles(files: ContainerFile[], options?: CancelOptions): Promise<void>;
+  writeFiles(files: ContainerFile[], options?: RequestOptions): Promise<void>;
   writeFiles(
     files: ContainerUserFile[],
-    options: CancelOptions & { copyUIDGID: true },
+    options: RequestOptions & { copyUIDGID: true },
   ): Promise<void>;
   async writeFiles(
     files: ContainerFile[],
-    options: CancelOptions & { copyUIDGID?: true } = {},
+    options: RequestOptions & { copyUIDGID?: true } = {},
   ): Promise<void> {
     if (files.length === 0) return;
     const mtime = new Date(this.#clock.Date.now());
@@ -900,7 +1003,7 @@ export class Container {
     entries: { path: string }[],
     root: string,
     exists: Map<string, boolean>,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<string[]> {
     for (const { path } of entries) {
       for (
@@ -922,7 +1025,7 @@ export class Container {
   /** The tar stream of a path in the container: a file, or a directory with its tree. */
   async getArchive(
     path: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<ReadableStream<Uint8Array>> {
     return ReadableStream.from(bytesOf(await this.#archive(path, options)));
   }
@@ -939,12 +1042,12 @@ export class Container {
   async putArchive(
     directory: string,
     archive: ReadableStream<Uint8Array> | Uint8Array,
-    options: CancelOptions & {
+    options: RequestOptions & {
       copyUIDGID?: boolean;
       noOverwriteDirNonDir?: boolean;
     } = {},
   ): Promise<void> {
-    const { signal } = options;
+    const { signal, ref } = options;
     const method = 'PUT';
     const requestPath = `${this.#path}/archive`;
     const response = await this.#client.exchange(method, requestPath, {
@@ -956,6 +1059,7 @@ export class Container {
       },
       content: { type: 'application/x-tar', data: archive },
       signal,
+      ref,
     });
     if (isSuccess(response)) return;
     const error = this.#client.error(response, method, requestPath);
@@ -966,6 +1070,7 @@ export class Container {
     if (response.status !== 400 && response.status !== 403) throw error;
     const inspect = await this.#client.exchange('GET', `${this.#path}/json`, {
       signal,
+      ref,
     });
     if (inspect.status === 404) {
       throw new ContainerNotFoundError(error.message, error, this.id, {
@@ -989,12 +1094,13 @@ export class Container {
   /** The answer of GET of the archive of a path, with 404 as ContainerNotFoundError or PathNotFoundError. */
   async #archive(
     path: string,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<IncomingMessage> {
     try {
       return await this.#client.stream('GET', `${this.#path}/archive`, {
         query: { path },
         signal: options.signal,
+        ref: options.ref,
       });
     } catch (error) {
       if (error instanceof DockerEngineError && error.status === 404) {
@@ -1008,10 +1114,11 @@ export class Container {
   async #fileNotFound(
     error: DockerEngineError,
     path: string,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<DockerEngineError> {
     const inspect = await this.#client.exchange('GET', `${this.#path}/json`, {
       signal: options.signal,
+      ref: options.ref,
     });
     if (inspect.status === 404) {
       return new ContainerNotFoundError(error.message, error, this.id, {
@@ -1021,19 +1128,6 @@ export class Container {
     return new PathNotFoundError(error.message, error, this.id, path, {
       cause: error,
     });
-  }
-
-  /** A DockerEngineError with 404 as a ContainerNotFoundError; each other error as it is. */
-  #notFoundOr(error: unknown, method: string, path: string): unknown {
-    if (!(error instanceof DockerEngineError) || error.status !== 404) {
-      return error;
-    }
-    return new ContainerNotFoundError(
-      error.message,
-      { status: 404, request: { method, path } },
-      this.id,
-      { cause: error },
-    );
   }
 
   /**
@@ -1046,47 +1140,34 @@ export class Container {
    */
   async #removedOr(
     error: DockerEngineError,
-    signal: AbortSignal | undefined,
+    options: RequestOptions,
   ): Promise<DockerEngineError> {
     const inspect = await this.#client.exchange('GET', `${this.#path}/json`, {
-      signal,
+      signal: options.signal,
+      ref: options.ref,
     });
     const status = isSuccess(inspect)
       ? parseBody<EngineApi.ContainerInspectResponse>(inspect).State?.Status
       : undefined;
     const gone =
-      inspect.status === 404 || status === 'removing' || status === 'dead';
+      inspect.status === 404 || (status !== undefined && REMOVED.has(status));
     if (!gone) return error;
     return new ContainerNotFoundError(error.message, error, this.id, {
       cause: error,
     });
   }
 
-  /** The ContainerNotRunningError of a 409, or of a 404 of an exec start, with the state of an inspect. */
-  async #notRunning(
-    error: DockerEngineError,
-    options: CancelOptions,
-  ): Promise<ContainerNotRunningError> {
-    const state = (await this.inspect(options)).State?.Status ?? '';
-    return new ContainerNotRunningError(
-      error.message,
-      { status: error.status, request: error.request },
-      this.id,
-      state,
-      { cause: error },
-    );
-  }
-
   async #post(
     action: string,
     query: Record<string, number | undefined>,
-    options: CancelOptions,
+    options: RequestOptions,
   ): Promise<void> {
     const method = 'POST';
     const path = `${this.#path}/${action}`;
     const response = await this.#client.exchange(method, path, {
       query,
       signal: options.signal,
+      ref: options.ref,
     });
     this.#throwUnless(response, method, path);
   }
@@ -1129,10 +1210,10 @@ export class Containers {
 
   async create(
     body: EngineApi.ContainerCreateRequest,
-    options: CancelOptions & { name?: string; platform?: string } = {},
+    options: RequestOptions & { name?: string; platform?: string } = {},
   ): Promise<OwnedContainer> {
-    const { name, platform, ...cancel } = options;
-    const { signal } = cancel;
+    const { name, platform, ...request } = options;
+    const { signal, ref } = request;
     const method = 'POST';
     const path = '/containers/create';
     for (let first = true; ; first = false) {
@@ -1140,6 +1221,7 @@ export class Containers {
         query: { name, platform },
         body,
         signal,
+        ref,
       });
       if (isSuccess(response)) {
         const { Id } = parseBody<EngineApi.ContainerCreateResponse>(response);
@@ -1153,7 +1235,7 @@ export class Containers {
         });
       }
       if (response.status === 404 && body.Image !== undefined) {
-        const image = await this.#images.inspect(body.Image, cancel);
+        const image = await this.#images.inspect(body.Image, request);
         if (image === undefined) {
           throw new ImageNotFoundError(error.message, answer, body.Image, {
             cause: error,
@@ -1176,7 +1258,7 @@ export class Containers {
    */
   async run(
     body: EngineApi.ContainerCreateRequest,
-    options: CancelOptions & { name?: string; platform?: string } = {},
+    options: RequestOptions & { name?: string; platform?: string } = {},
   ): Promise<ExecResult> {
     const container = await this.create(body, options);
     // The engine never ends the attach of a start that it refuses at its
@@ -1187,30 +1269,36 @@ export class Containers {
     // The run of docker/cli also ends its attach when the start fails
     // (https://github.com/docker/cli/blob/v29.0.0/cli/command/container/run.go#L198-L205).
     const attachment = new AbortController();
-    const { signal } = options;
+    const { signal, ref = true } = options;
     try {
-      const process = await container.attach({
-        ...options,
+      const attaching = {
+        ref,
         signal: AbortSignal.any(
           signal === undefined
             ? [attachment.signal]
             : [signal, attachment.signal],
         ),
-      });
+      };
+      const process = await attachTo(
+        this.#client,
+        container,
+        attaching,
+        attaching,
+      );
       await container.start(options);
       return await process.collect();
     } finally {
       attachment.abort();
-      await container.remove({ force: true, v: true });
+      await container.remove({ force: true, v: true, ref });
     }
   }
 
   /** Creates the container, or gives the one that has the name. The container that exists wins. */
   async createOrGet(
     body: EngineApi.ContainerCreateRequest,
-    options: CancelOptions & { name: string; platform?: string },
+    options: RequestOptions & { name: string; platform?: string },
   ): Promise<Created<'container', OwnedContainer, Container>> {
-    const { signal } = options;
+    const { signal, ref } = options;
     for (;;) {
       try {
         return { created: true, container: await this.create(body, options) };
@@ -1220,18 +1308,21 @@ export class Containers {
       // A competing create reserves the name before an inspect finds it.
       const container = await this.find(options.name, options);
       if (container) return { created: false, container };
-      await delay(NAME_RACE_DELAY_MS, { clock: this.#clock, signal });
+      await delay(NAME_RACE_DELAY_MS, { clock: this.#clock, signal, ref });
     }
   }
 
   /** One inspect: a handle with the ID of the engine, or undefined for 404. */
   async find(
     nameOrId: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<Container | undefined> {
     const method = 'GET';
     const path = `/containers/${encodeURIComponent(nameOrId)}/json`;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
     const { Id } = parseBody<EngineApi.ContainerInspectResponse>(response);
@@ -1241,18 +1332,21 @@ export class Containers {
   /** One inspect: the answer of the engine, or undefined for 404. */
   async inspect(
     nameOrId: string,
-    options: CancelOptions = {},
+    options: RequestOptions = {},
   ): Promise<EngineApi.ContainerInspectResponse | undefined> {
     const method = 'GET';
     const path = `/containers/${encodeURIComponent(nameOrId)}/json`;
-    const response = await this.#client.exchange(method, path, options);
+    const response = await this.#client.exchange(method, path, {
+      ...options,
+      ref: options.ref,
+    });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
     return parseBody<EngineApi.ContainerInspectResponse>(response);
   }
 
   async list(
-    options: CancelOptions & { all?: boolean; filters?: Filters } = {},
+    options: RequestOptions & { all?: boolean; filters?: Filters } = {},
   ): Promise<EngineApi.ContainerSummary[]> {
     return this.#client.json<EngineApi.ContainerSummary[]>(
       'GET',
@@ -1260,6 +1354,7 @@ export class Containers {
       {
         query: { all: options.all, filters: options.filters },
         signal: options.signal,
+        ref: options.ref,
       },
     );
   }

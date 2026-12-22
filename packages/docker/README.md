@@ -77,7 +77,7 @@ An error has its own class when a caller does something different after it: star
 | `UnsupportedEngineError`   | The engine's highest API version is lower than the lowest one that the package supports, or than the one that a call needs                                                                                                                                                                                                                    | Ask to update Docker                               |
 | `UnsupportedHostError`     | The host is not `unix://`, `npipe://` or `ssh://`, for example `tcp://`                                                                                                                                                                                                                                                                       | Skip that context, or give another host            |
 | `ContextNotFoundError`     | `Docker.connect({ context })` names a context that the context store does not have                                                                                                                                                                                                                                                            | Pick another context from `Docker.contexts()`      |
-| `ContainerNotFoundError`   | A request about a container gets 404, or a start gets 409 and an inspect finds the container gone, removing or dead                                                                                                                                                                                                                           | Create the container again                         |
+| `ContainerNotFoundError`   | A request about a container gets 404, or a start or an attach is refused and an inspect finds the container gone, removing or dead                                                                                                                                                                                                            | Create the container again                         |
 | `ContainerNotRunningError` | An exec or a kill gets 409, an exec start gets 404 because the engine dropped the exec with its stopped container, an exec start is refused inside its output (exit code 128, no process) while the container does not run, or an attach finds the container exited or paused. `state` comes from an inspect: `created`, `exited`, `paused` … | Start or unpause it, then try again                |
 | `ContainerRunningError`    | A removal without `force` gets 409, and an inspect shows that the container runs                                                                                                                                                                                                                                                              | Stop it first, or remove it with `force`           |
 | `NameConflictError`        | A create of a container, network or volume, or a rename of a container, finds the name taken                                                                                                                                                                                                                                                  | Use `createOrGet()`, or another name               |
@@ -262,7 +262,7 @@ if ((await output.exitCode) !== 0) throw new Error('The tests failed');
 
 `attach()` reads the state of the container first. For a created container, the exit code is the code of its next exit, so attach before `start()`. For a running container, it is the code when the container stops. An exited or a paused container makes `attach()` reject with `ContainerNotRunningError`.
 
-An attach keeps the process running until it ends, as each request in flight does. With `ref: false`, the attach does not keep the process running, as an idle connection does not. The attach works as before while other work keeps the process running. When the process exits, its hijacked connection closes. A lease uses this: a container that runs `cat` on the standard input of the attach ends when its holder process exits, for any reason. Testcontainers holds its Ryuk session the same way, on an unreferenced socket.
+An attach keeps the process running until it ends, as each request in flight does. With `ref: false`, the attach does not keep the process running, as an idle connection does not. The call itself keeps the process running until it resolves, so `await container.attach({ ref: false })` always gives its attach. The attach works as before while other work keeps the process running. When the process exits, its hijacked connection closes. A lease uses this: a container that runs `cat` on the standard input of the attach ends when its holder process exits, for any reason. Testcontainers holds its Ryuk session the same way, on an unreferenced socket.
 
 ```ts
 const lease = await docker.containers.create({
@@ -276,6 +276,16 @@ const lease = await docker.containers.create({
 await lease.attach({ stdin: true, ref: false });
 await lease.start();
 ```
+
+## Let the process exit during a call
+
+Each call that sends a request keeps the process running until its answer ends. An engine that stopped answering can then hold a process that has nothing else to do. With `ref: false`, the call does not keep the process running, on any of its requests and waits:
+
+```ts
+void container.remove({ force: true, ref: false }).catch(() => undefined);
+```
+
+Use it for a call that nobody waits for. When nothing else keeps the process running, Node exits before the answer comes, also during an `await` of the call, as it does for `ref: false` of `node:timers/promises`. `attach()` and `spawn()` give something that outlives the call, so there `ref` is for the attach and the command, not for the call. A new connection to an `ssh://` engine keeps the process running until its SSH channel is open ([ADR 0021](./docs/adr/0021-ref-false-holds-for-a-whole-call-and-an-attach-or-a-spawn-keeps-the-process-until-it-resolves.md)).
 
 ## Run a command in a container
 
@@ -322,7 +332,7 @@ await input.close();
 const { stdout } = await psql.collect();
 ```
 
-A command keeps the process running until it ends, as each request in flight does. With `ref: false`, as for `attach()`, it does not. When the process exits, its hijacked connection closes, and the engine ends the input of the command. A holder uses this: one `cat` for each holder process, run in a container whose main process waits until no `cat` is left. Ryuk of Testcontainers counts its connections in the same way.
+A command keeps the process running until it ends, as each request in flight does. With `ref: false`, as for `attach()`, it does not, and the inspects of its exit code do not either. When the process exits, its hijacked connection closes, and the engine ends the input of the command. A holder uses this: one `cat` for each holder process, run in a container whose main process waits until no `cat` is left. Ryuk of Testcontainers counts its connections in the same way.
 
 ```ts
 await reaper.spawn({ Cmd: ['cat'] }, { stdin: true, ref: false });
@@ -834,14 +844,14 @@ export class Docker implements AsyncDisposable {
   readonly networks: Networks;
   readonly images: Images;
 
-  info(options?: CancelOptions): Promise<EngineApi.SystemInfo>;
+  info(options?: RequestOptions): Promise<EngineApi.SystemInfo>;
   /** The events of the engine as they happen. An abort of the signal rejects the iteration with its reason. A lost connection rejects it with the error of Node. */
   events(
-    options?: CancelOptions & { since?: number; filters?: Filters },
+    options?: RequestOptions & { since?: number; filters?: Filters },
   ): AsyncIterable<EngineApi.EventMessage>;
   /** Opens a stream of the events of the engine, and resolves when the engine answers: a Readable in object mode, one EngineApi.EventMessage for each chunk. Without `since`, the stream starts at the time of the engine clock before the request (`SystemTime` of GET /info). The signal destroys the stream with its reason. Destroy the stream when the wait ends. */
   watch(
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       /** An instant of the engine clock, in seconds since the Unix epoch. */
       since?: number;
       filters?: Filters;
@@ -874,6 +884,12 @@ export interface CancelOptions {
   signal?: AbortSignal;
 }
 
+/** The options of a call that sends requests to the engine. */
+export interface RequestOptions extends CancelOptions {
+  /** With false, the call does not keep the process running. */
+  ref?: boolean;
+}
+
 /** The filters of a list or of the events, as the Engine API takes them. */
 export type Filters = Record<string, string[]>;
 
@@ -885,58 +901,60 @@ export type Created<Key extends string, Owned, Found> =
 export interface Containers {
   create(
     body: EngineApi.ContainerCreateRequest,
-    options?: CancelOptions & { name?: string; platform?: string },
+    options?: RequestOptions & { name?: string; platform?: string },
   ): Promise<OwnedContainer>;
   /** Creates the container, or gives the one that has the name. The container that exists wins. */
   createOrGet(
     body: EngineApi.ContainerCreateRequest,
-    options: CancelOptions & { name: string; platform?: string },
+    options: RequestOptions & { name: string; platform?: string },
   ): Promise<Created<'container', OwnedContainer, Container>>;
   /** Create, attach, start, wait, remove. A cancel also removes the container. */
   run(
     body: EngineApi.ContainerCreateRequest,
-    options?: CancelOptions & { name?: string; platform?: string },
+    options?: RequestOptions & { name?: string; platform?: string },
   ): Promise<ExecResult>;
   /** One inspect: a handle with the ID of the engine, or undefined for 404. */
   find(
     nameOrId: string,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<Container | undefined>;
   /** One inspect: the answer of the engine, or undefined for 404. */
   inspect(
     nameOrId: string,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<EngineApi.ContainerInspectResponse | undefined>;
   list(
-    options?: CancelOptions & { all?: boolean; filters?: Filters },
+    options?: RequestOptions & { all?: boolean; filters?: Filters },
   ): Promise<EngineApi.ContainerSummary[]>;
 }
 
 /** A container, by the ID that the engine gave it. It has no disposal. */
 export class Container {
   readonly id: string;
-  inspect(options?: CancelOptions): Promise<EngineApi.ContainerInspectResponse>;
+  inspect(
+    options?: RequestOptions,
+  ): Promise<EngineApi.ContainerInspectResponse>;
   /** Resolves for 304 (already running). A start during a removal rejects with ContainerNotFoundError. */
-  start(options?: CancelOptions): Promise<void>;
+  start(options?: RequestOptions): Promise<void>;
   /** Resolves for 304 (already stopped). t: seconds before the engine kills the main process. */
-  stop(options?: CancelOptions & { t?: number }): Promise<void>;
-  restart(options?: CancelOptions & { t?: number }): Promise<void>;
+  stop(options?: RequestOptions & { t?: number }): Promise<void>;
+  restart(options?: RequestOptions & { t?: number }): Promise<void>;
   kill(
     processSignal?: string /* default 'SIGKILL' */,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<void>;
-  pause(options?: CancelOptions): Promise<void>;
-  unpause(options?: CancelOptions): Promise<void>;
+  pause(options?: RequestOptions): Promise<void>;
+  unpause(options?: RequestOptions): Promise<void>;
   /** Rejects with NameConflictError when another container has the name. */
-  rename(name: string, options?: CancelOptions): Promise<void>;
+  rename(name: string, options?: RequestOptions): Promise<void>;
   wait(
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';
     },
   ): Promise<EngineApi.ContainerWaitResponse>;
   /** An image of the container. reference: 'repository:tag'. */
   commit(
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       reference?: string;
       comment?: string;
       changes?: string[];
@@ -945,53 +963,53 @@ export class Container {
   ): Promise<EngineApi.ImageID>;
   /** Resolves for 404. */
   remove(
-    options?: CancelOptions & { force?: boolean; v?: boolean },
+    options?: RequestOptions & { force?: boolean; v?: boolean },
   ): Promise<void>;
   /** The published binding of a port of the container; undefined when it is not published. */
   port(
     containerPort: number,
     protocol?: 'tcp' | 'udp',
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<{ host: string; port: number } | undefined>;
 
-  logs(options?: CancelOptions & LogQuery): Promise<Output>;
-  followLogs(options?: CancelOptions & LogQuery): AsyncIterable<OutputChunk>;
+  logs(options?: RequestOptions & LogQuery): Promise<Output>;
+  followLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
   exec(
     body: EngineApi.ExecConfig,
-    options?: CancelOptions & { stdin?: string | Uint8Array },
+    options?: RequestOptions & { stdin?: string | Uint8Array },
   ): Promise<ExecResult>;
-  /** `ref: false`: the command does not keep the process running. */
+  /** `ref: false`: the command does not keep the process running. The call does until it resolves. */
   spawn(
     body: EngineApi.ExecConfig,
-    options?: CancelOptions & { stdin?: boolean; ref?: boolean },
+    options?: RequestOptions & { stdin?: boolean },
   ): Promise<ExecProcess>;
-  /** Attach before start() to get all output. `ref: false`: the attach does not keep the process running. */
+  /** Attach before start() to get all output. `ref: false`: the attach does not keep the process running. The call does until it resolves. */
   attach(
-    options?: CancelOptions & { stdin?: boolean; ref?: boolean },
+    options?: RequestOptions & { stdin?: boolean },
   ): Promise<ContainerProcess>;
 
   /** undefined for 404: a missing path or a missing container. */
   stat(
     path: string,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<EngineApi.ContainerPathStat | undefined>;
   /** The bytes of one regular file. */
-  readFile(path: string, options?: CancelOptions): Promise<Uint8Array>;
+  readFile(path: string, options?: RequestOptions): Promise<Uint8Array>;
   /** One archive, extracted in the deepest directory that exists. */
-  writeFiles(files: ContainerFile[], options?: CancelOptions): Promise<void>;
+  writeFiles(files: ContainerFile[], options?: RequestOptions): Promise<void>;
   /** The same, with each entry and each directory that the write creates given to the user of the container. */
   writeFiles(
     files: ContainerUserFile[],
-    options: CancelOptions & { copyUIDGID: true },
+    options: RequestOptions & { copyUIDGID: true },
   ): Promise<void>;
   getArchive(
     path: string,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<ReadableStream<Uint8Array>>;
   putArchive(
     directory: string,
     archive: ReadableStream<Uint8Array> | Uint8Array,
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       copyUIDGID?: boolean;
       noOverwriteDirNonDir?: boolean;
     },
@@ -1072,30 +1090,30 @@ export interface ExecProcess extends ContainerProcess {
   /** The ID of the exec. */
   readonly id: string;
   /** GET /exec/{id}/json. Pid is 0 until the engine starts the process. A removed container rejects with ContainerNotFoundError. */
-  inspect(options?: CancelOptions): Promise<EngineApi.ExecInspectResponse>;
+  inspect(options?: RequestOptions): Promise<EngineApi.ExecInspectResponse>;
 }
 
 export interface Volumes {
   /** Rejects with NameConflictError when the name is taken. */
   create(
     body?: EngineApi.VolumeCreateRequest,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<OwnedVolume>;
   createOrGet(
     body: EngineApi.VolumeCreateRequest & { Name: string },
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<Created<'volume', OwnedVolume, Volume>>;
-  find(name: string, options?: CancelOptions): Promise<Volume | undefined>;
+  find(name: string, options?: RequestOptions): Promise<Volume | undefined>;
   list(
-    options?: CancelOptions & { filters?: Filters },
+    options?: RequestOptions & { filters?: Filters },
   ): Promise<EngineApi.Volume[]>;
 }
 
 export class Volume {
   readonly name: string;
-  inspect(options?: CancelOptions): Promise<EngineApi.Volume>;
+  inspect(options?: RequestOptions): Promise<EngineApi.Volume>;
   /** Resolves for 404. Rejects with VolumeInUseError while a container uses the volume. */
-  remove(options?: CancelOptions & { force?: boolean }): Promise<void>;
+  remove(options?: RequestOptions & { force?: boolean }): Promise<void>;
 }
 
 export class OwnedVolume extends Volume implements AsyncDisposable {
@@ -1106,36 +1124,39 @@ export class OwnedVolume extends Volume implements AsyncDisposable {
 export interface Networks {
   create(
     body: EngineApi.NetworkCreateRequest,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<OwnedNetwork>;
   createOrGet(
     body: EngineApi.NetworkCreateRequest,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<Created<'network', OwnedNetwork, Network>>;
-  find(nameOrId: string, options?: CancelOptions): Promise<Network | undefined>;
+  find(
+    nameOrId: string,
+    options?: RequestOptions,
+  ): Promise<Network | undefined>;
   list(
-    options?: CancelOptions & { filters?: Filters },
+    options?: RequestOptions & { filters?: Filters },
   ): Promise<EngineApi.NetworkSummary[]>;
   /** Deletes the networks that `filters` selects, except each one that a container uses. */
   prune(
-    options?: CancelOptions & { filters?: Filters },
+    options?: RequestOptions & { filters?: Filters },
   ): Promise<EngineApi.NetworkPruneResponse>;
 }
 
 export class Network {
   readonly id: string;
-  inspect(options?: CancelOptions): Promise<EngineApi.NetworkInspect>;
+  inspect(options?: RequestOptions): Promise<EngineApi.NetworkInspect>;
   connect(
     container: Container,
     endpoint?: EngineApi.NetworkConnectRequest['EndpointConfig'],
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<void>;
   disconnect(
     container: Container,
-    options?: CancelOptions & { force?: boolean },
+    options?: RequestOptions & { force?: boolean },
   ): Promise<void>;
   /** Resolves for 404. */
-  remove(options?: CancelOptions): Promise<void>;
+  remove(options?: RequestOptions): Promise<void>;
 }
 
 export class OwnedNetwork extends Network implements AsyncDisposable {
@@ -1156,14 +1177,14 @@ export interface Images {
   /** undefined for 404. A platform needs API 1.49. */
   inspect(
     reference: string,
-    options?: CancelOptions & { platform?: EngineApi.OCIPlatform },
+    options?: RequestOptions & { platform?: EngineApi.OCIPlatform },
   ): Promise<EngineApi.ImageInspect | undefined>;
   list(
-    options?: CancelOptions & { all?: boolean; filters?: Filters },
+    options?: RequestOptions & { all?: boolean; filters?: Filters },
   ): Promise<EngineApi.ImageSummary[]>;
   pull(
     reference: string,
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       platform?: string;
       auth?: EngineApi.AuthConfig;
     },
@@ -1172,30 +1193,30 @@ export interface Images {
   tag(
     reference: string,
     target: string,
-    options?: CancelOptions,
+    options?: RequestOptions,
   ): Promise<void>;
   push(
     reference: string,
-    options: CancelOptions & { auth: EngineApi.AuthConfig },
+    options: RequestOptions & { auth: EngineApi.AuthConfig },
   ): Promise<void>;
   /** A tar archive of the images, as `docker save` writes it. One platform needs API 1.48, more than one 1.52. */
   save(
     references: string[],
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       platform?: EngineApi.OCIPlatform | EngineApi.OCIPlatform[];
     },
   ): Promise<ReadableStream<Uint8Array>>;
   /** One platform needs API 1.48, more than one 1.52. */
   load(
     archive: ReadableStream<Uint8Array> | Uint8Array,
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       platform?: EngineApi.OCIPlatform | EngineApi.OCIPlatform[];
     },
   ): Promise<void>;
   /** Builds with BuildKit and no session: pull each base image first. An error in the progress is a BuildFailedError. */
   build(
     context: BuildContext,
-    options?: CancelOptions & {
+    options?: RequestOptions & {
       dockerfile?: string;
       t?: string | string[];
       buildargs?: Record<string, string>;
@@ -1208,11 +1229,11 @@ export interface Images {
   /** Resolves for 404. */
   remove(
     reference: string,
-    options?: CancelOptions & { force?: boolean; noprune?: boolean },
+    options?: RequestOptions & { force?: boolean; noprune?: boolean },
   ): Promise<void>;
   /** Deletes the images that no container uses and that `filters` selects. */
   prune(
-    options?: CancelOptions & { filters?: Filters },
+    options?: RequestOptions & { filters?: Filters },
   ): Promise<EngineApi.ImagePruneResponse>;
 }
 
@@ -1373,6 +1394,7 @@ Each call sends these requests of the Engine API:
 - [ADR 0018](./docs/adr/0018-a-connect-to-a-unix-socket-whose-queue-is-full-connects-again-for-at-most-a-quarter-second.md): a connect to a Unix socket whose queue is full connects again for at most a quarter second.
 - [ADR 0019](./docs/adr/0019-a-killed-test-process-leaves-nothing-because-its-reaper-ends-with-its-hold-not-with-an-age.md): a killed test process leaves nothing, because its reaper ends with its hold, not with an age.
 - [ADR 0020](./docs/adr/0020-a-get-or-head-whose-kept-connection-closes-before-the-answer-goes-once-more-on-a-new-connection.md): a GET or HEAD whose kept connection closes before the answer goes once more on a new connection.
+- [ADR 0021](./docs/adr/0021-ref-false-holds-for-a-whole-call-and-an-attach-or-a-spawn-keeps-the-process-until-it-resolves.md): ref: false holds for a whole call, and an attach or a spawn keeps the process until it resolves.
 
 **Copied code**
 

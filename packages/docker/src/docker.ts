@@ -16,7 +16,7 @@ import { EngineClient } from './engine-client.ts';
 import { parseHost } from './host.ts';
 import { Images } from './images.ts';
 import { Networks } from './networks.ts';
-import type { CancelOptions, Filters } from './options.ts';
+import type { CancelOptions, Filters, RequestOptions } from './options.ts';
 import { SshDialer } from './ssh-engine.ts';
 import {
   type Dialer,
@@ -97,7 +97,10 @@ export class Docker implements AsyncDisposable {
     const transport = new Transport(dialer);
     try {
       const unversioned = new EngineClient(engine.host, transport);
-      const ping = await unversioned.request('GET', '/_ping', { signal });
+      const ping = await unversioned.request('GET', '/_ping', {
+        signal,
+        ref: undefined,
+      });
       const engineVersion = ping.headers['api-version'];
       const apiVersion = negotiateApiVersion(
         engine.host,
@@ -123,8 +126,11 @@ export class Docker implements AsyncDisposable {
     return listContexts(options.environment);
   }
 
-  async info(options: CancelOptions = {}): Promise<EngineApi.SystemInfo> {
-    return this.#client.json<EngineApi.SystemInfo>('GET', '/info', options);
+  async info(options: RequestOptions = {}): Promise<EngineApi.SystemInfo> {
+    return this.#client.json<EngineApi.SystemInfo>('GET', '/info', {
+      ...options,
+      ref: options.ref,
+    });
   }
 
   /**
@@ -134,12 +140,13 @@ export class Docker implements AsyncDisposable {
    * error of Node, not with a DockerError: call events() again.
    */
   async *events(
-    options: CancelOptions & { since?: number; filters?: Filters } = {},
+    options: RequestOptions & { since?: number; filters?: Filters } = {},
   ): AsyncIterable<EngineApi.EventMessage> {
-    const { since, filters, signal } = options;
+    const { since, filters, signal, ref } = options;
     const response = await this.#client.stream('GET', '/events', {
       query: { since, filters },
       signal,
+      ref,
     });
     for await (const event of Readable.toWeb(response).pipeThrough(
       new JsonLinesDecoder(),
@@ -156,13 +163,14 @@ export class Docker implements AsyncDisposable {
    * with its reason.
    */
   async watch(
-    options: CancelOptions & { since?: number; filters?: Filters } = {},
+    options: RequestOptions & { since?: number; filters?: Filters } = {},
   ): Promise<Readable> {
-    const { filters, signal } = options;
+    const { filters, signal, ref } = options;
     const since = options.since ?? (await this.#engineTime(options));
     const response = await this.#client.stream('GET', '/events', {
       query: { since, filters },
       signal,
+      ref,
     });
     // A destroy of the events reaches the response through pipeline(), and a
     // read that waits rejects with ERR_STREAM_PREMATURE_CLOSE; the stream of
@@ -180,7 +188,7 @@ export class Docker implements AsyncDisposable {
   }
 
   /** The time of the engine clock, in seconds since the Unix epoch. */
-  async #engineTime(options: CancelOptions): Promise<number> {
+  async #engineTime(options: RequestOptions): Promise<number> {
     const { SystemTime } = await this.info(options);
     return Date.parse(SystemTime ?? '') / 1000;
   }

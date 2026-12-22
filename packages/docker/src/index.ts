@@ -40,7 +40,7 @@ export type { BuildContext, BuildFile } from './build-context.ts';
 export type { Images } from './images.ts';
 export { Network, type Networks, OwnedNetwork } from './networks.ts';
 export type { OutputChunk } from './multiplexed-stream.ts';
-export type { CancelOptions, Filters } from './options.ts';
+export type { CancelOptions, Filters, RequestOptions } from './options.ts';
 export type { ExecResult, Output } from './output.ts';
 export { OwnedVolume, Volume, type Volumes } from './volumes.ts';
 
