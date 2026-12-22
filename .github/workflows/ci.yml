@@ -262,19 +262,18 @@ jobs:
       # of its projects at the same time. The runner's
       # preinstalled toolchains, which no test uses, left too little disk:
       # SQL Server's image failed to extract with "no space left on device" (#6825).
-      # The four deletes run at the same time: on a bare runner they free the
-      # same 19 GB in 46-65 s, one after another in 77-105 s, and android alone
-      # takes 58-80 s (Disk probe run 50920345391, #9584). /mnt is the same
-      # disk as /, so Docker's data root there gives no room.
+      # Measured 2026-12-22 (#9584): the deletes free 19 GB, android 11 GB of
+      # it in 58-80 s on a bare runner (Disk probe run 50920345391). Running
+      # them at the same time was faster on a bare runner but did not shorten
+      # the wait on a test machine, where they share the disk with npm ci and
+      # Docker (manual runs 50913913711 and 50922657307: median 87 s and 84 s).
+      # /mnt is the same disk as /, so Docker's data root there gives no room.
       - name: Free the disk that the tests need
         id: disk
         background: true
         run: |
           df -h /
-          for dir in /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; do
-            sudo rm -rf "$dir" &
-          done
-          wait
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
       # The native targets of sqlite-open and retrieval build with zig cc (packages/sqlite/open/docs/adr/0006).
