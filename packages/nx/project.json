@@ -29,6 +29,11 @@
         "cwd": "{projectRoot}",
         "command": "node src/e2e/upgrade.ts"
       }
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

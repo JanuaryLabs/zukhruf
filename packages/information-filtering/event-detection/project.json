@@ -5,11 +5,6 @@
   "projectType": "library",
   "tags": ["layer:island", "std:base"],
   "targets": {
-    "lint": {
-      "options": {
-        "max-warnings": 0
-      }
-    },
     "eval": {
       "executor": "nx:run-commands",
       "dependsOn": ["^build"],

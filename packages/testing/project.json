@@ -35,6 +35,11 @@
         "{projectRoot}/dist/**/*.image/**",
         "{projectRoot}/dist/tsconfig.lib.tsbuildinfo"
       ]
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

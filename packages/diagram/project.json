@@ -46,6 +46,11 @@
         "cwd": "{projectRoot}",
         "command": "babel src --out-dir dist --extensions .ts,.tsx --ignore \"src/**/*.test.ts\",\"src/testing/**\" --source-maps"
       }
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

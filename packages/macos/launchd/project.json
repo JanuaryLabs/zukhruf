@@ -3,5 +3,12 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/macos/launchd/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base", "platform:darwin"]
+  "tags": ["layer:island", "std:base", "platform:darwin"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
+    }
+  }
 }

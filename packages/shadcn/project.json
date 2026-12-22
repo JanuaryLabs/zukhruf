@@ -21,6 +21,11 @@
           "prettier --write src theme.css"
         ]
       }
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

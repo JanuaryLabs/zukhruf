@@ -23,6 +23,11 @@
         "{workspaceRoot}/**/package.json",
         "{workspaceRoot}/**/project.json"
       ]
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

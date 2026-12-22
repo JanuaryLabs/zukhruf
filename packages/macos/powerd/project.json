@@ -22,11 +22,6 @@
     },
     "test": {
       "dependsOn": ["^build", "build", "helper"]
-    },
-    "lint": {
-      "options": {
-        "max-warnings": 0
-      }
     }
   }
 }

@@ -49,6 +49,11 @@
     },
     "test": {
       "dependsOn": ["...", "build"]
+    },
+    "lint": {
+      "options": {
+        "max-warnings": 0
+      }
     }
   },
   "sync": {

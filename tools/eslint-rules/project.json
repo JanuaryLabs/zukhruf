@@ -3,5 +3,12 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "tools/eslint-rules/src",
   "projectType": "application",
-  "tags": ["std:tool"]
+  "tags": ["std:tool"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
+    }
+  }
 }

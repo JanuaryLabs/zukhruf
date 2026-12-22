@@ -13,6 +13,11 @@
         "cwd": "{projectRoot}",
         "command": "node --test --no-warnings --test-timeout=600000 \"src/**/*.prompt.spec.ts\""
       }
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }

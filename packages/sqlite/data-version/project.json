@@ -3,5 +3,12 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/sqlite/data-version/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base"]
+  "tags": ["layer:island", "std:base"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
+    }
+  }
 }

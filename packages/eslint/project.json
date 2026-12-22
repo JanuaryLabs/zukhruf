@@ -3,5 +3,12 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/eslint/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:tool"]
+  "tags": ["layer:island", "std:tool"],
+  "targets": {
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
+    }
+  }
 }

@@ -8,7 +8,9 @@
     "test": {
       "inputs": [
         "...",
-        { "env": "REQUIRE_SHELLS" },
+        {
+          "env": "REQUIRE_SHELLS"
+        },
         {
           "runtime": "for s in bash zsh dash; do command -v $s >/dev/null && $s -c 'echo $0 ${BASH_VERSION-}${ZSH_VERSION-}' || echo $s missing; done"
         }
@@ -33,6 +35,11 @@
         "command": "node scripts/grammars.ts --check"
       },
       "dependsOn": ["^build"]
+    },
+    "lint": {
+      "options": {
+        "max-warnings": -1
+      }
     }
   }
 }
