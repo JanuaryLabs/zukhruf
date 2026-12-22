@@ -16,6 +16,10 @@ describe('island/recommended leaves code that is not shipped alone', () => {
       { label: 'an eval', file: 'packages/search/eval/run.ts' },
       { label: 'a benchmark', file: 'packages/search/bench/search.bench.ts' },
       { label: 'an end-to-end check', file: 'packages/search/e2e/smoke.ts' },
+      {
+        label: 'the program of an image',
+        file: 'packages/search/src/indexer.image/host.ts',
+      },
     ],
     ({ label, file }) =>
       test(`${label} of an island may read its environment and the time, and print`, async () => {

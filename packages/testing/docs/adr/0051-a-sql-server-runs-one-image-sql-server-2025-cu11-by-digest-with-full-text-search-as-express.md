@@ -1,5 +1,7 @@
 # A SQL Server runs one image: SQL Server 2025 CU11 by digest, with Full-Text Search, as Express
 
+Amended on 2026-12-22 (#9552): the Dockerfile moved to `src/databases/sqlserver-full-text-search.image/Dockerfile`, the build context of the image, and the build copies it to `dist/databases/sqlserver-full-text-search.image/Dockerfile`: every image of the package is a folder `<name>.image/` (ADR 0059). Its text did not change, so neither did the tag. The paths below are kept as written.
+
 Amended on 2026-12-11 (#7853): the retry on `ELOGIN` in `#ping` has a test again, with no image of its own. `src/databases/sqlserver-readiness.integration.test.ts` holds the readiness's follow of the logs through `EngineProxy`, gives sa another password with `sqlcmd` once the server is ready, and gives it back after the server refused the readiness's login; `start()` must resolve. The Consequences line that says the retry has no test is history.
 
 Status: Accepted 2026-12-10. Decided by Ezz's plan "SQL Server, fixed at the root" (step 5, one image), from the measurement of step 4 (`~/.claude/scratch/research/sqlserver-test-server-measurement.md`). It supersedes the `image` and `fullTextSearch` options of `SqlServer` and the export `SQL_SERVER_FULL_IMAGE` ([ADR 0027](./0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md), [ADR 0020](./0020-a-reaper-container-removes-a-runs-engine-objects-when-the-attach-that-holds-it-closes-and-recovery-keeps-the-local-records.md) item 8).

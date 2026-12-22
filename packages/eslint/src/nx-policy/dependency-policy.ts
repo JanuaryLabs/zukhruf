@@ -1,4 +1,4 @@
-import { CONFIG_FILES, TESTS } from '../files.ts';
+import { CONFIG_FILES, IMAGES, TESTS } from '../files.ts';
 
 export interface DependencyPolicyOptions {
   includeTransitiveDependencies?: boolean;
@@ -26,6 +26,10 @@ const NEVER_SHIPPED = [
   '{projectRoot}/**/{tests,test,e2e,__tests__,__mocks__}/**',
   '{projectRoot}/**/test-setup.{ts,tsx,mts,cts}',
   ...BUILD_TIME,
+  // An image's build context runs in the image, which installs what it
+  // imports from the context's own manifest, never as the package's code: the
+  // package may copy it into its build to build the image from, as a file.
+  ...IMAGES.map((glob) => `{projectRoot}/${glob}`),
 ];
 
 /**

@@ -25,6 +25,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | `@zukhruf/testing/msw`        | `Msw`                                                                 | `msw`                      |
 | `@zukhruf/testing/promptfoo`  | `PromptfooFolder`                                                     | `promptfoo`                |
 | `@zukhruf/testing/preload`    | `notInstalled`                                                        |                            |
+| `@zukhruf/testing/oidc`       | `OidcIssuer`, `authorize`                                             | a Docker engine            |
 
 ## Docker
 
@@ -436,11 +437,11 @@ test('finds a passage by a word', async (t) => {
 });
 ```
 
-- **The tag is the hash of the Dockerfile.** The built image is `zukhruf-testing-sqlserver-fts:<hash>`, where the hash is the first 12 hex digits of the SHA-256 of `sqlserver-full-text-search.Dockerfile`. The Dockerfile names its base by digest, so a new digest gets a new tag, and with it a shared server of its own. The handle's `image` is that tag.
+- **The tag is the hash of the Dockerfile.** The built image is `zukhruf-testing-sqlserver-fts:<hash>`, where the hash is the first 12 hex digits of the SHA-256 of `sqlserver-full-text-search.image/Dockerfile`. The Dockerfile names its base by digest, so a new digest gets a new tag, and with it a shared server of its own. The handle's `image` is that tag.
 - **The first acquisition on an engine builds it.** When the engine has no image of the tag, the fixture pulls the base for `linux/amd64` and builds the Dockerfile; an engine that has the tag gets no registry call. The build takes a few minutes, also in the time limit of the first test. It downloads the package from `packages.microsoft.com`, so the engine needs network access. Test processes that start at the same time build once: one holds the build lease of the tag, and the others wait for it. The images stay on the engine, as a pulled image does.
 - **A build that fails rejects with `BuildFailedError`** of `@zukhruf/docker`. Its `vertex` is the step that failed and its `output` is the output of that step, for example the `apt-get download` of the package.
 - **The readiness includes Full-Text Search.** When `FULLTEXTSERVICEPROPERTY('IsFullTextInstalled')` is not 1, the acquisition fails at once with the image in the message.
-- **A CI can build it ahead.** Build `dist/databases/sqlserver-full-text-search.Dockerfile` with the cache of the CI and load the image under that tag: the fixture then builds nothing. This repository's `ci.yml` does it with `docker/build-push-action` and the GitHub Actions cache.
+- **A CI can build it ahead.** Build `dist/databases/sqlserver-full-text-search.image/Dockerfile` with the cache of the CI and load the image under that tag: the fixture then builds nothing. This repository's `ci.yml` does it with `docker/build-push-action` and the GitHub Actions cache.
 - **The test waits for its population.** A full-text index fills in the background. Read `OBJECTPROPERTYEX(OBJECT_ID('<table>'), 'TableFulltextPopulateStatus')` until it is 0, with `waitFor` (see [Waiting](#waiting)).
 
 ##### Skip a claim where SQL Server runs under emulation
@@ -727,6 +728,52 @@ test('the app sends the token', async (t) => {
 The preload sends each request over a Unix socket (a named pipe on Windows) of the interception, as an HTTP request ([ADR 0058](./docs/adr/0058-an-interception-gives-a-child-process-a-preload-that-sends-each-request-of-the-child-to-the-interception.md)).
 
 The driver is msw 3 (`msw ^3.0.7`, with its experimental `msw/experimental` API) and `@mswjs/interceptors` `^0.45.12`. msw needs Node.js 22.12 or later. Install both next to this package.
+
+## Sign a user in with a test OIDC issuer
+
+`OidcIssuer` runs an OAuth 2.1 and OpenID Connect issuer in a container: panva's [oidc-provider](https://github.com/panva/node-oidc-provider) 9.16.2, in an image that the area builds on the engine from files of the package, tagged by their hash ([ADR 0059](./docs/adr/0059-a-test-oidc-issuer-is-oidc-provider-in-an-image-of-the-package-and-each-origin-that-a-request-reaches-is-an-issuer.md)). Client ID Metadata Documents (CIMD) are on and dynamic client registration is off; each access token is an RFC 9068 JWT (`typ: at+jwt`, RS256) whose `aud` is one RFC 8707 resource and that carries `azp`; any email signs in through `login_hint`, with no page. Each start makes a fresh RSA key, whose kid is its RFC 7638 thumbprint.
+
+```ts
+import { test } from 'node:test';
+
+import { OidcIssuer } from '@zukhruf/testing/oidc';
+
+test('a signed-in user reads their profile', async (t) => {
+  const resource = 'https://api.test/mcp';
+  await using issuer = await new OidcIssuer({ environment: process.env }).start(
+    {
+      resources: [
+        { resource, scopes: ['openid', 'email'], identityClaims: ['email'] },
+      ],
+    },
+    { signal: t.signal },
+  );
+  const { accessToken } = await issuer.signIn(
+    { email: 'someone@example.com', resource },
+    { signal: t.signal },
+  );
+  // accessToken: iss = issuer.url, aud = resource, azp = client_id = issuer.client('test'),
+  // sub = email = 'someone@example.com', scope 'openid email', exp = iat + 3600
+});
+```
+
+- **The issuer is the origin a request reached.** The image keeps one oidc-provider `Provider` for each origin, on one key, so a token's `iss` is the origin its client used: `issuer.url` (the published port) from the test process, `http://issuer:8080/` for a service on a compose network. One issuer serves at most 32 origins; a request from one more answers 421 with an `invalid_request` that names the cap.
+- **The client documents.** The issuer serves each client document of the settings at `https://localhost:8443/clients/<name>`, as a native client whose loopback redirect URIs match on any port; by default one, `test`, that redirects to `http://127.0.0.1/callback` and `http://localhost/callback`. Its own fetch trusts only the certificate it made for that listener. Any other client_id is fetched with oidc-provider's guard against private addresses on, and an `http` client_id is refused.
+- **A client that drives the flow itself**, such as the MCP SDK, gives its authorization URL to `authorize(url, { email, fetch, signal })`, which adds `login_hint`, follows the issuer's redirects with their cookies, and gives the redirect to the client's `redirect_uri`, with `code`, `state` and `iss`.
+- **A token that a verifier must refuse.** `issuer.issueToken(claims, { signal })` signs exactly `claims` with the issuer's key and kid, through a test-only route of the image: an expired `exp`, a wrong `iss` or `aud`, a missing `azp`.
+
+### Run the issuer in a compose file
+
+`await issuer.service(settings, { signal })` gives the service of an issuer for `settings`: `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }`. `start()` runs the same service. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready. A laptop's compose file builds the same image from the installed package, with no registry:
+
+```yaml
+services:
+  issuer:
+    build: node_modules/@zukhruf/testing/dist/oidc/issuer.image
+    environment:
+      OIDC_ISSUER_CONFIG: '{"resources":[{"resource":"http://127.0.0.1:3000/mcp","scopes":["openid","email"],"identityClaims":["email"]}],"clients":[{"name":"test","redirectUris":["http://127.0.0.1/callback","http://localhost/callback"]}],"accessTokenTtlSeconds":3600}'
+    ports: ['127.0.0.1:4100:8080']
+```
 
 ## Run promptfoo in a folder
 
@@ -1111,6 +1158,69 @@ class PromptfooFolder implements AsyncDisposable {
 
 // @zukhruf/testing/preload
 function notInstalled(...packages: [string, ...string[]]): string;
+// @zukhruf/testing/oidc
+type IdentityClaim = 'email' | 'email_verified' | 'name';
+interface ResourceServer {
+  readonly resource: string; // the aud of its access tokens
+  readonly scopes: readonly string[];
+  readonly identityClaims?: readonly IdentityClaim[]; // none when absent
+}
+interface ClientMetadataDocument {
+  readonly name: string; // served at https://localhost:8443/clients/<name>
+  readonly redirectUris: readonly [string, ...string[]];
+  readonly clientName?: string;
+}
+interface OidcIssuerSettings {
+  readonly resources: readonly ResourceServer[];
+  readonly clients?: readonly ClientMetadataDocument[]; // one, 'test', by default
+  readonly accessTokenTtlSeconds?: number; // 3600 by default
+}
+interface TokenRequest {
+  readonly email: string;
+  readonly resource: string;
+  readonly scope?: string; // the resource's scopes by default
+  readonly client?: string; // 'test' by default
+}
+interface TokenResponse {
+  readonly accessToken: string;
+  readonly refreshToken?: string;
+  readonly expiresIn: number;
+  readonly scope: string;
+}
+interface AuthorizeOptions extends CancelOptions {
+  readonly email: string;
+  readonly fetch?: typeof globalThis.fetch;
+}
+interface OidcIssuerService {
+  readonly image: string;
+  readonly environment: Readonly<Record<string, string>>;
+}
+interface StartedOidcIssuer extends AsyncDisposable {
+  readonly url: URL;
+  readonly server: DedicatedServer;
+  client(name?: string): URL;
+  signIn(request: TokenRequest, cancel?: CancelOptions): Promise<TokenResponse>;
+  issueToken(
+    claims: Readonly<Record<string, unknown>>,
+    cancel?: CancelOptions,
+  ): Promise<string>;
+}
+class OidcIssuer {
+  constructor(options: DockerTestbedOptions);
+  image(cancel?: CancelOptions): Promise<string>;
+  service(
+    settings: OidcIssuerSettings,
+    cancel?: CancelOptions,
+  ): Promise<OidcIssuerService>;
+  start(
+    settings: OidcIssuerSettings,
+    cancel?: CancelOptions,
+  ): Promise<StartedOidcIssuer>;
+}
+function authorize(
+  authorizationUrl: URL,
+  options: AuthorizeOptions,
+): Promise<URL>;
 ```
 
 ## Documentation
@@ -1172,6 +1282,7 @@ function notInstalled(...packages: [string, ...string[]]): string;
 - [ADR 0056](./docs/adr/0056-a-test-clock-moves-only-when-its-test-steps-it-and-settles-its-attached-targets-before-each-move.md): a test clock moves only when its test steps it, and settles its attached targets before each move.
 - [ADR 0057](./docs/adr/0057-the-last-interceptions-disposal-waits-until-each-socket-of-the-process-has-connected-or-closed.md): the last interception's disposal waits until each socket of the process has connected or closed.
 - [ADR 0058](./docs/adr/0058-an-interception-gives-a-child-process-a-preload-that-sends-each-request-of-the-child-to-the-interception.md): an interception gives a child process a preload that sends each request of the child to the interception.
+- [ADR 0059](./docs/adr/0059-a-test-oidc-issuer-is-oidc-provider-in-an-image-of-the-package-and-each-origin-that-a-request-reaches-is-an-issuer.md): a test OIDC issuer is oidc-provider in an image of the package, and each origin that a request reaches is an issuer.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

@@ -113,6 +113,11 @@ describe('island/dependency-checks counts test support as manifest/dependency-ch
         },
         { 'src/testing.ts': PAD },
       ],
+      [
+        'the build context of an image, whose own manifest declares them',
+        {},
+        { 'src/greeter.image/host.mjs': PAD },
+      ],
     ] as const,
     ([support, manifest, files]) =>
       test(`the imports of ${support} are not dependencies of an island`, async () => {

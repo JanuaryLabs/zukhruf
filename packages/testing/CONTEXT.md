@@ -90,6 +90,22 @@ _Avoid_: Build lock
 The one image of `SqlServer`, which it builds on the engine: SQL Server 2025 CU11 by digest with the package `mssql-server-fts` of the same server version. Its tag holds the hash of the Dockerfile, which names the base by digest (ADR 0027, ADR 0051).
 _Avoid_: FTS variant, custom image
 
+**OIDC issuer**:
+The OAuth 2.1 and OpenID Connect authorization server that `OidcIssuer` starts: oidc-provider in the issuer image, which signs an email in through `login_hint` with no page and mints RFC 9068 access tokens for the RFC 8707 resources of its settings. Each origin that a request reaches is an issuer of its own, on one key: the `iss` of a token is the origin its client used.
+_Avoid_: Mock issuer, fake Auth0 (it runs a real authorization code flow, and holds no provider's paths)
+
+**Issuer image**:
+The image of the OIDC issuer, which the area builds on the engine from its build context in the package, `issuer.image/` (its `Dockerfile`, its own manifest `image.package.json` and lockfile, and the program `host.mjs`), tagged by the hash of those files. A compose file builds the same image from `dist/oidc/issuer.image`.
+_Avoid_: Issuer container (a container runs the image)
+
+**Client document**:
+A Client ID Metadata Document (CIMD): the JSON at an https `client_id` that names a client's redirect URIs. The OIDC issuer serves each client document of its settings at `https://localhost:8443/clients/<name>`; `test` is the one of settings that name none.
+_Avoid_: Registered client, client registration (registration is DCR, which the issuer refuses)
+
+**Test token**:
+A JWT that `issueToken` signs with the issuer's key from exactly the claims it is given, through a test-only route of the image: a token a verifier must refuse, such as an expired one.
+_Avoid_: Fake token (its signature is real)
+
 **Emulation**:
 An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image through an emulator, such as QEMU or Rosetta 2 on an arm64 Mac. Microsoft does not support it. `SqlServer.emulation()` asks the engine and gives the reason, which a test passes as its `skip` when its claim holds only where amd64 is native (#5469).
 _Avoid_: ARM mode, slow mode

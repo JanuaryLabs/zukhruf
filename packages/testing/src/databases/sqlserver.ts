@@ -96,7 +96,7 @@ const startingWith = (prefix: string) =>
 const LOST_TAKE = new Set([911, 1205, 5030]);
 
 const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
-  'sqlserver-full-text-search.Dockerfile',
+  'sqlserver-full-text-search.image/Dockerfile',
   import.meta.url,
 );
 

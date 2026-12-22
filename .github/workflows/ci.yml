@@ -356,7 +356,7 @@ jobs:
       # finds the tag and builds nothing.
       - name: Name the SQL Server image
         id: sqlserver-image
-        run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       # The action pulls its BuildKit image from Docker Hub by default, and
       # Docker Hub's token endpoint answered the runner's anonymous pull with
@@ -387,13 +387,13 @@ jobs:
         env:
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
-          context: packages/testing/src/databases
-          file: packages/testing/src/databases/sqlserver-full-text-search.Dockerfile
+          context: packages/testing/src/databases/sqlserver-full-text-search.image
+          file: packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile
           platforms: linux/amd64
           load: true
           tags: ${{ steps.sqlserver-image.outputs.tag }}
-          cache-from: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.Dockerfile') }}
-          cache-to: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.Dockerfile') }},mode=max
+          cache-from: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile') }}
+          cache-to: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile') }},mode=max
 
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
@@ -413,8 +413,8 @@ jobs:
         env:
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
-          context: packages/testing/src/databases
-          file: packages/testing/src/databases/sqlserver-full-text-search.Dockerfile
+          context: packages/testing/src/databases/sqlserver-full-text-search.image
+          file: packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile
           platforms: linux/amd64
           load: true
           tags: ${{ steps.sqlserver-image.outputs.tag }}
