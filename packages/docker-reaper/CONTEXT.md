@@ -27,7 +27,3 @@ _Avoid_: server, reused container
 **Keeper**:
 A small container that a shared container depends on. Its end ends the shared container.
 _Avoid_: watcher, sidecar
-
-**Idle time**:
-The time since the last user of a shared container ended.
-_Avoid_: TTL, age

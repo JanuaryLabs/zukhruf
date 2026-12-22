@@ -1,8 +1,8 @@
 # @zukhruf/docker-reaper
 
-> **Design, not built.** This folder is the API on paper, with no code and no `package.json`. It was written on 2026-12-22 for backlog #5785, and checked the same day against 1,221 earlier rulings, decisions, bugs and tests. Ezz approved the name and the build on 2026-12-22, and asked for containers that do not see each other. He also accepted that a live process loses its objects when its connection to the engine is cut, and that `container()` returns the created container. One question is open: the keeper with its idle time ([ADR 0003](./docs/adr/0003-a-shared-container-has-a-keeper-that-ends-it-when-nobody-used-it-for-a-time.md)).
+> **Design, not built.** This folder is the API on paper, with no code and no `package.json`. It was written on 2026-12-22 for backlog #5785, and checked the same day against 1,221 earlier rulings, decisions, bugs and tests. Ezz approved the name and the build on 2026-12-22, and asked for containers that do not see each other. He also accepted that a live process loses its objects when its connection to the engine is cut, that `container()` returns the created container, and that a shared container ends with its last user, with no timer for now.
 
-Make sure that what a process creates on a Docker engine goes when the process ends, for any reason, SIGKILL too, and that a container which many processes share goes when nobody used it for a time.
+Make sure that what a process creates on a Docker engine goes when the process ends, for any reason, SIGKILL too, and that a container which many processes share goes with its last user.
 
 Two things do the work. The **kernel** ends the containers: each one runs in the process namespace of a lease of its own, or of the keeper that a shared container has. A **reaper** removes what the kernel does not know: volumes, networks, images, folders of the engine's host, and what a process made inside a container that it shares, such as a database.
 
@@ -72,13 +72,10 @@ The step exists on the engine before `undoIn()` resolves, so a process that is k
 ## Share a container between processes
 
 ```ts
-await using server = await owner.reuse(
-  { Image: 'postgres:18-alpine' },
-  { idle: 15 * 60 * 1000 },
-);
+await using server = await owner.reuse({ Image: 'postgres:18-alpine' });
 ```
 
-Each process that asks for the same body and the same idle time gets the same container. When the container does not answer, remove it: the next call creates a new one. That ends it for its other users too. It stays while one of them uses it, and goes `idle` milliseconds after the last one ended.
+Each process that asks for the same body gets the same container. It ends with its last user. When the container does not answer, remove it: the next call creates a new one. That ends it for its other users too.
 
 ## What happens underneath
 
@@ -89,7 +86,7 @@ Each process that asks for the same body and the same idle time gets the same co
 | `undoIn()`                                | Creates a volume that carries the command and the id of the container, before the caller makes its change                                                                                                                           |
 | `reuse()`                                 | Takes a lease that names the request, and only then finds or starts the keeper and the container in the keeper's namespace. In the other order the keeper could end between the look and the lease                                  |
 | The owner ends                            | The kernel ends its containers and the engine removes them. The reaper runs the steps and beside them removes containers, then folders, networks, volumes and images with the labels, then itself. The process does not wait for it |
-| Nobody uses a container                   | The keeper waits `idle`, gives up its name, looks once more for a user, and ends. The kernel ends the container with it                                                                                                             |
+| Nobody uses a container                   | The keeper gives up its name at once, looks once more for a user, and ends. The kernel ends the container with it                                                                                                                   |
 | A reaper was removed, or could not finish | While the owner lives, it starts a new reaper. After its end, the next reaper on the engine, of any owner, tries its steps once and removes its objects                                                                             |
 
 ## Measured
@@ -120,7 +117,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 
 ## What it needs first
 
-`@zukhruf/docker-lease` ends a lease with a request to the engine, so a disposal on an engine that does not answer would hang. It needs a way to give a lease up by closing its connection. Its code does that already for a call that failed. Backlog #9632.
+`@zukhruf/docker-lease` ends a lease with a request to the engine, and waits for the answer with no limit, so a disposal on an engine that does not answer hangs. What a disposal does there is decided in #9632, before this package uses it.
 
 ## What the package does not do
 
@@ -144,7 +141,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Reaper               | `Reaper` and Ryuk of Testcontainers. Ryuk removes by label too, and has no shared containers with an end                                                                                 |
 | Owner                | `ownerReferences` of Kubernetes; an object whose owner is gone is garbage                                                                                                                |
-| Keeper               | The sandbox of a Kubernetes pod, whose end ends the pod; the idle exit of a systemd service, of Gradle's and of Bazel's server                                                           |
+| Keeper               | The sandbox of a Kubernetes pod, whose end ends the pod; `StopWhenUnneeded=` of systemd, which ends a unit when no other unit needs it                                                   |
 | The shared namespace | `shareProcessNamespace` of Kubernetes and `--share pid` of Podman, both off by default because containers of different trust share a pod. Here a container shares it only with its lease |
 
 ## API
@@ -155,7 +152,7 @@ export interface DockerOwnerOptions {
   images: {
     /** `sh`, `cat`, `head` and `timeout`, for leases. */
     lease: string;
-    /** The Docker CLI and `sh`, for reapers and keepers. */
+    /** The Docker CLI and `sh`, for reapers, keepers and the helper that removes a folder. */
     reaper: string;
   };
   /** On each object, to tell whose leftover it is, for example the repository. */
@@ -165,7 +162,7 @@ export interface DockerOwnerOptions {
 /** What this process creates on one engine goes when the process ends or disposes the owner. */
 export class DockerOwner implements Lease, AsyncDisposable {
   constructor(options: DockerOwnerOptions);
-  /** Aborts with `LeaseLostError` when the engine lost the owner, for example at its restart. */
+  /** Aborts with the reason when the owner ended: its connection was cut, or its reaper failed three times. */
   readonly signal: AbortSignal;
   container(
     body: EngineApi.ContainerCreateRequest,
@@ -182,7 +179,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   folder(path: string, options?: CancelOptions): Promise<UndoStep>;
   reuse(
     body: EngineApi.ContainerCreateRequest,
-    options: CancelOptions & { idle: number },
+    options?: CancelOptions,
   ): Promise<SharedContainer>;
   /** Gives the leases up. Does not wait for the engine. */
   [Symbol.asyncDispose](): Promise<void>;
@@ -206,13 +203,13 @@ export interface SharedContainer extends Lease, AsyncDisposable {
 
 ## Now, later, never
 
-| Now           | Later                                                                                                                                                     | Never                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| The API above | Image tags, removed by their name and never by the id of the image (for the tests of `@zukhruf/docker`, #9631). A list of what an owner has on the engine | Databases, readiness, pulls, locks, limits on memory or CPU |
+| Now           | Later                                                                                                                                                                                                                       | Never                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| The API above | Image tags, removed by their name and never by the id of the image (for the tests of `@zukhruf/docker`, #9631). A time to live and a time to idle for a shared container (#7411). A list of what an owner has on the engine | Databases, readiness, pulls, locks, limits on memory or CPU |
 
 ## Documentation
 
 - [ADR 0001: The kernel ends the containers of an owner, and a reaper removes only the rest](./docs/adr/0001-the-kernel-ends-the-containers-of-an-owner-and-a-reaper-removes-only-the-rest.md)
 - [ADR 0002: A reaper has one owner, ends each step on its answer, and leaves the rest to the next reaper](./docs/adr/0002-a-reaper-has-one-owner-ends-each-step-on-its-answer-and-leaves-the-rest-to-the-next-reaper.md)
-- [ADR 0003: A shared container has a keeper that ends it when nobody used it for a time](./docs/adr/0003-a-shared-container-has-a-keeper-that-ends-it-when-nobody-used-it-for-a-time.md)
+- [ADR 0003: A shared container has a keeper that ends it with its last user](./docs/adr/0003-a-shared-container-has-a-keeper-that-ends-it-with-its-last-user.md)
 - [ADR 0004: A change inside a shared container is undone by a command that its owner records first](./docs/adr/0004-a-change-inside-a-shared-container-is-undone-by-a-command-that-its-owner-records-first.md)
