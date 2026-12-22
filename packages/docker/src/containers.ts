@@ -348,6 +348,27 @@ export class Container {
     await this.#post('unpause', {}, options);
   }
 
+  /** The engine gives a name to one container at a time: a taken name is a NameConflictError, and this container keeps its own. */
+  async rename(name: string, options: CancelOptions = {}): Promise<void> {
+    const method = 'POST';
+    const path = `${this.#path}/rename`;
+    const response = await this.#client.exchange(method, path, {
+      query: { name },
+      signal: options.signal,
+    });
+    if (response.status === 409) {
+      const error = this.#client.error(response, method, path);
+      throw new NameConflictError(
+        error.message,
+        { status: 409, request: { method, path } },
+        'container',
+        name,
+        { cause: error },
+      );
+    }
+    this.#throwUnless(response, method, path);
+  }
+
   async wait(
     options: CancelOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';

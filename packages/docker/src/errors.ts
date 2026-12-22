@@ -196,7 +196,7 @@ export class ContainerNotRunningError extends DockerEngineError {
   }
 }
 
-/** A create of a container, network or volume found the name taken. */
+/** A create of a container, network or volume, or a rename of a container, found the name taken. */
 export class NameConflictError extends DockerEngineError {
   readonly kind: 'container' | 'network' | 'volume';
   /** The name that another resource has. Not `name`: that is the name of the error class. */

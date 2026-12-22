@@ -137,6 +137,7 @@ export class Container {
         force?: boolean;
         v?: boolean;
     }): Promise<void>;
+    rename(name: string, options?: CancelOptions): Promise<void>;
     // (undocumented)
     restart(options?: CancelOptions & {
         t?: number;

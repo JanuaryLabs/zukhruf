@@ -290,6 +290,117 @@ describe('containers.createOrGet()', () => {
   });
 });
 
+describe('a rename', () => {
+  test('to a taken name is a NameConflictError, and both containers keep their names', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    const taken = `zukhruf-test-${run}`;
+    try {
+      const owner = await docker.containers.create(sleeper(run), {
+        name: taken,
+      });
+      const other = await docker.containers.create(sleeper(run), {
+        name: `${taken}-other`,
+      });
+
+      // Act
+      const renaming = other.rename(taken);
+
+      // Assert
+      await assert.rejects(renaming, (error: unknown) => {
+        assert.ok(error instanceof NameConflictError);
+        assert.equal(error.kind, 'container');
+        assert.equal(error.takenName, taken);
+        assert.equal(error.status, 409);
+        return true;
+      });
+      assert.equal((await owner.inspect()).Name, `/${taken}`);
+      assert.equal((await other.inspect()).Name, `/${taken}-other`);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('of a removed container is a ContainerNotFoundError with its ID', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    try {
+      const container = await docker.containers.create(sleeper(run));
+      await container.remove();
+
+      // Act
+      const renaming = container.rename(`zukhruf-test-${run}`);
+
+      // Assert
+      await assert.rejects(renaming, (error: unknown) => {
+        assert.ok(error instanceof ContainerNotFoundError);
+        assert.equal(error.container, container.id);
+        assert.equal(error.status, 404);
+        return true;
+      });
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('that the engine does not answer ends at the abort of its signal, with the reason', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped waiting');
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.method === 'POST') {
+          controller.abort(reason);
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ Id: 'c1' }));
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const renaming = container.rename('other', { signal: controller.signal });
+
+    // Assert
+    await assert.rejects(renaming, reason);
+  });
+
+  test('gives a running container the new name and frees the old one', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    const before = `zukhruf-test-${run}-before`;
+    const after = `zukhruf-test-${run}-after`;
+    try {
+      const container = await docker.containers.create(sleeper(run), {
+        name: before,
+      });
+      await container.start();
+
+      // Act
+      await container.rename(after);
+
+      // Assert
+      assert.equal((await docker.containers.find(after))?.id, container.id);
+      assert.equal(await docker.containers.find(before), undefined);
+      assert.equal((await container.inspect()).State?.Status, 'running');
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+});
+
 describe('a create that the engine refuses', () => {
   test('a taken name is a NameConflictError with the taken name', async (t) => {
     // Arrange
