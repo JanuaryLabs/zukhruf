@@ -91,7 +91,7 @@ The one image of `SqlServer`, which it builds on the engine: SQL Server 2025 CU1
 _Avoid_: FTS variant, custom image
 
 **OIDC issuer**:
-The OAuth 2.1 and OpenID Connect authorization server that `OidcIssuer` starts: oidc-provider in the issuer image, which signs an email in through `login_hint` with no page and mints RFC 9068 access tokens for the RFC 8707 resources of its settings. Each origin that a request reaches is an issuer of its own, on one key: the `iss` of a token is the origin its client used.
+The OAuth 2.1 and OpenID Connect authorization server that `OidcIssuer` starts: oidc-provider in the issuer image, which signs an email in through `login_hint` with no page, or through its sign-in page when a request has no `login_hint`, and mints RFC 9068 access tokens for the RFC 8707 resources of its settings. Each origin that a request reaches is an issuer of its own, on one key: the `iss` of a token is the origin its client used.
 _Avoid_: Mock issuer, fake Auth0 (it runs a real authorization code flow, and holds no provider's paths)
 
 **Issuer image**:

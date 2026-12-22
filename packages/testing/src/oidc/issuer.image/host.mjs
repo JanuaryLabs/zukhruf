@@ -193,19 +193,50 @@ function providerFor(origin) {
 }
 
 /**
- * The interaction of a sign-in, with no page: the authorization request's
- * login_hint is the account, and the grant holds what the request asked for.
+ * The sign-in page of a request with no login_hint, as a browser gets it from
+ * a production authorization server: one email field, posted to the same
+ * interaction URL. It echoes nothing of the request.
+ */
+const SIGN_IN_PAGE = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<form method="post">
+<label>Email <input type="email" name="email" autocomplete="email" required autofocus></label>
+<button type="submit">Sign in</button>
+</form>
+</body>
+</html>
+`;
+
+function signInPage(response, status) {
+  response.statusCode = status;
+  response.setHeader('content-type', 'text/html; charset=utf-8');
+  response.setHeader('cache-control', 'no-store');
+  response.end(SIGN_IN_PAGE);
+}
+
+/**
+ * The interaction of a sign-in. A request with login_hint signs it in with no
+ * page; any other request gets the sign-in page, and its POST signs in the
+ * email of the form. An empty email gets the page again, with 400.
  */
 async function interaction(provider, request, response) {
   const details = await provider.interactionDetails(request, response);
-  const { login_hint: email, client_id, scope, resource } = details.params;
-  if (email === undefined) {
-    response.statusCode = 400;
-    response.end(
-      'The test issuer signs in the login_hint of the authorization request, and this request has none',
-    );
-    return;
+  if (request.method === 'POST') {
+    const form = new URLSearchParams(await new Response(request).text());
+    const email = form.get('email')?.trim();
+    if (!email) return signInPage(response, 400);
+    return signIn(provider, request, response, details.params, email);
   }
+  const { login_hint: email } = details.params;
+  if (email === undefined) return signInPage(response, 200);
+  return signIn(provider, request, response, details.params, email);
+}
+
+/** Finishes the interaction as `email`: the grant holds what the authorization request asked for. */
+async function signIn(provider, request, response, params, email) {
+  const { client_id, scope, resource } = params;
   const grant = new provider.Grant({ accountId: email, clientId: client_id });
   grant.addOIDCScope(scope);
   if (resource !== undefined) grant.addResourceScope(resource, scope);

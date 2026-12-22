@@ -141,7 +141,8 @@ function issuerConfig(settings: OidcIssuerSettings): IssuerConfig {
  * A test OAuth 2.1 and OpenID Connect issuer: panva's oidc-provider in a
  * container that the package builds on the engine. CIMD is on and DCR off,
  * access tokens are RFC 9068 JWTs for one RFC 8707 resource, and any email
- * signs in through login_hint with no page.
+ * signs in: through login_hint with no page, or through the sign-in page that
+ * a request with no login_hint gets, as a browser of a real client does.
  */
 export class OidcIssuer {
   readonly #docker: DockerTestbed;

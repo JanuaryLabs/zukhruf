@@ -118,6 +118,101 @@ test('signIn signs an email in through the test client document with no page, an
   assert.equal(token.refreshToken, undefined);
 });
 
+test('an authorization request with no login_hint gets a sign-in page whose POST signs that email in, so a browser of a real client reaches its redirect_uri with a code for the email', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(SETTINGS, { signal: t.signal });
+  const { discovery, jwks } = await keySet(issuer, t.signal);
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomBytes(8).toString('base64url');
+  const clientId = issuer.client().href;
+  const redirectUri = 'http://127.0.0.1:33418/callback';
+  const authorization = new URL(String(discovery['authorization_endpoint']));
+  for (const [name, value] of Object.entries({
+    client_id: clientId,
+    response_type: 'code',
+    redirect_uri: redirectUri,
+    scope: 'openid email',
+    resource: RESOURCE,
+    state,
+    code_challenge: hash('sha256', verifier, 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+  const cookies = new Map<string, string>();
+  const browse = async (url: URL, form?: URLSearchParams) => {
+    const response = await fetch(url, {
+      ...(form === undefined ? {} : { method: 'POST', body: form }),
+      redirect: 'manual',
+      headers: {
+        cookie: [...cookies]
+          .map(([name, value]) => `${name}=${value}`)
+          .join('; '),
+      },
+      signal: t.signal,
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair = ''] = cookie.split(';');
+      const at = pair.indexOf('=');
+      cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1));
+    }
+    return response;
+  };
+  const location = (response: Response, from: URL) => {
+    const target = response.headers.get('location');
+    assert.ok(
+      target,
+      `${from.href} answered ${response.status} with no redirect`,
+    );
+    return new URL(target, from);
+  };
+  const post = (url: URL, email: string) =>
+    browse(url, new URLSearchParams({ email }));
+
+  // Act
+  const started = await browse(authorization);
+  const interaction = location(started, authorization);
+  const page = await browse(interaction);
+  const pageHtml = await page.text();
+  const empty = await post(interaction, '');
+  const emptyHtml = await empty.text();
+  const submitted = await post(interaction, 'someone@example.com');
+  const resume = location(submitted, interaction);
+  const resumed = await browse(resume);
+  const callback = location(resumed, resume);
+  const exchange = await fetch(String(discovery['token_endpoint']), {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: callback.searchParams.get('code') ?? '',
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: RESOURCE,
+    }),
+    signal: t.signal,
+  });
+  const body = await jsonObject(exchange.json());
+
+  // Assert
+  assert.equal(page.status, 200);
+  assert.match(String(page.headers.get('content-type')), /^text\/html/);
+  assert.match(pageHtml, /<input type="email" name="email"[^>]* required/);
+  assert.equal(empty.status, 400);
+  assert.equal(emptyHtml, pageHtml);
+  assert.equal(`${callback.origin}${callback.pathname}`, redirectUri);
+  assert.equal(callback.searchParams.get('state'), state);
+  assert.equal(exchange.status, 200);
+  const { payload } = await jwtVerify(String(body['access_token']), jwks, {
+    issuer: issuer.url.href,
+    audience: RESOURCE,
+    typ: 'at+jwt',
+  });
+  assert.equal(payload.sub, 'someone@example.com');
+  assert.equal(payload['email'], 'someone@example.com');
+});
+
 test('the issuer refuses dynamic client registration and a client_id that is not https, and advertises client ID metadata documents', async (t) => {
   // Arrange
   await using issuer = await new OidcIssuer({

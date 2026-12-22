@@ -1,5 +1,7 @@
 # A test OIDC issuer is oidc-provider in an image of the package, and each origin that a request reaches is an issuer
 
+Changed on 2026-12-22 (#9595) for item 4: a request with no `login_hint` gets a sign-in page with one email field, whose POST signs that email in through the same grant as `login_hint`; an empty email gets the page again, with 400. A request with `login_hint` still signs in with no page. A real client such as Claude Code sends no `login_hint`, and Ezz ruled that the image supports a client as production does, where Auth0 shows its sign-in page. The page is the host program's, not oidc-provider's `devInteractions`, which the library marks development-only, asks for a login and then a consent on two pages, and serves `/interaction/:uid` from its own routes, beside the host program's headless path. The rest of the decision stands.
+
 Status: Accepted 2026-12-22 (backlog #9552).
 
 Decision-makers: Ezz, on three splits that the evidence did not decide (2026-12-22): the area also mints arbitrary test tokens ("Yes, like navikt"), a laptop's compose file builds the image from the package ("build: from the package"), and the names (area `@zukhruf/testing/oidc`, `OidcIssuer`, `start`, `image`, `signIn`, `authorize`, `OIDC_ISSUER_CONFIG`, the client document `test`, `identityClaims`: "Keep these"). The semantic-layer session of 2026-12-22, on the rest, from the design and the probes below.
