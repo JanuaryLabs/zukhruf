@@ -1594,7 +1594,7 @@ test(
           code: 'ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED',
           detail: `key: report:daily\ncontainer: ${claim.Id}`,
           message:
-            'The removal of a lost claim failed, and the claim ends with its attach: driver failed to remove',
+            'The removal of a lost claim failed, and the claim ends with the connection of its holder: driver failed to remove',
         },
       );
       assert.ok(Error.isError(warning.cause));
