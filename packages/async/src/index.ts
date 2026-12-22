@@ -10,6 +10,7 @@ export { Cond } from './cond.ts';
 export { delay, type DelayOptions } from './delay.ts';
 export { ErrGroup, type ErrGroupOptions } from './err-group.ts';
 export { Future } from './future.ts';
+export { IdleHandle } from './idle-handle.ts';
 export { Latch } from './latch.ts';
 export { Lock } from './lock.ts';
 export { poll, type PollOptions } from './poll.ts';

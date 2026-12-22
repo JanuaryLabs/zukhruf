@@ -292,6 +292,19 @@ async function request(command: Command) {
 - The constructor leaves the handle as it is, ref'd or unref'd.
 - What counts as work stays with you: a channel in use, a request that waits for its answer.
 
+Some work has no handle of its own to hold: a wait for a byte on a socket that keeps no process running. An `IdleHandle` has nothing to do and starts unref'd, so a ref count on it keeps the process running for that work only.
+
+```ts
+import { IdleHandle, RefCount } from '@zukhruf/async';
+
+const waits = new RefCount(new IdleHandle());
+
+async function firstByte(socket: Socket) {
+  using _waiting = waits.hold();
+  return await once(socket, 'data');
+}
+```
+
 libuv keeps one flag for each handle, not a count, so code that shares one handle between many users counts on top of it, as Node does for the IPC channel of a child process (`refCounted` and `unrefCounted`). See [ADR 0017](./docs/adr/0017-a-ref-count-holds-a-handle-ref-d-while-work-holds-a-token.md).
 
 ## Wake every caller that waits now, with a cond
@@ -838,6 +851,11 @@ interface Referable {
 class RefCount {
   constructor(handle: Referable);
   hold(): Disposable;
+}
+
+class IdleHandle implements Referable {
+  ref(): void;
+  unref(): void;
 }
 
 interface Clock {

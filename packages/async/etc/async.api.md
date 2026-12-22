@@ -142,6 +142,15 @@ export class Group extends Gauge<readonly Value[]> {
 }
 
 // @public
+export class IdleHandle implements Referable {
+    constructor();
+    // (undocumented)
+    ref(): void;
+    // (undocumented)
+    unref(): void;
+}
+
+// @public
 export function isAttachable<C extends object>(clock: C): clock is C & Pick<AttachableClock, 'attach'>;
 
 // @public
