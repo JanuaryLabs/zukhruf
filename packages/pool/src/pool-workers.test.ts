@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -4695,8 +4695,9 @@ describe('Pool disposed while the store has not answered', () => {
     const input = { id: randomUUID() };
     const first = await pool.start(input);
     // The second send meets the job of the key.
-    const { held, answer, stopped, fakes } = holdAnswers('send', ([, data]) =>
-      isDeepStrictEqual(data, { input }),
+    const { held, answer, stopped, stops, fakes } = holdAnswers(
+      'send',
+      ([, data]) => isDeepStrictEqual(data, { input }),
     );
     try {
       await onQueue(fakes, async () => {
@@ -4704,7 +4705,8 @@ describe('Pool disposed while the store has not answered', () => {
         await untilAborted(held.wait(), t.signal);
 
         const disposed = pool[Symbol.asyncDispose]();
-        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        await anotherPoolCloses();
+        assert.equal(stops(), 0, 'The store must stay open');
         answer.open();
         await disposed;
         await untilAborted(stopped.wait(), t.signal);
@@ -4780,7 +4782,7 @@ describe('Pool disposed while the store has not answered', () => {
     await owner.ready();
     const handle = await pool.start('done');
     assert.equal(await handle.result(), 'done');
-    const { held, answer, stopped, fakes } = holdAnswers(
+    const { held, answer, stopped, stops, fakes } = holdAnswers(
       'findJobs',
       ([, options]) =>
         typeof options === 'object' &&
@@ -4794,7 +4796,8 @@ describe('Pool disposed while the store has not answered', () => {
         await untilAborted(held.wait(), t.signal);
 
         const disposed = pool[Symbol.asyncDispose]();
-        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        await anotherPoolCloses();
+        assert.equal(stops(), 0, 'The store must stay open');
         answer.open();
         await disposed;
         await untilAborted(stopped.wait(), t.signal);
@@ -4813,7 +4816,7 @@ describe('Pool disposed while the store has not answered', () => {
     const store = join(folder.path, 'store.sqlite');
     const pool = new Pool({ kind: echo(), store, clock: globalThis });
     const handle = await pool.start('cancelled');
-    const { held, answer, stopped, fakes } = holdAnswers(
+    const { held, answer, stopped, stops, fakes } = holdAnswers(
       'cancel',
       ([, id]) => id === handle.id,
     );
@@ -4823,7 +4826,8 @@ describe('Pool disposed while the store has not answered', () => {
         await untilAborted(held.wait(), t.signal);
 
         const disposed = pool[Symbol.asyncDispose]();
-        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        await anotherPoolCloses();
+        assert.equal(stops(), 0, 'The store must stay open');
         answer.open();
         await disposed;
         await untilAborted(stopped.wait(), t.signal);
@@ -4841,7 +4845,7 @@ describe('Pool disposed while the store has not answered', () => {
     await using folder = await new TemporaryFiles().directory('pool-');
     const store = join(folder.path, 'store.sqlite');
     const pool = new Pool({ kind: echo(), store, clock: globalThis });
-    const { held, answer, stopped, fakes } = holdAnswers(
+    const { held, answer, stopped, stops, fakes } = holdAnswers(
       'getQueueStats',
       ([name]) => name === queue,
     );
@@ -4851,7 +4855,8 @@ describe('Pool disposed while the store has not answered', () => {
         await untilAborted(held.wait(), t.signal);
 
         const disposed = pool[Symbol.asyncDispose]();
-        assert.equal(await storeAfter(stopped, t.signal), 'open');
+        await anotherPoolCloses();
+        assert.equal(stops(), 0, 'The store must stay open');
         answer.open();
         await disposed;
         await untilAborted(stopped.wait(), t.signal);
@@ -4871,7 +4876,8 @@ describe('Pool disposed while the store has not answered', () => {
  * picks, in the onQueue scope of `fakes`: the call runs in the store, and its
  * answer comes back only once `answer` opens, as from a store on a slow disk.
  * `held` opens at the first held answer, and `stopped` at the stop of a queue
- * whose answer it held, which is the close of the pool's store.
+ * whose answer it held, which is the close of the pool's store. `stops` counts
+ * those stops from their begin.
  */
 function holdAnswers(
   method: 'send' | 'getQueues' | 'findJobs' | 'cancel' | 'getQueueStats',
@@ -4881,12 +4887,14 @@ function holdAnswers(
   const answer = new Latch();
   const stopped = new Latch();
   const queues = new WeakSet<SqliteJobQueueThread>();
+  let stops = 0;
   const call = realQueue[method];
   const fakes: QueueFakes = {
     async stop(
       this: SqliteJobQueueThread,
       ...args: Parameters<SqliteJobQueueThread['stop']>
     ) {
+      if (queues.has(this)) stops++;
       await realQueue.stop.apply(this, args);
       if (queues.has(this)) stopped.open();
     },
@@ -4903,18 +4911,21 @@ function holdAnswers(
     }
     return answered;
   };
-  return { held, answer, stopped, fakes };
+  return { held, answer, stopped, stops: () => stops, fakes };
 }
 
-/** Whether the store of a held answer stopped within 500 ms. */
-function storeAfter(
-  stopped: Latch,
-  signal: AbortSignal,
-): Promise<'stopped' | 'open'> {
-  return Promise.race([
-    stopped.wait().then(() => 'stopped' as const),
-    setTimeout(500, 'open' as const, { signal }),
-  ]);
+/**
+ * Another pool, over a store of its own, starts a job, is disposed and closes
+ * its store. A disposal that began before has had the time for the same steps.
+ */
+async function anotherPoolCloses(): Promise<void> {
+  await using folder = await new TemporaryFiles().directory('pool-');
+  await using pool = new Pool({
+    kind: echo(),
+    store: join(folder.path, 'store.sqlite'),
+    clock: globalThis,
+  });
+  await pool.start(randomUUID());
 }
 
 // A caller whose program is gone cancels its jobs (ADR 0021). The owner runs

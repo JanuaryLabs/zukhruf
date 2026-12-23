@@ -6,7 +6,6 @@ import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   ClientDisposedError,
@@ -1716,24 +1715,32 @@ describe('a call that waits', () => {
           { hold: 'output' },
         );
         await using child = await owner(
-          `await leases.${call}(${call === 'hold' ? '' : 'name'}); console.log('held');`,
+          `process.on('SIGUSR2', () => console.log('runs'));
+           await leases.${call}(${call === 'hold' ? '' : 'name'}); console.log('held');`,
           scene,
           t.signal,
           { DOCKER_HOST: relay.host },
         );
-        const line = child.lines()[Symbol.asyncIterator]().next();
-        await relay.seen;
+        const lines = child.lines()[Symbol.asyncIterator]();
+        await Promise.race([relay.seen, child.ended]);
 
-        // Act: a process that nothing keeps running ends well within a second.
-        const early = await Promise.race([
-          child.ended.then(() => 'ended'),
-          delay(1_000, 'runs'),
-        ]);
+        // Act: a process that nothing keeps running starts later and ends by
+        // itself. A signal handler keeps no process running either, so the
+        // first process answers after that only when its call keeps it.
+        await using unkept = await owner(
+          `void docker.info({ ref: false });`,
+          scene,
+          t.signal,
+        );
+        const end = await unkept.ended;
+        child.signal('SIGUSR2');
+        const early = await lines.next();
         relay.pass();
 
         // Assert
-        assert.equal(early, 'runs');
-        assert.equal((await line).value, 'held');
+        assert.equal(end.exitCode, 0);
+        assert.equal(early.value, 'runs');
+        assert.equal((await lines.next()).value, 'held');
       },
     ),
   );

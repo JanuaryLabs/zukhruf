@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
@@ -321,23 +320,39 @@ describe('container.attach({ ref: false })', () => {
         [
           '--input-type=module',
           '--eval',
-          holdAttach(JSON.stringify({ host }), run, '{ stdin: true }'),
+          `process.on('SIGUSR2', () => console.log('runs'));
+${holdAttach(JSON.stringify({ host }), run, '{ stdin: true }')}`,
         ],
         { name: 'scenario', env: { HOME: home.path }, clock: globalThis },
       );
       try {
-        // Act: the scenario reaches its hold. With ref: false it exits about 1 s
-        // later, and load only makes this window longer. An end before the
-        // hold line rejects the start with the stderr tail.
+        // Act: the scenario reaches its hold. An end before the hold line
+        // rejects the start with the stderr tail. Then the same scenario with
+        // ref: false starts, reaches its hold and exits by itself. A signal
+        // handler keeps no process running, so only an attach that does lets
+        // the first scenario answer after that.
         await using held = await scenario.start({
           stdin: 'ignore',
           ready: { line: /"id"/ },
           signal: t.signal,
         });
-        const whileHeld = await Promise.race([held.ended, delay(3000, 'held')]);
+        const unheld = await runScenario(
+          holdAttach(
+            JSON.stringify({ host }),
+            run,
+            '{ stdin: true, ref: false }',
+          ),
+          { HOME: home.path },
+          t.signal,
+        );
+        held.signal('SIGUSR2');
+        const lines = held.lines()[Symbol.asyncIterator]();
+        await lines.next();
+        const answer = await lines.next();
 
         // Assert
-        assert.equal(whileHeld, 'held', 'The attach must keep it running');
+        assert.equal(unheld.exitCode, 0, unheld.stderr);
+        assert.equal(answer.value, 'runs', 'The attach must keep it running');
         held.signal('SIGKILL');
         assert.deepEqual(await held.ended, { signal: 'SIGKILL' });
       } finally {

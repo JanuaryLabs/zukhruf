@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, SocketAddress, connect } from 'node:net';
 import { join } from 'node:path';
-import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -98,12 +98,23 @@ test('shutdown waits until each accepted socket has closed by itself, and resolv
   const peer = await client(serving.address);
   await accepts(accepted, 1);
 
-  const shutdown = serving.shutdown(t.signal).then(() => 'ended');
-  const before = await Promise.race([shutdown, sleep(50, 'pending')]);
+  let ended = false;
+  const shutdown = serving.shutdown(t.signal).then(() => {
+    ended = true;
+  });
+  // A serving with no open socket, whose shutdown starts later, has ended.
+  const idle = await server.serve(new TcpEndpoint());
+  await idle.shutdown(t.signal);
+  // The open socket still carries a byte each way.
+  const answer = once(peer, 'data', { signal: t.signal });
+  accepted[0]?.once('data', (data) => accepted[0]?.write(data));
+  peer.write('x');
+  await answer;
+  const endedBefore = ended;
   peer.destroy();
+  await shutdown;
 
-  assert.equal(before, 'pending');
-  assert.equal(await shutdown, 'ended');
+  assert.equal(endedBefore, false);
   assert.equal(accepted[0]?.closed, true);
 });
 

@@ -8,7 +8,6 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
 import { ClientDisposedError, Docker, type EngineApi } from '@zukhruf/docker';
@@ -19,11 +18,13 @@ import { waitFor } from '@zukhruf/testing/async';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
 import { LeaseLostError, Mutex } from '../../index.ts';
+import { handOver } from '../../testing/hand-over.ts';
 import { hold } from '../../testing/hold.ts';
 import {
   engineProxy,
   proxyless,
 } from '../../testing/subjects/docker-engine.ts';
+import { watch } from '../../testing/watch.ts';
 import { DockerEngineStore, DockerEngineStoreWarning } from './index.ts';
 
 /**
@@ -926,8 +927,9 @@ test('a claim name that a container which is no lease has rejects with NameTaken
   );
 });
 
-/** Holds the key as the only work of its process, and reports the loss of the key. */
+/** Holds the key as the only work of its process, and reports each request of a heartbeat and the loss of the key. */
 const idleHolderSource = (namespace: string) => `
+	import { subscribe } from 'node:diagnostics_channel';
 	import { once } from 'node:events';
 	import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
 	import { DockerTestbed } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/docker'))};
@@ -936,6 +938,9 @@ const idleHolderSource = (namespace: string) => `
 	const { Labels: labels } = await new DockerTestbed({ environment: process.env }).defaults();
 	const store = new DockerEngineStore({ docker, image: ${JSON.stringify(image)}, namespace: ${JSON.stringify(namespace)}, heartbeatInterval: ${heartbeatInterval}, labels, clock: globalThis });
 	const { signal } = await store.acquire('report:daily');
+	subscribe('http.client.request.created', ({ request }) => {
+		if (request.path.endsWith('/json')) process.send({ type: 'heartbeat' });
+	});
 	process.send({ type: 'holding' });
 	await once(signal, 'abort');
 	process.send({ type: 'lost', error: signal.reason.name, subject: signal.reason.subject });
@@ -953,11 +958,12 @@ test('a process whose only work is a held key keeps running until it loses the k
   });
   assert.ok(claim);
 
-  // Act: several heartbeats pass, and then the claim goes.
-  const whileHeld = await Promise.race([
-    holder.process.ended.then(() => 'ended'),
-    delay(4 * heartbeatInterval, 'running'),
-  ]);
+  // Act: several heartbeats pass, and then the claim goes. A process that ends
+  // before them rejects the wait.
+  let heartbeats = 0;
+  await holder.next(({ type }) => type === 'heartbeat' && ++heartbeats === 4, {
+    signal: t.signal,
+  });
   await (
     await fixture.docker.containers.find(claim.Id)
   )?.remove({ force: true });
@@ -965,7 +971,6 @@ test('a process whose only work is a held key keeps running until it loses the k
   const end = await untilAborted(holder.process.ended, t.signal);
 
   // Assert
-  assert.equal(whileHeld, 'running');
   assert.deepEqual(
     [lost.error, lost.subject],
     ['LeaseLostError', 'report:daily'],
@@ -1154,15 +1159,22 @@ test('a waiter gets the key when the holder releases it', async (t) => {
     clock: globalThis,
     environment: process.env,
   });
-  const holder = await hold(new Mutex(fixture.store()), 'report:daily');
-  const waiting = new Mutex(fixture.store(other)).acquire(
+  const holders = new Mutex(fixture.store());
+  const waiters = new Mutex(fixture.store(other));
+  const holder = await hold(holders, 'report:daily');
+  const waiting = waiters.acquire(
     'report:daily',
     async (lease) => lease.token.value,
   );
-  const whileHeld = await Promise.race([
-    waiting.then(() => 'settled'),
-    delay(500, 'pending'),
-  ]);
+  const watched = watch(waiting);
+  // The same two stores hand another key over twice, each time after the
+  // waiter asked for it and had a turn of a free key, so the first waiter has
+  // had the time for the same steps.
+  await handOver(
+    { from: holders, to: waiters },
+    { times: 2, signal: t.signal },
+  );
+  const whileHeld = watched.now.status;
 
   // Act
   await holder.release();
@@ -1488,7 +1500,7 @@ test('a rung left by a killed test process is removed by the reaper of that proc
     clock: globalThis,
     environment: process.env,
   });
-  // Arrange: a test process that is a run of its own.
+  // Arrange: a test process of its own.
   await using directory = await new TemporaryFiles().directory('mutex-test-');
   const statePath = join(directory.path, 'state.json');
   const file = join(directory.path, 'killed-holder.test.mjs');

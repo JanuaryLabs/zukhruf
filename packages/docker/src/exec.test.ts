@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe } from 'node:test';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -726,20 +726,22 @@ describe('container.spawn()', () => {
       const cat = await container.spawn({ Cmd: ['cat'] }, { stdin: true });
       assert.ok(cat.stdin);
       const input = cat.stdin.getWriter();
-      const collecting = cat.collect();
+      let ended = false;
+      const collecting = cat.collect().finally(() => {
+        ended = true;
+      });
 
-      // Act
+      // Act: a second cat starts after the empty write, and it ends because its input ends.
       await input.write(new Uint8Array(0));
-      const afterEmptyWrite = await Promise.race([
-        collecting.then(() => 'ended'),
-        setTimeout(0, 'running'),
-      ]);
+      const other = await container.spawn({ Cmd: ['cat'] }, { stdin: true });
+      await other.stdin?.close();
+      await other.collect();
+      assert.equal(ended, false, 'The empty write must not end the input');
       await input.write(new TextEncoder().encode('hi\n'));
       await input.close();
       const result = await collecting;
 
       // Assert
-      assert.equal(afterEmptyWrite, 'running');
       assert.deepEqual(result, {
         exitCode: 0,
         stdout: 'hi\n',

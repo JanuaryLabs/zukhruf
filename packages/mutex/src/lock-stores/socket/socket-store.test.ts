@@ -16,12 +16,11 @@ import { Mutex } from '../../mutex/mutex.ts';
 import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';
 import { FencedRegister } from '../../testing/fenced-register.ts';
-import { grantedWithin } from '../../testing/granted-within.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
 import { succeedLastLeader } from '../../testing/succeed-last-leader.ts';
-import { pollInterval, settle } from '../../testing/timing.ts';
+import { pollInterval } from '../../testing/timing.ts';
 import { watch } from '../../testing/watch.ts';
 import { socketElection } from './socket-election.ts';
 import {
@@ -1075,8 +1074,13 @@ describe('Socket store sessions', () => {
         () => assert.deepEqual(roles, ['leader'], 'This store must lead'),
         { signal: t.signal },
       );
-      const whileFrozen = await grantedWithin(acquiring, settle);
       const acquired = watch(acquiring);
+      // No step of the back-off is longer than 1200 ms, so the leader checks
+      // the presence of the frozen holder at least twice, and answers a try.
+      await clock.tickAsync(1200);
+      await clock.tickAsync(1200);
+      const triedWhileFrozen = await store.tryAcquire('product:42');
+      const whileFrozen = acquired.now.status;
 
       // Act: the frozen holder is killed, and the clock moves by steps of the back-off until the key is granted.
       holder.process.signal('SIGKILL');
@@ -1095,9 +1099,10 @@ describe('Socket store sessions', () => {
 
       // Assert: its recovery ends at a check of its presence, long before its
       // lease duration, so its key is free, and only the files of this store are left.
+      assert.equal(triedWhileFrozen, undefined);
       assert.equal(
         whileFrozen,
-        'waiting',
+        'pending',
         'The new leader must wait for a recorded session that still runs',
       );
       assert.ok(
@@ -1277,14 +1282,17 @@ describe('Socket store sessions', () => {
         );
 
         // Act
+        const acquired = watch(acquiring);
         await clock.tickAsync(699);
-        const beforeDeadline = await grantedWithin(acquiring, settle);
+        const triedBeforeDeadline = await store.tryAcquire('product:42');
+        const beforeDeadline = acquired.now.status;
         await clock.tickAsync(1);
 
         // Assert
+        assert.equal(triedBeforeDeadline, undefined);
         assert.equal(
           beforeDeadline,
-          'waiting',
+          'pending',
           'The new leader must wait for the frozen session until its lease duration ends',
         );
         // The key must be granted at the deadline, while the session is still frozen

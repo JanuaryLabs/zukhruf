@@ -13,14 +13,14 @@ import {
 } from '@zukhruf/fencing';
 import { ConnectionSupervisor } from '@zukhruf/rpc';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
-import { grantedWithin } from '../../testing/granted-within.ts';
 import {
   scriptedConnector,
   scriptedPeer,
 } from '../../testing/scripted-peer.ts';
-import { settle } from '../../testing/timing.ts';
 import { tokensThatFailOnce } from '../../testing/tokens-that-fail-once.ts';
+import { watch } from '../../testing/watch.ts';
 import { LockCoordinator } from './lock-coordinator.ts';
 import type { ClientConnector, LockRequest, LockResponse } from './protocol.ts';
 import { RemoteLockClient } from './remote-lock-client.ts';
@@ -117,7 +117,7 @@ describe('A coordinator that recovers the sessions of the term before', () => {
     );
   });
 
-  test('a new leader grants nothing until each recorded session sent its marker', async (t) => {
+  test('a new leader grants nothing until each recorded session sent its marker', async () => {
     // Arrange
     const clock = createClock();
     const { coordinator, connect } = coordinatorAfterFailover(
@@ -130,18 +130,27 @@ describe('A coordinator that recovers the sessions of the term before', () => {
 
     // Act: a key that nobody holds is asked for while the second session has not sent its marker.
     const other = coordinator.acquire('product:42');
-    const beforeSecond = await grantedWithin(other, settle);
+    const asked = watch(other);
+    // The coordinator works in memory only, so one tick is enough for a grant,
+    // as the tick after the last marker shows.
+    await clock.tickAsync(0);
+    const beforeSecond = asked.now.status;
     // The second session holds no key, so it sends only the marker.
     connect('second').deliver({ op: 'reasserted' });
+    await clock.tickAsync(0);
+    const afterSecond = asked.now.status;
 
     // Assert
     assert.equal(
       beforeSecond,
-      'waiting',
+      'pending',
       'Nothing may be granted while a recorded session may still reassert',
     );
-    // The last marker must end the recovery
-    await untilAborted(other, t.signal);
+    assert.equal(
+      afterSecond,
+      'fulfilled',
+      'The last marker must end the recovery',
+    );
     assert.deepEqual(first.sent, [], 'The reasserted key must stay held');
   });
 
@@ -157,9 +166,12 @@ describe('A coordinator that recovers the sessions of the term before', () => {
     const waiter = coordinator.acquire('product:42');
 
     // Act: the lease duration of the frozen session ends while the slow session still recovers.
+    const asked = watch(waiter);
     await clock.tickAsync(499);
-    const beforeDeadline = await grantedWithin(waiter, settle);
+    const beforeDeadline = [...coordinator.recovering];
     await clock.tickAsync(1);
+    const afterDeadline = [...coordinator.recovering];
+    const whileSlowRecovers = asked.now.status;
     const late = connect('frozen');
     // Its marker never comes: only the deadline can end its recovery.
     late.deliver({
@@ -177,10 +189,20 @@ describe('A coordinator that recovers the sessions of the term before', () => {
     const lease = await untilAborted(waiter, t.signal);
 
     // Assert
-    assert.equal(
+    assert.deepEqual(
       beforeDeadline,
-      'waiting',
+      ['frozen', 'slow'],
       'The recovery must wait for the session until its lease duration ends',
+    );
+    assert.deepEqual(
+      afterDeadline,
+      ['slow'],
+      'The recovery must not wait for the session after its lease duration',
+    );
+    assert.equal(
+      whileSlowRecovers,
+      'pending',
+      'Nothing may be granted while the slow session still recovers',
     );
     assert.deepEqual(
       late.sent,
@@ -228,6 +250,7 @@ describe('A coordinator that recovers the sessions of the term before', () => {
 
   test('a child of an IPC coordinator that sends the marker keeps its keys and gets its answers as before', async (t) => {
     // Arrange: a coordinator with no recovery, as an IPC coordinator or a worker coordinator makes, and a child that holds a key.
+    await using clock = new TestClock(t, 0);
     const coordinator = new LockCoordinator({
       tokens: new CounterTokenSource(),
     });
@@ -258,21 +281,30 @@ describe('A coordinator that recovers the sessions of the term before', () => {
       { op: 'granted', id: 'a', token: '1' },
       { op: 'held', id: 'look', held: true },
     ]);
+    const asked = watch(waiter);
+    // The coordinator works in memory only, so one tick is enough for a grant,
+    // as the tick after the release shows.
+    await clock.tick(0);
+    assert.equal(await coordinator.waiting('product:42'), 1);
     assert.equal(
-      await grantedWithin(waiter, settle),
-      'waiting',
+      asked.now.status,
+      'pending',
       'The child must keep its key after the marker',
     );
     assert.equal(child.closes, 0, 'The marker must not close the connection');
     child.deliver({ op: 'release', id: 'a' });
-    // The key must pass on once the child releases it
-    await untilAborted(waiter, t.signal);
+    await clock.tick(0);
+    assert.equal(
+      asked.now.status,
+      'fulfilled',
+      'The key must pass on once the child releases it',
+    );
   });
 });
 
 describe('Claims that a coordinator registers in the same turn as another event', () => {
   // Kept as a double: two real connections cannot deliver in one turn; socket-store-coordinator.test.ts covers two claims in one write.
-  test('a claim outranked while it is being registered gives the key to the newer claim', async (t) => {
+  test('a claim outranked while it is being registered gives the key to the newer claim', async () => {
     // Arrange
     const clock = createClock();
     const { coordinator, connect } = coordinatorAfterFailover(
@@ -290,14 +322,23 @@ describe('Claims that a coordinator registers in the same turn as another event'
     const waiter = coordinator.acquire('product:42');
 
     // Assert: the older holder stays connected, yet the key passes to the newer holder and then to the waiter.
+    const asked = watch(waiter);
+    // The coordinator works in memory only, so one tick is enough for a grant,
+    // as the tick after the release shows.
+    await clock.tickAsync(0);
+    assert.equal(await coordinator.waiting('product:42'), 1);
     assert.equal(
-      await grantedWithin(waiter, settle),
-      'waiting',
+      asked.now.status,
+      'pending',
       'The newer holder must have the key after the recovery',
     );
     newer.deliver({ op: 'release', id: 'n' });
-    // An outranked claim must not keep the key after the newer holder releases it
-    await untilAborted(waiter, t.signal);
+    await clock.tickAsync(0);
+    assert.equal(
+      asked.now.status,
+      'fulfilled',
+      'An outranked claim must not keep the key after the newer holder releases it',
+    );
     assert.deepEqual(older.sent, [{ op: 'rejected', id: 'o' }]);
   });
 
@@ -438,15 +479,24 @@ describe('A request whose token cannot be minted', () => {
       0,
       'A failed mint must not close the connection',
     );
+    const asked = watch(waiter);
+    // The coordinator works in memory only, so one tick is enough for a grant,
+    // as the tick after the release shows.
+    await clock.tickAsync(0);
+    assert.equal(await coordinator.waiting('product:42'), 1);
     assert.equal(
-      await grantedWithin(waiter, settle),
-      'waiting',
+      asked.now.status,
+      'pending',
       'The later claim must hold the key after the recovery',
     );
     assert.deepEqual(later.sent, [], 'The later claim must not be refused');
     later.deliver({ op: 'release', id: 'l' });
-    // The key must pass on once the later claim releases it
-    await untilAborted(waiter, t.signal);
+    await clock.tickAsync(0);
+    assert.equal(
+      asked.now.status,
+      'fulfilled',
+      'The key must pass on once the later claim releases it',
+    );
   });
 });
 

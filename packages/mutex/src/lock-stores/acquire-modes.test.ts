@@ -5,12 +5,12 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { Modes } from '../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../mutex/mutex.ts';
 import type { Host, Subject } from '../testing/contract/subject.ts';
-import { windowFor } from '../testing/contract/window.ts';
-import { grantedWithin } from '../testing/granted-within.ts';
+import { handOver } from '../testing/hand-over.ts';
 import { hold } from '../testing/hold.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
@@ -24,7 +24,21 @@ import * as sqlite from '../testing/subjects/sqlite.ts';
 import * as sqlserver from '../testing/subjects/sqlserver.ts';
 import * as thread from '../testing/subjects/thread.ts';
 import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
-import { settle } from '../testing/timing.ts';
+import { watch } from '../testing/watch.ts';
+
+/** Another store over `location` hands a key over to `mutex` twice. */
+async function twoHandovers<H extends Host>(
+  store: Subject<H>,
+  location: string,
+  mutex: Mutex,
+  signal: AbortSignal,
+): Promise<void> {
+  await using peer = await store.open(location);
+  await handOver(
+    { from: new Mutex(peer.store), to: mutex },
+    { times: 2, signal },
+  );
+}
 
 /** Every lock store: each acquire mode. */
 function acquireModes<H extends Host>(store: Subject<H>): void {
@@ -183,8 +197,9 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       );
     });
 
-    test('a waiting caller that cancels rejects with its reason, and the callers after it still get the key', async () => {
+    test('a waiting caller that cancels rejects with its reason, and the callers after it still get the key', async (t) => {
       // Arrange: a holder, a caller that will cancel, and a caller that waits.
+      await using clock = new TestClock(t, 0);
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
@@ -203,12 +218,14 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       // The finally sends `next` to the server just before the teardown, so a
       // body that fails first must not lose its error to `next`'s (#6760).
       next.catch(() => {});
+      const watched = watch(cancelled);
 
       try {
-        assert.equal(
-          await grantedWithin(cancelled, windowFor(store, settle)),
-          'waiting',
-        );
+        await twoHandovers(store, fixture.location, mutex, t.signal);
+        // A store in memory hands a key over in one turn of the event loop, so the work of the next turns runs too.
+        await clock.tick(0);
+        assert.equal(watched.now.status, 'pending');
+        assert.equal(ran, false, 'A waiting caller must not run its task');
 
         // Act
         cancel.abort(reason);
@@ -226,24 +243,33 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       assert.equal(ran, false, 'A caller that cancelled must not run its task');
     });
 
-    test('skipIfBusy({ waitAtMost }) rejects with the reason when its caller cancels before the limit', async () => {
-      // Arrange
+    test('skipIfBusy({ waitAtMost }) rejects with the reason when its caller cancels before the limit', async (t) => {
+      // Arrange: the limit runs on a fake clock; the lock store runs on real time.
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const holder = await hold(mutex, 'report:daily');
+      const clock = createClock();
       const cancel = new AbortController();
       const reason = new Error('cancelled');
       const attempt = mutex.acquire('report:daily', async () => 'report', {
-        mode: Modes.skipIfBusy({ waitAtMost: 10_000, clock: globalThis }),
+        mode: Modes.skipIfBusy({ waitAtMost: 10_000, clock }),
         signal: cancel.signal,
       });
+      const watched = watch(attempt);
 
       try {
-        assert.equal(
-          await grantedWithin(attempt, windowFor(store, settle)),
-          'waiting',
+        // The lock store answered that the key is busy, so the limit runs, or the attempt has settled.
+        await waitFor(
+          () => {
+            if (watched.now.status === 'pending')
+              assert.equal(clock.countTimers(), 1);
+          },
+          { signal: t.signal },
         );
+        await twoHandovers(store, fixture.location, mutex, t.signal);
+        await clock.tickAsync(9_999);
+        assert.equal(watched.now.status, 'pending');
 
         // Act
         cancel.abort(reason);

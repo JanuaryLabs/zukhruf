@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
@@ -15,9 +15,8 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';
-import { grantedWithin } from '../../testing/granted-within.ts';
 import { linesOf } from '../../testing/lines-of.ts';
-import { settle } from '../../testing/timing.ts';
+import { watch } from '../../testing/watch.ts';
 import { PROTOCOL_VERSION } from './handshake.ts';
 import { LockServerWarning, SocketStore } from './index.ts';
 import { SessionDirectory } from './session-directory.ts';
@@ -172,6 +171,27 @@ async function handledInRecovery(peer: RawPeer) {
   }
 }
 
+/**
+ * How the leader's own acquire of 'product:42' stands after the recovery. By
+ * then another store, which starts only now, has connected and had two turns of
+ * a free key. So `waiter`, which asked before, is in the line or has the key.
+ */
+async function afterTheRecovery(
+  t: TestContext,
+  { directory }: { directory: string },
+  peer: RawPeer,
+  waiter: Promise<unknown>,
+) {
+  const asked = watch(waiter);
+  await using other = new SocketStore(directory, { clock: globalThis });
+  for (const _turn of [1, 2]) {
+    const turn = await other.acquire('free-key', { signal: t.signal });
+    await turn[Symbol.asyncDispose]();
+  }
+  const line = await peer.ask({ op: 'waiting', key: 'product:42' });
+  return { waiter: asked.now.status, inLine: line.count };
+}
+
 describe('A leader after a failover', () => {
   test('an acquire that arrives during the recovery is granted only after it ends', async (t) => {
     // Arrange
@@ -298,9 +318,9 @@ describe('A leader after a failover', () => {
     assert.deepEqual(olderAnswers, [{ op: 'rejected', id: 'o' }]);
     assert.deepEqual(newer.received, [], 'The newer claim must not be refused');
     const next = scene.leader.acquire('product:42');
-    assert.equal(
-      await grantedWithin(next, settle),
-      'waiting',
+    assert.deepEqual(
+      await afterTheRecovery(t, scene, newer, next),
+      { waiter: 'pending', inLine: 1 },
       'The newer holder must still have the key',
     );
     newer.send({ op: 'release', id: 'n' });
@@ -309,23 +329,44 @@ describe('A leader after a failover', () => {
   });
 
   test('a recovering session whose connection closes before its marker, and whose process still runs, keeps the recovery open', async (t) => {
-    // Arrange: the presence of the session stays held, as a process that reconnects keeps it.
-    await using scene = await leaderAfterFailover(['holder']);
+    // Arrange: the presence of the session stays held, as a process that
+    // reconnects keeps it. Another session stops. The clock of the leader never
+    // moves, so it checks a presence only when a connection closes.
+    await using scene = await leaderAfterFailover(
+      ['holder', 'stopped'],
+      createClock(),
+    );
+    await using stopped = await rawPeer(t, scene.directory, 'stopped');
     await using holder = await rawPeer(t, scene.directory, 'holder');
     holder.send({ op: 'reassert', id: 'h', key: 'product:42', token: '5' });
     await handledInRecovery(holder);
 
-    // Act
-    holder.drop();
+    // Act: the leader reads the end of the session that runs, and only then the
+    // one of the session that stopped, whose record it deletes at its check.
+    await holder.leave();
     const waiter = scene.leader.acquire('other-key');
+    const asked = watch(waiter);
+    const sessions = join(scene.directory, 'sessions');
+    await scene.records.get('stopped')?.[Symbol.asyncDispose]();
+    await writeFile(join(sessions, 'stopped.json'), '{}');
+    await stopped.leave();
+    await waitFor(
+      async () =>
+        assert.ok(
+          !(await readdir(sessions)).includes('stopped.json'),
+          'The leader must check the session that stopped',
+        ),
+      { signal: t.signal },
+    );
 
     // Assert
+    await using again = await rawPeer(t, scene.directory, 'holder');
+    await handledInRecovery(again);
     assert.equal(
-      await grantedWithin(waiter, 2 * settle),
-      'waiting',
+      asked.now.status,
+      'pending',
       'A closed connection of a session that runs must not end its recovery',
     );
-    await using again = await rawPeer(t, scene.directory, 'holder');
     again.send(reasserted);
     // The marker of the reconnected session must end the recovery
     await untilAborted(waiter, t.signal);
@@ -521,9 +562,9 @@ describe('A leader after a failover', () => {
         const waiter = scene.leader.acquire('product:42');
 
         // Assert: only one holder at a time, so the waiter gets the key after the newer holder releases it.
-        assert.equal(
-          await grantedWithin(waiter, 2 * settle),
-          'waiting',
+        assert.deepEqual(
+          await afterTheRecovery(t, scene, newer, waiter),
+          { waiter: 'pending', inLine: 1 },
           'A waiter was granted a key that a newer reasserter holds',
         );
         assert.deepEqual(
@@ -582,9 +623,9 @@ describe('Requests that a leader reads in one turn', () => {
     const waiter = scene.leader.acquire('product:42');
 
     // Assert: the holder keeps the key until it releases it.
-    assert.equal(
-      await grantedWithin(waiter, 2 * settle),
-      'waiting',
+    assert.deepEqual(
+      await afterTheRecovery(t, scene, holder, waiter),
+      { waiter: 'pending', inLine: 1 },
       'A repeated reassert must not free a key its holder still has',
     );
     holder.send({ op: 'release', id: 'h' });
@@ -606,9 +647,9 @@ describe('Requests that a leader reads in one turn', () => {
     const waiter = scene.leader.acquire('product:42');
 
     // Assert: the key passes to the newer claim and then to the waiter, and the older claim is refused.
-    assert.equal(
-      await grantedWithin(waiter, 2 * settle),
-      'waiting',
+    assert.deepEqual(
+      await afterTheRecovery(t, scene, peer, waiter),
+      { waiter: 'pending', inLine: 1 },
       'The newer claim must have the key after the recovery',
     );
     peer.send({ op: 'release', id: 'n' });
