@@ -71,7 +71,7 @@ A database that `database()` of a template creates as a copy of the template dat
 _Avoid_: Copy, instance (the word of pgtestdb)
 
 **Login**:
-A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login, then removes its record, when `database()` made its database; the reaper of the run drops a recorded login that a killed test process left (ADR 0054, #7869).
+A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login, then ends its database step, when `database()` made its database; the reaper of a killed test process drops the login (ADR 0054, ADR 0060).
 _Avoid_: Account, read-only user (what it may do is the test's grants)
 
 **Lease**:

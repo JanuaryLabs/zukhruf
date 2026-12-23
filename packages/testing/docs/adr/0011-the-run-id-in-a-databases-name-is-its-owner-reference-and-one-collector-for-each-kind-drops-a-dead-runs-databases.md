@@ -1,5 +1,7 @@
 # The run id in a database's name is its owner reference, and one collector for each kind drops a dead run's databases
 
+Superseded in part on 2026-12-23 (#5785): the name of a database is random and holds no run id, and its owner is the `DockerOwner` of its process, by an undo step ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+
 Superseded in part on 2026-11-26 (#5739) for the owner reference. The owner reference of a database is now its database record, a volume of its run that `database()` writes before it creates the database, and the reaper drops only the databases that its run recorded. The id of the run stays in the name of the database, for a reader ([ADR 0032](./0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md)).
 
 Amended on 2026-11-14 by [ADR 0020](./0020-a-reaper-container-removes-a-runs-engine-objects-when-the-attach-that-holds-it-closes-and-recovery-keeps-the-local-records.md), item 8: `SqlServer` runs `mcr.microsoft.com/mssql/server` on every engine, emulated on ARM. That image has `sqlcmd`, so the reason "the `azure-sql-edge` image has no `sqlcmd`" in item 3 and in the option "An exec for all kinds" is gone. Microsoft retired Azure SQL Edge on 30 September 2025.

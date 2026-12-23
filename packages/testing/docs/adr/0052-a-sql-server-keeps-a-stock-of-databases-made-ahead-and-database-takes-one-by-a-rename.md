@@ -1,5 +1,7 @@
 # A SQL Server keeps a stock of databases made ahead, and `database()` takes one by a rename
 
+Superseded in part on 2026-12-23 (#5785): the name of a database is random, and an undo step is recorded before the take, in place of the record ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+
 Status: Accepted 2026-12-10. Decided by Ezz's plan "SQL Server, fixed at the root" (step 5, databases made ahead), from the measurement of step 4 (`~/.claude/scratch/research/sqlserver-test-server-measurement.md`). Ezz ruled on 2026-12-10 that a handle gives `config`, the options that `new SqlServerDataSource(config)` of `@zukhruf/sql` takes as they are, and that `pool()` goes. The take by a rename, the refill and the size of the stock were chosen by the session of plan step 5 from the probes below.
 
 Amended on 2026-12-10 (#7868): the readiness turns the snapshot options on in model under the lock of the creates (ADR 0044). A CREATE DATABASE copies model under a lock on it, and the readiness of one process met the refill of another: its `ALTER DATABASE model` failed with 5061, a lock could not be placed on the database, and then 5069, in the test "sqlserver shares across processes". The readiness takes the lock only while model lacks an option, and checks again under it: a readiness that always took it waited behind a refill whose CREATE waited for a session in model, and the five readinesses of the burst test below failed with mssql's 15 s request timeout.
