@@ -136,6 +136,7 @@ const START = /^POST \S*\/containers\/\w+\/start/;
 
 /** The request that a call sends before it looks at an owner and waits for its end. */
 const WAITS = /^GET \S*\/events\?/;
+const REMOVE = /^DELETE \S*\/containers\//;
 
 /**
  * A relay to the engine's Unix socket. `seen` gives the first request that
@@ -748,11 +749,13 @@ describe('a name', () => {
     assert.equal(await lease.isHeld(), true);
   });
 
-  test('goes to a waiter when the container of its owner ends and runs again with no owner', async (t) => {
+  test('goes to a waiter when the container of its owner ends, and runs again with no owner before the waiter removes it', async (t) => {
     // Arrange: with no AutoRemove, the container of a lease always comes back after a restart.
     await using scene = await engine(t.signal);
     await using scratch = await new TemporaryFiles().directory('docker-lease-');
-    await using relay = await relayTo(scene.docker.host, scratch.path, WAITS);
+    await using relay = await relayTo(scene.docker.host, scratch.path, REMOVE, {
+      hold: 'request',
+    });
     await using other = await through(relay, scene);
     await using container = await scene.docker.containers.create(
       {
@@ -765,11 +768,13 @@ describe('a name', () => {
     await container.start();
     await container.spawn({ Cmd: ['sleep', 'infinity'] }, { ref: false });
     const waiting = other.leases.acquire(scene.name, { signal: t.signal });
-    await relay.output[Symbol.asyncIterator]().next();
     const early = await scene.leases.isHeld(scene.name);
 
-    // Act
-    await container.restart({ t: 0 });
+    // Act: the waiter saw the container with no process, and its removal comes once it runs again.
+    await container.stop({ t: 0 });
+    await Promise.race([relay.seen, waiting]);
+    await container.start();
+    relay.pass();
     await using lease = await waiting;
 
     // Assert

@@ -6,6 +6,7 @@ import {
   ClientDisposedError,
   type Container,
   ContainerNotFoundError,
+  ContainerRunningError,
   type Docker,
   DockerEngineError,
   type RequestOptions,
@@ -190,11 +191,17 @@ export class DockerLeases {
         const state = await this.#state(container, name, options);
         if (state === undefined) return true;
         if (state !== 'living') {
-          await container.remove({
-            force: state === 'dead',
-            v: true,
-            ...options,
-          });
+          try {
+            await container.remove({
+              force: state === 'dead',
+              v: true,
+              ...options,
+            });
+          } catch (error) {
+            // It runs again since the look, as after a restart of the engine.
+            if (error instanceof ContainerRunningError) continue;
+            throw error;
+          }
           return true;
         }
         if (events === undefined) return false;
