@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
@@ -169,15 +169,19 @@ describe('batches', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1) });
-      await queue.work('jobs', {}, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      });
+      const finish = new Latch();
+      await queue.work('jobs', {}, () => finish.wait());
       await flush(clock);
       const started = performance.now();
-      const [first, second] = await Promise.all([
+      const stops = Promise.all([
         queue.stop({ close: false }).then(() => 'resolved'),
         queue.stop({ close: false }).then(() => 'resolved'),
       ]);
+      // The handler finishes only once both stops have done all they can do
+      // beside it, so a stop that does not wait for it fails its job.
+      await flush(clock);
+      finish.open();
+      const [first, second] = await stops;
       const waited = performance.now() - started;
       const [job] = await queue.findJobs('jobs', { id: id(1) });
       return {

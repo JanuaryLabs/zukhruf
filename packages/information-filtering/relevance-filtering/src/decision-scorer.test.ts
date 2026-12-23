@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import {
   type Experimental_DecisionModel,
@@ -240,8 +242,9 @@ describe('DecisionScorer', () => {
     );
   });
 
-  // Counts the calls in flight, and answers each call after a timer, so the
-  // calls that the scorer starts meanwhile run together.
+  // Counts the calls in flight, and answers each call a turn of the event loop
+  // later. The scorer and its middleware start calls in microtasks, so by then
+  // every call that can start beside it is in flight.
   function counting(): {
     readonly model: ProviderDecisionModel;
     readonly most: () => number;
@@ -258,7 +261,7 @@ describe('DecisionScorer', () => {
         doDecide: async ({ questions }) => {
           inFlight += 1;
           most = Math.max(most, inFlight);
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await setImmediate();
           inFlight -= 1;
           return {
             answers: Object.fromEntries(
@@ -324,7 +327,8 @@ describe('DecisionScorer', () => {
         inFlight += 1;
         most = Math.max(most, inFlight);
         asked.push(Object.keys(questions).length);
-        await new Promise((resolve) => setTimeout(resolve, 1));
+        // By the next turn every call that can start beside this one did.
+        await setImmediate();
         inFlight -= 1;
         return {
           answers: Object.fromEntries(
@@ -427,10 +431,10 @@ describe('DecisionScorer', () => {
     const failure = new Error('The decision server is down.');
     const asked: string[] = [];
     const aborted: string[] = [];
-    // Fails the first article from a timer, and holds every other call until
-    // a while after its signal aborts, as a request settles only once its
-    // abort has reached the socket. A call whose signal has already aborted
-    // rejects at once, as fetch does.
+    // Fails the first article a turn of the event loop later, when the calls
+    // beside it run, and holds every other call until a turn after its signal
+    // aborts, as a request settles only once its abort has reached the socket.
+    // A call whose signal has already aborted rejects at once, as fetch does.
     const failing: ProviderDecisionModel = {
       specificationVersion: 'v4',
       provider: 'test',
@@ -442,25 +446,18 @@ describe('DecisionScorer', () => {
         const [part] = state;
         const text = part?.type === 'text' ? part.text : '';
         asked.push(text);
-        if (text === 'Article 0')
-          return new Promise((_, reject) =>
-            setTimeout(() => reject(failure), 10),
-          );
+        if (text === 'Article 0') {
+          await setImmediate();
+          throw failure;
+        }
         if (abortSignal.aborted) {
           aborted.push(text);
           throw abortSignal.reason;
         }
-        return new Promise((_, reject) =>
-          abortSignal.addEventListener(
-            'abort',
-            () =>
-              setTimeout(() => {
-                aborted.push(text);
-                reject(abortSignal.reason);
-              }, 5),
-            { once: true },
-          ),
-        );
+        await once(abortSignal, 'abort');
+        await setImmediate();
+        aborted.push(text);
+        throw abortSignal.reason;
       },
     };
     const articles = Array.from(
@@ -482,7 +479,9 @@ describe('DecisionScorer', () => {
     );
     const askedAtFailure = [...asked];
     const abortedAtFailure = [...aborted];
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Every call has settled, so a call that still started would be in the
+    // microtasks of this turn.
+    await setImmediate();
 
     // The 8 permits went to the first 8 articles.
     assert.deepEqual(
@@ -509,7 +508,7 @@ describe('DecisionScorer', () => {
     const reason = new Error('The reader stops.');
     const asked: string[] = [];
     const aborted: string[] = [];
-    // Holds each call until a while after its signal aborts, as a request
+    // Holds each call until a turn after its signal aborts, as a request
     // settles only once its abort has reached the socket. The stop comes from
     // a timer while the first 8 calls run.
     const stopping: ProviderDecisionModel = {
@@ -523,17 +522,10 @@ describe('DecisionScorer', () => {
         const [part] = state;
         const text = part?.type === 'text' ? part.text : '';
         asked.push(text);
-        return new Promise((_, reject) =>
-          abortSignal.addEventListener(
-            'abort',
-            () =>
-              setTimeout(() => {
-                aborted.push(text);
-                reject(abortSignal.reason);
-              }, 5),
-            { once: true },
-          ),
-        );
+        await once(abortSignal, 'abort');
+        await setImmediate();
+        aborted.push(text);
+        throw abortSignal.reason;
       },
     };
     const articles = Array.from(
@@ -558,7 +550,9 @@ describe('DecisionScorer', () => {
       aborted,
       Array.from({ length: 8 }, (_, n) => `Article ${n}`),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The 8 calls have settled, so a question that their permits started
+    // would be in the microtasks of this turn.
+    await setImmediate();
 
     assert.deepEqual(
       asked,

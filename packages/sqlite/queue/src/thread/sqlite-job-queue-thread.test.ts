@@ -9,7 +9,7 @@ import {
   describe,
   getTestContext,
 } from 'node:test';
-import { setTimeout as delay, setImmediate } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import { type Clock, TestClock, systemClock } from 'pg-boss';
 
@@ -181,20 +181,25 @@ describe('SqliteJobQueueThread', () => {
 
     // Act: a timer of the host is due while the send waits for the lock.
     let sendSettled = false;
-    const fired = delay(200).then(() => ({
-      lockHeld: lockHeld(),
-      sendSettled,
-    }));
+    let timerFired = false;
+    setTimeout(() => {
+      timerFired = true;
+    }, 1);
     const sent = queue.send('jobs', { n: 1 });
     const settled = () => {
       sendSettled = true;
     };
     sent.then(settled, settled);
-    const atTimer = await untilAborted(fired, t.signal);
+    // A read waits for no lock, and the thread takes the calls in their order:
+    // once it answers, it has tried the send, which waits for the lock.
+    const jobs = await untilAborted(queue.findJobs('jobs'), t.signal);
+    await waitFor(() => assert.ok(timerFired), { signal: t.signal });
+    const atTimer = { lockHeld: lockHeld(), sendSettled };
     await lock[Symbol.asyncDispose]();
     const id = await untilAborted(sent, t.signal);
 
     // Assert
+    assert.deepEqual(jobs, []);
     assert.deepEqual(atTimer, { lockHeld: true, sendSettled: false });
     const [job] = await queue.findJobs('jobs', { id: id ?? '' });
     assert.deepEqual(job?.data, { n: 1 });

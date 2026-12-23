@@ -4,7 +4,7 @@ import { describe } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { type Clock, PgBoss, fromPglite, systemClock } from 'pg-boss';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
@@ -893,6 +893,7 @@ describe('workers', () => {
       await queue.createQueue('jobs');
       let claimed = 0;
       let finished = 0;
+      const finish = new Latch();
       const first = await queue.work(
         'jobs',
         { localConcurrency: 2 },
@@ -902,7 +903,7 @@ describe('workers', () => {
       );
       await queue.work('jobs', {}, async (jobs) => {
         claimed += jobs.length;
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await finish.wait();
         finished += jobs.length;
       });
       await flush(clock);
@@ -913,9 +914,15 @@ describe('workers', () => {
       await queue.send('jobs', null, { id: id(2) });
       await clock.tick(2000);
       const claimedAfterOnePoll = claimed;
-      // Waits by default for the handler still running.
-      await queue.offWork('jobs');
-      return { claimedAfterOnePoll, finishedWhenOffWorkReturned: finished };
+      // Waits by default for the handler still running, which finishes only
+      // once offWork has done all it can do beside it.
+      const stopped = queue.offWork('jobs').then(() => finished);
+      await flush(clock);
+      finish.open();
+      return {
+        claimedAfterOnePoll,
+        finishedWhenOffWorkReturned: await stopped,
+      };
     });
 
     // offWork matches a work() call's id against every loop it started and

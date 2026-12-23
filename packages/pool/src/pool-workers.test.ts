@@ -25,6 +25,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 import { Command, type Process } from '@zukhruf/process';
+import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import {
   SqliteJobQueue,
@@ -145,6 +146,14 @@ const queue = 'echo.r1';
 
 // The owner touches each running job every 5 s (src/store.ts TOUCH_INTERVAL).
 const TOUCH_INTERVAL_MS = 5_000;
+
+// How long a standby waits for a heartbeat of the owner before it ends it: the
+// default leaseDuration of SqliteElection.
+const LEASE_DURATION_MS = 15_000;
+
+// The channel on which the owner hears of a new job of "echo", with the
+// revision of its sender (ADR 0018).
+const newJobs = 'echo.new-job';
 
 // A host: a program that builds PoolWorkers of the "echo" kind on the store
 // of argv[1], with the settings of argv[2], and reports to the test on JSON
@@ -726,8 +735,9 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
 
   test('an ordered-ready owner starts each worker after the previous one is ready', async (t) => {
     await using folder = await new TemporaryFiles().directory('pool-');
+    await using clock = new TestClock(t, start);
     const created: EchoWorker[] = [];
-    await using workers = lending(join(folder.path, 'store.sqlite'), {
+    await using workers = lendingOn(clock, join(folder.path, 'store.sqlite'), {
       size: new Fixed(3),
       startup: new OrderedReady(),
       eviction: new NoEviction(),
@@ -737,19 +747,20 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
         return worker;
       },
     });
-    await waitFor(() => assert.equal(created.length, 1), {
+    await waitFor(() => assert.ok(created.length >= 1), {
       signal: t.signal,
       interval: 10,
     });
-    await setTimeout(200);
+    // The owner does all it can do while the first worker warms up.
+    await clock.tick(0);
     assert.equal(created.length, 1);
 
     created[0]!.release();
-    await waitFor(() => assert.equal(created.length, 2), {
+    await waitFor(() => assert.ok(created.length >= 2), {
       signal: t.signal,
       interval: 10,
     });
-    await setTimeout(200);
+    await clock.tick(0);
     assert.equal(created.length, 2);
 
     created[1]!.release();
@@ -786,7 +797,11 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
         interval: 10,
       });
       const job = pool.run('during warm-up');
-      await setTimeout(200);
+      // The owner lent the job the slot of the leader, whose worker it waits for.
+      await waitFor(() => assert.equal(workers.stats.waiting, 1), {
+        signal: t.signal,
+        interval: 10,
+      });
       assert.equal(created.length, 1, 'no worker may start beside the leader');
 
       created[0]!.release();
@@ -1195,12 +1210,24 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await using owner = lending(store, options([]));
     await owner.ready();
     const standbyWorkers: EchoWorker[] = [];
-    await using standby = lending(store, options(standbyWorkers));
+    // The real clock, which tells when the standby waits for the lease of the
+    // owner: it campaigned, found the claim taken and connected to the owner.
+    const standsBy = new Latch();
+    const watched: WallClock = {
+      Date,
+      performance,
+      setTimeout: (callback, ms) => {
+        if (ms === LEASE_DURATION_MS) standsBy.open();
+        return globalThis.setTimeout(callback, ms);
+      },
+      clearTimeout,
+    };
+    await using standby = lendingOn(watched, store, options(standbyWorkers));
     let owns = false;
     const ready = standby.ready().then(() => (owns = true));
 
     // The standby campaigns while the owner keeps its term.
-    await setTimeout(500);
+    await untilAborted(standsBy.wait(), t.signal);
     assert.equal(owns, false);
     assert.equal(standbyWorkers.length, 0);
     assert.deepEqual(standby.stats, {
@@ -4204,7 +4231,18 @@ describe(
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
+      // Opens when the owner reads the revisions of the kind, after the test
+      // told it of a newer one.
+      const heardNewer = new Latch();
+      let toldNewer = false;
       const fakes: QueueFakes = {
+        async getQueues(
+          this: SqliteJobQueueThread,
+          ...args: Parameters<SqliteJobQueueThread['getQueues']>
+        ) {
+          if (toldNewer) heardNewer.open();
+          return realQueue.getQueues.apply(this, args);
+        },
         async fetch(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['fetch']>
@@ -4224,6 +4262,17 @@ describe(
         await using folder = await new TemporaryFiles().directory('pool-');
         const store = join(folder.path, 'store.sqlite');
         await using clock = new TestClock(t, start);
+        // Hears the news of the start of the owner, of a and of b.
+        await using news = new NotificationsThread({
+          path: store,
+          clock: globalThis,
+        });
+        const toldOfB = new Latch();
+        let told = 0;
+        news.on('notification', () => {
+          if (++told === 3) toldOfB.open();
+        });
+        await news.listen(newJobs);
         const held = new Latch();
         const ran: string[] = [];
         class Holding extends EchoWorker {
@@ -4249,9 +4298,14 @@ describe(
           await pool.start('a');
           await untilAborted(reading.wait(), t.signal);
 
-          // The news of b reaches the owner while its fetch of a is out.
+          // The news of b reaches the owner while its fetch of a is out. News
+          // comes in the order of its commits, so the owner heard of b once it
+          // hears of a newer revision after it, on which it reads the queues.
           await pool.start('b');
-          await setTimeout(100);
+          await untilAborted(toldOfB.wait(), t.signal);
+          toldNewer = true;
+          await news.notify(newJobs, '2');
+          await untilAborted(heardNewer.wait(), t.signal);
           answer.open();
 
           await waitFor(() => assert.deepEqual(ran, ['a', 'b']), {
@@ -4287,7 +4341,6 @@ describe(
         },
       });
       await using pool = new Pool({ kind: echo(), store, clock });
-      await using sending = await sender(store, clock);
       await owner.ready();
       const started = await pool.start('told');
       await waitFor(() => assert.equal(owner.stats.lent, 1), {
@@ -4299,17 +4352,20 @@ describe(
       const reading = new Latch();
       const answer = new Latch();
       let holding = true;
+      // Opens when another result of the Pool has read the running job.
+      const readAgain = new Latch();
       const fakes: QueueFakes = {
         async findJobs(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['findJobs']>
         ) {
           const jobs = await realQueue.findJobs.apply(this, args);
-          if (holding && args[1]?.id === started.id) {
+          if (args[1]?.id !== started.id) return jobs;
+          if (holding) {
             holding = false;
             reading.open();
             await answer.wait();
-          }
+          } else readAgain.open();
           return jobs;
         },
       };
@@ -4318,18 +4374,12 @@ describe(
         await untilAborted(reading.wait(), t.signal);
 
         // The output is told while the result's read of the running job is
-        // out.
+        // out. Another result of the Pool has read the running job too, and on
+        // a clock that stands still only the told output ends it.
+        const other = onQueue(fakes, () => started.result());
+        await untilAborted(readAgain.wait(), t.signal);
         gate.open();
-        await waitFor(
-          async () => {
-            const [job] = await sending.jobs.findJobs(queue, {
-              id: started.id,
-            });
-            assert.equal(job?.state, 'completed');
-          },
-          { signal: t.signal, interval: 10 },
-        );
-        await setTimeout(100);
+        assert.equal(await untilAborted(other, t.signal), 'told');
         answer.open();
 
         assert.equal(await output, 'told');
@@ -5143,7 +5193,10 @@ describe(
         // exposes.
         const queued: Socket[] = [];
         const workers = new HeldWorkers();
-        const owner = heldOwner(store, workers, 'standard');
+        // The caller runs on the real clock, so the clock of the owner starts at
+        // the time of its job.
+        await using clock = new TestClock(t, sent.createdOn.getTime());
+        const owner = workers.offer(clock, store, echoKind(1));
         try {
           for (;;) {
             try {
@@ -5153,7 +5206,7 @@ describe(
               throw error;
             }
           }
-          await owner.ready();
+          await owner.offered.ready();
 
           const state = await waitFor(
             async () => {
@@ -5166,7 +5219,8 @@ describe(
           assert.equal(state, 'active');
           // The owner reads the presence at each touch, every 5 s: the caller
           // still lives, busy, so the job keeps its worker.
-          await setTimeout(TOUCH_INTERVAL_MS + 500);
+          await untilRunning(t, workers, 'busy');
+          await clock.tick(TOUCH_INTERVAL_MS);
           const [held] = await sending.jobs.findJobs(queue);
           assert.equal(held?.state, 'active');
           assert.equal(workers.killed('busy'), false);

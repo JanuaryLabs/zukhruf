@@ -10,6 +10,8 @@ import {
 } from 'ai';
 import { Experimental_DecisionMockModelV4 } from 'ai/test';
 
+import { TestClock } from '@zukhruf/testing/clock';
+
 import { decisionBatchingMiddleware, wrapDecisionModel } from './index.ts';
 
 // A decision model wrapped with a batching middleware of its own.
@@ -311,7 +313,8 @@ describe('decisionBatchingMiddleware', () => {
 
   // Only the abort of a caller settles its call: the timeout fails a wrapper
   // that drops it.
-  test('when every caller aborts before the window closes, the inner model gets no call', async () => {
+  test('when every caller aborts before the window closes, the inner model gets no call', async (t) => {
+    await using clock = new TestClock(t, 0);
     const calls: Call[] = [];
     const batching = batch(model(PROBABILITIES, calls));
     const stop = new AbortController();
@@ -320,7 +323,9 @@ describe('decisionBatchingMiddleware', () => {
     setImmediate(() => stop.abort(reason));
 
     const settled = await Promise.allSettled(decisions);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // The window closed in this turn or closes in the next one, and a merged
+    // call would go out as it closes.
+    await clock.tick(0);
 
     assert.deepEqual(settled, [
       { status: 'rejected', reason },
@@ -329,16 +334,17 @@ describe('decisionBatchingMiddleware', () => {
     assert.deepEqual(calls, []);
   });
 
-  test('a caller that aborts rejects at once with its reason, and the other caller of the merged call gets its answer from an inner call that is not aborted', async () => {
+  test('a caller that aborts rejects at once with its reason, and the other caller of the merged call gets its answer from an inner call that is not aborted', async (t) => {
+    await using clock = new TestClock(t, 0);
     const calls: Call[] = [];
     const stop = new AbortController();
     const reason = new Error('The page is gone.');
     const settled: string[] = [];
-    // Holds the merged call until after the stop.
+    // Holds the merged call until all that the stop sets off has run.
     const batching = batch(
       model(PROBABILITIES, calls, async () => {
-        setTimeout(() => stop.abort(reason), 10);
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        stop.abort(reason);
+        await clock.tick(0);
         settled.push('the inner model answers');
       }),
     );
@@ -508,7 +514,8 @@ describe('decisionBatchingMiddleware', () => {
     );
   });
 
-  test('two texts of one window go to the inner model as two merged calls, and the callers of the fast one settle before the slow one answers', async () => {
+  test('two texts of one window go to the inner model as two merged calls, and the callers of the fast one settle before the slow one answers', async (t) => {
+    await using clock = new TestClock(t, 0);
     const settled: string[] = [];
     const slow = 'TSMC makes 2 nm chips in Arizona';
     const fast = 'Nvidia shows its next AI accelerator';
@@ -516,7 +523,8 @@ describe('decisionBatchingMiddleware', () => {
     const batching = batch(
       model(PROBABILITIES, calls, async () => {
         if (calls.length > 1) return;
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        // Holds the slow call until all that the fast one sets off has run.
+        await clock.tick(0);
         settled.push('the inner model answers about the slow text');
       }),
     );
