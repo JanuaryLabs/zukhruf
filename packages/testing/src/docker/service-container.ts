@@ -43,7 +43,7 @@ export class DedicatedServer implements ServiceContainer, AsyncDisposable {
   }
 }
 
-/** A service container that `reuse()` shares with other processes, runs and versions of this package. It has no disposal: it runs on for its other users. */
+/** A service container that `reuse()` shares with the processes that use it at the same time. It has no disposal: this process uses it until it exits, and it ends with its last user. */
 export class SharedServer implements ServiceContainer {
   readonly container: Container;
   readonly host: string;

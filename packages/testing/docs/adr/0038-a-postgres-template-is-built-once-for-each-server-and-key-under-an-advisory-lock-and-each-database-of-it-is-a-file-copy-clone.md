@@ -1,6 +1,6 @@
 # A Postgres template is built once for each server and key, under an advisory lock, and each `database()` of it is a FILE_COPY clone
 
-Superseded in part on 2026-12-23 (#5785): the database of a build and each clone have an undo step of the `DockerOwner` of the process, in place of a database record ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded in part on 2026-12-23 (#5785). The database of a build and each clone have an undo step of the `DockerOwner` of the process, in place of a database record. A template lives as long as its server, which ends with its last user, so a run that overlaps with no other builds it again ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
 
 Superseded in part on 2026-11-30 (#6699) for the CPU of a shared server: it has no CPU quota now, only the lowest CPU weight, so concurrent clones use every idle CPU of the engine (16 clones at once took 0.27 s with no quota against 1.29 s under 1 CPU on devbox) ([ADR 0039](./0039-a-test-container-takes-the-lowest-cpu-weight-and-no-cpu-quota.md)).
 

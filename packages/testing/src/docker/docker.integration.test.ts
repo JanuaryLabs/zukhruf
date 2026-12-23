@@ -6,9 +6,8 @@ import { retryUntilReady } from '../async/index.ts';
 import { DockerTestbed, type SharedDocker } from './index.ts';
 
 /**
- * Removes each container that carries `label`. A reuse() server has no run
- * label, and the global teardown keeps the servers of this version, so only
- * this removes a server that one test made.
+ * Removes each container that carries `label`. A reuse() server runs until this
+ * process exits, so only this removes it at the end of a test.
  */
 async function removeLabelled(
   client: SharedDocker,
@@ -73,7 +72,7 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
   try {
     // Act + Assert: the configuration, not the order of its entries, picks the server.
     const first = await testbed.reuse(body, options);
-    // @ts-expect-error a shared server has no disposal: it runs on for its other users
+    // @ts-expect-error a shared server has no disposal: it ends with its last user
     assert.equal(first[Symbol.asyncDispose], undefined);
     // @ts-expect-error nor a cleanup()
     assert.equal(first.cleanup, undefined);
@@ -136,15 +135,6 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
     });
     assert.equal(healthy.container.id, first.container.id);
 
-    // Act + Assert: a dedicated server with the name is not a shared one.
-    const name = `zukhruf-testing-owned-${scope}`;
-    await using owned = await testbed.serve(body, { ...options, name });
-    await assert.rejects(
-      testbed.reuse(body, { ...options, name }),
-      /does not match/,
-    );
-    assert.equal(await running(owned.container.id), true);
-
     const failedName = `zukhruf-testing-failed-${scope}`;
     await assert.rejects(
       testbed.serve(body, {
@@ -162,27 +152,8 @@ test('Docker identity preserves configuration, ownership, and unfinished creatio
     // serve() awaits the forced removal before it rejects.
     assert.equal(await client.containers.find(failedName), undefined);
 
-    // Arrange: a creator that died between create and start. The inspected
-    // labels keep the identity, so the test does not repeat the fingerprint.
-    const inspection = await first.container.inspect();
+    // Arrange: a server that is gone while this process still uses it.
     await first.container.remove({ force: true, v: true });
-    assert.equal(await client.containers.find(first.container.id), undefined);
-    await client.containers.create(
-      {
-        Image: body.Image,
-        Labels: inspection.Config?.Labels ?? {},
-        Env: ['POSTGRES_PASSWORD=testpassword', 'POSTGRES_DB=postgres'],
-        ExposedPorts: { '5432/tcp': {} },
-        HostConfig: {
-          AutoRemove: true,
-          Tmpfs: { '/var/lib/postgresql': 'rw,size=512m' },
-          PortBindings: {
-            '5432/tcp': [{ HostIp: '127.0.0.1', HostPort: '' }],
-          },
-        },
-      },
-      { name: (inspection.Name ?? '').slice(1) },
-    );
 
     // Act
     const recovered = await testbed.reuse(body, options);

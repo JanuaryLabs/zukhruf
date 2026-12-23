@@ -6,16 +6,5 @@ export const postgres: Collector = {
   execute: inServer(
     'exec psql -U "${POSTGRES_USER:-postgres}" -d postgres -v ON_ERROR_STOP=1 -At -c "$1"',
   ),
-  credential: { variable: 'POSTGRES_USER', fallback: 'postgres' },
-  command: (user, sql) => [
-    'psql',
-    '-U',
-    user,
-    '-d',
-    'postgres',
-    '-At',
-    '-c',
-    sql,
-  ],
   drop: (name) => `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`,
 };

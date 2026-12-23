@@ -1,6 +1,6 @@
 # A reaper container removes a run's engine objects when the attach that holds it closes, and recovery keeps the local records
 
-Superseded in part on 2026-12-23 (#5785): only a process that uses a shared server holds the reaper of its run. What a process creates belongs to its `DockerOwner`, and `defaults()` gives the labels of that owner when its reaper answered, in place of item 11 ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): the reaper of a run, its holds and their readiness bound are gone. What a process creates belongs to its `DockerOwner`, whose reaper has that one process as its owner ([ADR 0002 of `@zukhruf/docker-reaper`](../../../docker-reaper/docs/adr/0002-a-reaper-has-one-owner-ends-each-step-on-its-answer-and-leaves-the-rest-to-the-next-reaper.md)), and a shared server ends with its last user.
 
 Amended on 2026-12-11 (#7894) for item 15's message: when the bound ends in the answer of the reaper, the message also names the slow part of that answer, from one read of the state of the HOLD exec and of the reaper's check of its socket (see item 15).
 

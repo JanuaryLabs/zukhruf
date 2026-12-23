@@ -1,5 +1,7 @@
 # A reaper stops with SIGKILL, the signal that already ended it at each stop
 
+Superseded in part on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): the reaper of this package is gone. The decision holds for the reaper of `@zukhruf/docker-reaper`, whose container also stops with SIGKILL ([ADR 0002 of `@zukhruf/docker-reaper`](../../../docker-reaper/docs/adr/0002-a-reaper-has-one-owner-ends-each-step-on-its-answer-and-leaves-the-rest-to-the-next-reaper.md), item 9).
+
 The command of the reaper is `sh -c <script>` (`reaperRequest` in `src/docker/reaper.ts`), so `sh` is PID 1 of its container. The kernel gives a signal to PID 1 only when PID 1 has a handler for it, except SIGKILL and SIGSTOP ([pid_namespaces(7)](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)). The script has no trap for SIGTERM. A stop through the engine (`docker stop`, or the stop of the engine at a restart of Docker Desktop or of dockerd) sends SIGTERM, the reaper does not end, and the engine sends SIGKILL after the stop timeout of the container: 10 s by default. moby v28.5.2 stops each container with its own `StopSignal` and `StopTimeout` (`daemon/stop.go`, `container/container.go` l.584-602), also at the stop of the engine (`daemon/daemon.go` l.1222-1234). It stops the containers in parallel, so one reaper makes the whole stop of the engine take 10 s more.
 
 Measured on 2026-11-27 (backlog #5975):

@@ -8,6 +8,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 
 import { quote } from 'shlex';
@@ -15,7 +16,6 @@ import { quote } from 'shlex';
 import type { UndoStep } from '@zukhruf/docker-reaper';
 
 import { DockerHost } from './host.ts';
-import { directoryParent } from './run-records.ts';
 
 // createDirectory() reaches the private constructor through the bridge, which
 // the class fills in its static block: the class is public, and only a testbed
@@ -125,11 +125,10 @@ export async function createDirectory(
   host: DockerHost,
   record: (path: string) => Promise<UndoStep>,
 ): Promise<DockerDirectory> {
-  const parent = directoryParent(host.endpoint);
   const name = `zukhruf-testing-${randomUUID()}`;
   const path = host.remote
-    ? posix.join(parent, name)
-    : join(await realpath(parent), name);
+    ? posix.join('/tmp', name)
+    : join(await realpath(tmpdir()), name);
   await using stack = new AsyncDisposableStack();
   const directory = stack.use(bridge.directory(path, host, await record(path)));
   if (host.remote) await host.shell(`mkdir -m 700 -- ${quote(path)}`);

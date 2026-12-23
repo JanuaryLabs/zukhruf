@@ -8,6 +8,8 @@ import { Command, ExitError } from '@zukhruf/process';
 
 import { DockerTestbed, type ServiceContainer } from '../docker/index.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
+import { Mariadb } from './mariadb.ts';
+import { Mysql } from './mysql.ts';
 import { Postgres } from './postgres.ts';
 import { sqlserver as sqlserverCollector } from './sqlserver-collector.ts';
 import { SqlServer } from './sqlserver.ts';
@@ -275,6 +277,8 @@ const worker = `
   console.log(JSON.stringify(handle));
 `;
 
+const helpers = { Mariadb, Mysql, Postgres, SqlServer };
+
 void test.each(
   [
     ['postgres', 'Postgres', { user: 'shared_tester' }],
@@ -284,12 +288,20 @@ void test.each(
   ] as const,
   ([engine, helper, config]) =>
     test(
-      `${engine} shares across processes and restarts until explicit cleanup`,
+      `${engine} shares across processes while one uses it, and is replaced once it is gone`,
       { timeout: 300_000 },
       async (t) => {
         const scope = randomUUID();
         const labels = { [VERIFICATION]: scope };
         try {
+          // This process uses the server until it exits, also after the drop
+          // of its database, so the server outlives each worker.
+          const own = await new helpers[helper]({
+            ...config,
+            labels,
+            environment: process.env,
+          }).database();
+          await own.cleanup();
           const run = async (fail: boolean): Promise<DatabaseHandle> => {
             const worked = await new Command(
               process.execPath,
@@ -375,8 +387,7 @@ void test.each(
           } else {
             const stdout = await execIn(
               server.containerId,
-              sqlserverCollector.command(
-                server.password,
+              sqlserverCollector.execute(
                 `SELECT COUNT(*) FROM sys.databases WHERE name IN (${names})`,
               ),
             );

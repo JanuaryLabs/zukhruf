@@ -255,64 +255,82 @@ void test.each(
     }),
 );
 
-test(
-  'an engine that has neither the image of a container nor those of its lease and its reaper gives the container',
-  {
-    skip:
-      process.platform === 'linux'
-        ? proxyless
-        : 'a folder of this machine does not share a socket with a container',
-  },
-  async () => {
-    // Arrange
-    await using directory = await new TemporaryFiles().directory(
-      'zukhruf-empty-engine-',
-      { parent: '/tmp' },
-    );
-    const socket = `unix://${join(directory.path, 'docker.sock')}`;
-    await using _engine = await new DockerTestbed({
-      environment: process.env,
-    }).start(
+void test.each(
+  [
+    {
+      result:
+        'the image of a container nor those of its lease and its reaper gives the container',
+      act: async (testbed: DockerTestbed) => {
+        await using container = await testbed.start({
+          Image: image,
+          Cmd: ['sleep', '600'],
+        });
+        assert.equal((await container.exec({ Cmd: ['true'] })).exitCode, 0);
+      },
+    },
+    {
+      result: 'the image of a lease nor that of a reaper gives a volume',
+      act: async (testbed: DockerTestbed) => {
+        await using volume = await testbed.volume();
+        const client = await testbed.client();
+        assert.ok(await client.volumes.find(volume.name));
+      },
+    },
+  ],
+  ({ result, act }) =>
+    test(
+      `an engine that has neither ${result}`,
       {
-        Image: 'docker:28.5.2-dind',
-        Cmd: [
-          'dockerd',
-          '--host=unix:///engine/docker.sock',
-          '--host=unix:///var/run/docker.sock',
-          `--group=${process.getgid?.() ?? 0}`,
-        ],
-        HostConfig: {
-          Privileged: true,
-          Binds: [`${directory.path}:/engine`],
-        },
+        skip:
+          process.platform === 'linux'
+            ? proxyless
+            : 'a folder of this machine does not share a socket with a container',
       },
-      {
-        wait: {
-          until: forLogMessage('API listen on', { times: 2 }),
-          timeout: 120_000,
-        },
-      },
-    );
-    await using inner = await Docker.connect({
-      clock: globalThis,
-      host: socket,
-    });
-    assert.deepEqual(await inner.images.list(), []);
-    const testbed = new DockerTestbed({
-      environment: {
-        ...process.env,
-        DOCKER_CONTEXT: undefined,
-        DOCKER_HOST: socket,
-      },
-    });
+      async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'zukhruf-empty-engine-',
+          { parent: '/tmp' },
+        );
+        const socket = `unix://${join(directory.path, 'docker.sock')}`;
+        await using _engine = await new DockerTestbed({
+          environment: process.env,
+        }).start(
+          {
+            Image: 'docker:28.5.2-dind',
+            Cmd: [
+              'dockerd',
+              '--host=unix:///engine/docker.sock',
+              '--host=unix:///var/run/docker.sock',
+              `--group=${process.getgid?.() ?? 0}`,
+            ],
+            HostConfig: {
+              Privileged: true,
+              Binds: [`${directory.path}:/engine`],
+            },
+          },
+          {
+            wait: {
+              until: forLogMessage('API listen on', { times: 2 }),
+              timeout: 120_000,
+            },
+          },
+        );
+        await using inner = await Docker.connect({
+          clock: globalThis,
+          host: socket,
+        });
+        assert.deepEqual(await inner.images.list(), []);
+        const testbed = new DockerTestbed({
+          environment: {
+            ...process.env,
+            DOCKER_CONTEXT: undefined,
+            DOCKER_HOST: socket,
+          },
+        });
 
-    // Act
-    await using container = await testbed.start({
-      Image: image,
-      Cmd: ['sleep', '600'],
-    });
-
-    // Assert
-    assert.equal((await container.exec({ Cmd: ['true'] })).exitCode, 0);
-  },
+        // Act + Assert
+        await act(testbed);
+      },
+    ),
 );

@@ -6,7 +6,7 @@ import { aborted } from 'node:util';
 import pg from 'pg';
 
 import { untilAborted } from '@zukhruf/async';
-import { ConnectionFailedError } from '@zukhruf/docker';
+import { ConnectionFailedError, ContainerNotFoundError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady, waitFor } from '../async/index.ts';
@@ -18,9 +18,8 @@ import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 const image = 'alpine:latest';
 
 /**
- * Removes each container that carries `label=value`. A reuse() server has no
- * run label, and the global teardown keeps the servers of this version, so only
- * this removes a server that one test made.
+ * Removes each container that carries `label=value`. A reuse() server runs
+ * until this process exits, so only this removes it at the end of a test.
  */
 async function removeLabelled(
   docker: SharedDocker,
@@ -346,61 +345,55 @@ test('start pulls an image that the engine does not have', async () => {
   }
 });
 
-test('two processes that reuse one configuration get one server, which runs on after they exit, and a container with the name but not the configuration is refused', async () => {
+test('processes that reuse one configuration at the same time get one server, and a server ends with its last user', async (t) => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
   const client = await testbed.client();
   const scope = randomUUID();
-  const label = `dev.zukhruf.testing.verification=${scope}`;
-  const body = {
+  const configuration = (use: string) => ({
     Image: image,
     Cmd: ['sh', '-c', 'while true; do nc -l -p 8080 < /dev/null; done'],
-    Labels: { 'dev.zukhruf.testing.verification': scope },
-  };
-  const reuser = `
-      import { DockerTestbed } from ${library};
-      const testbed = new DockerTestbed({ environment: process.env });
-      const server = await testbed.reuse(${JSON.stringify(body)}, { internalPort: 8080 });
-      process.stdout.write(server.container.id);
-    `;
-  const reuse = async () => {
+    Labels: { 'dev.zukhruf.testing.verification': scope, use },
+  });
+  const reuse = async (use: string) => {
     const run = await new Command(
       process.execPath,
-      ['--input-type=module', '--eval', reuser],
+      [
+        '--input-type=module',
+        '--eval',
+        `
+          import { DockerTestbed } from ${library};
+          const testbed = new DockerTestbed({ environment: process.env });
+          const server = await testbed.reuse(${JSON.stringify(configuration(use))}, { internalPort: 8080 });
+          process.stdout.write(server.container.id);
+        `,
+      ],
       { name: 'reuser', env: process.env, clock: globalThis },
-    ).run();
+    ).run({ signal: t.signal });
     if (run.exitCode !== 0) throw new ExitError('reuser', run);
-    return run;
+    return run.stdout;
   };
   try {
+    const held = await testbed.reuse(configuration('held'), {
+      internalPort: 8080,
+    });
+
     // Act
-    const [first, second] = await Promise.all([reuse(), reuse()]);
+    const others = await Promise.all([reuse('held'), reuse('held')]);
+    const left = await reuse('left');
 
     // Assert
-    assert.equal(first.stdout, second.stdout);
-    const shared = await client.containers.find(first.stdout);
-    assert.equal((await shared?.inspect())?.State?.Running, true);
-
-    // Arrange: a container that has the name and other labels.
-    const name = `zukhruf-testing-foreign-${scope}`;
-    await using _foreign = await client.containers.create(
-      {
-        Image: image,
-        Cmd: ['sleep', '60'],
-        Labels: { 'dev.zukhruf.testing.verification': scope },
-      },
-      { name },
-    );
-
-    // Act + Assert
-    await assert.rejects(
-      testbed.reuse(body, { internalPort: 8080, name }),
-      new Error(
-        `Container ${name} does not match the shared test configuration`,
-      ),
-    );
+    assert.deepEqual(others, [held.container.id, held.container.id]);
+    assert.equal((await held.container.inspect()).State?.Running, true);
+    const ending = await client.containers.find(left);
+    await ending
+      ?.wait({ condition: 'removed', signal: t.signal })
+      .catch((error: unknown) => {
+        if (!(error instanceof ContainerNotFoundError)) throw error;
+      });
+    assert.equal(await client.containers.find(left), undefined);
   } finally {
-    await removeLabelled(client, label);
+    await removeLabelled(client, `dev.zukhruf.testing.verification=${scope}`);
   }
 });
 
@@ -655,7 +648,7 @@ test('a caller whose build of an absent image fails rejects with that failure, a
 });
 
 test(
-  'a test process of a run on an ssh:// engine starts no ssh process: its engine calls and an exec go through the run’s connection (ADR 0024)',
+  'a test process on an ssh:// engine starts no ssh process: its engine calls and an exec go through its own connection (ADR 0024)',
   {
     skip: engine.startsWith('ssh://')
       ? false

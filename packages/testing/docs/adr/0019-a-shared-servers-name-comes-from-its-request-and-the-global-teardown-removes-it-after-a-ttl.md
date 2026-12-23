@@ -1,6 +1,6 @@
 # A shared server's name comes from its request, and the global teardown removes it after a TTL
 
-Amended on 2026-12-22 (#5785): when this package uses `@zukhruf/docker-reaper`, a shared server ends with its last user, and the TTL goes. A time to live and a time to idle are later options of that package (#7411).
+Superseded on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): a shared server ends with its last user. It has no TTL, no fingerprint label and no name of this package. Two processes still share a server when their requests are equal, whatever version of this package they have. A time to live and a time to idle are later options of `@zukhruf/docker-reaper` (#7411).
 
 Amended on 2026-12-06 (#7394): the TTL is 1 day.
 

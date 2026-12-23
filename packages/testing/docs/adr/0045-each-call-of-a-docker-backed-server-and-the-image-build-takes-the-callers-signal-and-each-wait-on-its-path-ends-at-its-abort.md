@@ -1,6 +1,6 @@
 # Each call of a Docker-backed server, and the image build, takes the caller's signal, and each wait on its path ends at its abort
 
-Superseded in part on 2026-12-23 (#5785) for the database record. In its place, the undo step of a database is recorded with the caller's signal ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded in part on 2026-12-23 (#5785) for the database record and the shared server. The undo step of a database is recorded with the caller's signal, in place of the record. The calls of a process for one shared server share its acquisition, so an abort ends the wait of its own caller, and the process keeps its use of the server until it exits. The hold of a reaper, the process lease and the sweep lease are gone ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
 
 Superseded in part on 2026-12-22 (#8564, #9656) for the leases. The build lease is a lease of `@zukhruf/docker-lease`: the abort of a waiter ends its wait, and the abort of the builder ends its build and frees the lease with no wait for the engine, so the next caller builds. `EngineLease` is gone: `hold()`, `acquire()` and `released()` of [`@zukhruf/docker-lease`](../../../docker-lease/README.md) take the signal, and an abort during the create of a lease removes the container that still comes.
 

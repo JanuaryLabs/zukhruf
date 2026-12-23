@@ -1,6 +1,6 @@
 # The run id in a database's name is its owner reference, and one collector for each kind drops a dead run's databases
 
-Superseded in part on 2026-12-23 (#5785): the name of a database is random and holds no run id, and its owner is the `DockerOwner` of its process, by an undo step ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded in part on 2026-12-23 (#5785). The name of a database is `test_` and 32 random hex characters, and holds no run id. Its owner is the `DockerOwner` of its process, whose reaper drops it by an undo step when the process ended first ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)). The kind label stays.
 
 Superseded in part on 2026-11-26 (#5739) for the owner reference. The owner reference of a database is now its database record, a volume of its run that `database()` writes before it creates the database, and the reaper drops only the databases that its run recorded. The id of the run stays in the name of the database, for a reader ([ADR 0032](./0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md)).
 

@@ -8,7 +8,7 @@ import {
 
 import { succeeded } from './succeeded.ts';
 
-/** The kind of a database fixture's shared server: it names the collector of the server. */
+/** The kind of database server that a fixture's container runs. */
 export const KIND_LABEL = 'dev.zukhruf.testing.kind';
 
 export type Kind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
@@ -37,10 +37,6 @@ export interface Collector {
   execute(sql: string): string[];
   /** The SQL that drops the database `name` if it exists. */
   drop(name: string): string;
-  /** For the records of older versions, which the reaper in reaper.ts still drops: the variable of the server's `Config.Env` that holds the client's credential, and the credential without it. */
-  readonly credential: { variable: string; fallback?: string };
-  /** For the same records: the command that runs `sql` with `credential`. */
-  command(credential: string, sql: string): string[];
 }
 
 /** The states of a server that took its databases with it: a shared server runs with AutoRemove. */

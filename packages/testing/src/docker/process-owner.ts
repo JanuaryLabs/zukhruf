@@ -1,13 +1,20 @@
+import pMemoize from 'p-memoize';
+
 import type {
   CancelOptions,
+  Container,
   Docker,
   EngineApi,
   OwnedContainer,
 } from '@zukhruf/docker';
-import { DockerOwner, type LeasedContainer } from '@zukhruf/docker-reaper';
+import {
+  DockerOwner,
+  type LeasedContainer,
+  type SharedContainer,
+} from '@zukhruf/docker-reaper';
 
+import { LEASE_IMAGE, REAPER_IMAGE } from './images.ts';
 import { pullingMissingImages } from './pull-missing-images.ts';
-import { LEASE_IMAGE, REAPER_IMAGE } from './reaper.ts';
 
 /**
  * What this process creates on one engine through `DockerOwner` of
@@ -56,6 +63,29 @@ export class ProcessOwner {
     }
   }
 
+  /**
+   * The container that this process uses with each other process that asks for
+   * the same `request`. The process keeps the use until it exits, so the
+   * container runs on between two tests. The next call after the container or
+   * the owner was lost begins another use. A call has no signal, because all
+   * its callers in this process share it.
+   */
+  readonly shared = pMemoize(
+    async (request: EngineApi.ContainerCreateRequest): Promise<ContainerUse> =>
+      new ContainerUse(
+        await pullingMissingImages(
+          this.#docker,
+          () => this.current.reuse(request),
+          {},
+        ),
+      ),
+    {
+      // The same request in another order is another use of the same container.
+      cacheKey: ([request]) => JSON.stringify(request),
+      cache: new Uses(),
+    },
+  );
+
   /** Makes no call to the engine: an owner starts at its first use. */
   #create(): DockerOwner {
     return new DockerOwner({
@@ -63,6 +93,38 @@ export class ProcessOwner {
       images: { lease: LEASE_IMAGE, reaper: REAPER_IMAGE },
       clock: globalThis,
     });
+  }
+}
+
+/** The use that this process has of a shared container. */
+class ContainerUse {
+  readonly #shared: SharedContainer;
+  readonly #left = new AbortController();
+
+  constructor(shared: SharedContainer) {
+    this.#shared = shared;
+  }
+
+  get container(): Container {
+    return this.#shared.container;
+  }
+
+  /** Whether the use goes on: the container is there, and no caller left it. */
+  get lasts(): boolean {
+    return !this.#left.signal.aborted && !this.#shared.signal.aborted;
+  }
+
+  /** Ends the use of a container that is dead, so the next `shared()` begins another. */
+  async leave(): Promise<void> {
+    this.#left.abort();
+    await this.#shared[Symbol.asyncDispose]();
+  }
+}
+
+/** The uses of a process by their request. One that ended is as none. */
+class Uses extends Map<string, ContainerUse> {
+  override has(key: string): boolean {
+    return this.get(key)?.lasts === true;
   }
 }
 

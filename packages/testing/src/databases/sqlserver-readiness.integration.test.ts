@@ -25,7 +25,13 @@ const asSa = (
   statement: string,
   signal: AbortSignal,
 ): Promise<ExecResult> =>
-  container.exec({ Cmd: sqlserver.command(password, statement) }, { signal });
+  container.exec(
+    {
+      Cmd: sqlserver.execute(statement),
+      Env: [`MSSQL_SA_PASSWORD=${password}`],
+    },
+    { signal },
+  );
 
 test(
   'a dedicated SQL Server that refuses the login of sa after its ready line is ready once it takes the login (#7358)',
@@ -40,7 +46,7 @@ test(
     const refusedPassword = 'Refused-P@ssw0rd-1';
     const client = await docker.client();
     await using proxy = await EngineProxy.start(engine);
-    const held = proxy.hold('GET', LOGS, 1, async ({ path }) => {
+    const held = proxy.hold('GET', LOGS, async ({ path }) => {
       const [, , id] = path.split('/');
       assert.ok(id, 'LOGS matches /containers/<id>/logs');
       const found = await client.containers.find(decodeURIComponent(id));

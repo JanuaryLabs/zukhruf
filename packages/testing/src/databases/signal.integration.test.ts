@@ -112,7 +112,6 @@ void test.each(rows, (row) =>
       const held = proxy.hold(
         row.method,
         row.path,
-        1,
         ({ body }) => row.body === undefined || body.includes(row.body),
       );
       const controller = new AbortController();

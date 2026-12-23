@@ -23,7 +23,7 @@ import { Mysql } from './mysql.ts';
 import { Postgres } from './postgres.ts';
 import { SqlServer } from './sqlserver.ts';
 
-/** The labels of each record on the engine that names `name`, a database, a login or the id of a server. */
+/** The labels of each undo step on the engine that names `name`, a database, a login or the id of a server. */
 const recordsOf = async (name: string): Promise<string[]> =>
   (await docker.volumes.list())
     .map(({ Labels }) => JSON.stringify(Labels))
@@ -141,7 +141,7 @@ const postgres = kinds[0]!;
 const sqlserver = kinds[3]!;
 
 /**
- * A test file of a run that takes a database of `kind` on the server of
+ * A test file that takes a database of `kind` on the server of
  * `scope`, writes its name to `statePath`, then runs `ending`, which
  * reads the database's handle as `handle`.
  */
@@ -184,10 +184,10 @@ async function readState(
 }
 
 // Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run at the same time.
-describe('the databases of a run', () => {
+describe('the databases of a test process', () => {
   void test.each(kinds, (kind) =>
     test(
-      `a database whose test process was killed is dropped by the reaper after the run ends (${kind.name})`,
+      `a database whose test process was killed is dropped by the reaper of that process (${kind.name})`,
       { timeout: 600_000 },
       async (t) => {
         await using directory = await new TemporaryFiles().directory(
@@ -195,8 +195,8 @@ describe('the databases of a run', () => {
         );
         const scope = randomUUID();
         try {
-          // The database of this test process, another run, on the same server:
-          // the reaper of the killed process's run leaves it.
+          // The database of this test process, another owner, on the same server:
+          // the reaper of the killed process leaves it.
           await using own = await kind.create(process.env, scope);
           const statePath = join(directory.path, 'state.json');
           const file = join(directory.path, 'worker.test.ts');
@@ -214,7 +214,7 @@ describe('the databases of a run', () => {
 
           assert.notEqual(run.exitCode, 0, run.output);
           const { database } = await readState(t, statePath);
-          // The reaper drops it about 2 s after the run's last test process.
+          // The reaper drops it after the end of the test process.
           await waitFor(
             async () =>
               assert.equal(await kind.exists(own, database), false, run.output),
@@ -230,7 +230,7 @@ describe('the databases of a run', () => {
 
   void test.each(kinds, (kind) =>
     test(
-      `a process killed after the record of its database and before the create leaves neither (${kind.name})`,
+      `a process killed after the undo step of its database and before the create leaves neither (${kind.name})`,
       { skip: proxyless, timeout: 600_000 },
       async (t) => {
         await using directory = await new TemporaryFiles().directory(
@@ -241,13 +241,15 @@ describe('the databases of a run', () => {
           await using own = await kind.create(process.env, scope);
           await using proxy = await EngineProxy.start(engine);
           const recorded = Promise.withResolvers<string>();
-          // The engine makes the record, and its process never gets the answer, so it cannot create the database.
+          // The engine makes the undo step, and its process never gets the answer, so it cannot create the database.
           proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
             if (!body.includes('DROP DATABASE')) return;
             const record = await docker.volumes.create(JSON.parse(body));
             recorded.resolve(record.name);
             if (!left.aborted) await once(left, 'abort');
-            throw new Error('The process that asked for the record is gone.');
+            throw new Error(
+              'The process that asked for the undo step is gone.',
+            );
           });
           const pidPath = join(directory.path, 'pid');
           const file = join(directory.path, 'worker.test.ts');
@@ -294,7 +296,7 @@ describe('the databases of a run', () => {
 
   void test.each(kinds, (kind) =>
     test(
-      `a disposal drops its database and removes its record, which holds no password (${kind.name})`,
+      `a disposal drops its database and removes its undo step, which holds no password (${kind.name})`,
       { timeout: 300_000 },
       async () => {
         const scope = randomUUID();
@@ -317,7 +319,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a login of a SQL Server database whose test process was killed is dropped by the reaper of its run',
+    'a login of a SQL Server database whose test process was killed is dropped by the reaper of that process',
     { timeout: 600_000 },
     async (t) => {
       await using directory = await new TemporaryFiles().directory(
@@ -368,7 +370,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a disposal of a SQL Server login drops it and removes its record, which holds no password',
+    'a disposal of a SQL Server login drops it and removes its undo step, which holds no password',
     { timeout: 300_000 },
     async () => {
       const scope = randomUUID();
@@ -395,7 +397,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a login of a SQL Server database whose create fails leaves no login and no record',
+    'a login of a SQL Server database whose create fails leaves no login and no undo step',
     { timeout: 300_000 },
     async () => {
       const scope = randomUUID();
@@ -442,7 +444,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a disposal whose drop fails rejects, and keeps the database and its record',
+    'a disposal whose drop fails rejects, and keeps the database and its undo step',
     { timeout: 300_000 },
     async () => {
       const scope = randomUUID();
@@ -472,7 +474,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a run whose test process only took a database is cleaned when it ends',
+    'a database that a test process only took is dropped when the process ends',
     { timeout: 300_000 },
     async (t) => {
       await using directory = await new TemporaryFiles().directory(
@@ -490,7 +492,7 @@ describe('the databases of a run', () => {
 
         assert.equal(run.exitCode, 0, run.output);
         const { database } = await readState(t, statePath);
-        // The reaper drops it about 2 s after the run's last test process.
+        // The reaper drops it after the end of the test process.
         await waitFor(
           async () =>
             assert.equal(

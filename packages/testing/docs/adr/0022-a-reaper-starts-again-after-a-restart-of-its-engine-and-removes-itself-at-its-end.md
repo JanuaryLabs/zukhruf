@@ -1,5 +1,7 @@
 # A reaper starts again after a restart of its engine and removes itself at its end
 
+Superseded on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): the reaper is the one of `@zukhruf/docker-reaper`. Its restart policy is `on-failure:3`, not `unless-stopped`. It still removes itself when it removed all ([ADR 0002 of `@zukhruf/docker-reaper`](../../../docker-reaper/docs/adr/0002-a-reaper-has-one-owner-ends-each-step-on-its-answer-and-leaves-the-rest-to-the-next-reaper.md), items 5 and 8).
+
 Superseded in part on 2026-11-24 (#5482) for item 3. A reaper with a call that hit its request time limit does not remove itself: it sets the restart policy `no`, renames itself and exits, and a later reaper removes it after 7 days ([ADR 0031](./0031-a-reaper-writes-a-line-for-each-call-that-hits-its-request-time-limit-and-then-keeps-its-stopped-container.md)).
 
 [ADR 0020](./0020-a-reaper-container-removes-a-runs-engine-objects-when-the-attach-that-holds-it-closes-and-recovery-keeps-the-local-records.md) gave the reaper `AutoRemove` (item 1). A restart of the engine, for example a restart of Docker Desktop, stops each container. A reaper with no restart policy stays stopped. Its run then leaks until a later test run's recovery starts a new reaper of that run (ADR 0020 item 9). When no test runs again, the run's objects stay.

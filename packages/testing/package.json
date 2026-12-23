@@ -137,7 +137,6 @@
     "@duckdb/node-api": "^2.0.1-r.1",
     "@google-cloud/bigquery": "^9.6.1",
     "@mswjs/interceptors": "^0.45.16",
-    "@sinonjs/fake-timers": "15.5.0",
     "@types/mssql": "^12.3.0",
     "@types/pg": "^8.23.1",
     "@zukhruf/chaos": "^0.8.70",

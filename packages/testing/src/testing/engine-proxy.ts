@@ -4,7 +4,6 @@
  * points a runner at `host` and holds, delays or refuses chosen requests.
  */
 import { once } from 'node:events';
-import { rm } from 'node:fs/promises';
 import {
   type IncomingMessage,
   type Server,
@@ -19,10 +18,8 @@ import type { Duplex } from 'node:stream';
 import { Cond } from '@zukhruf/async';
 import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
 
-import { LEASED_SERVER_LABEL, LEASE_LABEL } from '../docker/reaper.ts';
-
 /** A request that reached the proxy whole. `path` has no API version and no query. */
-export interface ProxiedRequest {
+interface ProxiedRequest {
   method: string;
   path: string;
   /** The body as UTF-8, such as the JSON of a create; empty when the request has none. */
@@ -35,7 +32,7 @@ export interface ProxiedRequest {
  * its connection before the answer, as a client does at the abort of its
  * signal.
  */
-export type Intercept = (request: ProxiedRequest, left: AbortSignal) => unknown;
+type Intercept = (request: ProxiedRequest, left: AbortSignal) => unknown;
 
 const unversioned = (url: string): string =>
   new URL(url, 'http://engine').pathname.replace(/^\/v\d+\.\d+(?=\/)/, '');
@@ -92,7 +89,8 @@ export class EngineProxy implements AsyncDisposable {
       engine.slice('unix://'.length),
       await new TemporaryFiles().directory('zukhruf-proxy-'),
     );
-    await proxy.listen();
+    proxy.#server.listen(proxy.#path);
+    await once(proxy.#server, 'listening');
     return proxy;
   }
 
@@ -111,15 +109,14 @@ export class EngineProxy implements AsyncDisposable {
   }
 
   /**
-   * Holds the `nth` request with this method and path that `when` accepts,
-   * counted from 1, until release(). `reached` resolves with that request
-   * when it arrives, and `left` when its client then closes its connection.
+   * Holds the first request with this method and path that `when` accepts,
+   * until release(). `reached` resolves with that request when it arrives,
+   * and `left` when its client then closes its connection.
    */
   hold(
     method: string,
     path: string | RegExp,
-    nth: number,
-    when?: (request: ProxiedRequest) => boolean | Promise<boolean>,
+    when: (request: ProxiedRequest) => boolean | Promise<boolean>,
   ): {
     reached: Promise<ProxiedRequest>;
     left: Promise<void>;
@@ -128,12 +125,12 @@ export class EngineProxy implements AsyncDisposable {
     const reached = Promise.withResolvers<ProxiedRequest>();
     const left = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    let seen = 0;
+    let isHeld = false;
     this.intercept(method, path, async (request, signal) => {
-      if (seen >= nth) return;
-      if (when !== undefined && !(await when(request))) return;
-      seen += 1;
-      if (seen !== nth) return;
+      if (isHeld || !(await when(request))) return;
+      // Another request can be held while `when` looked at this one.
+      if (isHeld) return;
+      isHeld = true;
       reached.resolve(request);
       void (signal.aborted ? Promise.resolve() : once(signal, 'abort')).then(
         () => left.resolve(),
@@ -145,30 +142,6 @@ export class EngineProxy implements AsyncDisposable {
       left: left.promise,
       release: () => release.resolve(),
     };
-  }
-
-  /**
-   * Refuses the create of the sweep lease of each shared server whose
-   * fingerprint is not one of `fingerprints`. A reaper keeps a server whose
-   * sweep lease it cannot take, so a reaper whose requests go through this
-   * proxy, even one with a TTL of 1 ms, removes no other shared server of the
-   * engine, such as the servers of another session.
-   */
-  sweepOnly(fingerprints: readonly string[]): void {
-    this.intercept('POST', '/containers/create', ({ body }) => {
-      const { Labels: labels }: { Labels: Record<string, string> } =
-        JSON.parse(body);
-      if (labels[LEASE_LABEL] !== 'sweep') return;
-      if (!fingerprints.some((ours) => ours === labels[LEASED_SERVER_LABEL]))
-        throw new Error('The test keeps each other shared server.');
-    });
-  }
-
-  /** Listens at the same path again after close(). */
-  async listen(): Promise<void> {
-    await rm(this.#path, { force: true });
-    this.#server.listen(this.#path);
-    await once(this.#server, 'listening');
   }
 
   /** Stops listening and ends every open connection: the engine is gone. */

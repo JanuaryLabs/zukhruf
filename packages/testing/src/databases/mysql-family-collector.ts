@@ -20,16 +20,6 @@ function mysqlFamily(
     execute: inServer(
       `exec ${client} -u${user} -p"$${passwordVariable}" --batch --skip-column-names --execute "$1"`,
     ),
-    credential: { variable: passwordVariable },
-    command: (password, sql) => [
-      client,
-      `-u${user}`,
-      `-p${password}`,
-      '--batch',
-      '--skip-column-names',
-      '--execute',
-      sql,
-    ],
     drop: (name) => `DROP DATABASE IF EXISTS \`${name}\``,
   };
 }

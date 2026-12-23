@@ -2,6 +2,8 @@
 
 Native Node.js test registration and fixtures that an integration test acquires and disposes. The package owns no test data and no product wiring: those stay in the tests.
 
+The words owner, reaper, keeper and undo step are those of [`@zukhruf/docker-reaper`](../docker-reaper/CONTEXT.md). The words lease and keep-alive byte are those of [`@zukhruf/docker-lease`](../docker-lease/CONTEXT.md).
+
 ## Language
 
 **Parameterized test**:
@@ -47,15 +49,11 @@ A service container that one handle owns: `serve()` of a `DockerTestbed`, or `st
 _Avoid_: Private server, own server
 
 **Shared server**:
-A service container that `reuse()` shares between processes, runs and versions of this package, one for each request; the type is `SharedServer`, which has no disposal. Its name and its label `dev.zukhruf.testing.server` hold the fingerprint of the request. The reaper of a run removes a shared server that is older than its time to live (TTL) of 1 day, when no process lease holds it.
+A service container that `reuse()` shares between the processes that ask for the same request at the same time; the type is `SharedServer`, which has no disposal. A process uses it until it exits, and it ends with its last user. It is a shared container of `@zukhruf/docker-reaper` (ADR 0060).
 _Avoid_: Global container, singleton
 
-**Fingerprint**:
-The SHA-256 hash of a request to `reuse()`: the container body after the testbed adds its defaults and the published port, and the `internalPort`. The order of the keys does not change it. It names the shared server of the request, `zukhruf-testing-<fingerprint>` when the request gives no `name`, and the label `dev.zukhruf.testing.server` of that server holds it (ADR 0019).
-_Avoid_: Key, ID (for the hash)
-
 **Stock**:
-The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911, 1205 or 5030 (another session is in the database) and tries the next, and an empty stock falls back to CREATE (ADR 0052).
+The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. It lives as long as the server. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911, 1205 or 5030 (another session is in the database) and tries the next, and an empty stock falls back to CREATE (ADR 0052).
 _Avoid_: Pool (a pool here is a client's connections), cache
 
 **Database step**:
@@ -63,7 +61,7 @@ The undo step that drops one database, or one login, of a shared server when the
 _Avoid_: Database record, database lease, marker
 
 **Template database**:
-A database of a shared Postgres server that `template({ key, build })` builds once for each server and key, and that each `database()` of the template copies with `CREATE DATABASE … TEMPLATE`, as [Postgres names it](https://www.postgresql.org/docs/18/manage-ag-templatedbs.html). Its name is `zukhruf_template_` and a hash of the key, the image and the user. It is marked `IS_TEMPLATE` and takes no connection (ADR 0038).
+A database of a shared Postgres server that `template({ key, build })` builds once for each server and key, that lives as long as the server, and that each `database()` of the template copies with `CREATE DATABASE … TEMPLATE`, as [Postgres names it](https://www.postgresql.org/docs/18/manage-ag-templatedbs.html). Its name is `zukhruf_template_` and a hash of the key, the image and the user. It is marked `IS_TEMPLATE` and takes no connection (ADR 0038).
 _Avoid_: Snapshot (the word of Testcontainers for a copy that replaces one database), golden database, seed database
 
 **Clone**:
@@ -74,16 +72,8 @@ _Avoid_: Copy, instance (the word of pgtestdb)
 A SQL Server login that `login()` of a database handle creates for one test, with a user of the same name in that database that has no permission: the test grants what it needs. Its handle, `SqlServerLogin`, gives `user`, `password` and `config`. A login belongs to the server, not to the database, so its own disposal ends its sessions, then drops its user and the login, then ends its database step, when `database()` made its database; the reaper of a killed test process drops the login (ADR 0054, ADR 0060).
 _Avoid_: Account, read-only user (what it may do is the test's grants)
 
-**Lease**:
-A container of `@zukhruf/docker-lease` that lives as long as its holder process. When the holder exits for any reason, its connection closes and the engine removes the lease. A process lease tells a reaper that a test process uses one shared server now. `reuse()` takes one for each process and shared server. A creator lease tells a new reaper that the process that created it lives, until that process holds it (ADR 0033).
-_Avoid_: Heartbeat, lock, Ryuk session
-
-**Sweep lease**:
-The lease that a reaper holds while it looks for the process leases of one shared server and removes that server. Its name comes from the fingerprint of the server, and it gets that name once it runs, so one reaper at a time sweeps a server. A test process of that server waits until the sweep lease is gone.
-_Avoid_: Sweep lock
-
 **Build lease**:
-The lease that a test process holds while it builds an image that the engine does not have, such as the image with Full-Text Search of `SqlServer`. Its name comes from the tag of the image, so one process at a time builds that image. Another process waits for the end of the build lease, and then finds the image.
+The named lease that a test process has while it builds an image that the engine does not have, such as the image with Full-Text Search of `SqlServer`. Its name comes from the tag of the image, so one process at a time builds that image. Another process waits for the end of the build lease, and then finds the image.
 _Avoid_: Build lock
 
 **Full-Text Search image**:
@@ -110,28 +100,8 @@ _Avoid_: Fake token (its signature is real)
 An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image through an emulator, such as QEMU or Rosetta 2 on an arm64 Mac. Microsoft does not support it. `SqlServer.emulation()` asks the engine and gives the reason, which a test passes as its `skip` when its claim holds only where amd64 is native (#5469).
 _Avoid_: ARM mode, slow mode
 
-**Run**:
-The owner of what a test process creates on an engine, which is now only the hold of a process that uses shared servers. All else belongs to its `DockerOwner` (ADR 0060): it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
-_Avoid_: Session, scope
-
-**Reaper**:
-A container of one run on one engine (ADR 0020). The `DockerOwner` of a process has another one, of `@zukhruf/docker-reaper` (ADR 0060). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the containers and volumes with the run's label, checks again a few times, removes the expired shared servers, then the expired stopped reapers, and exits. It also removes the databases, logins and folders that older versions of this package recorded.
-_Avoid_: Ryuk, janitor
-
-**Kept reaper**:
-A reaper that stopped and did not remove itself, because a call of it hit its request time limit (ADR 0031). Its logs keep one line for each such call. It has the label of its run, and a later reaper removes it after 7 days.
-_Avoid_: Dead reaper, stale reaper
-
-**Hold**:
-The one `cat` exec of a test process on the reaper of its run, that a `ReaperHold` takes before the process uses a shared server on the engine (ADR 0020). It ends when the process exits, for any reason, and it does not keep the process running. When it ends while the process lives, the process takes it again at once, on the same reaper or on the next reaper of the run.
-_Avoid_: Lease (a lease is a container), session
-
-**Keep-alive byte**:
-The one byte that a hold or a lease writes to the engine each 15 s while its `cat` runs (root ADR 0012). The engine sends it to the holder process. When the machine of that process went away with no close, nothing acknowledges the byte, so the kernel of the engine's host ends the connection, and the hold or the lease ends.
-_Avoid_: Heartbeat (a heartbeat asks a question and waits for its answer), ping
-
 **SSH connection**:
-The SSH connection of a test process to the host of an SSH engine, of its own: it joins no control master (`ControlPath none`). The process holds one for its Docker client of each engine, which carries the Engine API and the holds, and one more for the shells of `DockerHost` (ADR 0050). At most 32 channel opens are in flight on the client's connection at once; an open channel holds no place (ADR 0015 of `@zukhruf/ssh`). The published ports of the containers do not go through it (ADR 0049).
+The SSH connection of a test process to the host of an SSH engine, of its own: it joins no control master (`ControlPath none`). The process holds one for its Docker client of each engine, which carries the Engine API and the leases, and one more for the shells of `DockerHost` (ADR 0050). At most 32 channel opens are in flight on the client's connection at once; an open channel holds no place (ADR 0015 of `@zukhruf/ssh`). The published ports of the containers do not go through it (ADR 0049).
 _Avoid_: Tunnel, forward record
 
 **Wait**:
@@ -176,7 +146,7 @@ _Avoid_: Hang, stall (a hang waits for the test's timeout)
 
 **Pending work**:
 Work that held a test clock when the test ended: an attached target whose `idle()` had not resolved within 100 ms of the disposal, or a step that the test did not await. `PendingWorkError` lists it. The name follows Angular's `PendingTasks`.
-_Avoid_: Busy resource, hold (a hold is the reaper's exec)
+_Avoid_: Busy resource, hold
 
 **Preload**:
 A module that Node.js runs in a child process before the entry point of the child, from the `--import` flag. A preload of this package is a file of the package. Its URL gives it its settings.

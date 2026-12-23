@@ -1,6 +1,6 @@
 # The reaper removes the run's host directories
 
-Superseded in part on 2026-12-23 (#5785): `directory()` records its folder with the `DockerOwner` of the process, whose reaper removes it ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): `directory()` records its folder with the `DockerOwner` of the process before it makes it, and the reaper of that owner removes it. No folder has the id of a run in its name.
 
 Superseded in part on 2026-11-18 (#4503 U8b) by the amendment of [ADR 0024](./0024-a-run-holds-one-ssh-connection-to-an-ssh-engine-and-its-test-processes-reach-the-engine-host-through-it.md): the forward records, the `ssh` process records and their removal are gone, and the teardown and recovery remove the folder of the run's sockets.
 

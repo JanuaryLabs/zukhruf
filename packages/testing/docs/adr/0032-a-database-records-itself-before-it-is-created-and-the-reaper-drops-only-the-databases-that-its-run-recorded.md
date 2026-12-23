@@ -1,6 +1,6 @@
 # A database records itself before it is created, and the reaper drops only the databases that its run recorded
 
-Superseded in part on 2026-12-23 (#5785): a database has an undo step of the `DockerOwner` of its process in place of a record volume ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded on 2026-12-23 (#5785) by [ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): an undo step of the `DockerOwner` of the process is in place of the record volume of a database and of a login. The order holds: the step is on the engine before the create.
 
 Amended on 2026-12-10 by [ADR 0052](./0052-a-sql-server-keeps-a-stock-of-databases-made-ahead-and-database-takes-one-by-a-rename.md): `database()` of `SqlServer` takes a database of its stock by a rename, or creates one when the stock is empty. It writes the record before the take, under the database's final name, and the disposal drops the database through mssql. Decisions 1 to 4 hold.
 

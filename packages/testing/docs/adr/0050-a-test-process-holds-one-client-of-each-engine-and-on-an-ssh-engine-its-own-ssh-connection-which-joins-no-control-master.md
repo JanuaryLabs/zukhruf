@@ -1,5 +1,7 @@
 # A test process holds one client of each engine, and on an SSH engine its own SSH connection, which joins no control master
 
+Superseded in part on 2026-12-23 (#5785) for the hold of a reaper, which is gone. The connection of the client carries the leases of the process's `DockerOwner` in its place ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+
 Status: Accepted 2026-12-06 (backlog #7229, step S2).
 
 Amended on 2026-12-06 (#7229 step c) for item 5: there is no global setup and no run of one any more. Every test process is a run of its own, so the one client of each engine and the SSH connection of its own of this record are the only way that a test process reaches an engine ([ADR 0048](./0048-a-test-process-that-no-global-setup-started-is-a-run-of-its-own-and-holds-its-own-reaper.md)).

@@ -15,8 +15,8 @@ import { library } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
+import { LEASE_IMAGE, REAPER_IMAGE } from './images.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
-import { LEASE_IMAGE, REAPER_IMAGE } from './reaper.ts';
 import { processOwner } from './testbed.ts';
 
 const image = 'alpine:latest';

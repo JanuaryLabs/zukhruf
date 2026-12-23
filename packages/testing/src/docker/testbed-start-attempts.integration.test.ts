@@ -106,7 +106,7 @@ test('a shared server whose first container exits before it is ready is ready wi
     assert.equal((await server.container.inspect()).State?.Running, true);
     assert.match((await server.container.logs()).stdout, /^ready\n$/);
   } finally {
-    // A reuse() server has no disposal and no run label.
+    // A reuse() server has no disposal: it runs until this process exits.
     for (const { Id } of await client.containers.list({
       all: true,
       filters: { label: [`${label}=${scope}`] },

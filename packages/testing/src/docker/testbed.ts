@@ -1,5 +1,4 @@
 import { hash, randomUUID } from 'node:crypto';
-import { addAbortListener } from 'node:events';
 
 import pMemoize from 'p-memoize';
 
@@ -17,24 +16,15 @@ import {
   type OwnedContainer,
   type OwnedVolume,
 } from '@zukhruf/docker';
-import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
+import { DockerLeases } from '@zukhruf/docker-lease';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
 
 import { type DockerDirectory, createDirectory } from './directory.ts';
 import { DockerHost, SSH_FLAGS, engineHost } from './host.ts';
+import { LEASE_IMAGE } from './images.ts';
 import { ProcessOwner } from './process-owner.ts';
 import { engineEndpoints, publishedPorts } from './published-ports.ts';
 import { pullingMissingImages } from './pull-missing-images.ts';
-import {
-  LEASED_SERVER_LABEL,
-  LEASE_IMAGE,
-  LEASE_LABEL,
-  REAPER_DEFAULTS,
-  ReaperHold,
-  SERVER_LABEL,
-  sweepLeaseName,
-} from './reaper.ts';
-import { TEST_RUN_LABEL, runId } from './run-records.ts';
 import {
   DedicatedServer,
   type ServiceContainer,
@@ -45,8 +35,6 @@ import type { Wait } from './wait-strategy.ts';
 export interface ServiceOptions extends CancelOptions {
   /** The container's port, which the engine publishes on the address of its host (ADR 0049). */
   internalPort: number;
-  /** Without it, the engine names a dedicated server; a shared server's name comes from its request. */
-  name?: string;
   /**
    * How the acquisition waits until the server is ready, on every acquisition
    * (ADR 0036): a wait strategy, such as forLogMessage, and its startup time
@@ -152,29 +140,6 @@ interface Defaults {
   Labels: Record<string, string>;
 }
 
-/**
- * The process lease of this process for each shared server, by the engine's
- * host and the server's fingerprint. One process builds many testbeds, so the
- * lease belongs to the module. A lease that was lost is taken again by the
- * next reuse() of that server.
- */
-const processLeases = new Map<string, Promise<DockerLease>>();
-
-/**
- * The hold of this process on the reaper of its run, which a process that
- * reuses servers needs, by the engine's host (ADR 0020). A hold that ends
- * while this process lives takes itself again at once, and each create waits
- * for it. A first hold that failed, and a hold that the disposal of its
- * testbed's client ended, are taken again by the next create.
- */
-const reapers = new Map<string, Promise<ReaperHold>>();
-
-const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number => {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-};
-
 /** A container that exited before it was ready. Its cause is the exit of the attempt before it (ADR 0053). */
 class ContainerExitedError extends Error {
   constructor(
@@ -215,21 +180,6 @@ async function attempting<T>(
       if (earlier === undefined || left <= 1) throw error;
     }
   }
-}
-
-/** The value with its object keys sorted and its `Env` entries sorted; every other array keeps its order. */
-function canonical(value: unknown, key?: string): unknown {
-  if (Array.isArray(value)) {
-    const items = value.map((item: unknown) => canonical(item));
-    return key === 'Env' ? items.toSorted() : items;
-  }
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(
-      Object.entries(value)
-        .toSorted(byKey)
-        .map(([name, item]) => [name, canonical(item, name)]),
-    );
-  return value;
 }
 
 /** The engine of each testbed, for processOwner(): a method for it would be public. */
@@ -357,7 +307,7 @@ export class DockerTestbed {
    */
   async serve(
     body: EngineApi.ContainerCreateRequest,
-    options: ServiceOptions,
+    options: ServiceOptions & { name?: string },
   ): Promise<DedicatedServer> {
     const engine = await untilAborted(this.#engine(), options.signal);
     const published = this.#published(
@@ -372,7 +322,7 @@ export class DockerTestbed {
   async #serving(
     engine: Engine,
     published: EngineApi.ContainerCreateRequest,
-    options: ServiceOptions,
+    options: ServiceOptions & { name?: string },
     earlier: ContainerExitedError | undefined,
   ): Promise<DedicatedServer> {
     const { signal } = options;
@@ -432,20 +382,18 @@ export class DockerTestbed {
   }
 
   /**
-   * Reuse one server per request on this engine, across processes, runs and
-   * versions of this package. Docker reserves the name atomically. Readiness
-   * failure leaves it running. The server has no disposal: it runs on for
-   * its other users. The engine removes the server when it stops. A server
-   * that exits before it is ready is removed, and a new one replaces it while
-   * start attempts are left (ADR 0053).
+   * Shares one server per request, in any order of its environment, with the
+   * processes that use it at the same time. This process uses it until it
+   * exits, and the server ends with its last user, so it has no disposal.
+   * Readiness failure leaves it running. A server that exits before it is
+   * ready is removed, and a new one replaces it while start attempts are left
+   * (ADR 0053).
    */
   async reuse(
     body: EngineApi.ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<SharedServer> {
-    const { signal } = options;
-    const cancel: CancelOptions = signal === undefined ? {} : { signal };
-    const engine = await untilAborted(this.#engine(), signal);
+    const engine = await untilAborted(this.#engine(), options.signal);
     const published = this.#published(
       body,
       options.internalPort,
@@ -453,49 +401,27 @@ export class DockerTestbed {
     );
     const request: EngineApi.ContainerCreateRequest = {
       ...published,
-      HostConfig: { ...published.HostConfig, AutoRemove: true },
+      ...(published.Env && { Env: published.Env.toSorted() }),
     };
-    const fingerprint = hash(
-      'sha256',
-      JSON.stringify(
-        canonical({ internalPort: options.internalPort, request }),
-      ),
+    return attempting(options.startupAttempts ?? 1, (earlier) =>
+      this.#sharing(engine, request, options, earlier),
     );
-    // Publish this process's lease, then read the sweep lease (ADR 0014).
-    const leases = new DockerLeases({
-      docker: engine.client,
-      image: LEASE_IMAGE,
-      labels: {
-        [TEST_RUN_LABEL]: runId,
-        [LEASE_LABEL]: 'process',
-        [LEASED_SERVER_LABEL]: fingerprint,
-      },
-    });
-    await untilAborted(this.#processLease(engine, leases, fingerprint), signal);
-    await leases.released(sweepLeaseName(fingerprint), cancel);
-    const name = options.name ?? `zukhruf-testing-${fingerprint}`;
-    const shared: EngineApi.ContainerCreateRequest = {
-      ...request,
-      Labels: { ...request.Labels, [SERVER_LABEL]: fingerprint },
-    };
-    return attempting(options.startupAttempts ?? 1, async (earlier) => {
-      const { container } = await this.#creating(
-        engine,
-        () => engine.client.containers.createOrGet(shared, { name, ...cancel }),
-        cancel,
-      );
-      const inspected = await container.inspect(cancel);
-      if (inspected.Config?.Labels?.[SERVER_LABEL] !== fingerprint)
-        throw new Error(
-          `Container ${name} does not match the shared test configuration`,
-        );
+  }
+
+  async #sharing(
+    engine: Engine,
+    request: EngineApi.ContainerCreateRequest,
+    options: ServiceOptions,
+    earlier: ContainerExitedError | undefined,
+  ): Promise<SharedServer> {
+    const { signal } = options;
+    for (;;) {
+      const use = await untilAborted(engine.owner.shared(request), signal);
+      const { container } = use;
       try {
         return await this.#ready(
           container,
-          async (cancel) => {
-            if (inspected.State?.Status !== 'running')
-              await container.start(cancel);
-          },
+          (cancel) => container.start(cancel),
           (ready, exited) =>
             this.#answering(
               container,
@@ -506,17 +432,23 @@ export class DockerTestbed {
               },
               { signal: ready, exited },
             ),
-          cancel,
+          signal === undefined ? {} : { signal },
           earlier,
         );
       } catch (error) {
-        // AutoRemove removes a server that stopped, after the exit: the
-        // next createOrGet() must not get it while that removal runs.
-        if (containerExit(error) !== undefined)
-          await container.remove({ force: true, v: true });
-        throw error;
+        const exited = containerExit(error) !== undefined;
+        // Removed before the signal of the use told it.
+        const gone =
+          error instanceof ContainerNotFoundError &&
+          error.container === container.id;
+        if (!exited && !gone) throw error;
+        // AutoRemove removes a server that stopped, after the exit: the next
+        // attempt must not get it while that removal runs.
+        if (exited) await container.remove({ force: true, v: true });
+        await use.leave();
+        if (exited) throw error;
       }
-    });
+    }
   }
 
   /** Runs a container to completion and gives its output and exit code. The container is removed afterwards. */
@@ -563,7 +495,7 @@ export class DockerTestbed {
     const leases = new DockerLeases({
       docker: engine.client,
       image: LEASE_IMAGE,
-      labels: { ...labels, [LEASE_LABEL]: 'build' },
+      labels,
     });
     // The lease of the owner runs with the same image, so no pull is needed.
     const lease = await leases.acquire(buildLeaseName(tag), cancel);
@@ -572,70 +504,6 @@ export class DockerTestbed {
     } finally {
       lease.abandon();
     }
-  }
-
-  /** The process lease of this process for the shared server of `fingerprint`: a sweep keeps that server while it runs. */
-  async #processLease(
-    engine: Engine,
-    leases: DockerLeases,
-    fingerprint: string,
-  ): Promise<DockerLease> {
-    const key = `${engine.client.host} ${fingerprint}`;
-    const taken = processLeases.get(key);
-    if (taken !== undefined) return taken;
-    const taking = this.#creating(engine, () => leases.hold());
-    processLeases.set(key, taking);
-    const forget = () => {
-      if (processLeases.get(key) === taking) processLeases.delete(key);
-    };
-    // addAbortListener also calls forget for a lease that was lost already.
-    taking.then(({ signal }) => addAbortListener(signal, forget), forget);
-    return taking;
-  }
-
-  /**
-   * Runs `create` for a shared server after this process holds the reaper of
-   * its run, and pulls what is missing.
-   */
-  async #creating<T>(
-    engine: Engine,
-    create: () => Promise<T>,
-    cancel: CancelOptions = {},
-  ): Promise<T> {
-    await this.#reaper(engine, cancel.signal);
-    return pullingMissingImages(engine.client, create, cancel);
-  }
-
-  /**
-   * Holds the reaper of this process's run on the engine, before this process
-   * creates a shared server or its lease there. The hold is the process's, so
-   * the signal ends only this wait for it.
-   */
-  async #reaper(engine: Engine, signal?: AbortSignal): Promise<void> {
-    const key = `${engine.client.host} ${runId}`;
-    const taken = reapers.get(key);
-    if (taken !== undefined) {
-      await untilAborted(
-        taken.then((hold) => hold.held()),
-        signal,
-      );
-      return;
-    }
-    const taking = ReaperHold.take(
-      engine.client,
-      engine.host.endpoint,
-      runId,
-      REAPER_DEFAULTS,
-      globalThis,
-    );
-    reapers.set(key, taking);
-    const forget = () => {
-      if (reapers.get(key) === taking) reapers.delete(key);
-    };
-    // A failed release of the hold's creator lease rejects ended(): it stays
-    // an unhandled rejection, which fails the test process (#7894).
-    taking.then((hold) => hold.ended().finally(forget), forget);
-    await untilAborted(taking, signal);
   }
 
   async #startOrRemove(

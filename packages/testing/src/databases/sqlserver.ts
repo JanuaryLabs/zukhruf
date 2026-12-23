@@ -738,7 +738,7 @@ SELECT @made AS made;`,
    * that is gone or stopped took its databases and its logins with it, so
    * that disposal resolves; a paused server still holds them, so that
    * disposal rejects (ADR 0032). Only the undo step of a dead process drops
-   * with `sqlcmd` in the server (ADR 0020 item 8).
+   * with `sqlcmd` in the server.
    */
   async #dispose(
     container: ServiceContainer,

@@ -64,7 +64,9 @@ export class DockerTestbed {
     run(body: EngineApi.ContainerCreateRequest, options?: {
         name?: string;
     }): Promise<ExecResult>;
-    serve(body: EngineApi.ContainerCreateRequest, options: ServiceOptions): Promise<DedicatedServer>;
+    serve(body: EngineApi.ContainerCreateRequest, options: ServiceOptions & {
+        name?: string;
+    }): Promise<DedicatedServer>;
     start(body: EngineApi.ContainerCreateRequest, options?: {
         name?: string;
         wait?: Wait<{
@@ -97,7 +99,6 @@ export interface ServiceContainer {
 // @public (undocumented)
 export interface ServiceOptions extends CancelOptions {
     internalPort: number;
-    name?: string;
     startupAttempts?: number;
     wait?: Wait<ServiceContainer>;
 }
