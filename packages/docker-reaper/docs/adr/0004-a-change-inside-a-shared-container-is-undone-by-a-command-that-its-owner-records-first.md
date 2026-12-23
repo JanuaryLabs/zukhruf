@@ -1,6 +1,6 @@
 # A change inside a shared container is undone by a command that its owner records first
 
-Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. Not built.
+Status: Accepted 2026-12-22 (backlog #5785), as part of the paper that Ezz approved for the build. `undoIn()` is built: items 1 to 3 and 5. The folder of item 4 is not.
 
 Decision-makers: the session of 2026-12-22. It takes over the database records of [testing ADR 0032](../../../testing/docs/adr/0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md).
 
@@ -10,7 +10,7 @@ A test process creates a database in a Postgres that it shares. When the process
 
 1. The owner records an undo step on the engine before it makes the change: a volume with the id of the container and the command.
 2. The reaper runs the command in the container, and removes the step when the command succeeded or the container is gone.
-3. A step whose command fails is tried again as ADR 0002 says. When it still fails, its volume stays, and the next reaper of any owner tries it once. A step whose container is paused stays.
+3. A step whose command fails is tried again as ADR 0002 says. When it still fails after the 10 minutes of the reaper, its volume stays, and the next reaper on the engine starts a new one for that owner. A step whose container is paused stays. The steps of one container run one after the other, the last one first.
 4. A folder of the engine's host is a step too: a volume with its path. The reaper runs it after the containers of the owner are gone. Docker adds no mount to a container that runs, so the reaper starts a helper of its own image with `AutoRemove` that mounts the parent of the folder, makes the content writable, and removes the folder. A parent that is gone counts as done. The disposal of the step does the same. Probed on devbox: content of mode 000 that root owns was gone in 213 ms, and the helper followed no link.
 5. The package reads no meaning in the command. A credential stays in the environment of the container; the command reads it there, so no label holds it.
 
@@ -23,4 +23,6 @@ A test process creates a database in a Postgres that it shares. When the process
 ## Consequences
 
 - The command must succeed also when the change never happened, for example `dropdb --if-exists`.
+- A command that hangs is not ended, because the end of `docker exec` does not end its process. Each reaper of its owner leaves one such process in the container. An owner has one reaper at a time, and each works for up to 10 minutes.
+- An argument of 128 KiB or more rejects with a `RangeError` before the step is recorded. Linux starts no program with it, so the reaper could never run that step. Linux limits the sum of the arguments too: 16 of the longest ones failed. The package does not check the sum, because that limit depends on the container.
 - Anyone who can create a volume on the engine can give the reaper a command. That one can already run any container there.

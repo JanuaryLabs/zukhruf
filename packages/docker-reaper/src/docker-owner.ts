@@ -3,12 +3,14 @@ import { addAbortListener } from 'node:events';
 import { Future, IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
+  type Container,
   type Docker,
   type EngineApi,
 } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import { type Lease, LeaseLostError } from '@zukhruf/lease';
 
+import { recordCommand } from './command-step.ts';
 import { createContainer } from './create-container.ts';
 import { FirstProcessContainer } from './first-process-container.ts';
 import { OWNER_LABEL, OWNER_LEASE_LABEL } from './labels.ts';
@@ -20,6 +22,7 @@ import {
   likelySources,
   startReaper,
 } from './start-reaper.ts';
+import type { UndoStep } from './undo-step.ts';
 
 export interface DockerOwnerOptions {
   /** The client of the engine. The caller owns it, and it must live longer than the owner. */
@@ -57,6 +60,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   /** Aborts at the loss and at the disposal. Its reason is the one of each later call. */
   readonly #ended = new AbortController();
   #start: Start = { phase: 'none' };
+  #steps = 0;
 
   constructor({ docker, images, labels = {} }: DockerOwnerOptions) {
     this.#docker = docker;
@@ -132,6 +136,36 @@ export class DockerOwner implements Lease, AsyncDisposable {
   > {
     using _waiting = waits.hold();
     return (await this.#started(this.#cancel(signal))).labels;
+  }
+
+  /**
+   * Records a command that undoes a change in a container which others use too.
+   * Call it before the change: the reaper runs the command when this process
+   * ends first, so the command must also succeed when the change never
+   * happened. It runs as the user of the container.
+   *
+   * Everybody who can use the engine can read the command. So give it no
+   * credential: let it read one from the environment of the container.
+   */
+  async undoIn(
+    container: Container,
+    command: readonly string[],
+    { signal }: CancelOptions = {},
+  ): Promise<UndoStep> {
+    using _waiting = waits.hold();
+    const cancel = this.#cancel(signal);
+    const { labels } = await this.#started(cancel);
+    return await recordCommand(
+      {
+        docker: this.#docker,
+        labels: this.#labels,
+        owner: labels[OWNER_LABEL],
+        number: this.#steps++,
+        container,
+        command,
+      },
+      cancel,
+    );
   }
 
   /** Gives the leases up. Does not wait for the engine or the reaper. */

@@ -8,7 +8,12 @@ import {
 
 import { createContainer, discard } from './create-container.ts';
 import { REAPER_LABEL } from './labels.ts';
-import { READY, REAPER_SCRIPT } from './reaper-script.ts';
+import {
+  READY,
+  REAPER_SCRIPT,
+  RESTART_POLICY,
+  STOP_SIGNAL,
+} from './reaper-script.ts';
 
 const ENGINE_SOCKET = '/var/run/docker.sock';
 const PROGRAM = '/reaper.sh';
@@ -100,11 +105,11 @@ function createReaper(
       Cmd: [PROGRAM],
       Env: [`OWNER=${owner}`],
       Labels: { ...labels, [REAPER_LABEL]: owner },
-      StopSignal: 'SIGKILL',
+      StopSignal: STOP_SIGNAL,
       HostConfig: {
         // `Binds` would make a folder at a path that is missing.
         Mounts: [{ Type: 'bind', Source: source, Target: ENGINE_SOCKET }],
-        RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+        RestartPolicy: RESTART_POLICY,
       },
     },
     cancel,

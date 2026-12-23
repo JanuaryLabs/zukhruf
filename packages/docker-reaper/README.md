@@ -90,7 +90,7 @@ Each process that asks for the same body gets the same container. The caller sta
 | `reuse()`                                 | Takes a lease that names the request, and only then finds or starts the keeper, and finds or creates the container in the keeper's namespace. In the other order the keeper could end between the look and the lease                                                                                 |
 | The owner ends                            | The kernel ends its containers and the engine removes them. The reaper runs the steps and removes the containers, networks, volumes and images with the labels, all beside each other, and a folder once no container of the owner is left. Then it removes itself. The process does not wait for it |
 | Nobody uses a container                   | The keeper gives up its name at once, looks once more for a user, and ends. The kernel ends the container with it                                                                                                                                                                                    |
-| A reaper was removed, or could not finish | While the owner lives, it starts a new reaper. After its end, the next reaper on the engine, of any owner, tries its steps once and removes its objects                                                                                                                                              |
+| A reaper was removed, or could not finish | While the owner lives, it starts a new reaper. After its end, the next reaper on the engine, of any owner, starts a new one for it, which runs its steps and removes its objects                                                                                                                     |
 
 ## Measured
 
@@ -112,10 +112,11 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 - When the connection of the process to the engine is cut, its containers end, the reaper removes its other objects, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. Make a new owner to go on.
 - An abort of `signal` in the options ends the wait of that caller only, and leaves no object without an owner. An error names the step that did not finish.
 - A disposal of an undo step whose command fails rejects and keeps the step, so the reaper tries it again.
+- An argument of an undo command that has 128 KiB or more rejects with a `RangeError`, because Linux starts no program with it.
 - The client `docker` must live longer than the owner. A call that waits keeps the process running until it settles. Leases, containers and everything in the background do not.
 - `HostConfig.Init` has no effect in the namespace of a lease. Inside the container, process 1 is the lease. The shell of the lease reaps the orphans: 1,000 of them left no zombie.
-- A reaper works for at most 10 minutes after its owner ended. What is left then belongs to the next reaper. No single call has a time limit.
-- A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. That container goes with the last leftover.
+- A reaper works for at most 10 minutes after its owner ended. For what is left then, the next reaper on the engine starts a new one. No single call has a time limit.
+- A reaper that left something keeps its stopped container, and its log names each object with the last answer of the engine. A later reaper of the same owner takes its place, and goes with the last leftover.
 - An image tag has no label, so `labels()` does not cover it.
 
 ## How an owner gives its leases up

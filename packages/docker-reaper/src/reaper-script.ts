@@ -1,9 +1,24 @@
 import { LEASE_STATE_SCRIPT } from '@zukhruf/docker-lease';
 
-import { OWNER_LABEL, OWNER_LEASE_LABEL, REAPER_LABEL } from './labels.ts';
+import {
+  OWNER_LABEL,
+  OWNER_LEASE_LABEL,
+  REAPER_LABEL,
+  STEP_COMMAND_LABEL,
+  STEP_CONTAINER_LABEL,
+  STEP_LABEL,
+  STEP_NUMBER_LABEL,
+} from './labels.ts';
 
 /** The first line of a reaper that reached its engine. Any other first line says why it did not. */
 export const READY = 'ready';
+
+export const STOP_SIGNAL = 'SIGKILL';
+
+export const RESTART_POLICY = {
+  Name: 'on-failure',
+  MaximumRetryCount: 3,
+} as const;
 
 /**
  * The program of a reaper, for BusyBox `sh` with the Docker CLI. `$OWNER` is
@@ -71,14 +86,16 @@ owned() {
   case $1 in
     container) set -- container ls --all --no-trunc ;;
     volume) set -- volume ls ;;
+    # The containers of the steps, each once for each step.
+    step) docker volume ls --filter "label=${STEP_LABEL}=$OWNER" --format '{{.Label "${STEP_CONTAINER_LABEL}"}}'; return ;;
     *) set -- "$1" ls --no-trunc ;;
   esac
   docker "$@" --quiet --filter "label=${OWNER_LABEL}=$OWNER"
 }
 
-# remove <kind> <filter of the containers that hold it> <id> <options of rm>
+# remove <id> <kind> <filter of the containers that hold it> <options of rm>
 remove() {
-  kind=$1 holds=$2 id=$3
+  id=$1 kind=$2 holds=$3
   shift 3
   # Before the try, because a holder that goes after it must start the next one.
   { echo "$id"; docker container ls --all --quiet --no-trunc --filter "$holds=$id"; } > holders
@@ -88,67 +105,77 @@ remove() {
   [ "$kind" = volume ] && ids=$(owned volume) && ! echo "$ids" | grep -qxF "$id"
 }
 
-# look <kind> <filter of the containers that hold it> <options of rm>
+# look <kind> <command> <more arguments of it>
+# Insists on the command for each object of the kind.
 look() {
-  kind=$1 holds=$2
+  kind=$1 command=$2
   shift 2
   ids=$(owned "$kind") || return
   while read -r id; do
-    [ -z "$id" ] || insist "$kind/$id" remove "$kind" "$holds" "$id" "$@" &
+    [ -z "$id" ] || insist "$kind/$id" "$command" "$id" "$@" &
   done << END
 $ids
 END
+}
+
+# undo <container>
+# Runs the undo steps of $OWNER in it, the last one first, until one fails.
+undo() {
+  container=$1
+  echo "$container" > holders
+  steps=$(docker volume ls --filter "label=${STEP_LABEL}=$OWNER" --filter "label=${STEP_CONTAINER_LABEL}=$container" --format '{{.Label "${STEP_NUMBER_LABEL}"}} {{.Name}}') || return
+  echo "$steps" | sort -nr | while read -r _ step && [ -n "$step" ]; do
+    echo "undo step $step:"
+    # The sign at the end keeps the line breaks that $( ) would cut.
+    command=$(docker volume inspect --format '{{index .Labels "${STEP_COMMAND_LABEL}"}}' "$step" && echo x) || exit
+    eval "set -- ${'$'}{command%??}"
+    # A container that is gone took the change with it.
+    docker exec "$container" "$@" || { found=$(docker container ls --all --quiet --filter "id=$container") && [ -z "$found" ]; } || exit
+    docker volume rm "$step" || exit
+  done
 }
 
 # All beside each other, so that a call that hangs holds back only its own object.
 sweep() (
-  insist "container/$OWNER" remove container id "$OWNER" --force --volumes &
-  insist list/container look container id --force --volumes &
-  insist list/network look network network --force &
-  insist list/volume look volume volume &
-  insist list/image look image ancestor --force &
+  insist "container/$OWNER" remove "$OWNER" container id --force --volumes &
+  insist list/container look container remove container id --force --volumes &
+  insist list/network look network remove network network --force &
+  insist list/volume look volume remove volume volume &
+  insist list/image look image remove image ancestor --force &
+  insist list/step look step undo &
   wait
 )
 
-# Each owner that an object or a reaper names.
+# Each owner that an object names, or a reaper that ended or never started. One
+# that runs works, and one that removes itself left nothing.
 owners() {
   docker container ls --all --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker network ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker volume ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
+  docker volume ls --filter label=${STEP_LABEL} --format '{{.Label "${STEP_LABEL}"}}'
   # Only the list of images cannot write a label.
   docker image ls --quiet --no-trunc --filter label=${OWNER_LABEL} | xargs -r docker image inspect --format '{{index .Config.Labels "${OWNER_LABEL}"}}'
-  docker container ls --all --filter label=${REAPER_LABEL} --format '{{.Label "${REAPER_LABEL}"}}'
+  docker container ls --all --filter status=created --filter status=exited --filter label=${REAPER_LABEL} --format '{{.Label "${REAPER_LABEL}"}}'
 }
 
-# bury <kind> <options of rm>
-# Tries each object of the owner once, and succeeds when none is left.
-bury() {
-  kind=$1
-  shift
-  ids=$(owned "$kind") || return
-  [ -n "$ids" ] || return 0
-  while read -r id; do
-    docker "$kind" rm "$@" "$id"
-  done << END
-$ids
-END
-  ids=$(owned "$kind") && [ -z "$ids" ]
-}
-
-# Removes what is left of $OWNER, when it ended and has no reaper. No answer
-# counts as an owner that lives.
-orphan() (
-  state=$(lease_state "$OWNER") && [ "$state" != living ] || exit
-  reapers=$(docker container ls --quiet --filter "label=${REAPER_LABEL}=$OWNER" --filter status=running --filter status=restarting) && [ -z "$reapers" ] || exit
-  stays=
-  bury container --force --volumes || stays=1
-  docker container rm --force --volumes "$OWNER" || stays=1
-  bury network --force || stays=1
-  bury volume || stays=1
-  bury image --force || stays=1
-  # The log of a stopped reaper is the only record of what stays.
-  [ -z "$stays" ] || exit
-  docker container ls --all --quiet --filter "label=${REAPER_LABEL}=$OWNER" | xargs -r docker container rm --volumes
+# start_reaper <owner>
+# Gives an owner that ended a reaper of its own, unless one works for it. That
+# one worker is why a command that hangs is not started again by each reaper.
+# No answer counts as an owner that lives.
+start_reaper() (
+  state=$(lease_state "$1") && [ "$state" != living ] || exit
+  reapers=$(docker container ls --quiet --filter "label=${REAPER_LABEL}=$1" --filter status=running --filter status=restarting) && [ -z "$reapers" ] || exit
+  # A reaper that ended since the list was made left nothing. One more for its
+  # owner would be found by the others in the same way, and so on without an end.
+  owners | grep -qxF "$1" || exit
+  # Without force, so that it fails for a reaper that started since the look.
+  docker container ls --all --quiet --filter "label=${REAPER_LABEL}=$1" | xargs -r docker container rm --volumes || exit
+  # The name lets only one of two reapers succeed that come here at once. The
+  # mounts of this reaper have the socket that works.
+  image=$(docker container inspect --format '{{.Image}}' "$self") &&
+    reaper=$(docker container create --name "zukhruf-docker-reaper-$1" --label "${REAPER_LABEL}=$1" --env "OWNER=$1" --volumes-from "$self" --restart ${RESTART_POLICY.Name}:${RESTART_POLICY.MaximumRetryCount} --stop-signal ${STOP_SIGNAL} --entrypoint sh "$image" "$0") &&
+    docker container cp "$0" "$reaper:$0" &&
+    docker container start "$reaper"
 )
 
 # The leases that no object names. Without force, because an owner that starts
@@ -158,12 +185,16 @@ unnamed() {
   docker container ls --all --quiet --filter label=${OWNER_LEASE_LABEL} --filter status=created --filter status=exited | xargs -r docker container rm --volumes
 }
 
-# What other owners left. A later reaper takes what stays. In a random order,
-# so that one that hangs does not stand before the same others in each reaper.
+# What other owners left. A later reaper takes what stays.
 orphans() {
-  { owners; echo unnamed; } | sort -u | shuf | while read -r OWNER; do
-    if [ "$OWNER" = unnamed ]; then unnamed; else orphan; fi
-  done
+  unnamed &
+  # The CLI writes an empty line for an inspect that fails.
+  # Beside each other, so that no answer about one owner holds back only that one.
+  owners | sort -u | {
+    while read -r id; do [ -z "$id" ] || start_reaper "$id" & done
+    wait
+  }
+  wait
 }
 
 report() {
@@ -191,7 +222,7 @@ while state=$(lease_state "$OWNER") && [ "$state" = living ]; do next_event; don
 # The file outlives a restart of the reaper, so that the time does not begin again.
 [ -f /ended ] || date +%s > /ended
 rm -rf /left
-mkdir -p /left/list /left/container /left/network /left/volume /left/image
+mkdir -p /left/list /left/container /left/network /left/volume /left/image /left/step
 trap report ALRM
 { sleep "$(($(cat /ended) + 600 - $(date +%s)))"; kill -ALRM $$; } &
 
@@ -208,8 +239,7 @@ exec 4>&1
   sleep 2
   sweep
   wait "$second"
-  # An orphan that hangs would else keep each reaper of the engine. The engine
-  # finishes a removal whose client is gone, and the next reaper takes the rest.
+  # An engine that gives no answer about an orphan would else keep each reaper.
   { sleep 10; kill "$orphans"; } 2> /dev/null &
   wait "$orphans"
   insist "container/$self" docker container rm --force --volumes "$self"

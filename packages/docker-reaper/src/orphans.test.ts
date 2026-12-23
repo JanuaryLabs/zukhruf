@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import type { Container } from '@zukhruf/docker';
 import { DockerLeases } from '@zukhruf/docker-lease';
@@ -17,10 +18,10 @@ import {
   OWNER_LEASE_LABEL,
   REAPER_LABEL,
 } from './testing/labels.ts';
-import { container, volume } from './testing/objects.ts';
-import { endedOwner, reap } from './testing/orphans.ts';
+import { container, volume, volumeInUse } from './testing/objects.ts';
+import { endedOwner, killedOwner, reap } from './testing/orphans.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
-import { findReaper } from './testing/reapers.ts';
+import { findReaper, readTurns, watchActions } from './testing/reapers.ts';
 import { relayTo } from './testing/relay.ts';
 import { left } from './testing/waits.ts';
 
@@ -71,15 +72,22 @@ describe('the reaper of another owner', () => {
           // the container of one of them.
           await left(own, restarts ? 5 : 3, t.signal);
 
+          const filters = { label: [OWNER_LABEL] };
+          const objects = async () => [
+            ...(await own.docker.volumes.list({ filters })),
+            ...(await own.docker.networks.list({ filters })),
+            ...(await own.docker.images.list({ filters })),
+          ];
+          assert.equal((await objects()).length, 3);
+
           // Act
-          await reap({ docker: own.docker, labels: {} }, t.signal);
+          // More than one, because on a slow engine the first can end before it
+          // started the one for the killed owner.
+          while ((await own.containers()).length > 0)
+            await reap({ docker: own.docker, labels: {} }, t.signal);
 
           // Assert
-          const filters = { label: [OWNER_LABEL] };
-          await left(own, 0, t.signal);
-          assert.deepEqual(await own.docker.volumes.list({ filters }), []);
-          assert.deepEqual(await own.docker.networks.list({ filters }), []);
-          assert.deepEqual(await own.docker.images.list({ filters }), []);
+          assert.deepEqual(await objects(), []);
         },
       ),
   );
@@ -94,40 +102,163 @@ describe('the reaper of another owner', () => {
     const reaper = await container(scene, { [REAPER_LABEL]: endedOwner() });
 
     // Act
-    await reap(scene, t.signal);
+    // More than one, because the engine also has the orphans of other tests.
+    while ((await lease.stays()) || (await reaper.stays()))
+      await reap(scene, t.signal);
 
     // Assert
-    assert.equal(await lease.stays(), false);
-    assert.equal(await reaper.stays(), false);
+    await left(scene, 0, t.signal);
   });
 
-  test('keeps the stopped reaper of an owner while a volume of that owner is in use', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const id = endedOwner();
-    const reaper = await container(scene, { [REAPER_LABEL]: id });
-    const { name } = await scene.docker.volumes.create({
-      Labels: { ...scene.labels, [OWNER_LABEL]: id },
-    });
-    const user = await scene.docker.containers.create({
-      ...SLEEP,
-      Labels: scene.labels,
-      HostConfig: {
-        Mounts: [{ Type: 'volume', Source: name, Target: '/data' }],
-      },
-    });
+  test(
+    'replaces the reaper that stopped with a report, and the new one removes a volume at the end of its user',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using own = await engineOfItsOwn(
+        scene,
+        { directory: join(scratch.path, 'engine') },
+        t.signal,
+      );
+      const mine = new DockerOwner({ ...own, images: IMAGES });
+      const Labels = await mine.labels();
+      const { volume: used, user } = await volumeInUse(own.docker, Labels, {});
+      const stopped = await findReaper(own.docker, Labels);
+      await mine[Symbol.asyncDispose]();
+      await readTurns(stopped, t.signal).next();
+      // Its timer sends this signal to it after 10 minutes.
+      await stopped.kill('SIGALRM');
+      await stopped.wait({ signal: t.signal });
+      const { output } = await stopped.logs();
+      assert.ok(output.includes(`volume/${used.name}: `), output);
 
-    // Act
-    await reap(scene, t.signal);
-    const during = await reaper.stays();
-    await user.remove();
-    await reap(scene, t.signal);
+      // Act
+      await reap({ docker: own.docker, labels: {} }, t.signal);
 
-    // Assert
-    assert.equal(during, true);
-    assert.equal(await reaper.stays(), false);
-    assert.equal(await scene.docker.volumes.find(name), undefined);
-  });
+      // Assert
+      assert.equal(await own.docker.containers.find(stopped.id), undefined);
+      // No other reaper is on the engine now, so only this one can try again.
+      const turns = readTurns(await findReaper(own.docker, Labels), t.signal);
+      assert.equal(
+        (await turns.next()).value,
+        `volume/${used.name} left, again in 1 s`,
+      );
+      await user.remove();
+      await left(own, 0, t.signal);
+      assert.deepEqual(await own.docker.volumes.list(), []);
+    },
+  );
+
+  test(
+    'tries a volume of a killed owner again and removes it after the end of its user, with no other reaper on the engine',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      await using own = await engineOfItsOwn(
+        scene,
+        { directory: join(scratch.path, 'engine') },
+        t.signal,
+      );
+      const Labels = await killedOwner(own.docker, '', t.signal);
+      const { volume: used, user } = await volumeInUse(own.docker, Labels, {});
+      await reap({ docker: own.docker, labels: {} }, t.signal);
+      const reaper = await findReaper(own.docker, Labels);
+      await left(own, 2, t.signal);
+
+      // Act
+      const { value: turn } = await readTurns(reaper, t.signal).next();
+      await user.remove();
+
+      // Assert
+      assert.equal(turn, `volume/${used.name} left, again in 1 s`);
+      await left(own, 0, t.signal);
+      assert.deepEqual(await own.docker.volumes.list(), []);
+    },
+  );
+
+  test(
+    'starts one reaper for an owner that another reaper finds at the same moment',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      // This engine has no socket at the usual path, so each reaper gets the relay.
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      const id = endedOwner();
+      await own.docker.volumes.create({ Labels: { [OWNER_LABEL]: id } });
+      const owners = [
+        new DockerOwner({ docker, images: IMAGES }),
+        new DockerOwner({ docker, images: IMAGES }),
+      ];
+      for (const one of owners) await one.labels();
+      using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
+      // The answers to the look for a reaper of the dead owner.
+      relay.keepBack(encodeURIComponent(`${REAPER_LABEL}=${id}`));
+
+      // Act
+      for (const one of owners) await one[Symbol.asyncDispose]();
+      while (relay.kept() < 2) {
+        t.signal.throwIfAborted();
+        await setImmediate();
+      }
+      relay.pass();
+
+      // Assert
+      await reapers.until('destroy', 1, t.signal);
+      await left(own, 0, t.signal);
+      assert.equal(reapers.count('create'), 1);
+      assert.equal(reapers.count('start'), 1);
+      assert.deepEqual(await own.docker.volumes.list(), []);
+    },
+  );
+
+  test(
+    'starts none for an owner whose reaper removed everything and itself during the look',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      const id = endedOwner();
+      const last = await own.docker.volumes.create({
+        Labels: { [OWNER_LABEL]: id },
+      });
+      using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
+      // The engine gets the look for a reaper of that owner only at pass().
+      relay.keepBack(encodeURIComponent(`${REAPER_LABEL}=${id}`), 'request');
+
+      // Act
+      const reaping = reap({ docker, labels: {} }, t.signal);
+      await relay.seen;
+      await last.remove();
+      relay.pass();
+
+      // Assert
+      await reaping;
+      await left(own, 0, t.signal);
+      assert.equal(reapers.count('create'), 0);
+    },
+  );
 
   void test.each(
     [
@@ -184,10 +315,11 @@ describe('the reaper of another owner', () => {
         });
 
         // Act
-        await reap(scene, t.signal);
+        // One reaper can end before its turn comes to this orphan, because the
+        // engine also has the orphans of the tests that run beside this one.
+        while (await orphanStays()) await reap(scene, t.signal);
 
         // Assert
-        assert.equal(await orphanStays(), false);
         assert.equal(await stays(), true);
       }),
   );
@@ -236,7 +368,45 @@ describe('the reaper of another owner', () => {
       // Assert
       await relay.seen;
       assert.ok(await own.docker.volumes.find(silent.name));
+      // The one reaper of the volume that hangs.
+      await left(own, 1, t.signal);
+    },
+  );
+
+  test(
+    'ends soon after its own work while the engine gives no answer about an owner, and starts a reaper for the owner after it',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      // In the order of the ids, the one without an answer comes first.
+      const id = '0'.repeat(64);
+      const { name } = await own.docker.volumes.create({
+        Labels: { [OWNER_LABEL]: id },
+      });
+      await own.docker.volumes.create({
+        Labels: { [OWNER_LABEL]: 'f'.repeat(64) },
+      });
+      relay.keepBack(encodeURIComponent(`${REAPER_LABEL}=${id}`));
+
+      // Act
+      await reap({ docker, labels: {} }, t.signal);
+
+      // Assert
+      await relay.seen;
       await left(own, 0, t.signal);
+      const volumes = await own.docker.volumes.list();
+      assert.deepEqual(
+        volumes.map(({ Name }) => Name),
+        [name],
+      );
     },
   );
 
@@ -289,6 +459,8 @@ exec /usr/local/bin/docker "$@"
       });
 
       // Assert
+      // The container that the image comes from.
+      await left(own, 1, t.signal);
       const volumes = await own.docker.volumes.list();
       assert.deepEqual(
         volumes.map(({ Name }) => Name).toSorted(),

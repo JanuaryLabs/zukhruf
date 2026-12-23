@@ -14,7 +14,8 @@ type Hold = 'request' | 'answer' | 'output';
  * `pass()`. With `hold: 'output'`, the first chunk still passes: it is the
  * answer that opens an attach. With `hold: 'request'`, the engine gets the
  * request only at `pass()`, also when its client is gone by then. `seen`
- * resolves when the engine has sent such an answer, or the client such a request.
+ * resolves when the engine has sent such an answer, or the client such a request,
+ * and `kept()` counts the connections with one.
  * Its socket is in `directory`, by default a new one that goes with the relay.
  */
 export async function relayTo(engineHost: string, directory?: string) {
@@ -26,6 +27,7 @@ export async function relayTo(engineHost: string, directory?: string) {
   const seen = Promise.withResolvers<void>();
   const passed = Promise.withResolvers<void>();
   const sockets = new Set<Socket>();
+  const kept = new Set<Socket>();
   const cuts = new Set<(marker: string) => void>();
   // An attach with no input ends its side at once, and the output still comes.
   const server = createServer({ allowHalfOpen: true }, (client) => {
@@ -56,6 +58,7 @@ export async function relayTo(engineHost: string, directory?: string) {
         target.write(chunk);
         return;
       }
+      kept.add(client);
       seen.resolve();
       void passed.promise.then(() => target.write(chunk));
     });
@@ -65,6 +68,7 @@ export async function relayTo(engineHost: string, directory?: string) {
         client.write(chunk);
         return;
       }
+      kept.add(client);
       seen.resolve();
       void passed.promise.then(() => client.write(chunk));
     });
@@ -93,6 +97,7 @@ export async function relayTo(engineHost: string, directory?: string) {
     keepBack: (marker: string, hold: Hold = 'answer') =>
       void markers.set(marker, hold),
     seen: seen.promise,
+    kept: () => kept.size,
     pass: () => passed.resolve(),
     /** Ends each open connection whose client sent `marker`, by default all. */
     cut: (marker = '') => {

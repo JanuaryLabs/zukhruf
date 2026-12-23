@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
-import { type Container, type Docker } from '@zukhruf/docker';
+import type { Container, Docker, EngineApi } from '@zukhruf/docker';
 
 import { IMAGES } from './images.ts';
 import { OWNER_LABEL, REAPER_LABEL } from './labels.ts';
@@ -37,6 +38,30 @@ export async function nextReaper(
     for await (const { data } of reaper.followLogs({ signal }))
       if (data.toString().startsWith('ready\n')) return reaper;
   }
+}
+
+/** Collects what happens to the containers with `label` from now on, until the disposal. */
+export async function watchActions(docker: Docker, label: string) {
+  const events = await docker.watch({
+    filters: { label: [label], type: ['container'] },
+  });
+  const actions: string[] = [];
+  events.on('data', ({ Action }: EngineApi.EventMessage) =>
+    actions.push(String(Action)),
+  );
+  const count = (action: string) =>
+    actions.filter((one) => one === action).length;
+  return {
+    count,
+    /** Waits until `action` happened so many times. */
+    async until(action: string, times: number, signal: AbortSignal) {
+      while (count(action) < times) {
+        signal.throwIfAborted();
+        await setImmediate();
+      }
+    },
+    [Symbol.dispose]: () => void events.destroy(),
+  };
 }
 
 /** A name of the image of the reaper that a test takes away and gives back. */
