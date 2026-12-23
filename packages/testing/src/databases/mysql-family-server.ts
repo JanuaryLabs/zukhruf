@@ -134,7 +134,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     this.#options = { image, password, database, labels };
   }
 
-  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  /** Create an isolated database on the shared server. The signal ends each wait of the call. */
   async database(
     cancel: CancelOptions = {},
   ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>> {

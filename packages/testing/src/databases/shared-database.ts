@@ -25,10 +25,10 @@ export interface SharedDatabase {
 /**
  * Creates a database with `create` in the shared server `server`, after the
  * undo step that drops it when this process ends first. The step names the
- * server's id, not its fingerprint: a server that a later process starts with
- * the same fingerprint does not hold this database. A `create` that rejects
- * drops the database with `drop` if it exists and removes the step, then
- * rejects. `drop` drops the database `name` if it exists, and resolves when
+ * server's id, not its name: a server that a later process starts for the same
+ * request has the same name and does not hold this database. A `create` that
+ * rejects drops the database with `drop` if it exists and removes the step,
+ * then rejects. `drop` drops the database `name` if it exists, and resolves when
  * the server is gone or stopped, which took its databases with it. The signal
  * ends the wait for the step, and `create` takes it itself.
  */

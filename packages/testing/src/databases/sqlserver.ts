@@ -103,7 +103,7 @@ const FULL_TEXT_SEARCH_DOCKERFILE = new URL(
  * Builds the image of the server on the engine, unless the engine has it, and
  * gives its tag. The Dockerfile names its base by digest, and the tag holds
  * the hash of the Dockerfile: a new base or a new recipe gives a new tag, so
- * a new request and a new fingerprint of the shared server (ADR 0051). The
+ * a new request and with it a new shared server (ADR 0051). The
  * build pulls no image (`@zukhruf/docker` ADR 0016), and an inspect is no
  * presence check: the containerd store answers it for each platform of an
  * index, also with no content of that platform (ADR 0027). So each build
@@ -373,7 +373,7 @@ export class SqlServer {
   }
 
   /**
-   * Takes an isolated database of the persistent shared server from its stock,
+   * Takes an isolated database of the shared server from its stock,
    * or creates one when the stock is empty, and then refills the stock in the
    * background (ADR 0052). The signal ends each wait of the call.
    */

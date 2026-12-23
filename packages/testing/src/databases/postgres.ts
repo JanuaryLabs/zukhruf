@@ -264,7 +264,7 @@ export class Postgres {
     });
   }
 
-  /** Create an isolated database on the persistent shared server. The signal ends each wait of the call. */
+  /** Create an isolated database on the shared server. The signal ends each wait of the call. */
   async database(cancel: CancelOptions = {}): Promise<PostgresDatabase> {
     const container = await this.#docker.reuse(
       ...(await this.#request('postgres', cancel)),
@@ -290,7 +290,7 @@ export class Postgres {
   }
 
   /**
-   * A template database on the persistent shared server: built once for each
+   * A template database on the shared server: built once for each
    * server and key, under the server's advisory lock, so concurrent processes
    * build it once (ADR 0038).
    */

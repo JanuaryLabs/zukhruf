@@ -517,8 +517,8 @@ test('another key runs another build, and the same key on a new Postgres instanc
   assert.equal(builds, 2);
 });
 
-test('a clone has a record, by which it goes when its process is killed, and neither its build nor its first clone leaves a record', async () => {
-  // Arrange: on a server of its own, the records that name the server are this test's.
+test('a clone has an undo step, by which it goes when its process is killed, and neither its build nor its first clone leaves an undo step', async () => {
+  // Arrange: on a server of its own, the undo steps that name the server are this test's.
   const records = async (server: string) =>
     (await (await docker.client()).volumes.list())
       .map(({ Labels }) => JSON.stringify(Labels))

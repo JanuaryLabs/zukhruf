@@ -73,8 +73,8 @@ const runnerFiles = [
  * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
  * the Node version, the platform, the CPU type and the Docker engine (ADR
  * 0023). Every project gets the same command: a Docker test needs no tag, no
- * global setup and no `--test-force-exit`, because each test process of
- * `@zukhruf/testing` is a run of its own and exits by itself (ADR 0005). Its
+ * global setup and no `--test-force-exit`, because a test process of
+ * `@zukhruf/testing` owns what it creates and exits by itself (ADR 0005). Its
  * runner owns how many files start at once (Node's default in each run, and at
  * most os.availableParallelism() test files at once on the machine, ADR 0030)
  * and runs the tests of a file at the same time, so `flags` takes no

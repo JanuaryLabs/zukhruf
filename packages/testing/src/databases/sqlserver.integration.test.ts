@@ -200,7 +200,7 @@ test('the disposal of a SQL Server database ends the sessions in it and drops it
   }
 });
 
-test('the disposal of a SQL Server database whose shared server the engine removed resolves, and removes the record of the database', async (t) => {
+test('the disposal of a SQL Server database whose shared server the engine removed resolves, and removes the undo step of the database', async (t) => {
   // Arrange: a shared server of this test's own scope; the engine removes a shared server when it stops.
   const scope = randomUUID();
   const scoped = new SqlServer({

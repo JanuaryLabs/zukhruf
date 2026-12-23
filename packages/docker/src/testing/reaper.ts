@@ -18,10 +18,10 @@ import { EngineLease } from './engine-lease.ts';
 import { TEST_LABEL } from './engine.ts';
 
 /**
- * The run of this process: each test process is a run of its own, as in
- * @zukhruf/testing (its ADR 0048). A test labels its objects with a value
- * that starts with `<processRun>-` only once this process holds its reaper,
- * and the reaper removes the objects of those values when the process ends.
+ * The run of this process: each test process is a run of its own. A test
+ * labels its objects with a value that starts with `<processRun>-` only once
+ * this process holds its reaper, and the reaper removes the objects of those
+ * values when the process ends.
  */
 export const processRun = randomUUID();
 
