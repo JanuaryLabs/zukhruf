@@ -190,7 +190,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
 
 /** A created container of this process. Its disposal removes it and ends its lease. */
 export interface LeasedContainer extends Lease, AsyncDisposable {
-  readonly container: Container;
+  readonly container: OwnedContainer;
 }
 
 export interface UndoStep extends AsyncDisposable {

@@ -35,4 +35,4 @@ Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit 
 ## To prove in the build
 
 - How long a reaper watches for a late create. An engine finishes the create of a volume or a network after its client was cut: 17 of 20 volumes and 5 of 5 networks came within 200 ms on an idle engine, and 0 of 20 containers. So a reaper opens the events before its first look, and a look at the end is not enough on a slow engine. What comes after the end of a reaper is an orphan.
-- The restart policy with the real reaper, not with a plain container. The policy and the self-removal on Podman and socktainer.
+- The policy and the self-removal on Podman and socktainer. The restart policy is proven with the real reaper on Engine 29.9.3 (`reaper-watch.test.ts`): the engine starts it again, and only the end of its restarts brings a new one.
