@@ -151,6 +151,19 @@ export class Presence implements Disposable {
 }
 
 // @public
+export class PresenceGroup {
+    constructor(folder: string);
+    has(name: string): boolean;
+    join(name: string, input: {
+        clock: Clock;
+    }): Promise<AsyncDisposable>;
+    members(): Promise<string[]>;
+    sweep(input: {
+        clock: Clock;
+    }): Promise<void>;
+}
+
+// @public
 export function readFile(fileSystem: FileSystem, name: string): Promise<Buffer>;
 
 // @public

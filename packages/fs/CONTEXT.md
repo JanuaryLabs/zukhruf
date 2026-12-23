@@ -56,6 +56,14 @@ _Avoid_: Connection (the SQLite database in the handle), descriptor (a file desc
 The file lock that one owner holds on a file of its own while it lives (`Presence`, ADR 0007). Another process checks the file: a held lock means that the owner runs, also when it is frozen; a free lock means that it stopped, also after `SIGKILL`. The names come from FreeBSD `pidfile(3)`.
 _Avoid_: Pid file (the file holds no process id, and an owner is not a process), heartbeat (a frozen owner stays present), liveness
 
+**Presence group**:
+A folder with a presence for each member, in the file `<name>.presence` (`PresenceGroup`, ADR 0019). Other processes ask it which members still run. Erlang has the same concept as `pg`, and Curator as `GroupMember`.
+_Avoid_: Registry, cluster, pool, session directory (the mutex's folder, which also holds a record of each session)
+
+**Member**:
+An owner that joined a presence group with a name that no member had before. It runs until it is disposed or its process ends. After that, a name with no held presence belongs to a member that ended.
+_Avoid_: Node, peer, client, owner (it holds a presence, with or without a group)
+
 **File stamp**:
 What the file system says about the file at a path: its device, its inode, its size, and the times of its last write and its last change, to the nanosecond. A write or a new file at the path changes it. A missing file has a stamp of its own.
 _Avoid_: Fingerprint (a hash of the content), version (`@zukhruf/sqlite-data-version` gives a different number), checksum, mtime (one part of the stamp)
