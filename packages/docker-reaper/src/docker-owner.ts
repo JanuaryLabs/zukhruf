@@ -13,6 +13,7 @@ import { type Lease, LeaseLostError } from '@zukhruf/lease';
 import { recordCommand } from './command-step.ts';
 import { createContainer } from './create-container.ts';
 import { FirstProcessContainer } from './first-process-container.ts';
+import { recordFolder } from './folder-step.ts';
 import { OWNER_LABEL, OWNER_LEASE_LABEL } from './labels.ts';
 import type { LeasedContainer } from './leased-container.ts';
 import { NamespacedContainer } from './namespaced-container.ts';
@@ -163,6 +164,36 @@ export class DockerOwner implements Lease, AsyncDisposable {
         number: this.#steps++,
         container,
         command,
+      },
+      cancel,
+    );
+  }
+
+  /**
+   * Records a folder of the engine's host that goes with this process, with all
+   * that is in it. Call it before you make the folder. When this process ends
+   * first, the reaper removes the folder once no container of this owner is
+   * left, because a container can write to it. A folder that is missing is no
+   * error. The disposal of the step does not wait for the containers.
+   *
+   * The path is absolute and not `/`. A `..` in it is resolved by its text, not
+   * through links. What is mounted in the folder is detached and keeps its
+   * content.
+   */
+  async folder(
+    path: string,
+    { signal }: CancelOptions = {},
+  ): Promise<UndoStep> {
+    using _waiting = waits.hold();
+    const cancel = this.#cancel(signal);
+    const { labels } = await this.#started(cancel);
+    return await recordFolder(
+      {
+        docker: this.#docker,
+        image: this.#images.reaper,
+        labels: this.#labels,
+        owner: labels[OWNER_LABEL],
+        path,
       },
       cancel,
     );

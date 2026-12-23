@@ -28,5 +28,8 @@ export const STEP_CONTAINER_LABEL =
 /** The command of a step, as arguments that are quoted for the shell. */
 export const STEP_COMMAND_LABEL = 'dev.zukhruf.docker-reaper.step-command.v1';
 
+/** The folder of the engine's host that a step removes, as an absolute path. A step has this one or the label of a container. */
+export const STEP_FOLDER_LABEL = 'dev.zukhruf.docker-reaper.step-folder.v1';
+
 /** Counts up in the owner, because the last step of a container is undone first. */
 export const STEP_NUMBER_LABEL = 'dev.zukhruf.docker-reaper.step-number.v1';

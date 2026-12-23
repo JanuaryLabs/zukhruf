@@ -68,6 +68,8 @@ export async function engineOfItsOwn(
   await inner.images.load(await docker.images.save(Object.values(IMAGES)));
   return {
     docker: inner,
+    /** The host of the engine: a path in this container is a path of its host. */
+    host: container,
     containers: (): Promise<EngineApi.ContainerSummary[]> =>
       inner.containers.list({ all: true }),
     boot,

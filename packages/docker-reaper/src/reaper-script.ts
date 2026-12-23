@@ -1,11 +1,13 @@
 import { LEASE_STATE_SCRIPT } from '@zukhruf/docker-lease';
 
+import { HELPER_NAME, PARENT, REMOVE_SCRIPT } from './folder-helper.ts';
 import {
   OWNER_LABEL,
   OWNER_LEASE_LABEL,
   REAPER_LABEL,
   STEP_COMMAND_LABEL,
   STEP_CONTAINER_LABEL,
+  STEP_FOLDER_LABEL,
   STEP_LABEL,
   STEP_NUMBER_LABEL,
 } from './labels.ts';
@@ -87,7 +89,9 @@ owned() {
     container) set -- container ls --all --no-trunc ;;
     volume) set -- volume ls ;;
     # The containers of the steps, each once for each step.
-    step) docker volume ls --filter "label=${STEP_LABEL}=$OWNER" --format '{{.Label "${STEP_CONTAINER_LABEL}"}}'; return ;;
+    step) docker volume ls --filter "label=${STEP_LABEL}=$OWNER" --filter label=${STEP_CONTAINER_LABEL} --format '{{.Label "${STEP_CONTAINER_LABEL}"}}'; return ;;
+    # The steps that remove a folder.
+    folder) docker volume ls --quiet --filter "label=${STEP_LABEL}=$OWNER" --filter label=${STEP_FOLDER_LABEL}; return ;;
     *) set -- "$1" ls --no-trunc ;;
   esac
   docker "$@" --quiet --filter "label=${OWNER_LABEL}=$OWNER"
@@ -135,6 +139,39 @@ undo() {
   done
 }
 
+# folder <step>
+# Removes the folder of this undo step once no container of $OWNER is left that
+# can write to it. In a shell of its own, because insist has variables too.
+folder() (
+  step=$1
+  # Before the look, because a container that goes after it must start the next try.
+  owned container > holders && containers=$(owned container) || exit
+  [ -z "$containers" ] || { echo "waits for the end of these containers: $containers"; exit 1; }
+  # A disposal can be faster.
+  steps=$(owned folder) || exit
+  echo "$steps" | grep -qxF "$step" || exit 0
+  # The sign at the end keeps the line breaks that $( ) would cut, here and below.
+  path=$(docker volume inspect --format '{{index .Labels "${STEP_FOLDER_LABEL}"}}' "$step" && echo x) || exit
+  path=${'$'}{path%??}
+  parent=${'$'}{path%/*}
+  # --mount reads CSV, where a quote is written twice.
+  quoted=$(printf %s "$parent" | sed 's/"/""/g' && echo x)
+  quoted=${'$'}{quoted%x}
+  # One that a process or a reaper left when it was killed. Without force, because
+  # one that runs does the work.
+  docker container rm "${HELPER_NAME}$step" > /dev/null 2>&1
+  image=$(docker container inspect --format '{{.Image}}' "$self") || exit
+  # Not --volume, which would make a parent that is missing. Not recursive, so
+  # that what is mounted in the folder keeps its content.
+  result=$(docker run --rm --name "${HELPER_NAME}$step" --network none --mount "type=bind,\"src=${'$'}{quoted:-/}\",dst=${PARENT},bind-recursive=disabled" --entrypoint sh "$image" -c '${REMOVE_SCRIPT}' sh "${'$'}{path##*/}" 2>&1)
+  code=$?
+  case "$code $result" in
+    # The folder went with its parent, or was never there.
+    '0 '*|'125 '*'bind source path does not exist'*) docker volume rm "$step" ;;
+    *) echo "$path: $result"; exit 1 ;;
+  esac
+)
+
 # All beside each other, so that a call that hangs holds back only its own object.
 sweep() (
   insist "container/$OWNER" remove "$OWNER" container id --force --volumes &
@@ -143,6 +180,7 @@ sweep() (
   insist list/volume look volume remove volume volume &
   insist list/image look image remove image ancestor --force &
   insist list/step look step undo &
+  insist list/folder look folder folder &
   wait
 )
 
@@ -222,7 +260,7 @@ while state=$(lease_state "$OWNER") && [ "$state" = living ]; do next_event; don
 # The file outlives a restart of the reaper, so that the time does not begin again.
 [ -f /ended ] || date +%s > /ended
 rm -rf /left
-mkdir -p /left/list /left/container /left/network /left/volume /left/image /left/step
+mkdir -p /left/list /left/container /left/network /left/volume /left/image /left/step /left/folder
 trap report ALRM
 { sleep "$(($(cat /ended) + 600 - $(date +%s)))"; kill -ALRM $$; } &
 
