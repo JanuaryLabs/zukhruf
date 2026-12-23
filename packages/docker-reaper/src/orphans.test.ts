@@ -203,7 +203,54 @@ describe('the reaper of another owner', () => {
       // Assert
       await reapers.until('destroy', 1, t.signal);
       await left(own, 0, t.signal);
-      assert.equal(reapers.count('create'), 1);
+      // One can replace the reaper that the other created and did not start yet
+      // (the test below), but only one starts.
+      assert.equal(reapers.count('start'), 1);
+      assert.deepEqual(await own.docker.volumes.list(), []);
+    },
+  );
+
+  test(
+    'replaces the reaper that another reaper created and did not start yet, and only one starts',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      const id = endedOwner();
+      await own.docker.volumes.create({ Labels: { [OWNER_LABEL]: id } });
+      const first = new DockerOwner({
+        docker,
+        images: IMAGES,
+        clock: globalThis,
+      });
+      const second = new DockerOwner({
+        docker,
+        images: IMAGES,
+        clock: globalThis,
+      });
+      for (const one of [first, second]) await one.labels();
+      using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
+      // The copy of the program into a new reaper, between its create and its start.
+      relay.keepBack('/archive', 'request');
+
+      // Act
+      await first[Symbol.asyncDispose]();
+      await reapers.until('create', 1, t.signal);
+      await relay.seen;
+      await second[Symbol.asyncDispose]();
+      await reapers.until('create', 2, t.signal);
+      relay.pass();
+
+      // Assert
+      await reapers.until('destroy', 2, t.signal);
+      await left(own, 0, t.signal);
       assert.equal(reapers.count('start'), 1);
       assert.deepEqual(await own.docker.volumes.list(), []);
     },
