@@ -103,6 +103,7 @@
       "@zukhruf/diagram",
       "@zukhruf/docker",
       "@zukhruf/docker-lease",
+      "@zukhruf/docker-reaper",
       "@zukhruf/election",
       "@zukhruf/embeddings",
       "@zukhruf/errors",

@@ -1,21 +1,19 @@
 import { LEASE_STATE_SCRIPT } from '@zukhruf/docker-lease';
 
+import { ENGINE_SCRIPT, STOP_SIGNAL } from './engine-script.ts';
 import { HELPER_NAME, PARENT, REMOVE_SCRIPT } from './folder-helper.ts';
 import {
+  KEEPER_LABEL,
   OWNER_LABEL,
   OWNER_LEASE_LABEL,
   REAPER_LABEL,
+  SHARED_LABEL,
   STEP_COMMAND_LABEL,
   STEP_CONTAINER_LABEL,
   STEP_FOLDER_LABEL,
   STEP_LABEL,
   STEP_NUMBER_LABEL,
 } from './labels.ts';
-
-/** The first line of a reaper that reached its engine. Any other first line says why it did not. */
-export const READY = 'ready';
-
-export const STOP_SIGNAL = 'SIGKILL';
 
 export const RESTART_POLICY = {
   Name: 'on-failure',
@@ -30,31 +28,10 @@ export const RESTART_POLICY = {
 export const REAPER_SCRIPT = String.raw`
 ${LEASE_STATE_SCRIPT}
 
-fail() { echo "$1"; exit 1; }
+${ENGINE_SCRIPT}
 
-# Reads one event, with the options of read. The end of the stream is an event
-# too, because kill -0 also finds a process that ended and that nobody collected.
-next_event() {
-  event=
-  read -r "$@" event <&3
-  [ "$event" != ended ] || exit 1
-  [ -n "$event" ]
-}
-
-# Opens the events with these filters. The CLI does not tell when its stream
-# stands, so the reaper sends itself a signal that does nothing until that
-# signal comes out of the stream.
-watch() {
-  rm -f /events
-  mkfifo /events
-  { docker events --filter event=kill "$@" --format '{{.Action}} {{.Actor.ID}}'; echo ended; } > /events &
-  exec 3< /events
-  until [ "$event" = "kill $self" ]; do
-    docker container kill --signal CONT "$self" > /dev/null
-    next_event -t 1
-  done
-  event=
-}
+# The engine starts the reaper again, with a new mount of the socket.
+broken() { exit 1; }
 
 # insist <kind>/<name> <command>
 # Runs the command until it succeeds: again at the next event that is for it,
@@ -223,9 +200,21 @@ unnamed() {
   docker container ls --all --quiet --filter label=${OWNER_LEASE_LABEL} --filter status=created --filter status=exited | xargs -r docker container rm --volumes
 }
 
+# What never started, and nobody is left to start it: a keeper whose first user
+# ended, and a shared container whose keeper is gone.
+unstarted() {
+  {
+    docker container ls --all --no-trunc --filter label=${KEEPER_LABEL} --filter status=created --format '{{.ID}} {{.Label "${KEEPER_LABEL}"}}'
+    docker container ls --all --no-trunc --filter label=${SHARED_LABEL} --filter status=created --format '{{.ID}} {{.Label "${SHARED_LABEL}"}}'
+  } | while read -r id starter; do
+    state=$(lease_state "$starter") && [ "$state" != living ] && docker container rm --volumes "$id"
+  done
+}
+
 # What other owners left. A later reaper takes what stays.
 orphans() {
   unnamed &
+  unstarted &
   # The CLI writes an empty line for an inspect that fails.
   # Beside each other, so that no answer about one owner holds back only that one.
   owners | sort -u | {
@@ -246,11 +235,9 @@ report() {
   exit 0
 }
 
-# The engine gives a container its id as the host name. The label does not tell
-# this reaper from a second one of the same owner.
-self=$(docker container ls --all --quiet --no-trunc --filter "id=$(hostname)" 2> /tmp/why) || fail "$(tr '\n' ' ' < /tmp/why)"
-[ -n "$self" ] || fail 'the socket reaches an engine that does not run this reaper'
-echo ${READY}
+# The label does not tell this reaper from a second one of the same owner, so it
+# finds itself by its id.
+answer reaper
 
 watch --filter event=die --filter event=destroy --filter "container=$self" --filter "container=$OWNER"
 while state=$(lease_state "$OWNER") && [ "$state" = living ]; do next_event; done

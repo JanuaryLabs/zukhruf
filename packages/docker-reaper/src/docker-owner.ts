@@ -18,6 +18,8 @@ import { OWNER_LABEL, OWNER_LEASE_LABEL } from './labels.ts';
 import type { LeasedContainer } from './leased-container.ts';
 import { NamespacedContainer } from './namespaced-container.ts';
 import { ReaperWatch } from './reaper-watch.ts';
+import { reuseContainer } from './reuse-container.ts';
+import type { SharedContainer } from './shared-container.ts';
 import {
   type ReaperOptions,
   likelySources,
@@ -47,6 +49,8 @@ interface Started {
   };
   /** Gives the leases of its containers. */
   leases: DockerLeases;
+  /** The path of the socket that its reaper reaches the engine through. */
+  source: string;
 }
 
 /** Whether a call asked for the start of the owner. A start that failed gives `none` again. */
@@ -199,6 +203,36 @@ export class DockerOwner implements Lease, AsyncDisposable {
     );
   }
 
+  /**
+   * Gives the container that all processes share which ask for the same body,
+   * in any order of its keys. The caller starts it, and a start of one that
+   * runs is no error. The disposal ends the use of this process, and the
+   * container ends with its last user. When it does not answer, remove it: the
+   * next call creates a new one, and the signal of each user aborts.
+   */
+  async reuse(
+    body: EngineApi.ContainerCreateRequest,
+    { signal }: CancelOptions = {},
+  ): Promise<SharedContainer> {
+    // The caller can change its object while this call waits.
+    const request = structuredClone(body);
+    using _waiting = waits.hold();
+    const cancel = this.#cancel(signal);
+    const { labels, source } = await this.#started(cancel);
+    return await reuseContainer(
+      {
+        docker: this.#docker,
+        images: this.#images,
+        labels: this.#labels,
+        owner: labels[OWNER_LABEL],
+        source,
+      },
+      request,
+      this.#ended.signal,
+      cancel,
+    );
+  }
+
   /** Gives the leases up. Does not wait for the engine or the reaper. */
   async [Symbol.asyncDispose](): Promise<void> {
     this.#ended.abort(
@@ -226,7 +260,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   /** Only the end of the owner cancels it, because all callers wait for it. */
   async #begin(): Promise<Started> {
     try {
-      const lease = await this.#hold();
+      const { lease, source } = await this.#hold();
       const labels = { ...this.#labels, [OWNER_LABEL]: lease.id };
       return {
         labels,
@@ -235,6 +269,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
           image: this.#images.lease,
           labels,
         }),
+        source,
       };
     } catch (error) {
       this.#start = { phase: 'none' };
@@ -248,8 +283,8 @@ export class DockerOwner implements Lease, AsyncDisposable {
     this.#lost.abort(reason);
   }
 
-  /** The lease of the owner, with a reaper that waits for its end. */
-  async #hold(): Promise<DockerLease> {
+  /** The lease of the owner, with a reaper that waits for its end, and the socket of that reaper. */
+  async #hold(): Promise<{ lease: DockerLease; source: string }> {
     const ended = this.#ended.signal;
     const lease = await new DockerLeases({
       docker: this.#docker,
@@ -275,7 +310,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
         .catch((cause: unknown) =>
           this.#lose(new LeaseLostError(lease.id, { cause })),
         );
-      return lease;
+      return { lease, source: first.source };
     } catch (error) {
       abandoning[Symbol.dispose]();
       lease.abandon();

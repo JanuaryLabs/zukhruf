@@ -8,7 +8,7 @@ A test process creates a database in a Postgres that it shares. When the process
 
 ## Decision
 
-1. The owner records an undo step on the engine before it makes the change: a volume with the id of the container and the command.
+1. The owner records an undo step on the engine before it makes the change: a volume with the id of the container and the command. The volume has a name, because `docker volume prune` removes each volume without one.
 2. The reaper runs the command in the container, and removes the step when the command succeeded or the container is gone.
 3. A step whose command fails is tried again as ADR 0002 says. When it still fails after the 10 minutes of the reaper, its volume stays, and the next reaper on the engine starts a new one for that owner. A step whose container is paused stays. The steps of one container run one after the other, the last one first.
 4. A folder of the engine's host is a step too: a volume with its path. The reaper runs it after the containers of the owner are gone. Docker adds no mount to a container that runs, so the reaper starts a helper of its own image with `AutoRemove` that mounts the parent of the folder and removes the folder. When root cannot remove all, it makes the folders writable and tries again. It never changes the mode of a file, because a file with a hard link has the same mode at its other place. The mount of the parent is not recursive, so what is mounted in the folder is detached and keeps its content. A parent or a folder that is gone counts as done. The disposal of the step does the same, and does not wait for the containers of the owner. Probed on devbox: content of mode 000 that root owns was gone in 213 ms, and the helper followed no link.

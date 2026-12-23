@@ -90,15 +90,15 @@ describe('a reaper that ends while its owner lives', () => {
   test('leaves the owner able to create, and the next one removes what came in between', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    const image = reaperImage(scene);
-    await image.give();
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(image.take);
-    const mine = new DockerOwner({ ...scene, images: image.images });
+    await using relay = await relayTo(scene.docker.host);
+    await using docker = await relay.connect();
+    const mine = new DockerOwner({ ...scene, docker, images: IMAGES });
     const before = await mine.labels();
     const first = await findReaper(scene.docker, before);
-    await image.take();
+    // The create of the next one, so that there is none until pass().
+    relay.keepBack(`"${REAPER_LABEL}"`, 'request');
     await removeOutside(scene.docker, first.id);
+    await relay.seen;
 
     // Act
     const Labels = await mine.labels();
@@ -107,7 +107,7 @@ describe('a reaper that ends while its owner lives', () => {
     const between = await scene.docker.containers.list({
       filters: { label: [`${REAPER_LABEL}=${before[OWNER_LABEL]}`] },
     });
-    await image.give();
+    relay.pass();
     await nextReaper(scene.docker, Labels, [first.id], t.signal);
     await mine[Symbol.asyncDispose]();
 

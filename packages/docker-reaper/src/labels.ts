@@ -33,3 +33,12 @@ export const STEP_FOLDER_LABEL = 'dev.zukhruf.docker-reaper.step-folder.v1';
 
 /** Counts up in the owner, because the last step of a container is undone first. */
 export const STEP_NUMBER_LABEL = 'dev.zukhruf.docker-reaper.step-number.v1';
+
+/** On the lease of a user of a shared container and on its keeper. Its value is the hash that names the request. */
+export const REQUEST_LABEL = 'dev.zukhruf.docker-reaper.request.v1';
+
+/** On a keeper. Its value is the id of the lease of the user that made it, without whom nobody starts it. */
+export const KEEPER_LABEL = 'dev.zukhruf.docker-reaper.keeper.v1';
+
+/** On a shared container. Its value is the id of its keeper, without which nobody starts it. */
+export const SHARED_LABEL = 'dev.zukhruf.docker-reaper.shared.v1';

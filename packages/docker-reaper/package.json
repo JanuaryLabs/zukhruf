@@ -20,7 +20,6 @@
     "garbage-collection",
     "testing"
   ],
-  "private": true,
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
@@ -41,14 +40,14 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/async": "*",
-    "@zukhruf/docker": "*",
-    "@zukhruf/docker-lease": "*",
-    "@zukhruf/lease": "*"
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/docker": "^0.8.70",
+    "@zukhruf/docker-lease": "^0.8.70",
+    "@zukhruf/lease": "^0.8.70"
   },
   "devDependencies": {
-    "@zukhruf/fs": "*",
-    "@zukhruf/parameterized-test": "*",
-    "@zukhruf/process": "*"
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/process": "^0.8.70"
   }
 }

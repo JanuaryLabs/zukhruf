@@ -338,6 +338,26 @@ describe('folder()', { skip: skipOwnEngine }, () => {
 });
 
 describe('the step of a folder', { skip: skipOwnEngine }, () => {
+  test('stays through a prune of the volumes', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    await using mine = new DockerOwner({ ...at, images: IMAGES });
+    await mine.folder('/srv/mine');
+    const steps = await at.steps();
+    // One that the prune removes.
+    await at.docker.volumes.create({});
+
+    // Act
+    await at.host(
+      'docker --host "unix://$1" volume prune --force',
+      new URL(at.docker.host).pathname,
+    );
+
+    // Assert
+    assert.equal(steps.length, 1);
+    assert.deepEqual(await at.steps(), steps);
+  });
+
   test('keeps the folder after keep()', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   type Docker,
   type OwnedVolume,
@@ -29,7 +31,11 @@ export async function recordStep(
 ): Promise<UndoStep> {
   const volume = await createdOrDiscarded(
     docker.volumes.create(
-      { Labels: { ...labels, [STEP_LABEL]: owner, ...what } },
+      {
+        // `docker volume prune` removes a volume that has no name of its own.
+        Name: `zukhruf-docker-reaper-step-${randomUUID()}`,
+        Labels: { ...labels, [STEP_LABEL]: owner, ...what },
+      },
       { ref: false },
     ),
     (created) => created.remove({ ref: false }),

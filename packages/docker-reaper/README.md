@@ -1,7 +1,5 @@
 # @zukhruf/docker-reaper
 
-> **In build, and private until the API below is whole.** This README is the API on paper; `src` has only what is built. The paper was written on 2026-12-22 for backlog #5785, and checked the same day against 1,221 earlier rulings, decisions, bugs and tests. Ezz approved the name and the build on 2026-12-22, and asked for containers that do not see each other. He also accepted that a live process loses its objects when its connection to the engine is cut, that `container()` returns the created container, and that a shared container ends with its last user, with no timer for now.
-
 Make sure that what a process creates on a Docker engine goes when the process ends, for any reason, SIGKILL too, and that a container which many processes share goes with its last user.
 
 Two things do the work. The **kernel** ends the containers: each one runs in the process namespace of a lease of its own, or of the keeper that a shared container has. A **reaper** removes what the kernel does not know: volumes, networks, images, folders of the engine's host, and what a process made inside a container that it shares, such as a database.
@@ -78,7 +76,9 @@ await using server = await owner.reuse({ Image: 'postgres:18-alpine' });
 await server.container.start();
 ```
 
-Each process that asks for the same body gets the same container. The caller starts it, as with `container()`, and a second start is no error. It ends with its last user. When the container does not answer, remove it: the next call creates a new one. That ends it for its other users too.
+Each process that asks for the same body gets the same container. The caller starts it, as with `container()`, and a second start is no error. It ends with its last user. When the container does not answer, remove it: the next call creates a new one. That ends it for its other users too. When a container of something else has the name of the keeper, the call rejects with `NameTakenError`.
+
+A shared container runs beside its keeper, which can use the engine. Its root cannot reach that, unless the body asks for `SYS_PTRACE`, for all capabilities or for `Privileged`.
 
 ## What happens underneath
 

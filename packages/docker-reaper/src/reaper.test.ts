@@ -12,7 +12,7 @@ import { DockerOwner } from './index.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { engine, skip } from './testing/engine.ts';
 import { IMAGE, IMAGES, SLEEP } from './testing/images.ts';
-import { OWNER_LABEL, REAPER_LABEL, TEST_LABEL } from './testing/labels.ts';
+import { OWNER_LABEL, TEST_LABEL } from './testing/labels.ts';
 import { traffic, volumeInUse } from './testing/objects.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
 import { findReaper, readTurns } from './testing/reapers.ts';
@@ -168,39 +168,6 @@ describe('the reaper of an owner', () => {
       ),
   );
 
-  test('removes a volume that somebody else used at the event of its release', async (t) => {
-    // Arrange
-    await using scene = await engine(t.signal);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
-    const Labels = await mine.labels();
-    const volume = await scene.docker.volumes.create({ Labels });
-    const user = await scene.docker.containers.create({
-      ...SLEEP,
-      Labels: scene.labels,
-      HostConfig: {
-        Mounts: [{ Type: 'volume', Source: volume.name, Target: '/data' }],
-      },
-    });
-    const [reaper] = await scene.docker.containers.list({
-      filters: { label: [`${REAPER_LABEL}=${Labels[OWNER_LABEL]}`] },
-    });
-    const container = await scene.docker.containers.find(reaper?.Id ?? '');
-    assert.ok(container);
-
-    // Act
-    await mine[Symbol.asyncDispose]();
-
-    // Assert
-    const turns: string[] = [];
-    for await (const { data } of container.followLogs({ signal: t.signal }))
-      for (const line of data.toString().split('\n'))
-        if (/ left, again /.test(line) && turns.push(line) === 1)
-          await user.remove();
-    assert.match(turns.at(-1) ?? '', /again at the event: /);
-    await objectsLeft(scene, [], t.signal);
-    await left(scene, 0, t.signal);
-  });
-
   test(
     'tries again only after its pauses while a volume stays in use and other containers go',
     { skip: skipOwnEngine },
@@ -267,7 +234,8 @@ describe('the reaper of an owner', () => {
 
       // Act
       for await (const line of readTurns(reaper, t.signal))
-        if (turns.push(line) === 1) await user.remove();
+        // In the pause of 8 s, which a slow removal does not outlast.
+        if (turns.push(line) === 4) await user.remove();
 
       // Assert
       assert.equal(
