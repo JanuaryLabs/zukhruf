@@ -149,6 +149,27 @@ test('the peer-dependencies step fails a commit that stages a peer range that nx
   );
 });
 
+test('the peer-dependencies step fails a commit that gives @zukhruf/eslint a required peer that init does not write, and names the peer', async () => {
+  // Arrange
+  await using folder = await workspace();
+  const path = join(folder.path, 'packages/eslint/package.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  manifest.peerDependencies['eslint-plugin-new'] = '^1.0.0';
+  await writeFile(path, JSON.stringify(manifest, null, 2));
+  await stage(folder.path, '.');
+
+  // Act
+  const [outcome] = await preCommit(
+    { root: folder.path, environment: process.env },
+    [new PeerDependencies()],
+  );
+  assert.ok(outcome);
+
+  // Assert
+  assert.equal(outcome.kind, 'fail');
+  assert.match(outcome.message, /eslint-plugin-new/);
+});
+
 test('the peer-dependencies step checks the staged manifest, not the working copy', async () => {
   // Arrange
   await using folder = await workspace();

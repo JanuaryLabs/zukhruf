@@ -39,6 +39,7 @@ export const rootToolVersions = {
   prettier: '3.10.1',
   typescript: 'npm:@typescript/typescript6@6.0.2',
   'typescript-eslint': '8.74.0',
+  'yaml-eslint-parser': '2.1.0',
 } as const satisfies Record<string, string>;
 
 /**

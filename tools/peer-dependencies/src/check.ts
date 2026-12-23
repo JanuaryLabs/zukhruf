@@ -21,6 +21,7 @@ interface Manifest {
   workspaces?: string[];
   devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 }
 
 interface PackageJsonUpdate {
@@ -138,9 +139,11 @@ function peersThatMigrateDoesNotMove(
   return [...newAliases, ...outOfRange, ...addedEverywhere];
 }
 
+// npm installs a required peer by itself, but not with legacy-peer-deps=true,
+// and @zukhruf/eslint does not load without one, so init writes each (#9763).
 // The zukhruf root installs @zukhruf/eslint beside its peers, and npm checks
 // each peer range there, so the root version of a peer is one npm accepts.
-function eslintPeersThatInitWritesAtAnotherVersion(
+function eslintPeersThatInitWritesWrong(
   eslint: Manifest,
   root: Manifest,
 ): string[] {
@@ -151,21 +154,31 @@ function eslintPeersThatInitWritesAtAnotherVersion(
     readJson<Manifest>(tree, 'package.json').devDependencies ?? {};
   const installed = root.devDependencies ?? {};
 
-  const peers = Object.keys(eslint.peerDependencies ?? {}).filter(
-    (name) => name in written,
+  const names = Object.keys(eslint.peerDependencies ?? {});
+  const missing = names.filter(
+    (name) =>
+      !(name in written) &&
+      eslint.peerDependenciesMeta?.[name]?.optional !== true,
   );
+  const peers = names.filter((name) => name in written);
   // A check that compares no peer passes for any root package.json.
   if (!peers.includes('eslint-plugin-unicorn')) {
     return [
       `init writes no eslint-plugin-unicorn, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.join(', ')}`,
     ];
   }
-  return peers
-    .filter((name) => written[name] !== installed[name])
-    .map(
+  return [
+    ...missing.map(
       (name) =>
-        `${name}, a peer of @zukhruf/eslint: init writes ${written[name]}, the zukhruf root installs ${installed[name] ?? 'none'}`,
-    );
+        `${name}, a required peer of @zukhruf/eslint: init does not write it, add it to rootToolVersions (packages/nx/src/generators/versions.ts)`,
+    ),
+    ...peers
+      .filter((name) => written[name] !== installed[name])
+      .map(
+        (name) =>
+          `${name}, a peer of @zukhruf/eslint: init writes ${written[name]}, the zukhruf root installs ${installed[name] ?? 'none'}`,
+      ),
+  ];
 }
 
 const root = await readJsonFile<Manifest>('package.json');
@@ -174,7 +187,7 @@ const problems = [
     await publishedManifests(root),
     await readJsonFile<Migrations>('packages/nx/migrations.json'),
   ),
-  ...eslintPeersThatInitWritesAtAnotherVersion(
+  ...eslintPeersThatInitWritesWrong(
     await readJsonFile<Manifest>('packages/eslint/package.json'),
     root,
   ),
