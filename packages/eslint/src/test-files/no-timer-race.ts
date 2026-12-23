@@ -912,11 +912,11 @@ class Reads {
  * limit belongs to the test target: `untilAborted(promise, t.signal)` ends the
  * wait when the test's limit aborts `t.signal`. A race against a timer that
  * resolves a marker (`delay(ms, 'pending')`) also ends the wait at a limit of
- * its own, so it is allowed only when each read of its result asserts that
- * the result is the marker: that proves the promise stays pending, which load
- * only makes more true. A helper that returns such a race is checked at each
- * call: in the linted file by scope, and in another file through the type
- * checker when the run has type information.
+ * its own, so this rule passes it only when each read of its result asserts
+ * that the result is the marker. That race sets no limit, but it is a fixed
+ * wait, which `tests/no-sleep` reports (ADR 0030). A helper that returns such a
+ * race is checked at each call: in the linted file by scope, and in another
+ * file through the type checker when the run has type information.
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -932,7 +932,7 @@ const rule: Rule.RuleModule = {
       deadline:
         'This race asserts that the timer lost, so it is a deadline in disguise, and load breaks it: await the promise, or wait for the fact with waitFor(…, { signal: t.signal }).',
       ownLimit:
-        "This race ends the wait at a limit of its own: await the promise through untilAborted(promise, t.signal), which ends at the test's limit; to prove that the promise stays pending, assert that the result is the timer's value.",
+        "This race ends the wait at a limit of its own: await the promise through untilAborted(promise, t.signal), which ends at the test's limit; to assert that the promise is still pending, first await a fact that shows that it could have settled.",
     },
   },
   create(context) {

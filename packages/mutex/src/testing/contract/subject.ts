@@ -46,7 +46,7 @@ export interface Subject<H extends Host = Host> {
   /** Opens a store over `location`. */
   open(location: string): Promise<H>;
   readonly process: ProcessSide<H>;
-  /** Milliseconds: the usual time of one grant. It sizes a window in which a wrong grant would show; it is never a time limit. */
+  /** Milliseconds: the usual time of one grant. It sizes the rounds of a test that repeats a try (`roundsFor`); it is never a time limit. */
   readonly grantLatency: number;
   /**
    * Milliseconds after its last renewal at which a holder loses its key, in a
