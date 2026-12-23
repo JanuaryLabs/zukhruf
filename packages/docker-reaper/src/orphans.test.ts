@@ -451,7 +451,9 @@ describe('the reaper of another owner', () => {
       await reapers.until('destroy', 1, t.signal);
       await left(own, 0, t.signal);
       assert.equal(before, 0);
-      assert.equal(reapers.count('create'), 1);
+      // The reaper of the volume's owner can find this one too. It can then
+      // replace a reaper that was created and not started, but only one starts.
+      assert.equal(reapers.count('start'), 1);
       const filters = { label: [OWNER_LABEL] };
       assert.deepEqual(await own.docker.images.list({ filters }), []);
     },
