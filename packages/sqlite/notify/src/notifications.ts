@@ -3,6 +3,7 @@ import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite';
 
 import { type Clock, Future, Lock } from '@zukhruf/async';
 import type { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { PresenceGroup } from '@zukhruf/fs';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { integer, integerOrNull, text } from './columns.ts';
@@ -73,6 +74,8 @@ export class Notifications
 {
   readonly #database: SqliteDatabase;
   readonly #path: string;
+  // The listeners of the file that run, in the folder beside it (ADR 0011).
+  readonly #listeners: PresenceGroup;
   readonly #clock: Clock;
   readonly #maxQueued: number;
   readonly #wakes: Wakes;
@@ -107,10 +110,11 @@ export class Notifications
       );
     this.#database = database;
     this.#path = path;
+    this.#listeners = new PresenceGroup(`${path}.listeners`);
     this.#clock = options.clock;
     this.#maxQueued = options.maxQueuedNotifications ?? DEFAULT_MAX_QUEUED;
     this.#wakes = new Wakes(
-      path,
+      this.#listeners,
       this.#clock,
       (id) => {
         if (this.#listener.kind !== 'listening') return false;
@@ -139,6 +143,7 @@ export class Notifications
           }
           const listening = await new UnregisteredListener({
             path: this.#path,
+            listeners: this.#listeners,
             clock: this.#clock,
             deliver: (row) => this.#deliver(row),
             fail: (error) => this.emit('error', error),

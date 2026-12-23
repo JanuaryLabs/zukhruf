@@ -2,10 +2,8 @@ import { rm } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 
 import { type Clock, Latch, WaitGroup } from '@zukhruf/async';
-import { isErrno } from '@zukhruf/fs';
+import { type PresenceGroup, isErrno } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
-
-import { ListenerPresenceFile } from './listener-presence.ts';
 
 /** A listener as a sender reads it from its row. */
 export interface Addressed {
@@ -30,19 +28,19 @@ export class Wakes {
   // The removals of socket files and presence files in flight, which close
   // waits for.
   readonly #removals = new WaitGroup();
-  readonly #database: string;
+  readonly #listeners: PresenceGroup;
   readonly #clock: Clock;
   readonly #wakeOwn: (id: string) => boolean;
   readonly #fail: (error: unknown) => void;
 
-  /** `database` is the path of the file. `wakeOwn` wakes the listener of the sending instance with no socket, and tells whether the id was its own. The removal of a presence file waits on `clock` while Windows refuses it. */
+  /** `listeners` has a member for each listener of the file that runs, under its id. `wakeOwn` wakes the listener of the sending instance with no socket, and tells whether the id was its own. The removal of a presence file waits on `clock` while Windows refuses it. */
   constructor(
-    database: string,
+    listeners: PresenceGroup,
     clock: Clock,
     wakeOwn: (id: string) => boolean,
     fail: (error: unknown) => void,
   ) {
-    this.#database = database;
+    this.#listeners = listeners;
     this.#clock = clock;
     this.#wakeOwn = wakeOwn;
     this.#fail = fail;
@@ -62,13 +60,14 @@ export class Wakes {
 
   /** After a commit that removed their rows: the dead listeners are forgotten and lose their socket files and presence files. */
   removed(dead: ReadonlyMap<string, string>): void {
+    if (dead.size === 0) return;
     for (const [id, address] of dead) {
       this.#dead.delete(id);
       this.#removeFile(address);
-      this.#track(
-        new ListenerPresenceFile(this.#database, id).removeIfEnded(this.#clock),
-      );
     }
+    // The sweep also takes the file of a dead listener whose rows are still
+    // there: a listener with no file is as dead as one whose lock is free.
+    this.#track(this.#listeners.sweep({ clock: this.#clock }));
   }
 
   /** Writes the wakes that are due, ends the connections, and waits for the removals of socket files. */
@@ -121,7 +120,7 @@ export class Wakes {
   #mayLive(id: string, error: NoServerError): boolean {
     if (process.platform === 'linux' || !isErrno(error.cause, 'ECONNREFUSED'))
       return false;
-    return new ListenerPresenceFile(this.#database, id).lives();
+    return this.#listeners.has(id);
   }
 
   // A killed listener's socket file stays (research 20a P1); the sender that

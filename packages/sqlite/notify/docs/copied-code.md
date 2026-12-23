@@ -11,15 +11,13 @@ This package keeps a few test steps in more than one test file. Each one is list
 
 `attachable` and `settledFlag` in `src/thread/notifications-thread.test.ts` copy `attachable` and `settledFlag` in `packages/pool/src/pool-workers.test.ts` of `@zukhruf/pool` without a change (#6432). `attachable` gives a sinon clock pg-boss's `attach` and `TestClock`'s settle loop (clock.js:191-200), with the set of targets and one pass, `idle()`, that the tests read; `settledFlag` reads at once whether a promise settled. Test helpers stay copied across packages: a fix in one copy goes into the other, and the commit names both files.
 
-## The holders of a presence file, in pool, mutex and fs
-
-`momentaryHolders` and the arrange step that holds the presence file for 100 ms (#6437) are in four test files: `src/listener-presence.test.ts` of `@zukhruf/sqlite-notify` (the source, v1 of #6437), `src/caller-presence.test.ts` of `@zukhruf/pool`, `src/lock-stores/file-system/caller-presence.test.ts` of `@zukhruf/mutex`, and `src/presence.test.ts` of `@zukhruf/fs`. Same: two holders, a check that reads the file in a read-only transaction and a deleter that holds its `FileLock`, and a take that a `setTimeout` of 100 ms lets through. Differs: each copy writes the path of its own class (`<database>.listeners/<id>.presence`, `<store>.callers/<id>.presence`, `<record>.<caller id>.presence`), and the fs copy opens an ended presence and calls `Presence.open`. Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into each, and the commit names all four files.
-
 ## Moved to `@zukhruf/fs`
 
-The listener presence is no longer a copy. `ListenerPresenceFile` and `ListenerPresence` (`src/listener-presence.ts`) use `Presence` of `@zukhruf/fs` ([its ADR 0007](../../../fs/docs/adr/0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md), #5463), the class that the four places of the knowledge moved to. `deleteWhileHolding` and `unlinkRefused` are gone. `ListenerPresenceFile` keeps the path `<database>.listeners/<id>.presence` and the listener row as its record, and a missing presence file counts as a dead listener: a listener removes its file after its row ([ADR 0011](./adr/0011-a-refused-connect-removes-a-listener-only-when-its-presence-is-free.md)).
+The listener presence is no longer a copy. The listeners of a database are a `PresenceGroup` of `@zukhruf/fs` ([its ADR 0019](../../../fs/docs/adr/0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md), #9684), so `ListenerPresenceFile` and `ListenerPresence` are gone, and so are their test and its copy of `momentaryHolders`. This package keeps the folder `<database>.listeners`, the listener id as the name, and the listener row as what a member leaves ([ADR 0011](./adr/0011-a-refused-connect-removes-a-listener-only-when-its-presence-is-free.md)).
 
-`ListenerPresenceFile` and `ListenerPresence` (`src/listener-presence.ts`) and `#mayLive` of `src/wakes.ts` have a recorded copy in `@zukhruf/pool`: `CallerPresenceFile` and `CallerPresence` (`src/caller-presence.ts`), and the `#mayLive` of `Owner` ([its ledger](../../../pool/docs/copied-code.md), #6125). Mirror every fix in both, and name both files in the commit.
+## The refused connect of a live server, in pool
+
+`#mayLive` of `src/wakes.ts` has a recorded copy in `@zukhruf/pool`: the `#mayLive` of `Owner` in `src/owner.ts` ([its ledger](../../../pool/docs/copied-code.md)). Same: off Linux, an `ECONNREFUSED` does not prove that the server is dead, so the presence tells. Differs: this one asks for a listener by its id, and the copy asks for a caller by the last part of its pipe address. Mirror every fix in both, and name both files in the commit.
 
 ## The spawns of one act, in process
 

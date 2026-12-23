@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { type Clock, delay } from '@zukhruf/async';
+import type { PresenceGroup } from '@zukhruf/fs';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
 import {
   SQLITE_BUSY,
@@ -14,10 +15,6 @@ import {
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { integer, text } from './columns.ts';
-import {
-  type ListenerPresence,
-  ListenerPresenceFile,
-} from './listener-presence.ts';
 import { HIGHEST_ID } from './schema.ts';
 
 /** One row of the notification queue, as the listener reads it. */
@@ -30,6 +27,8 @@ export interface QueuedNotification {
 
 export interface ListeningOptions {
   readonly path: string;
+  /** The group that a listener joins under its id (ADR 0011). */
+  readonly listeners: PresenceGroup;
   readonly clock: Clock;
   /** Gets each row of a channel that this listener listens on, in id order. */
   readonly deliver: (notification: QueuedNotification) => void;
@@ -69,7 +68,7 @@ export class Listening {
   readonly #database: DatabaseSync;
   readonly #server: PipeServer;
   readonly #inbox: Inbox;
-  readonly #presence: ListenerPresence;
+  readonly #presence: AsyncDisposable;
   readonly #options: ListeningOptions;
   // Each channel, with the highest id at the commit of its listen: the
   // channel delivers only the rows above it (C3).
@@ -87,7 +86,7 @@ export class Listening {
     database: DatabaseSync,
     server: PipeServer,
     inbox: Inbox,
-    presence: ListenerPresence,
+    presence: AsyncDisposable,
     registration: { channel: string; highest: number },
     options: ListeningOptions,
   ) {
@@ -145,7 +144,7 @@ export class Listening {
     this.#ended.abort();
     this.#channels.clear();
     await using ending = new AsyncDisposableStack();
-    ending.defer(() => this.#presence.end());
+    ending.use(this.#presence);
     ending.defer(() => this.#database.close());
     ending.defer(() => closeSocket(this.#server, this.#inbox));
     transaction(
@@ -264,8 +263,8 @@ export class UnregisteredListener {
   }
 
   /**
-   * The registration: opens the listener's own connection, takes its
-   * presence, serves a new socket, and in one BEGIN IMMEDIATE transaction
+   * The registration: opens the listener's own connection, joins the
+   * presence group, serves a new socket, and in one BEGIN IMMEDIATE transaction
    * inserts the listener row with its address and the highest id as its
    * position, and the channel row. The presence comes first, so a sender
    * never finds the row of a live listener without it (ADR 0011).
@@ -279,9 +278,8 @@ export class UnregisteredListener {
       open(options.path, { journal: new UnchangedJournal() }),
       (opened) => opened.close(),
     );
-    const presence = registering.adopt(
-      await new ListenerPresenceFile(options.path, id).take(options.clock),
-      (taken) => taken.end(),
+    const presence = registering.use(
+      await options.listeners.join(id, { clock: options.clock }),
     );
     const endpoint = new PipeEndpoint(id, { prefix: 'zukhruf-sqlite-notify' });
     const inbox = new Inbox();
