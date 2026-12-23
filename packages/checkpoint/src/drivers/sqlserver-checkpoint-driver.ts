@@ -85,13 +85,19 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Promise<Row | undefined> {
+    // One request holds the whole transaction. XACT_ABORT makes the server roll
+    // it back when an error or a cancel ends the request (ADR 0023).
     const [row] = await database.queryable.query(
-      `MERGE ${this.#checkpoints} WITH (HOLDLOCK) AS c
+      `SET XACT_ABORT ON;
+       BEGIN TRANSACTION;
+       ${lockStream('Shared')}
+       MERGE ${this.#checkpoints} WITH (HOLDLOCK) AS c
        USING (SELECT @id AS id) AS s ON c.id = s.id
        WHEN MATCHED THEN UPDATE SET epoch = c.epoch + 1
        WHEN NOT MATCHED THEN INSERT (id, consumer_group, stream, partition, group_id, stream_id, epoch)
          VALUES (@id, @consumerGroup, @stream, @partition, @groupId, @streamId, 1)
-       OUTPUT inserted.epoch;`,
+       OUTPUT inserted.epoch;
+       COMMIT TRANSACTION;`,
       {
         id: checkpointId(key),
         consumerGroup: key.consumerGroup,
@@ -99,6 +105,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
         partition: key.partition,
         groupId: groupId(key.consumerGroup),
         streamId: streamId(key.consumerGroup, key.stream),
+        streamLock: streamLock(key.consumerGroup, key.stream),
       },
       queryOptions(signal),
     );
@@ -192,8 +199,10 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
   async write(
     transaction: SqlServerDatabaseTransaction,
     write: Write<'sqlserver'>,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
     await write(transaction);
+    signal?.throwIfAborted();
   }
 
   /** Batches with OPENJSON, one request at a time (ADR 0015). */
@@ -290,25 +299,41 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
   }
 
   async reset(
-    database: SqlServerDatabase,
+    transaction: SqlServerDatabaseTransaction,
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    await database.transaction(async (transaction) => {
-      await transaction.queryable.query(
-        `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
-         WHERE stream_id = @streamId AND (@id IS NULL OR id = @id);
-         DELETE s FROM ${this.#states} AS s JOIN ${this.#checkpoints} AS c ON c.id = s.id
-         WHERE c.stream_id = @streamId AND (@id IS NULL OR c.id = @id);`,
-        {
-          streamId: streamId(consumerGroup, target.stream),
-          id: resetId(consumerGroup, target),
-        },
-        queryOptions(signal),
-      );
-    });
+    await transaction.queryable.query(
+      `${lockStream('Exclusive')}
+       UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
+       WHERE stream_id = @streamId AND (@id IS NULL OR id = @id);
+       DELETE s FROM ${this.#states} AS s JOIN ${this.#checkpoints} AS c ON c.id = s.id
+       WHERE c.stream_id = @streamId AND (@id IS NULL OR c.id = @id);`,
+      {
+        streamId: streamId(consumerGroup, target.stream),
+        id: resetId(consumerGroup, target),
+        streamLock: streamLock(consumerGroup, target.stream),
+      },
+      queryOptions(signal),
+    );
   }
+}
+
+/** The name of the application lock of a stream of a consumer group. */
+function streamLock(consumerGroup: string, stream: string): string {
+  return `@zukhruf/checkpoint ${streamId(consumerGroup, stream).toHex()}`;
+}
+
+/**
+ * Takes the lock that `@streamLock` names, and holds it to the end of the
+ * transaction. sp_getapplock reports a lock that it did not grant only as a
+ * negative result code: a timeout, a cancel or a deadlock.
+ */
+function lockStream(mode: 'Shared' | 'Exclusive'): string {
+  return `DECLARE @locked int;
+       EXEC @locked = sys.sp_getapplock @Resource = @streamLock, @LockMode = '${mode}', @LockOwner = 'Transaction';
+       IF @locked < 0 THROW 51000, N'The lock of a stream of @zukhruf/checkpoint was not granted.', 1;`;
 }
 
 /** DATALENGTH counts the UTF-16 bytes of an nvarchar: two for each code unit. */

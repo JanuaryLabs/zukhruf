@@ -27,8 +27,8 @@ export type Engine = keyof Engines;
 
 /**
  * The database that the work of a transaction gets on each engine (database
- * ADR 0004): a commit's fence, write and save run on it, and no store takes
- * it.
+ * ADR 0004): the fence, the write and the save of a commit, and the removal
+ * and the write of a reset, run on it, and no store takes it.
  */
 export type Transactions = {
   readonly sqlite: SqliteDatabaseTransaction;
@@ -38,9 +38,11 @@ export type Transactions = {
 
 /**
  * The output of a commit, which runs in the commit's transaction after the
- * check of the epoch (ADR 0020), and gets the database of that transaction. node:sqlite is synchronous, so a SQLite write returns
- * undefined and runs to its end before the commit goes on; a Postgres or SQL
- * Server write is async.
+ * check of the epoch (ADR 0020), or of a reset, which runs in the reset's
+ * transaction after it raises the epochs (ADR 0023). It gets the database of
+ * that transaction. node:sqlite is synchronous, so a SQLite write returns
+ * undefined and runs to its end before the commit or the reset goes on; a
+ * Postgres or SQL Server write is async.
  */
 export type Write<E extends Engine> = (
   transaction: Transactions[E],

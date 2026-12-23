@@ -11,10 +11,12 @@ import type { PostgresQueryable } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 
 import {
+  CheckpointFencedError,
   CheckpointStore,
   ConsumerGroup,
   CorruptCheckpointError,
 } from './index.ts';
+import { checkpointStoreResetLockContract } from './testing/contract/checkpoint-store-reset-lock.ts';
 import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
 import { position, text } from './testing/formats.ts';
@@ -52,7 +54,7 @@ checkpointStoreContract({
   },
 });
 
-checkpointStoreWriteContract({
+const outputSubject = {
   name: 'CheckpointStore over Postgres',
   open: async () => {
     const database = await new Postgres({
@@ -79,11 +81,26 @@ checkpointStoreWriteContract({
           schema: 'public',
         }),
       ),
-      write: (row) => (transaction) => insert(transaction, row),
-      failingWrite: (row, error) => async (transaction) => {
-        await insert(transaction, row);
-        throw error;
-      },
+      write: (row: string) => (transaction: PostgresDatabaseTransaction) =>
+        insert(transaction, row),
+      failingWrite:
+        (row: string, error: Error) =>
+        async (transaction: PostgresDatabaseTransaction) => {
+          await insert(transaction, row);
+          throw error;
+        },
+      clear:
+        (during: () => Promise<void>) =>
+        async (transaction: PostgresDatabaseTransaction) => {
+          await during();
+          await transaction.queryable.query('DELETE FROM output', []);
+        },
+      waiting: async () =>
+        (
+          await pool.query(
+            "SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          )
+        ).rows.length,
       outputs: async () =>
         (await pool.query('SELECT row FROM output ORDER BY id')).rows.map(
           ({ row }: { row: unknown }) => String(row),
@@ -100,9 +117,90 @@ checkpointStoreWriteContract({
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },
-});
+};
+
+checkpointStoreWriteContract(outputSubject);
+
+checkpointStoreResetLockContract(outputSubject);
 
 const inbox = { stream: 'messages', partition: 'inbox' };
+
+test('a live owner whose commit waits for the lock of a reset is fenced when the reset commits, and its write does not run', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
+  );
+  const owner = await group.claim(inbox, position);
+  await owner.commit(1);
+  const ran: string[] = [];
+  let ended = false;
+  let waited = false;
+  let commit: Promise<unknown> = Promise.resolve();
+
+  await group.reset(inbox, {
+    write: async () => {
+      commit = Promise.allSettled([
+        owner.commit(2, {
+          write: async () => {
+            ran.push('zombie row');
+          },
+        }),
+      ]).then(([outcome]) => {
+        ended = true;
+        return outcome.status === 'rejected' ? outcome.reason : undefined;
+      });
+      while (!waited && !ended)
+        waited =
+          (
+            await pool.query(
+              "SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+          ).rows.length > 0;
+    },
+  });
+
+  assert.ok((await commit) instanceof CheckpointFencedError);
+  assert.equal(waited, true);
+  assert.deepEqual(ran, []);
+  assert.deepEqual(await Array.fromAsync(group.list()), []);
+});
+
+test('a signal that aborts while the write of a reset runs rejects the reset with its reason, and the live owner still commits', async () => {
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  const pool = database.pool({ pipeline: true });
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(
+      new PostgresDatabase(new NodePostgresQueryable(pool), {
+        schema: 'public',
+      }),
+    ),
+  );
+  const owner = await group.claim(inbox, position);
+  await owner.commit(1);
+  const reason = new Error('the host stops');
+  const controller = new AbortController();
+
+  await assert.rejects(
+    group.reset(inbox, {
+      signal: controller.signal,
+      write: async () => controller.abort(reason),
+    }),
+    (error) => error === reason,
+  );
+
+  assert.deepEqual(await owner.commit(2), { position: 2, checkpointId: 2 });
+});
 
 test('with migrate false, the first claim over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   await using database = await new Postgres({

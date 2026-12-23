@@ -84,8 +84,13 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Promise<Row | undefined> {
+    // The insert gets its one row from the CTE, so it runs only after the
+    // server granted the lock of the stream. ON CONFLICT reads the newest
+    // committed row, also when the statement waited (ADR 0023).
     const [row] = await database.queryable.query(
-      `INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch) VALUES ($1, $2, $3, $4, $5, $6, 1)
+      `WITH locked AS MATERIALIZED (SELECT pg_catalog.pg_advisory_xact_lock_shared($7))
+       INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch)
+       SELECT $1, $2, $3, $4, $5, $6, 1 FROM locked
        ON CONFLICT (id) DO UPDATE SET epoch = c.epoch + 1 RETURNING epoch`,
       [
         checkpointId(key),
@@ -94,6 +99,7 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
         key.partition,
         groupId(key.consumerGroup),
         streamId(key.consumerGroup, key.stream),
+        streamLock(key.consumerGroup, key.stream),
       ],
       queryOptions(signal),
     );
@@ -187,8 +193,10 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
   async write(
     transaction: PostgresDatabaseTransaction,
     write: Write<'postgres'>,
+    signal: AbortSignal | undefined,
   ): Promise<void> {
     await write(transaction);
+    signal?.throwIfAborted();
   }
 
   async save(
@@ -309,30 +317,43 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
   }
 
   async reset(
-    database: PostgresDatabase,
+    transaction: PostgresDatabaseTransaction,
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
     signal: AbortSignal | undefined,
   ): Promise<void> {
+    // A statement of its own: the UPDATE then sees each partition that a claim
+    // added before the server granted the lock (ADR 0023).
+    await transaction.queryable.query(
+      'SELECT pg_catalog.pg_advisory_xact_lock($1)',
+      [streamLock(consumerGroup, target.stream)],
+      queryOptions(signal),
+    );
     const parameters = [
       streamId(consumerGroup, target.stream),
       resetId(consumerGroup, target),
     ];
-    await database.transaction(async (transaction) => {
-      await transaction.queryable.query(
-        `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
-         WHERE stream_id = $1 AND ($2::bytea IS NULL OR id = $2)`,
-        parameters,
-        queryOptions(signal),
-      );
-      await transaction.queryable.query(
-        `DELETE FROM ${this.#states} AS s USING ${this.#checkpoints} AS c
-         WHERE c.id = s.id AND c.stream_id = $1 AND ($2::bytea IS NULL OR c.id = $2)`,
-        parameters,
-        queryOptions(signal),
-      );
-    });
+    await transaction.queryable.query(
+      `UPDATE ${this.#checkpoints} SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
+       WHERE stream_id = $1 AND ($2::bytea IS NULL OR id = $2)`,
+      parameters,
+      queryOptions(signal),
+    );
+    await transaction.queryable.query(
+      `DELETE FROM ${this.#states} AS s USING ${this.#checkpoints} AS c
+       WHERE c.id = s.id AND c.stream_id = $1 AND ($2::bytea IS NULL OR c.id = $2)`,
+      parameters,
+      queryOptions(signal),
+    );
   }
+}
+
+/**
+ * The key of the advisory lock of a stream of a consumer group: the first 64
+ * bits of its id. Two streams with the same bits only wait for each other.
+ */
+function streamLock(consumerGroup: string, stream: string): bigint {
+  return streamId(consumerGroup, stream).readBigInt64BE();
 }
 
 /** A key that a commit deletes from a map state, or sets in it, as one row of a batch. */

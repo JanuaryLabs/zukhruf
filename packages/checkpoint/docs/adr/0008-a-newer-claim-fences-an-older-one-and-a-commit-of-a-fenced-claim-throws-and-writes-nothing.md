@@ -1,5 +1,7 @@
 # A newer claim fences an older one, and a commit of a fenced claim throws and writes nothing
 
+Amended on 2026-12-23 (elt #9700) by [ADR 0023](./0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md), for "A claim never waits" of point 2: a claim never waits for another owner to finish, but on Postgres and SQL Server it waits for a reset of its stream that is open.
+
 Status: Accepted 2026-11-28 (backlog #6201).
 
 Decision-makers: the zukhruf session mutex-d0, from the surveys of 2026-11-27.

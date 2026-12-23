@@ -1,5 +1,7 @@
 # A consumer group lists and resets its checkpoints, and a reset fences the live owner
 
+Amended on 2026-12-23 (elt #9700) by [ADR 0023](./0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md): a reset takes a `write` and runs it in its transaction, so a host can drop its output and the checkpoints together. On Postgres and SQL Server a reset also locks the stream, so a claim that comes during a reset waits for its end.
+
 Status: Accepted 2026-11-28 (backlog #6201).
 
 Decision-makers: the zukhruf session mutex-d0, from the surveys of 2026-11-27.

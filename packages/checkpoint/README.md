@@ -55,7 +55,7 @@ for await (const page of readMessages(from)) {
 
 `readMessages` and `insertRows` are the reader's own code. The host builds the database of [`@zukhruf/database`](../database/README.md) once, over its own connection, and gives it to the store: a `SqliteDatabase`, a `PostgresDatabase` or a `SqlServerDatabase`. The rows and the position commit in one transaction of that database, or neither does. On SQLite the write is synchronous, as node:sqlite is: it returns `undefined`, and the whole commit runs before `commit` returns.
 
-`CheckpointStore<E>` is typed by the name of its engine, `'sqlite'`, `'postgres'` or `'sqlserver'` ([ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)). `new CheckpointStore(database)` infers it, and `ConsumerGroup<E>`, `PartitionContext<P, E>` and the `Write<E>` of a commit follow from it. A store has no method: a consumer group is the only way to claim, commit, list and reset.
+`CheckpointStore<E>` is typed by the name of its engine, `'sqlite'`, `'postgres'` or `'sqlserver'` ([ADR 0018](./docs/adr/0018-the-store-is-one-class-checkpointstore-over-a-database-that-the-host-built-and-the-memory-store-and-the-port-go.md)). `new CheckpointStore(database)` infers it, and `ConsumerGroup<E>`, `PartitionContext<P, E>` and the `Write<E>` of a commit or a reset follow from it. A store has no method: a consumer group is the only way to claim, commit, list and reset.
 
 The store reads `entries` and `list` in pages and holds no open statement between two values, so the host can write to its database or drop a table there while it iterates. A page holds 1000 rows on SQLite; on Postgres and SQL Server it holds at most 20,000 rows, one round trip each, and also ends after the row that brings its text to 4 MiB ([ADR 0017](./docs/adr/0017-a-scan-of-the-postgres-and-sql-server-stores-reads-pages-of-at-most-20000-rows-and-4-mib.md)).
 
@@ -116,7 +116,7 @@ try {
 ```
 
 - A commit checks the epoch in its transaction. When a newer claim or a reset took the partition, the commit throws `CheckpointFencedError` and writes nothing, also no output.
-- No claim waits and no claim expires. A restart claims the partition again, and the reader of the old run stops at its next commit.
+- No claim waits for the owner to finish, and no claim expires. A restart claims the partition again, and the reader of the old run stops at its next commit.
 
 ## Change the format of a position
 
@@ -136,6 +136,24 @@ await group.reset({ stream: 'messages', partition: 'inbox' });
 
 - `list` gives the checkpoint of each partition, with no position and no state ([ADR 0009](./docs/adr/0009-a-consumer-group-lists-and-resets-its-checkpoints-and-a-reset-fences-the-live-owner.md)).
 - `reset` removes the checkpoint and the state of one partition, or of each partition of a stream. It fences the live owner first, so the owner cannot commit an old position after the reset.
+
+To drop the output of the reader too, give the reset a `write` ([ADR 0023](./docs/adr/0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md)):
+
+```ts
+await group.reset(
+  { stream: 'messages' },
+  {
+    write: (transaction) => {
+      transaction.connection.exec('DELETE FROM messages');
+      return undefined;
+    },
+  },
+);
+```
+
+- The store runs the write in the transaction of the reset, after it fences the owners and removes the checkpoints. The output and the checkpoints go together. When the write throws, nothing changed, and `reset` rejects with that error.
+- The write has the type and the rules of the write of a commit, `Write<E>`. It runs also when the stream has no checkpoint.
+- On Postgres and SQL Server, a claim of the same stream that comes during a reset waits for its end. It then starts with no checkpoint if the reset removed it. So do not wait for such a claim in the write: neither would end.
 
 ## Find the position when records finish out of order
 
@@ -320,7 +338,7 @@ export type Engines = {
 };
 export type Engine = keyof Engines;
 
-/** Runs in the transaction of a commit, after the check of the epoch (ADR 0020). */
+/** Runs in the transaction of a commit, after the check of the epoch (ADR 0020), or of a reset, after it raises the epochs (ADR 0023). */
 export type Write<E extends Engine> = (
   transaction: Engines[E],
 ) => E extends 'sqlite' ? undefined : Promise<void>;
@@ -345,10 +363,10 @@ export class ConsumerGroup<E extends Engine> {
     readonly signal?: AbortSignal;
     readonly stream?: string;
   }): AsyncIterable<CheckpointSummary>;
-  /** Removes the checkpoint and the map states of one partition, or of each partition of a stream, and fences their owners. */
+  /** Removes the checkpoint and the map states of one partition, or of each partition of a stream, and fences their owners. Runs `write` in the same transaction. */
   reset(
     target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
+    options?: { readonly signal?: AbortSignal; readonly write?: Write<E> },
   ): Promise<void>;
 }
 
@@ -439,3 +457,4 @@ export class CorruptCheckpointError extends Error {
 - [ADR 0020](./docs/adr/0020-a-commit-runs-in-a-transaction-of-the-database-and-its-write-gets-that-transaction.md): a commit runs in a transaction of the database, and its write gets that transaction.
 - [ADR 0021](./docs/adr/0021-the-store-provisions-its-two-tables-at-its-first-operation-and-keeps-their-rows.md): the store provisions its two tables at its first operation, and keeps their rows.
 - [ADR 0022](./docs/adr/0022-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md): hosts move with a migration of `@zukhruf/nx` that rewrites each call it can prove, and logs the rest.
+- [ADR 0023](./docs/adr/0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md): a reset can write in its own transaction, as a commit does.

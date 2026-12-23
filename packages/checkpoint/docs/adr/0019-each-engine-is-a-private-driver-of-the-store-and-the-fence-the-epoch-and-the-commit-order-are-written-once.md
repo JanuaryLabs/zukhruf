@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #9064). Proposed earlier that day; the build keyed the drivers by the name of the engine (point 1).
 
+Amended 2026-12-23 (elt #9700): the claim of Postgres and of SQL Server takes the shared lock of its stream first, and their `reset` takes it exclusive ([ADR 0023](./0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md)).
+
 Amended 2026-12-17 (#9096): `@zukhruf/sql/sqlserver` now loads mssql only at its first connection, so the SQL Server driver imports `quoteIdentifier` from it; the driver-local copy `bracketed` and its ledger row are gone.
 
 Decision-makers: the session a9043e99, from root ADR 0016, point 4 ("The SQL that differs is in one driver for each engine inside the package, picked by the database's engine").

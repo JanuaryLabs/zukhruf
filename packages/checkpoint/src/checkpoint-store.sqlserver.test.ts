@@ -15,6 +15,7 @@ import {
   ConsumerGroup,
   CorruptCheckpointError,
 } from './index.ts';
+import { checkpointStoreResetLockContract } from './testing/contract/checkpoint-store-reset-lock.ts';
 import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
 import { position, text } from './testing/formats.ts';
@@ -63,7 +64,7 @@ checkpointStoreContract({
   },
 });
 
-checkpointStoreWriteContract({
+const outputSubject = {
   name: 'CheckpointStore over SQL Server',
   open: async () => {
     const database = await connected();
@@ -86,11 +87,27 @@ checkpointStoreWriteContract({
       store: new CheckpointStore(
         new SqlServerDatabase(database.source, { schema: 'dbo' }),
       ),
-      write: (row) => (transaction) => insert(transaction, row),
-      failingWrite: (row, error) => async (transaction) => {
-        await insert(transaction, row);
-        throw error;
-      },
+      write: (row: string) => (transaction: SqlServerDatabaseTransaction) =>
+        insert(transaction, row),
+      failingWrite:
+        (row: string, error: Error) =>
+        async (transaction: SqlServerDatabaseTransaction) => {
+          await insert(transaction, row);
+          throw error;
+        },
+      clear:
+        (during: () => Promise<void>) =>
+        async (transaction: SqlServerDatabaseTransaction) => {
+          await during();
+          await transaction.queryable.query('DELETE FROM dbo.output', {});
+        },
+      waiting: async () =>
+        (
+          await database.source.query(
+            "SELECT 1 AS waits FROM sys.dm_tran_locks WHERE resource_database_id = DB_ID() AND request_status = 'WAIT'",
+            {},
+          )
+        ).length,
       outputs: async () =>
         (
           await database.source.query(
@@ -111,9 +128,37 @@ checkpointStoreWriteContract({
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },
-});
+};
+
+checkpointStoreWriteContract(outputSubject);
+
+checkpointStoreResetLockContract(outputSubject);
 
 const inbox = { stream: 'messages', partition: 'inbox' };
+
+test('a signal that aborts while the write of a reset runs rejects the reset with its reason, and the live owner still commits', async () => {
+  await using database = await connected();
+  const group = new ConsumerGroup(
+    'copy',
+    new CheckpointStore(
+      new SqlServerDatabase(database.source, { schema: 'dbo' }),
+    ),
+  );
+  const owner = await group.claim(inbox, position);
+  await owner.commit(1);
+  const reason = new Error('the host stops');
+  const controller = new AbortController();
+
+  await assert.rejects(
+    group.reset(inbox, {
+      signal: controller.signal,
+      write: async () => controller.abort(reason),
+    }),
+    (error) => error === reason,
+  );
+
+  assert.deepEqual(await owner.commit(2), { position: 2, checkpointId: 2 });
+});
 
 test('with migrate false, the first claim over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   await using database = await connected();

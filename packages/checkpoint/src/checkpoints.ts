@@ -36,9 +36,9 @@ const drivers: {
 /**
  * The verbs of a store, which only `ConsumerGroup`, `PartitionContext` and
  * `MapState` call (ADR 0018). Each fact of the concept is here once: the
- * provision before the first statement, the fence, the order of a commit, the
- * loop of the pages of a read, and the decoding of a row. The driver of the
- * database's engine runs the SQL (ADR 0019).
+ * provision before the first statement, the fence, the order of a commit and
+ * of a reset, the loop of the pages of a read, and the decoding of a row. The
+ * driver of the database's engine runs the SQL (ADR 0019).
  */
 export class Checkpoints<E extends Engine> {
   readonly #database: Engines[E];
@@ -126,7 +126,7 @@ export class Checkpoints<E extends Engine> {
             driver.save(transaction, key, checkpoint, changes, signal);
           return write === undefined
             ? save()
-            : driver.chain(driver.write(transaction, write), save);
+            : driver.chain(driver.write(transaction, write, signal), save);
         }),
       ),
     );
@@ -156,17 +156,33 @@ export class Checkpoints<E extends Engine> {
   }
 
   /**
-   * Removes the checkpoint and the map states of one partition, or of each
-   * partition of a stream, and raises the epoch of each key it removes.
+   * In one transaction: raises the epoch of each key of one partition, or of
+   * each partition of a stream, and removes its checkpoint and map states;
+   * then runs `write`, also when there was no key (ADR 0023). On SQLite the
+   * whole transaction ends before the call returns.
    */
   async reset(
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
-    options?: Options,
+    options?: Options & { readonly write?: Write<E> },
   ): Promise<void> {
     const signal = options?.signal;
+    const write = options?.write;
+    const driver = this.#driver;
     await this.#run(signal, () =>
-      this.#driver.reset(this.#database, consumerGroup, target, signal),
+      driver.transaction(this.#database, (transaction) => {
+        const removed = driver.reset(
+          transaction,
+          consumerGroup,
+          target,
+          signal,
+        );
+        return write === undefined
+          ? removed
+          : driver.chain(removed, () =>
+              driver.write(transaction, write, signal),
+            );
+      }),
     );
   }
 

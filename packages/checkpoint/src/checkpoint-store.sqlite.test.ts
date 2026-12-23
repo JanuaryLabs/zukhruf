@@ -177,6 +177,30 @@ test('a SQLite write that gives a promise is refused, and the commit writes noth
   assert.deepEqual(await Array.fromAsync(group.list()), []);
 });
 
+test('a SQLite write of a reset that gives a promise is refused, and the reset changes nothing', async () => {
+  await using database = await opened('memory');
+  const { connection } = database;
+  connection.exec('CREATE TABLE output (row TEXT NOT NULL)');
+  const group = new ConsumerGroup('copy', database.store);
+  const owner = await group.claim(inbox, position);
+  await owner.commit(1);
+
+  await assert.rejects(
+    group.reset(inbox, {
+      // @ts-expect-error -- the type refuses an async write; this proves the runtime check for JavaScript callers
+      write: async (transaction) => {
+        transaction.connection
+          .prepare("INSERT INTO output (row) VALUES ('late')")
+          .run();
+      },
+    }),
+    TypeError,
+  );
+
+  assert.equal(count(connection, 'output'), 0);
+  assert.deepEqual(await owner.commit(2), { position: 2, checkpointId: 2 });
+});
+
 test('with migrate false, the first claim over a database with no tables throws SchemaDriftError that names both tables as missing, and makes no table', async () => {
   using connection = open(':memory:');
   const group = new ConsumerGroup(

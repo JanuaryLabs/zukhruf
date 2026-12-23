@@ -28,9 +28,9 @@ export type Page<E extends Engine> = {
 /**
  * The SQL of one engine for each verb of the store (ADR 0019), and how its
  * steps follow one another. Each verb runs on the database that it gets: the
- * store's database, or the transaction of a commit. Rows keep the column names
- * that the store decodes: `epoch`, `checkpoint_id`, `version`, `position`,
- * `key`, `value`, `stream` and `partition`.
+ * store's database, or the transaction of a commit or a reset. Rows keep the
+ * column names that the store decodes: `epoch`, `checkpoint_id`, `version`,
+ * `position`, `key`, `value`, `stream` and `partition`.
  */
 export interface CheckpointDriver<E extends Engine> {
   /** Makes the two tables fit, with rows 'keep' (ADR 0021). */
@@ -50,7 +50,10 @@ export interface CheckpointDriver<E extends Engine> {
     database: Engines[E],
     work: (transaction: Transactions[E]) => Outcome<E, void>,
   ): Outcome<E, void>;
-  /** Raises the epoch of the key in one atomic write; the row has `epoch`. */
+  /**
+   * Raises the epoch of the key in one atomic write; the row has `epoch`. It
+   * waits for a reset of the stream that is open (ADR 0023).
+   */
   claim(
     database: Engines[E],
     key: CheckpointKey,
@@ -83,8 +86,15 @@ export interface CheckpointDriver<E extends Engine> {
     key: CheckpointKey,
     signal: AbortSignal | undefined,
   ): Outcome<E, Row | undefined>;
-  /** Runs the host's write of a commit in the transaction. */
-  write(transaction: Transactions[E], write: Write<E>): Outcome<E, void>;
+  /**
+   * Runs the host's write of a commit or a reset in the transaction. On
+   * Postgres and SQL Server, a signal that aborts meanwhile rolls it back.
+   */
+  write(
+    transaction: Transactions[E],
+    write: Write<E>,
+    signal: AbortSignal | undefined,
+  ): Outcome<E, void>;
   /** Writes the changes and the checkpoint in the transaction (ADR 0015). */
   save(
     transaction: Transactions[E],
@@ -100,9 +110,13 @@ export interface CheckpointDriver<E extends Engine> {
     stream: string | undefined,
     signal: AbortSignal | undefined,
   ): Outcome<E, Page<E>>;
-  /** Raises the epoch of each key it removes, and removes its checkpoint and map states. */
+  /**
+   * In the transaction, as its first step: keeps claims of the stream out to
+   * the end of the transaction (ADR 0023); raises the epoch of each key it
+   * removes, which locks its row, and removes its checkpoint and map states.
+   */
   reset(
-    database: Engines[E],
+    transaction: Transactions[E],
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
     signal: AbortSignal | undefined,

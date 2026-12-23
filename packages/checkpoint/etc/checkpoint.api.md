@@ -78,6 +78,7 @@ export class ConsumerGroup<in out E extends Engine> {
         readonly partition?: string;
     }, options?: {
         readonly signal?: AbortSignal;
+        readonly write?: Write<E>;
     }): Promise<void>;
 }
 

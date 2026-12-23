@@ -7,7 +7,7 @@ import type {
   StreamPartition,
 } from './checkpoint.ts';
 import type { Checkpoints } from './checkpoints.ts';
-import type { Engine } from './engines.ts';
+import type { Engine, Write } from './engines.ts';
 import { IncompatibleCheckpointError } from './errors.ts';
 import { PartitionContext } from './partition-context.ts';
 
@@ -68,11 +68,13 @@ export class ConsumerGroup<in out E extends Engine> {
 
   /**
    * Removes the checkpoint and the map states of one partition, or of each
-   * partition of a stream, and fences their live owners (ADR 0009).
+   * partition of a stream, and fences their live owners (ADR 0009). With
+   * `write`, the store runs it in the same transaction, after it raises the
+   * epochs, also when there is no checkpoint to remove (ADR 0023).
    */
   async reset(
     target: { readonly stream: string; readonly partition?: string },
-    options?: { readonly signal?: AbortSignal },
+    options?: { readonly signal?: AbortSignal; readonly write?: Write<E> },
   ): Promise<void> {
     options?.signal?.throwIfAborted();
     await this.#checkpoints.reset(this.name, target, options);

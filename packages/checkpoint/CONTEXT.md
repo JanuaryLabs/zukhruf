@@ -73,12 +73,16 @@ The act that saves the position, the changes of each map state and the next chec
 _Avoid_: Flush, update, checkpoint (as a verb)
 
 **Write**:
-The output of the reader that a commit runs in its own transaction, after it checks the epoch, with the database of that transaction (a `…DatabaseTransaction`, database ADR 0004). Thus the output and the checkpoint commit together. A SQLite write is synchronous and returns `undefined`; a Postgres or SQL Server write is async.
+The output of the reader that a commit runs in its own transaction, after it checks the epoch, with the database of that transaction (a `…DatabaseTransaction`, database ADR 0004). Thus the output and the checkpoint commit together. A reset runs a write in its transaction too, after it raises the epochs. A SQLite write is synchronous and returns `undefined`; a Postgres or SQL Server write is async.
 _Avoid_: Callback, hook, sink
 
 **Reset**:
-The removal of the checkpoint and the state of a partition, or of each partition of a stream. A reset fences the live owner first. Kafka Connect: "reset".
+The removal of the checkpoint and the state of a partition, or of each partition of a stream. A reset fences the live owner first, and it can run a write in the same transaction, such as one that empties the output. Kafka Connect: "reset".
 _Avoid_: Clear (a map state clears its keys), delete, erase
+
+**Stream lock**:
+The lock of one stream of a consumer group on Postgres and SQL Server. A reset holds it alone, and claims share it, so a claim that comes during a reset waits for its end.
+_Avoid_: Partition lock, lease, mutex
 
 ### The parts
 

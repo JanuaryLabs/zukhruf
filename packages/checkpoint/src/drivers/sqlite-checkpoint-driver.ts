@@ -31,10 +31,10 @@ const declaration = {
 
 /**
  * The SQL of SQLite (ADR 0019). node:sqlite is synchronous, so each verb runs
- * to its end before it returns, and a commit, its write included, runs in one
- * synchronous transaction that no other code on the connection can enter
- * (ADR 0020). A row is keyed by its names as text: SQLite has no limit of an
- * index key.
+ * to its end before it returns, and a commit or a reset, its write included,
+ * runs in one synchronous transaction that no other code on the connection can
+ * enter (ADRs 0020 and 0023). A row is keyed by its names as text: SQLite has
+ * no limit of an index key.
  */
 export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
   provision(database: SqliteDatabase, signal: AbortSignal | undefined): void {
@@ -138,13 +138,13 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
   /**
    * The write returns undefined: the awaited part of an async write would run
    * after the transaction, so a write that gives anything else is refused, and
-   * the commit rolls back.
+   * the commit or the reset rolls back.
    */
   write(transaction: SqliteDatabaseTransaction, write: Write<'sqlite'>): void {
     const written: unknown = write(transaction);
     if (written !== undefined)
       throw new TypeError(
-        'The write of a SQLite commit runs synchronously in its transaction, as node:sqlite does: it must return undefined, not a promise.',
+        'The write of a SQLite commit or reset runs synchronously in its transaction, as node:sqlite does: it must return undefined, not a promise.',
       );
   }
 
@@ -227,24 +227,23 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
   }
 
   reset(
-    database: SqliteDatabase,
+    transaction: SqliteDatabaseTransaction,
     consumerGroup: string,
     target: { readonly stream: string; readonly partition?: string },
   ): void {
+    const { connection } = transaction;
     const partition = target.partition ?? null;
-    database.transaction(({ connection }) => {
-      connection
-        .prepare(
-          `UPDATE zukhruf_checkpoints SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
-             WHERE consumer_group = ? AND stream = ? AND (? IS NULL OR partition = ?)`,
-        )
-        .run(consumerGroup, target.stream, partition, partition);
-      connection
-        .prepare(
-          `DELETE FROM zukhruf_checkpoint_states
-             WHERE consumer_group = ? AND stream = ? AND (? IS NULL OR partition = ?)`,
-        )
-        .run(consumerGroup, target.stream, partition, partition);
-    });
+    connection
+      .prepare(
+        `UPDATE zukhruf_checkpoints SET epoch = epoch + 1, checkpoint_id = NULL, version = NULL, position = NULL
+         WHERE consumer_group = ? AND stream = ? AND (? IS NULL OR partition = ?)`,
+      )
+      .run(consumerGroup, target.stream, partition, partition);
+    connection
+      .prepare(
+        `DELETE FROM zukhruf_checkpoint_states
+         WHERE consumer_group = ? AND stream = ? AND (? IS NULL OR partition = ?)`,
+      )
+      .run(consumerGroup, target.stream, partition, partition);
   }
 }
