@@ -11,6 +11,7 @@ import noGrabBagPackage from './no-grab-bag-package.ts';
 import noOtherTestRunner from './no-other-test-runner.ts';
 import noRootScript from './no-root-script.ts';
 import noTruncatedDescription from './no-truncated-description.ts';
+import noTypescriptRunner from './no-typescript-runner.ts';
 import nxFamilyPinned from './nx-family-pinned.ts';
 import requireRepositoryDirectory from './require-repository-directory.ts';
 
@@ -28,7 +29,8 @@ const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
  * `prepare`. A `workspaces` glob has no `**`. A workspace package is named
  * for the one concept it holds, never core, shared, utils or another
  * grab-bag. No manifest installs a test runner other than node:test and
- * Vitest.
+ * Vitest, or a runner of TypeScript source, which Node's type stripping
+ * replaces.
  */
 const plugin = {
   meta: {
@@ -42,6 +44,7 @@ const plugin = {
     'no-other-test-runner': noOtherTestRunner,
     'no-root-script': noRootScript,
     'no-truncated-description': noTruncatedDescription,
+    'no-typescript-runner': noTypescriptRunner,
     'nx-family-pinned': nxFamilyPinned,
     'require-repository-directory': requireRepositoryDirectory,
   },
@@ -64,6 +67,7 @@ configs['recommended'] = [
       'manifest/no-other-test-runner': 'error',
       'manifest/no-root-script': 'error',
       'manifest/no-truncated-description': 'error',
+      'manifest/no-typescript-runner': 'error',
       'manifest/nx-family-pinned': 'error',
       'manifest/require-repository-directory': 'error',
       // npm provenance refuses a publish whose repository.url does not match

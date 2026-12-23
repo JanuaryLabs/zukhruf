@@ -9,11 +9,13 @@ import type { Namespace } from '../presets.ts';
 import cryptoHash from './crypto-hash.ts';
 import parseArgs from './parse-args.ts';
 import timersPromisesSetImmediate from './timers-promises-set-immediate.ts';
+import typeStripping from './type-stripping.ts';
 
 const rules = {
   'crypto-hash': cryptoHash,
   'parse-args': parseArgs,
   'timers-promises-set-immediate': timersPromisesSetImmediate,
+  'type-stripping': typeStripping,
 };
 
 const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
@@ -44,6 +46,7 @@ configs['recommended'] = defineConfig(
       'modern-node/crypto-hash': 'error',
       'modern-node/parse-args': 'error',
       'modern-node/timers-promises-set-immediate': 'error',
+      'modern-node/type-stripping': 'error',
       // The fixer changes a.concat(b) to [...a, b]. When b is an array, the
       // result changes and no error occurs.
       'e18e/prefer-spread-syntax': 'off',

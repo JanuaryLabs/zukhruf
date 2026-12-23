@@ -79,6 +79,10 @@ On 2026-11-24 the rule gave 35 hits in 12,733 files of 24 repos, in 7 repos. A r
 
 The rule reports only the form with no value. The one form with a value in these repos is a marker in a `Promise.race`, which `zukhruf/no-timer-race` reads. In a file that also calls the global `setImmediate`, the fix would capture those calls, so the rule reports with no fix. When the fix adds the import, one fix replaces every site of the file: a site that stays would call the promise form with `resolve` as its value, and never resolve.
 
+### `modern-node/type-stripping`
+
+An interpreter line that starts tsx or another TypeScript runner is reported (#9834, Ezz 2026-12-24: "no tsx. we use latest of node"). Node 26 strips types itself, and each repo compiles with `erasableSyntaxOnly`. No rule of unicorn, `@e18e/eslint-plugin` (module-replacements lists no runner) or eslint-plugin-n reports it. Measured on 13 repos (zukhruf, elt, semantic-layer and January/*): 5 interpreter lines, all real (semantic-layer's server.ts and codex's 3 samples), and no hit on the other 39 interpreter lines.
+
 ### Candidates for own rules
 
 A prototype of each candidate ran on 11,782 files in 24 repos, with a control for each. No candidate is built. A rule must have a rewrite that keeps the behavior, at most 1 hit in 10 on good code, and a replacement that no other rule of this package reports. Each candidate fails at least one of these conditions.
