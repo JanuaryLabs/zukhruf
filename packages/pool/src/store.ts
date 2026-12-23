@@ -7,7 +7,7 @@ import {
   type WallClock,
   isAttachable,
 } from '@zukhruf/async';
-import { assertLocalDirectory } from '@zukhruf/fs';
+import { PresenceGroup, assertLocalDirectory } from '@zukhruf/fs';
 import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
 import { SqliteJobQueueThread } from '@zukhruf/sqlite-queue/thread';
@@ -68,8 +68,11 @@ type Phase =
  * ended goes back about a second later (ADR 0017).
  */
 export class Store<Input, Output> implements AsyncDisposable {
-  /** The path of the SQLite file of the store. */
-  readonly path: string;
+  /**
+   * The callers that run, in the folder `<store>.callers`. The name of each is
+   * the last part of the address of its pipe, which each of its jobs carries.
+   */
+  readonly callers: PresenceGroup;
   /** The queue, which answers its calls once `start` resolved. */
   readonly queue: SqliteJobQueueThread;
   readonly #notifications: NotificationsThread;
@@ -89,7 +92,7 @@ export class Store<Input, Output> implements AsyncDisposable {
     kind: WorkerKind<Input, Output>,
     channel: string,
   ) {
-    this.path = file.path;
+    this.callers = new PresenceGroup(`${file.path}.callers`);
     this.#folder = file.folder;
     this.#kind = kind;
     this.#channel = channel;

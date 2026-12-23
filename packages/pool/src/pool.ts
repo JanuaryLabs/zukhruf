@@ -1,10 +1,10 @@
 import { hash, randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
+import { basename } from 'node:path';
 
 import { Cond, Future, WaitGroup, type WallClock, delay } from '@zukhruf/async';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
 
-import { type CallerPresence, CallerPresenceFile } from './caller-presence.ts';
 import {
   DisposedError,
   JobCancelledError,
@@ -264,10 +264,10 @@ export class Pool<Input, Output> implements AsyncDisposable {
     const endpoint = new PipeEndpoint(randomUUID(), { prefix: 'zukhruf-pool' });
     // The presence comes before the address goes into any job, so an owner
     // whose connect is refused can tell a busy caller from a gone one (#5424).
-    const presence = await new CallerPresenceFile(
-      this.#store.path,
-      endpoint.address.path,
-    ).take(this.#clock);
+    const presence = await this.#store.callers.join(
+      basename(endpoint.address.path),
+      { clock: this.#clock },
+    );
     const server = await endpoint
       .listen((socket) => {
         socket.unref();
@@ -283,7 +283,7 @@ export class Pool<Input, Output> implements AsyncDisposable {
         socket.once('close', () => this.#owners.delete(socket));
       })
       .catch(async (error: unknown) => {
-        await presence.end();
+        await presence[Symbol.asyncDispose]();
         throw error;
       });
     return { server: server.unref(), presence };
@@ -439,7 +439,7 @@ export class Pool<Input, Output> implements AsyncDisposable {
         const [pipe] = await Promise.allSettled([callers.pipe.wait()]);
         if (pipe.status === 'fulfilled') {
           await pipe.value.server.close();
-          await pipe.value.presence.end();
+          await pipe.value.presence[Symbol.asyncDispose]();
         }
       }
       await this.#store[Symbol.asyncDispose]();
@@ -450,7 +450,7 @@ export class Pool<Input, Output> implements AsyncDisposable {
 /** The pipe of a Pool's runs, and the presence that tells the owners of it. */
 interface CallerPipe {
   readonly server: PipeServer;
-  readonly presence: CallerPresence;
+  readonly presence: AsyncDisposable;
 }
 
 /**

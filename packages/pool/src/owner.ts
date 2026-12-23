@@ -1,11 +1,11 @@
 import type { Socket } from 'node:net';
+import { basename } from 'node:path';
 
 import { Cond, Future, type WallClock, delay } from '@zukhruf/async';
 import type { LeaderSelectorListener, Term } from '@zukhruf/election';
 import { isErrno } from '@zukhruf/fs';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
 
-import { CallerPresenceFile } from './caller-presence.ts';
 import { WorkerUnavailableError, failureFromError } from './errors.ts';
 import type { Eviction } from './eviction.ts';
 import type { PoolStats } from './pool-stats.ts';
@@ -271,7 +271,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
           if (!(error instanceof NoServerError)) throw error;
           if (!this.#mayLive(caller, error)) {
             // The caller is gone before its job starts: the job never runs.
-            await this.#forget(caller);
+            await this.#forgetGoneCallers();
             await this.#store.queue.cancel(this.#kind.queue, job.id);
             return;
           }
@@ -298,7 +298,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
       ]);
       ended.abort(outcome);
       if ('left' in outcome) {
-        await this.#forget(caller!);
+        await this.#forgetGoneCallers();
         await this.#store.queue.cancel(this.#kind.queue, job.id);
       }
       // A settle that affects no row finds the job under another claim: the
@@ -343,7 +343,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   #mayLive(caller: string, error: NoServerError): boolean {
     if (process.platform === 'linux' || !isErrno(error.cause, 'ECONNREFUSED'))
       return false;
-    return new CallerPresenceFile(this.#store.path, caller).lives();
+    return this.#store.callers.has(basename(caller));
   }
 
   // A caller that lives but refused the connect has no connection whose
@@ -354,19 +354,17 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
   ): Promise<Outcome<Output>> {
     for (;;) {
       await delay(TOUCH_INTERVAL, { clock: this.#clock, signal: ended });
-      if (!new CallerPresenceFile(this.#store.path, caller).lives())
-        return { left: true };
+      if (!this.#store.callers.has(basename(caller))) return { left: true };
     }
   }
 
-  // Deletes the presence file of a caller that is gone. A caller that lives
-  // keeps it, and a removal that fails leaves it for the next owner that
-  // finds the caller gone.
-  async #forget(caller: string): Promise<void> {
+  // Deletes the presence file of each caller that is gone, before the store
+  // cancels its jobs: a caller with no file is as gone as one whose lock is
+  // free. A caller that lives keeps its file, and a removal that fails leaves
+  // the file for the next owner that finds a caller gone.
+  async #forgetGoneCallers(): Promise<void> {
     try {
-      await new CallerPresenceFile(this.#store.path, caller).removeIfEnded(
-        this.#clock,
-      );
+      await this.#store.callers.sweep({ clock: this.#clock });
     } catch (error) {
       process.emitWarning(
         new PoolWarning(error, {
