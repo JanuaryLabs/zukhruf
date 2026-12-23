@@ -68,6 +68,7 @@ export const manifest: {
         'no-other-test-runner': Rule.RuleModule;
         'no-root-script': Rule.RuleModule;
         'no-truncated-description': Rule.RuleModule;
+        'no-typescript-runner': Rule.RuleModule;
         'nx-family-pinned': Rule.RuleModule;
         'require-repository-directory': Rule.RuleModule;
     };

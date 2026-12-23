@@ -18,6 +18,7 @@ const plugin: {
         'crypto-hash': Rule.RuleModule;
         'parse-args': Rule.RuleModule;
         'timers-promises-set-immediate': Rule.RuleModule;
+        'type-stripping': Rule.RuleModule;
     };
     configs: Record<string, Linter.Config<RulesConfig>[]>;
 };
