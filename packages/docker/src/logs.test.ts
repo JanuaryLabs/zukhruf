@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
-import { Docker } from './index.ts';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
+
+import { type Container, ContainerNotFoundError, Docker } from './index.ts';
 import {
   IMAGE,
   TEST_LABEL,
@@ -9,6 +12,7 @@ import {
   heldRun,
   removeLabeled,
 } from './testing/engine.ts';
+import { fakeEngine } from './testing/fake-engine.ts';
 
 /** A container of alpine:3 with the label of this test run that runs `script` and exits. */
 async function startScript(
@@ -26,6 +30,66 @@ async function startScript(
   await container.start();
   return container;
 }
+
+describe('the logs of a container that the engine is removing', () => {
+  void test.each(
+    [
+      ['logs()', (container: Container) => container.logs()],
+      [
+        'followLogs()',
+        async (container: Container) => {
+          for await (const _chunk of container.followLogs());
+        },
+      ],
+    ] as const,
+    ([name, read]) =>
+      test(`${name} rejects with ContainerNotFoundError, as it does after the removal`, async () => {
+        // Arrange: between the exit of a container with AutoRemove and its
+        // removal, the engine finds the container and refuses its logs.
+        await using scratch = await new TemporaryFiles().directory(
+          'docker-test-',
+        );
+        await using engine = await fakeEngine({
+          directory: scratch.path,
+          apiVersion: '1.51',
+          answer: ({ url }, response) => {
+            const isLogs =
+              url?.startsWith('/v1.51/containers/c1/logs') === true;
+            response.writeHead(isLogs ? 409 : 200, {
+              'Content-Type': 'application/json',
+            });
+            response.end(
+              JSON.stringify(
+                isLogs
+                  ? {
+                      message:
+                        'can not get logs from container which is dead or marked for removal',
+                    }
+                  : { Id: 'c1', State: { Status: 'removing' } },
+              ),
+            );
+          },
+        });
+        await using docker = await Docker.connect({
+          clock: globalThis,
+          host: engine.host,
+        });
+        const container = await docker.containers.find('c1');
+        assert.ok(container);
+
+        // Act
+        const reading = read(container);
+
+        // Assert
+        await assert.rejects(reading, (error: unknown) => {
+          assert.ok(error instanceof ContainerNotFoundError, String(error));
+          assert.equal(error.container, 'c1');
+          assert.equal(error.status, 409);
+          return true;
+        });
+      }),
+  );
+});
 
 describe('container.logs()', () => {
   test('logs() gives stdout, stderr and output in the order of the engine, and takes tail, since and timestamps', async (t) => {

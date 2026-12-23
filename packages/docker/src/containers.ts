@@ -678,7 +678,9 @@ export class Container {
         signal: request.signal,
         ref: request.ref,
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (error instanceof DockerEngineError && error.status === 409)
+          throw await this.#removedOr(error, request);
         throw notFoundOr(this.id, error, method, path);
       });
     yield* outputChunks(response, tty);
@@ -1131,7 +1133,7 @@ export class Container {
   }
 
   /**
-   * A 409 of a start: a ContainerNotFoundError when an inspect finds the
+   * A 409 of a start or of the logs: a ContainerNotFoundError when an inspect finds the
    * container gone, 'removing' or 'dead'; the error as it is otherwise, for
    * example for a paused container. The engine marks the container dead
    * during a removal and clears 'removing' at its end, so an inspect that
