@@ -584,6 +584,8 @@ describe('a name', () => {
       assert.ok(call.reason instanceof NameTakenError);
       assert.equal(call.reason.takenName, scene.name);
       assert.equal(call.reason.container, stranger.id);
+      // Another package gives this error for a name that no lease has.
+      assert.match(call.reason.message, /belongs to something else/);
     }
     await left(scene, [stranger.id], t.signal);
   });

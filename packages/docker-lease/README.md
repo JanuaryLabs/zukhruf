@@ -186,7 +186,7 @@ export class DockerLease implements Lease, AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-/** The name belongs to a container that is no lease, so no wait frees it. */
+/** The name belongs to a container of something else, so no wait frees it. */
 export class NameTakenError extends Error {
   readonly takenName: string;
   readonly container: string;
