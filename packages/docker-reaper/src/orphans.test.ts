@@ -411,6 +411,53 @@ describe('the reaper of another owner', () => {
   );
 
   test(
+    'removes a volume of a dead owner while the list of images gets no answer, and the image of another one after the answer',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      // This engine has no socket at the usual path, so each reaper gets the relay.
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      const id = endedOwner();
+      const source = await own.docker.containers.create({
+        Image: IMAGE,
+        Labels: { [OWNER_LABEL]: id },
+      });
+      await source.commit();
+      await source.remove();
+      await own.docker.volumes.create({
+        Labels: { [OWNER_LABEL]: endedOwner() },
+      });
+      const mine = new DockerOwner({ docker, images: IMAGES });
+      await mine.labels();
+      using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
+      relay.keepBack('/images/json');
+
+      // Act
+      await mine[Symbol.asyncDispose]();
+      await relay.seen;
+      while ((await own.docker.volumes.list()).length > 0)
+        t.signal.throwIfAborted();
+      const before = reapers.count('create');
+      relay.pass();
+
+      // Assert
+      await reapers.until('destroy', 1, t.signal);
+      await left(own, 0, t.signal);
+      assert.equal(before, 0);
+      assert.equal(reapers.count('create'), 1);
+      const filters = { label: [OWNER_LABEL] };
+      assert.deepEqual(await own.docker.images.list({ filters }), []);
+    },
+  );
+
+  test(
     'leaves what the engine gives no answer about, and removes an orphan beside it',
     { skip: skipOwnEngine },
     async (t) => {

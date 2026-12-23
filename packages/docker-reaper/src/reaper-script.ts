@@ -60,6 +60,19 @@ insist() (
   wait
 )
 
+# Writes "<owner> <image>" for the images of all owners to /images. A list of
+# images costs the engine ten times one of containers, so a reaper has one, for
+# its own work and for the look for orphans. Only this list cannot write a label.
+list_images() {
+  images=$(docker image ls --quiet --no-trunc --filter label=${OWNER_LABEL}) || return
+  : > /images.new
+  [ -z "$images" ] || docker image inspect --format '{{index .Config.Labels "${OWNER_LABEL}"}} {{.Id}}' $images > /images.new || return
+  mv /images.new /images
+}
+
+# images_of <owner>
+images_of() { sed -n "s/^$1 //p" /images; }
+
 # owned <kind>
 owned() {
   case $1 in
@@ -69,6 +82,7 @@ owned() {
     step) docker volume ls --filter "label=${STEP_LABEL}=$OWNER" --filter label=${STEP_CONTAINER_LABEL} --format '{{.Label "${STEP_CONTAINER_LABEL}"}}'; return ;;
     # The steps that remove a folder.
     folder) docker volume ls --quiet --filter "label=${STEP_LABEL}=$OWNER" --filter label=${STEP_FOLDER_LABEL}; return ;;
+    image) list_images && images_of "$OWNER"; return ;;
     *) set -- "$1" ls --no-trunc ;;
   esac
   docker "$@" --quiet --filter "label=${OWNER_LABEL}=$OWNER"
@@ -155,22 +169,25 @@ sweep() (
   insist list/container look container remove container id --force --volumes &
   insist list/network look network remove network network --force &
   insist list/volume look volume remove volume volume &
-  insist list/image look image remove image ancestor --force &
   insist list/step look step undo &
   insist list/folder look folder folder &
   wait
 )
 
-# Each owner that an object names, or a reaper that ended or never started. One
-# that runs works, and one that removes itself left nothing.
+# Each owner that an object other than an image names, or a reaper that ended or
+# never started. One that runs works, and one that removes itself left nothing.
 owners() {
   docker container ls --all --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker network ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker volume ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
   docker volume ls --filter label=${STEP_LABEL} --format '{{.Label "${STEP_LABEL}"}}'
-  # Only the list of images cannot write a label.
-  docker image ls --quiet --no-trunc --filter label=${OWNER_LABEL} | xargs -r docker image inspect --format '{{index .Config.Labels "${OWNER_LABEL}"}}'
   docker container ls --all --filter status=created --filter status=exited --filter label=${REAPER_LABEL} --format '{{.Label "${REAPER_LABEL}"}}'
+}
+
+# has_image <owner>
+# Whether one of its images is still there, also when others are gone.
+has_image() {
+  images=$(images_of "$1") && [ -n "$images" ] && [ -n "$(docker image inspect --format '{{.Id}}' $images)" ]
 }
 
 # start_reaper <owner>
@@ -182,7 +199,7 @@ start_reaper() (
   reapers=$(docker container ls --quiet --filter "label=${REAPER_LABEL}=$1" --filter status=running --filter status=restarting) && [ -z "$reapers" ] || exit
   # A reaper that ended since the list was made left nothing. One more for its
   # owner would be found by the others in the same way, and so on without an end.
-  owners | grep -qxF "$1" || exit
+  owners | grep -qxF "$1" || has_image "$1" || exit
   # Without force, so that it fails for a reaper that started since the look.
   docker container ls --all --quiet --filter "label=${REAPER_LABEL}=$1" | xargs -r docker container rm --volumes || exit
   # The name lets only one of two reapers succeed that come here at once. The
@@ -211,16 +228,20 @@ unstarted() {
   done
 }
 
-# What other owners left. A later reaper takes what stays.
-orphans() {
-  unnamed &
-  unstarted &
-  # The CLI writes an empty line for an inspect that fails.
-  # Beside each other, so that no answer about one owner holds back only that one.
-  owners | sort -u | {
+# Reads owners. Beside each other, so that no answer about one owner holds back
+# only that one.
+start_reapers() {
+  sort -u | {
     while read -r id; do [ -z "$id" ] || start_reaper "$id" & done
     wait
   }
+}
+
+# What other owners left, but for their images. A later reaper takes what stays.
+orphans() {
+  unnamed &
+  unstarted &
+  owners | start_reapers
   wait
 }
 
@@ -260,13 +281,20 @@ exec 4>&1
   second=$!
   orphans > /dev/null 2>&1 &
   orphans=$!
+  # As late as the second look, because there is only one list.
+  { sleep 2; insist list/image look image remove image ancestor --force; } &
+  images=$!
   sweep
   sleep 2
   sweep
   wait "$second"
+  wait "$images"
+  cut -d ' ' -f 1 /images | start_reapers > /dev/null 2>&1 &
+  others=$!
   # An engine that gives no answer about an orphan would else keep each reaper.
-  { sleep 10; kill "$orphans"; } 2> /dev/null &
+  { sleep 10; kill "$orphans" "$others"; } 2> /dev/null &
   wait "$orphans"
+  wait "$others"
   insist "container/$self" docker container rm --force --volumes "$self"
 } &
 while next_event; do

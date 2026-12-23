@@ -379,6 +379,43 @@ describe('the reaper of an owner', () => {
   );
 
   test(
+    'asks the engine for its images once, and removes the one of its owner',
+    { skip: skipOwnEngine },
+    async (t) => {
+      // Arrange
+      await using scene = await engine(t.signal);
+      await using scratch = await new TemporaryFiles().directory(
+        'docker-reaper-',
+      );
+      const directory = join(scratch.path, 'engine');
+      await using own = await engineOfItsOwn(scene, { directory }, t.signal);
+      // This engine has no socket at the usual path, so the reaper gets the relay too.
+      await using relay = await relayTo(own.docker.host, directory);
+      await using docker = await relay.connect();
+      const mine = new DockerOwner({ docker, images: IMAGES });
+      const Labels = await mine.labels();
+      const container = await own.docker.containers.create({
+        Image: IMAGE,
+        Labels,
+      });
+      await container.commit();
+      const filters = { label: [OWNER_LABEL] };
+      assert.equal((await own.docker.images.list({ filters })).length, 1);
+      // Holds nothing back, so that the relay only counts the lists.
+      relay.pass();
+      relay.keepBack('/images/json');
+
+      // Act
+      await mine[Symbol.asyncDispose]();
+      await left(own, 0, t.signal);
+
+      // Assert
+      assert.equal(relay.kept(), 1);
+      assert.deepEqual(await own.docker.images.list({ filters }), []);
+    },
+  );
+
+  test(
     'does not keep a process running that disposed nothing, while the engine answers no removal',
     { skip },
     async (t) => {
