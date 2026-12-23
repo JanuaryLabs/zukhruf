@@ -6,6 +6,7 @@ import {
 } from '@typescript-eslint/utils';
 import * as ts from 'typescript';
 
+import { propertyName } from '../authoring/ast.ts';
 import { eslintRule } from '../authoring/rule-module.ts';
 import { isRecord } from '../unknown-values.ts';
 import { DECLARATIONS, isTestCase } from './declarations.ts';
@@ -190,12 +191,6 @@ function isReference(identifier: TSESTree.Identifier): boolean {
   );
 }
 
-function propertyName(node: Node): string | undefined {
-  return node.type === 'MemberExpression' && node.property.type === 'Identifier'
-    ? node.property.name
-    : undefined;
-}
-
 /** `assert.equal(…)`, `expect(…)`, `assertValid(…)` or `t.assert.equal(…)`. */
 function isAssertion(call: Call): boolean {
   if (call.type !== 'CallExpression') return false;
@@ -205,6 +200,7 @@ function isAssertion(call: Call): boolean {
     ASSERTS.has(root) ||
     /^(assert|expect)[A-Z]/.test(root) ||
     (callee.type === 'MemberExpression' &&
+      callee.object.type === 'MemberExpression' &&
       propertyName(callee.object) === 'assert')
   );
 }
@@ -212,11 +208,11 @@ function isAssertion(call: Call): boolean {
 /** A call that declares a test or a suite, also a `t.test(…)` subtest: such a loop is prefer-each's. */
 function declares(call: Call): boolean {
   if (call.type !== 'CallExpression') return false;
-  const name = propertyName(call.callee);
+  const { callee } = call;
+  const name =
+    callee.type === 'MemberExpression' ? propertyName(callee) : undefined;
   return (
-    DECLARATIONS.has(rootOf(call.callee) ?? '') ||
-    name === 'test' ||
-    name === 'it'
+    DECLARATIONS.has(rootOf(callee) ?? '') || name === 'test' || name === 'it'
   );
 }
 

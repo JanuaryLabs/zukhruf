@@ -1,9 +1,12 @@
 import type { Rule, Scope } from 'eslint';
 
-import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
-
-const parentOf = (node: unknown) =>
-  isAstNode(node) ? node['parent'] : undefined;
+import {
+  type AstNode,
+  isAstNode,
+  isType,
+  parentOf,
+  propertyName,
+} from '../authoring/ast.ts';
 
 /**
  * The calls that the references to `variable` make: `setupServer()`, or
@@ -11,15 +14,14 @@ const parentOf = (node: unknown) =>
  */
 function callsOf(variable: Scope.Variable, member?: string): Rule.Node[] {
   return variable.references.flatMap(({ identifier }) => {
-    const access = parentOf(identifier);
-    const callee =
-      member === undefined
-        ? identifier
-        : isType(access, 'MemberExpression') &&
-            access['computed'] === false &&
-            identifierName(access['property']) === member
-          ? access
-          : undefined;
+    if (!isAstNode(identifier)) return [];
+    let callee: AstNode = identifier;
+    if (member !== undefined) {
+      const access = parentOf(identifier);
+      if (!isType(access, 'MemberExpression')) return [];
+      if (propertyName(access) !== member) return [];
+      callee = access;
+    }
     const call = parentOf(callee);
     return isType(call, 'CallExpression') && call['callee'] === callee
       ? [call]

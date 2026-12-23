@@ -171,6 +171,31 @@ void test.each(
         `});`,
       ],
     },
+    {
+      name: "each input whose only assertion is a call of t['assert']",
+      line: 3,
+      code: [
+        `import { parse } from './parse.ts';`,
+        `test('parses', (t) => {`,
+        `  for (const input of ['a', 'b']) {`,
+        `    t['assert'].equal(parse(input), input);`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      name: 'each input beside a call of the member that a variable named test selects',
+      line: 3,
+      code: [
+        `import { parse } from './parse.ts';`,
+        `test('parses', () => {`,
+        `  for (const input of ['a', 'b']) {`,
+        `    counters[test](input);`,
+        `    assert.equal(parse(input), input);`,
+        `  }`,
+        `});`,
+      ],
+    },
   ],
   ({ name, line, code }) =>
     test(`no-tabular-test reports ${name}`, () => {
@@ -329,6 +354,28 @@ void test.each(
         `test('parse', async (t) => {`,
         `  for (const input of ['a', 'b']) {`,
         `    await t.test(input, () => assert.ok(parse(input)));`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      name: "a loop that declares subtests through t['test']",
+      code: [
+        `import { parse } from './parse.ts';`,
+        `test('parse', async (t) => {`,
+        `  for (const input of ['a', 'b']) {`,
+        `    await t['test'](input, () => assert.ok(parse(input)));`,
+        `  }`,
+        `});`,
+      ],
+    },
+    {
+      name: 'a loop without an assertion that calls the member a variable named assert selects',
+      code: [
+        `import { parse } from './parse.ts';`,
+        `test('parses', () => {`,
+        `  for (const input of ['a', 'b']) {`,
+        `    handlers[assert].add(parse(input));`,
         `  }`,
         `});`,
       ],

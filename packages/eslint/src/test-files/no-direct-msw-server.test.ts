@@ -30,6 +30,7 @@ test('no-direct-msw-server', () => {
       `import { setupServer } from 'msw/node';\nconst server = setupServer();`,
       `import { setupServer as setup } from 'msw/node';\nconst server = setup(...handlers);`,
       `import * as node from 'msw/node';\nconst server = node.setupServer();`,
+      `import * as node from 'msw/node';\nconst server = node['setupServer']();`,
     ].map((code) => ({ code, errors: [{ messageId: 'direct' }] })),
   });
 });

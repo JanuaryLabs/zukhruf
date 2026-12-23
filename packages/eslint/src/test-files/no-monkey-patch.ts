@@ -74,12 +74,12 @@ const SETTERS = new Set([
 /** The calls that name the one member they write in their second argument. */
 const ONE_MEMBER = new Set([...SETTERS, 'Reflect.deleteProperty']);
 
-/** The name of a member: an identifier, or a string or number literal. */
-function memberName(key: unknown, computed: boolean): string | undefined {
-  if (!computed) return identifierName(key);
-  return isType(key, 'Literal') &&
-    (typeof key['value'] === 'string' || typeof key['value'] === 'number')
-    ? String(key['value'])
+/** The member that a call names in `argument`, a string or number literal. */
+function namedMember(argument: unknown): string | undefined {
+  return isType(argument, 'Literal') &&
+    (typeof argument['value'] === 'string' ||
+      typeof argument['value'] === 'number')
+    ? String(argument['value'])
     : undefined;
 }
 
@@ -130,7 +130,7 @@ function replacement(call: Rule.Node): Replacement | undefined {
   const name = `${ownerName}.${method}`;
   return {
     object,
-    member: ONE_MEMBER.has(name) ? memberName(rest[0], true) : undefined,
+    member: ONE_MEMBER.has(name) ? namedMember(rest[0]) : undefined,
     values: installedValues(ownerName, method, rest),
     canSet: SETTERS.has(name),
   };
@@ -265,7 +265,7 @@ function isExitCode(target: unknown): boolean {
   return (
     isType(target, 'MemberExpression') &&
     identifierName(unwrap(target['object'])) === 'process' &&
-    memberName(target['property'], target['computed'] === true) === 'exitCode'
+    propertyName(target) === 'exitCode'
   );
 }
 
@@ -349,7 +349,7 @@ const rule: Rule.RuleModule = {
         if (!isType(target, 'MemberExpression') || isExitCode(target)) return;
         record(node, {
           object: target['object'],
-          member: memberName(target['property'], target['computed'] === true),
+          member: propertyName(target),
           values: [node.right],
           canSet: node.operator === '=',
         });
@@ -361,7 +361,7 @@ const rule: Rule.RuleModule = {
         }
         record(node, {
           object: target['object'],
-          member: memberName(target['property'], target['computed'] === true),
+          member: propertyName(target),
           values: [],
           canSet: false,
         });

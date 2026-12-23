@@ -37,6 +37,11 @@ test('require-server-replace-guard', () => {
         errors: [{ messageId: 'missingProtect' }],
       },
       {
+        code: `new hcloud['Server']('x', {}, { ignoreChanges: ['userData'] });`,
+        options: opts,
+        errors: [{ messageId: 'missingProtect' }],
+      },
+      {
         // An explicitly disabled protect (literal false) is a violation.
         code: `new hcloud.Server('x', {}, { ignoreChanges: ['userData'], protect: false });`,
         options: opts,

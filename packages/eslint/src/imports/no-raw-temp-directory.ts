@@ -5,6 +5,7 @@ import {
   identifierName,
   isAstNode,
   isType,
+  propertyName,
   resolvedVariable,
 } from '../authoring/ast.ts';
 import { outsideDependencies, outsideModule } from '../authoring/owner.ts';
@@ -51,19 +52,11 @@ function importedName(specifier: AstNode): string | undefined {
     : identifierName(imported);
 }
 
-function memberName(member: AstNode): string | undefined {
-  const property = member['property'];
-  if (member['computed'] !== true) return identifierName(property);
-  return isType(property, 'Literal') && typeof property['value'] === 'string'
-    ? property['value']
-    : undefined;
-}
-
 function isMember(node: unknown, object: string, property: string): boolean {
   return (
     isType(node, 'MemberExpression') &&
     identifierName(node['object']) === object &&
-    memberName(node) === property
+    propertyName(node) === property
   );
 }
 
@@ -121,7 +114,7 @@ const rule: Rule.RuleModule = {
       return (
         isType(node, 'MemberExpression') &&
         isModule(node['object'], 'fs') &&
-        memberName(node) === 'promises'
+        propertyName(node) === 'promises'
       );
     }
 
@@ -134,7 +127,7 @@ const rule: Rule.RuleModule = {
       const name = identifierName(callee);
       if (name !== undefined) return functions.has(name);
       if (!isType(callee, 'MemberExpression')) return false;
-      const property = memberName(callee);
+      const property = propertyName(callee);
       return (
         property !== undefined &&
         properties.has(property) &&

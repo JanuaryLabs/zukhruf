@@ -1,3 +1,4 @@
+import { ASTUtils, type TSESTree } from '@typescript-eslint/utils';
 import type { Rule, Scope } from 'eslint';
 
 import { isRecord } from '../unknown-values.ts';
@@ -94,14 +95,22 @@ export function isAssignedTo(member: AstNode): boolean {
   );
 }
 
-/** The name of a member: `a.name` or `a['name']`. */
-export function propertyName(member: AstNode): string | undefined {
-  const property = member['property'];
-  if (member['computed'] === true)
-    return isType(property, 'Literal') && typeof property['value'] === 'string'
-      ? property['value']
-      : undefined;
-  return identifierName(property);
+/** ESLint and typescript-eslint type the same node with their own types. */
+function isMemberExpression(node: unknown): node is TSESTree.MemberExpression {
+  return isType(node, 'MemberExpression');
+}
+
+/**
+ * The name of a member that the source fixes: `a.name`, `a['name']`, `a[0]` or
+ * a template without a variable part. None for `a[name]`, whose name is the
+ * value of a variable.
+ */
+export function propertyName(
+  member: AstNode | TSESTree.MemberExpression,
+): string | undefined {
+  return isMemberExpression(member)
+    ? (ASTUtils.getPropertyName(member) ?? undefined)
+    : undefined;
 }
 
 export function argumentsOf(call: AstNode): unknown[] {

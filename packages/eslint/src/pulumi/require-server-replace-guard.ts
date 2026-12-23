@@ -1,6 +1,11 @@
 import type { Rule } from 'eslint';
 
-import { type AstNode, identifierName, isType } from '../authoring/ast.ts';
+import {
+  type AstNode,
+  identifierName,
+  isType,
+  propertyName,
+} from '../authoring/ast.ts';
 import { stringsAt } from '../unknown-values.ts';
 
 /**
@@ -10,24 +15,13 @@ import { stringsAt } from '../unknown-values.ts';
  * `resources` lists the `module.Class` names the rule checks.
  */
 
-function memberName(callee: unknown): string | undefined {
+function qualifiedClassName(callee: unknown): string | undefined {
   if (!isType(callee, 'MemberExpression')) {
     return undefined;
   }
-  const object = callee['object'];
-  const property = callee['property'];
-  if (
-    isType(object, 'Identifier') &&
-    isType(property, 'Identifier') &&
-    callee['computed'] !== true
-  ) {
-    const objectName = identifierName(object);
-    const propertyName = identifierName(property);
-    return objectName && propertyName
-      ? `${objectName}.${propertyName}`
-      : undefined;
-  }
-  return undefined;
+  const moduleName = identifierName(callee['object']);
+  const className = propertyName(callee);
+  return moduleName && className ? `${moduleName}.${className}` : undefined;
 }
 
 function findProperty(
@@ -109,7 +103,7 @@ const rule: Rule.RuleModule = {
         if (!isType(node, 'NewExpression')) {
           return;
         }
-        const resourceName = memberName(node['callee']);
+        const resourceName = qualifiedClassName(node['callee']);
         if (!resourceName || !resources.includes(resourceName)) {
           return;
         }

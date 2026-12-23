@@ -118,6 +118,9 @@ test('no-monkey-patch allows a setting that is no function, set once at the top 
       `Error.stackTraceLimit = Infinity;\ntest('x', () => {});`,
       `Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);`,
       `Object.defineProperty(process, 'platform', { value: 'win32' });`,
+      // A constant template and a number each name one member.
+      'Error[`stackTraceLimit`] = Infinity;',
+      `globalThis[0] = 1;`,
       // A read of the setting is no write.
       `Error.stackTraceLimit = Infinity;\nconst limit = Error.stackTraceLimit;`,
     ].map((code) => ({ code })),
@@ -158,6 +161,7 @@ test('no-monkey-patch allows an assignment to process.exitCode anywhere, and no 
       `before(() => { process.exitCode = 0; });`,
       `const { code, signal } = await ended.promise;\nif (signal === null) process.exitCode = code ?? 1;`,
       `process['exitCode'] = 1;\nprocess.exitCode = 0;`,
+      "test('x', () => { process[`exitCode`] = 0; });",
     ].map((code) => ({ code })),
     invalid: [
       `test('x', () => { Object.defineProperty(process, 'platform', { value: 'win32' }); });`,

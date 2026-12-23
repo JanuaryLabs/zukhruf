@@ -31,6 +31,7 @@ test('no-raw-temp-directory reports a temporary directory that node:fs makes', (
       `import { mkdtempDisposableSync } from 'node:fs';\nusing d = mkdtempDisposableSync('x-');`,
       `import * as fs from 'node:fs';\nfs.mkdtempSync('x-');`,
       `import fs from 'node:fs';\nfs['mkdtempDisposableSync']('x-');`,
+      "import fs from 'node:fs';\nfs[`mkdtempSync`]('x-');",
       `import * as fsp from 'node:fs/promises';\nawait fsp.mkdtemp('x-');`,
       `import fs from 'fs';\nawait fs.promises.mkdtemp('x-');`,
       `import { promises } from 'node:fs';\nawait promises.mkdtemp('x-');`,
