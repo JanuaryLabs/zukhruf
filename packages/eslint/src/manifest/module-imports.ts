@@ -22,6 +22,7 @@ import {
   rootCompilerOptions,
 } from './built-sources.ts';
 import { subpathTargets } from './package-exports.ts';
+import { packageNameOf } from './package-name.ts';
 
 /** A JavaScript or TypeScript module: a walk reads its imports. */
 export const SCRIPT = /\.[cm]?[jt]sx?$/;
@@ -124,14 +125,6 @@ function readSource(file: string): string | undefined {
     }
     throw error;
   }
-}
-
-/** The npm name of a bare specifier: `@scope/name` or `name`. */
-function packageNameOf(specifier: string): string {
-  const parts = specifier.split('/');
-  return (
-    specifier.startsWith('@') ? parts.slice(0, 2) : parts.slice(0, 1)
-  ).join('/');
 }
 
 /** `path` with the minimatch metacharacters escaped, so the glob matches that path only. */

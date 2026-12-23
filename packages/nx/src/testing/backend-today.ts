@@ -1,0 +1,19 @@
+import type { Tree } from '@nx/devkit';
+
+import nodeAppGenerator from '../generators/node-app/generator.ts';
+import { generatorTree } from './generator-tree.ts';
+
+/** The other generators of a workspace, which add files and lines to the backend's. */
+export type Stack = (tree: Tree) => Promise<void>;
+
+/**
+ * A workspace as today's generators write it: node-app's backend in
+ * `apps/backend`, then `stack` over it. With no `stack`, the backend is alone.
+ * A migration test compares it with the workspace it migrates.
+ */
+export async function backendToday(stack?: Stack): Promise<Tree> {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await stack?.(tree);
+  return tree;
+}

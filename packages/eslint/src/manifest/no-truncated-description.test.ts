@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import { lintManifest } from '../testing/lint-manifest.ts';
 
 /** The `repository` that `manifest/recommended` requires of a published manifest in `libs/greet`. */
 const REPOSITORY = {
@@ -10,32 +9,6 @@ const REPOSITORY = {
   url: 'https://github.com/fx/fx',
   directory: 'libs/greet',
 };
-
-/** Lints `libs/greet/package.json`, whose text is `source`, with `manifest/recommended` and returns its findings. */
-async function lintManifestSource(source: string) {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'package.json': JSON.stringify({ name: 'fx', private: true }),
-    'eslint.config.mjs': fixtureConfig(`{
-      plugins: { manifest },
-      extends: ['manifest/recommended'],
-    }`),
-    'libs/greet/package.json': source,
-  });
-  return await lint(workspace.root, ['libs/greet/package.json']);
-}
-
-/** Lints `libs/greet/package.json` with `manifest/recommended` and returns its findings. */
-async function lintManifest(manifest: Record<string, unknown>) {
-  return lintManifestSource(
-    JSON.stringify({
-      name: '@fx/greet',
-      version: '0.0.0',
-      repository: REPOSITORY,
-      ...manifest,
-    }),
-  );
-}
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
@@ -45,7 +18,10 @@ describe('no-truncated-description', () => {
     const description = 'a'.repeat(256);
 
     // Act
-    const findings = await lintManifest({ description });
+    const findings = await lintManifest({
+      repository: REPOSITORY,
+      description,
+    });
 
     // Assert
     assert.deepEqual(
@@ -61,7 +37,10 @@ describe('no-truncated-description', () => {
     const description = 'a'.repeat(255);
 
     // Act
-    const findings = await lintManifest({ description });
+    const findings = await lintManifest({
+      repository: REPOSITORY,
+      description,
+    });
 
     // Assert
     assert.deepEqual(findings, []);
@@ -72,7 +51,11 @@ describe('no-truncated-description', () => {
     const description = 'a'.repeat(300);
 
     // Act
-    const findings = await lintManifest({ private: true, description });
+    const findings = await lintManifest({
+      repository: REPOSITORY,
+      private: true,
+      description,
+    });
 
     // Assert
     assert.deepEqual(findings, []);
@@ -83,7 +66,7 @@ describe('no-truncated-description', () => {
     const source = `{"name":"@fx/greet","version":"0.0.0","repository":${JSON.stringify(REPOSITORY)},"description":"short","description":"${'a'.repeat(256)}"}`;
 
     // Act
-    const findings = await lintManifestSource(source);
+    const findings = await lintManifest(source);
 
     // Assert
     assert.deepEqual(
@@ -98,7 +81,7 @@ describe('no-truncated-description', () => {
     const source = `{"name":"@fx/greet","version":"0.0.0","repository":${JSON.stringify(REPOSITORY)},"description":"${'a'.repeat(256)}","description":"short"}`;
 
     // Act
-    const findings = await lintManifestSource(source);
+    const findings = await lintManifest(source);
 
     // Assert
     assert.deepEqual(findings, []);
@@ -109,7 +92,7 @@ describe('no-truncated-description', () => {
     const source = `{"name":"@fx/greet","version":"0.0.0","repository":${JSON.stringify(REPOSITORY)},"private":true,"private":false,"description":"${'a'.repeat(256)}"}`;
 
     // Act
-    const findings = await lintManifestSource(source);
+    const findings = await lintManifest(source);
 
     // Assert
     assert.deepEqual(

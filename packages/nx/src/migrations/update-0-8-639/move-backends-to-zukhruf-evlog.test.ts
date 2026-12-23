@@ -9,6 +9,7 @@ import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import pairGenerator from '../../generators/pair/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
+import { type Stack, backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
@@ -38,9 +39,6 @@ interface Manifest {
   dependencies?: Record<string, string>;
 }
 
-/** The other generators of a workspace, which add lines to the backend's files. */
-type Stack = (tree: Tree) => Promise<void>;
-
 const backendAlone: Stack = async () => {};
 
 const fullStack: Stack = async (tree) => {
@@ -56,14 +54,6 @@ const fullStack: Stack = async (tree) => {
     web: 'apps/web',
   });
 };
-
-/** A workspace as today's generators write it. */
-async function today(stack: Stack): Promise<Tree> {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  await stack(tree);
-  return tree;
-}
 
 /**
  * A workspace as the generators wrote it before #6701: node-app's files,
@@ -95,7 +85,7 @@ function read(tree: Tree, path: string): string | null {
 }
 
 test('a backend that node-app wrote before @zukhruf/evlog gets the files, the dependency and the env entry that node-app writes now', async () => {
-  const expected = await today(backendAlone);
+  const expected = await backendToday(backendAlone);
   const tree = await beforeEvlog(backendAlone);
 
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
@@ -119,7 +109,7 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
 });
 
 test('the lines that pair, prisma and auth added stay, and the ui route of pair moves too', async () => {
-  const expected = await today(fullStack);
+  const expected = await backendToday(fullStack);
   const tree = await beforeEvlog(fullStack);
 
   await moveBackendsToZukhrufEvlog(tree);
@@ -146,7 +136,7 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
 });
 
 test('a logging.ts that node-app wrote for Hono 4 moves too, whichever migration of 0.8.639 runs first', async () => {
-  const expected = await today(backendAlone);
+  const expected = await backendToday(backendAlone);
   const tree = await beforeEvlog(backendAlone);
   tree.write(
     'apps/backend/src/logging.ts',
@@ -213,7 +203,7 @@ test('a module that imports logError from logging.ts leaves the whole backend as
 });
 
 test('a backend that node-app wrote on @zukhruf/evlog stays, with no next step', async () => {
-  const tree = await today(fullStack);
+  const tree = await backendToday(fullStack);
   const before = changes(tree);
 
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);

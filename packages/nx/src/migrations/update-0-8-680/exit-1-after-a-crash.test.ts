@@ -6,6 +6,7 @@ import { test } from '@zukhruf/parameterized-test';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import { type Stack, backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import exit1AfterACrash from './exit-1-after-a-crash.ts';
@@ -59,9 +60,6 @@ process.on('unhandledRejection', (reason) => {
 });
 `;
 
-/** The other generators of a workspace, which add lines to server.ts. */
-type Stack = (tree: Tree) => Promise<void>;
-
 const backendAlone: Stack = async () => {};
 
 const withPrisma: Stack = async (tree) => {
@@ -70,13 +68,6 @@ const withPrisma: Stack = async (tree) => {
     backend: 'apps/backend',
   });
 };
-
-async function today(stack: Stack): Promise<Tree> {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  await stack(tree);
-  return tree;
-}
 
 /** A workspace whose server.ts node-app wrote before a crash exited 1. */
 async function beforeTheCrashRecord(stack: Stack): Promise<Tree> {
@@ -94,7 +85,7 @@ void test.each(
   ] as const,
   ([label, stack]) =>
     test(`a server.ts that node-app wrote before, ${label}, gets the server.ts that node-app writes now`, async () => {
-      const expected = await today(stack);
+      const expected = await backendToday(stack);
       const tree = await beforeTheCrashRecord(stack);
 
       const { nextSteps } = await exit1AfterACrash(tree);
@@ -115,7 +106,7 @@ test('a server.ts that node-app writes now stays as it is, and a second run chan
   const tree = await beforeTheCrashRecord(backendAlone);
   await exit1AfterACrash(tree);
   const migrated = tree.read(serverPath, 'utf-8');
-  const fresh = await today(backendAlone);
+  const fresh = await backendToday(backendAlone);
 
   const { nextSteps: again } = await exit1AfterACrash(tree);
   const { nextSteps: onFresh } = await exit1AfterACrash(fresh);
@@ -123,7 +114,7 @@ test('a server.ts that node-app writes now stays as it is, and a second run chan
   assert.equal(tree.read(serverPath, 'utf-8'), migrated);
   assert.equal(
     fresh.read(serverPath, 'utf-8'),
-    (await today(backendAlone)).read(serverPath, 'utf-8'),
+    (await backendToday(backendAlone)).read(serverPath, 'utf-8'),
   );
   assert.deepEqual([...again, ...onFresh], []);
 });

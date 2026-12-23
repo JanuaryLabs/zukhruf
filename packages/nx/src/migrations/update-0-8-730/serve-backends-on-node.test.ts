@@ -3,21 +3,15 @@ import { test } from 'node:test';
 
 import { type Tree, readJson, writeJson } from '@nx/devkit';
 
-import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import serveBackendsOnNode from './serve-backends-on-node.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
 
-async function today(): Promise<Tree> {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  return tree;
-}
-
 /** A workspace as node-app wrote it before #9834: a tsx header, @nx/js/tsx and the root tsx. */
 async function servedByTsx(): Promise<Tree> {
-  const tree = await today();
+  const tree = await backendToday();
   const server = tree.read(serverPath, 'utf-8') ?? '';
   tree.write(
     serverPath,
@@ -39,7 +33,7 @@ async function servedByTsx(): Promise<Tree> {
 }
 
 test('a backend that tsx served gets the server.ts, nx.json and root package.json that node-app writes now', async () => {
-  const expected = await today();
+  const expected = await backendToday();
   const tree = await servedByTsx();
 
   const { nextSteps } = await serveBackendsOnNode(tree);
@@ -77,7 +71,7 @@ test('a second run, and a run on what node-app writes now, change nothing', asyn
   const tree = await servedByTsx();
   await serveBackendsOnNode(tree);
   const migrated = changes(tree);
-  const fresh = await today();
+  const fresh = await backendToday();
   const freshBefore = changes(fresh);
 
   const { nextSteps: again } = await serveBackendsOnNode(tree);

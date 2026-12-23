@@ -1,27 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
-
-/** Lints `libs/greet/package.json`, a private project below the workspace root, with `manifest/recommended`. */
-async function lintManifest(manifest: Record<string, unknown>) {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'package.json': JSON.stringify({ name: 'fx', private: true }),
-    'eslint.config.mjs': fixtureConfig(`{
-      plugins: { manifest },
-      extends: ['manifest/recommended'],
-    }`),
-    'libs/greet/package.json': JSON.stringify({
-      name: '@fx/greet',
-      version: '0.0.0',
-      private: true,
-      ...manifest,
-    }),
-  });
-  return await lint(workspace.root, ['libs/greet/package.json']);
-}
+import { lintManifest } from '../testing/lint-manifest.ts';
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
@@ -29,6 +9,7 @@ describe('no-typescript-runner', () => {
   test('tsx and each runner that Node type stripping replaces in devDependencies are reported', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       devDependencies: {
         tsx: '^4.23.16',
         'ts-node': '^10.9.2',
@@ -69,6 +50,7 @@ describe('no-typescript-runner', () => {
   test('a runner in dependencies, optionalDependencies or peerDependencies is reported with its section', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       dependencies: { tsx: '^4.23.16' },
       optionalDependencies: { 'ts-node': '^10.9.2' },
       peerDependencies: { '@swc-node/register': '>=1' },
@@ -88,6 +70,7 @@ describe('no-typescript-runner', () => {
   test('typescript, jiti, sucrase, @swc/core and a package whose name only starts like a runner are not reported', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       devDependencies: {
         typescript: '^6.0.0',
         jiti: '^2.7.0',

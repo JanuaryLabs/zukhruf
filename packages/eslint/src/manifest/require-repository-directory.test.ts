@@ -2,37 +2,9 @@ import assert from 'node:assert/strict';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
+import { lintManifest } from '../testing/lint-manifest.ts';
 
 const URL = 'https://github.com/fx/fx';
-
-/** Lints `file` of a workspace whose root package.json is `root` and whose `libs/greet/package.json` is `greet`, with `manifest/recommended`. */
-async function lintWorkspace(
-  file: 'package.json' | 'libs/greet/package.json',
-  root: Record<string, unknown>,
-  greet: Record<string, unknown>,
-) {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'package.json': JSON.stringify({ name: 'fx', ...root }),
-    'eslint.config.mjs': fixtureConfig(`{
-      plugins: { manifest },
-      extends: ['manifest/recommended'],
-    }`),
-    'libs/greet/package.json': JSON.stringify({
-      name: '@fx/greet',
-      version: '0.0.0',
-      ...greet,
-    }),
-  });
-  return await lint(workspace.root, [file]);
-}
-
-/** Lints `libs/greet/package.json`, a project below the workspace root, with `manifest/recommended`. */
-async function lintManifest(manifest: Record<string, unknown>) {
-  return lintWorkspace('libs/greet/package.json', { private: true }, manifest);
-}
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
@@ -149,10 +121,12 @@ describe('manifest/recommended repository', () => {
 
   test('a published workspace root whose repository is shorthand is not reported, because the root needs no directory', async () => {
     // Act
-    const findings = await lintWorkspace(
-      'package.json',
-      { version: '0.0.0', repository: 'github:fx/fx' },
+    const findings = await lintManifest(
       { private: true },
+      {
+        file: 'package.json',
+        root: { version: '0.0.0', repository: 'github:fx/fx' },
+      },
     );
 
     // Assert
@@ -161,10 +135,9 @@ describe('manifest/recommended repository', () => {
 
   test('a published workspace root whose repository is a url string is reported, because a string repository is npm shorthand', async () => {
     // Act
-    const findings = await lintWorkspace(
-      'package.json',
-      { version: '0.0.0', repository: URL },
+    const findings = await lintManifest(
       { private: true },
+      { file: 'package.json', root: { version: '0.0.0', repository: URL } },
     );
 
     // Assert

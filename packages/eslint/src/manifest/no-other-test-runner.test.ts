@@ -1,27 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
-import { fixtureConfig, lint } from '../testing/run-eslint.ts';
-
-/** Lints `libs/greet/package.json`, a private project below the workspace root, with `manifest/recommended`. */
-async function lintManifest(manifest: Record<string, unknown>) {
-  await using workspace = await fixtureWorkspace({
-    'nx.json': '{}',
-    'package.json': JSON.stringify({ name: 'fx', private: true }),
-    'eslint.config.mjs': fixtureConfig(`{
-      plugins: { manifest },
-      extends: ['manifest/recommended'],
-    }`),
-    'libs/greet/package.json': JSON.stringify({
-      name: '@fx/greet',
-      version: '0.0.0',
-      private: true,
-      ...manifest,
-    }),
-  });
-  return await lint(workspace.root, ['libs/greet/package.json']);
-}
+import { lintManifest } from '../testing/lint-manifest.ts';
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
@@ -29,6 +9,7 @@ describe('no-other-test-runner', () => {
   test('each runner, the types of its globals, and jest-expo in devDependencies are reported', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       devDependencies: {
         jest: '^30.0.0',
         '@jest/globals': '^30.0.0',
@@ -63,6 +44,7 @@ describe('no-other-test-runner', () => {
   test('a runner in dependencies, optionalDependencies or peerDependencies is reported with its section', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       dependencies: { mocha: '^11.0.0' },
       optionalDependencies: { jasmine: '^5.0.0' },
       peerDependencies: { jest: '>=29' },
@@ -82,6 +64,7 @@ describe('no-other-test-runner', () => {
   test('vitest, @types/node and a package whose name only starts like a runner are not reported', async () => {
     // Act
     const findings = await lintManifest({
+      private: true,
       devDependencies: {
         vitest: '^4.0.0',
         '@types/node': '^24.0.0',

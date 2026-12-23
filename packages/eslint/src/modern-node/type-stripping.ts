@@ -1,5 +1,7 @@
 import type { Rule } from 'eslint';
 
+import { packageNameOf } from '../manifest/package-name.ts';
+
 /**
  * The packages that run TypeScript source in Node, with the commands each
  * installs. Node runs a `.ts` file itself by type stripping, and every
@@ -50,14 +52,6 @@ const PRELOAD_FLAGS = new Set([
   '--experimental-loader',
 ]);
 
-/** The package of a module specifier: `@scope/name/sub` is `@scope/name`. */
-function packageOf(specifier: string): string {
-  const parts = specifier.split('/');
-  return (
-    specifier.startsWith('@') ? parts.slice(0, 2) : parts.slice(0, 1)
-  ).join('/');
-}
-
 /** The commands that start another command: env, and a package manager's exec. */
 const LAUNCHERS = new Set([
   'env',
@@ -102,7 +96,7 @@ function runnerOf(shebang: string): string | undefined {
   for (const [index, word] of rest.entries()) {
     const [flag = '', value = rest[index + 1]] = word.split('=', 2);
     if (!PRELOAD_FLAGS.has(flag) || value === undefined) continue;
-    const runner = packageOf(value);
+    const runner = packageNameOf(value);
     if (TYPESCRIPT_RUNNERS.has(runner)) return runner;
   }
   return undefined;
