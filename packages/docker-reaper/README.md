@@ -87,6 +87,7 @@ Each process that asks for the same body gets the same container. The caller sta
 | First use of the owner                    | One lease of `@zukhruf/docker-lease`, the lease of the owner, and its reaper. The call waits until the reaper proved that its socket reaches this engine. A process that never uses the owner makes no call to the engine                                                                            |
 | `container()`                             | Starts one more lease, for this container alone, then creates the container with `PidMode: container:<that lease>`, `AutoRemove` and the labels. The lease ends with the container                                                                                                                   |
 | `undoIn()`                                | Creates a volume that carries the command and the id of the container, before the caller makes its change                                                                                                                                                                                            |
+| `folder()`                                | Creates a volume that carries the path, before the caller makes the folder. The reaper, or the disposal of the step, starts a container that mounts the parent of the folder and removes it                                                                                                          |
 | `reuse()`                                 | Takes a lease that names the request, and only then finds or starts the keeper, and finds or creates the container in the keeper's namespace. In the other order the keeper could end between the look and the lease                                                                                 |
 | The owner ends                            | The kernel ends its containers and the engine removes them. The reaper runs the steps and removes the containers, networks, volumes and images with the labels, all beside each other, and a folder once no container of the owner is left. Then it removes itself. The process does not wait for it |
 | Nobody uses a container                   | The keeper gives up its name at once, looks once more for a user, and ends. The kernel ends the container with it                                                                                                                                                                                    |
@@ -179,7 +180,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
     command: readonly string[],
     options?: CancelOptions,
   ): Promise<UndoStep>;
-  /** Removes the folder of the engine's host after the containers of the owner. */
+  /** The reaper removes the folder of the engine's host after the containers of the owner, and the disposal of the step at once. */
   folder(path: string, options?: CancelOptions): Promise<UndoStep>;
   reuse(
     body: EngineApi.ContainerCreateRequest,
