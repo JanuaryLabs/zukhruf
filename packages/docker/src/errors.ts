@@ -155,7 +155,7 @@ export class DockerEngineError extends DockerError {
   }
 }
 
-/** A request about a container got 404, or a start got 409 and an inspect found the container gone, removing or dead. */
+/** A request about a container got 404, or a start or the logs got 409 and an inspect found the container gone, removing or dead. */
 export class ContainerNotFoundError extends DockerEngineError {
   readonly container: string;
 
