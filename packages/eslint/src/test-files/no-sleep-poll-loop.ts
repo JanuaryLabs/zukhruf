@@ -58,6 +58,13 @@ function enclosingLoop(node: AstNode): AstNode | undefined {
   return undefined;
 }
 
+/** The poll loop that sleeps with `awaited`: this rule reports the loop, so `tests/no-sleep` does not report the sleep. */
+export function reportedLoop(awaited: AstNode): AstNode | undefined {
+  return isType(awaited, 'AwaitExpression') && isTimer(awaited['argument'])
+    ? enclosingLoop(awaited)
+    : undefined;
+}
+
 /**
  * A loop that sleeps between checks is a hand-written `waitFor`: each copy
  * picks its own interval and deadline, and most fail with "the condition never
@@ -80,8 +87,7 @@ const rule: Rule.RuleModule = {
     const reported = new Set<AstNode>();
     return {
       AwaitExpression(node: Rule.Node) {
-        if (!isAstNode(node) || !isTimer(node['argument'])) return;
-        const loop = enclosingLoop(node);
+        const loop = isAstNode(node) ? reportedLoop(node) : undefined;
         if (loop === undefined || reported.has(loop)) return;
         reported.add(loop);
         context.report({ node: loop, messageId: 'matched' });

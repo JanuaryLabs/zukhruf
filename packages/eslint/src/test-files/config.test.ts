@@ -21,6 +21,7 @@ const TEST_FILE_RULES = [
   'no-process-env-write',
   'no-serial-tests',
   'no-short-test-timeout',
+  'no-sleep',
   'no-sleep-poll-loop',
   'no-tabular-test',
   'no-test-lifecycle-hooks',
@@ -38,6 +39,7 @@ describe('config', () => {
       { rule: 'tests/prefer-each', as: 'an error', severity: 2 },
       { rule: 'tests/no-tabular-test', as: 'an error', severity: 2 },
       { rule: 'tests/no-current-date', as: 'a warning', severity: 1 },
+      { rule: 'tests/no-sleep', as: 'a warning', severity: 1 },
       {
         rule: 'node-test/require-throws-expectation',
         as: 'a warning',

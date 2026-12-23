@@ -14,6 +14,7 @@ import noProcessEnvWrite from './no-process-env-write.ts';
 import noSerialTests from './no-serial-tests.ts';
 import noShortTestTimeout from './no-short-test-timeout.ts';
 import noSleepPollLoop from './no-sleep-poll-loop.ts';
+import noSleep from './no-sleep.ts';
 import noTabularTest from './no-tabular-test.ts';
 import noTestLifecycleHooks from './no-test-lifecycle-hooks.ts';
 import noTimerRace from './no-timer-race.ts';
@@ -39,6 +40,7 @@ export default {
     'no-catch-all-msw-handler': noCatchAllMswHandler,
     'no-timer-race': noTimerRace,
     'no-sleep-poll-loop': noSleepPollLoop,
+    'no-sleep': noSleep,
     'no-wall-clock-bound': noWallClockBound,
     'no-short-test-timeout': noShortTestTimeout,
     'no-own-wait-limit': noOwnWaitLimit,

@@ -32,6 +32,33 @@ export function resolvedVariable(
   );
 }
 
+/**
+ * The import that `identifier` reads: the module it names, and the name it
+ * imports (`*` for a namespace, `default` for a default import).
+ */
+export function importOf(
+  context: Rule.RuleContext,
+  identifier: AstNode,
+): { source: string; imported: string } | undefined {
+  const definition = resolvedVariable(context, identifier)?.defs[0];
+  if (definition?.type !== 'ImportBinding') return undefined;
+  const source = definition.parent.source.value;
+  if (typeof source !== 'string') return undefined;
+  const specifier = definition.node;
+  if (specifier.type === 'ImportNamespaceSpecifier') {
+    return { source, imported: '*' };
+  }
+  if (specifier.type === 'ImportDefaultSpecifier') {
+    return { source, imported: 'default' };
+  }
+  const imported = specifier.imported;
+  return {
+    source,
+    imported:
+      imported.type === 'Identifier' ? imported.name : String(imported.value),
+  };
+}
+
 /** The identifiers under the global `scope` that read the global `name`, unless a local binding shadows it. */
 export function globalReferences(scope: Scope.Scope, name: string): AstNode[] {
   const declared = scope.set.get(name);

@@ -3,9 +3,9 @@ import type { Rule } from 'eslint';
 import {
   type AstNode,
   identifierName,
+  importOf,
   isAstNode,
   isType,
-  resolvedVariable,
 } from '../authoring/ast.ts';
 
 const ASSERT_MODULES = new Set([
@@ -14,33 +14,6 @@ const ASSERT_MODULES = new Set([
   'assert',
   'assert/strict',
 ]);
-
-/**
- * The import that `identifier` reads: the module it names, and the name it
- * imports (`*` for a namespace, `default` for a default import).
- */
-function importOf(
-  context: Rule.RuleContext,
-  identifier: AstNode,
-): { source: string; imported: string } | undefined {
-  const definition = resolvedVariable(context, identifier)?.defs[0];
-  if (definition?.type !== 'ImportBinding') return undefined;
-  const source = definition.parent.source.value;
-  if (typeof source !== 'string') return undefined;
-  const specifier = definition.node;
-  if (specifier.type === 'ImportNamespaceSpecifier') {
-    return { source, imported: '*' };
-  }
-  if (specifier.type === 'ImportDefaultSpecifier') {
-    return { source, imported: 'default' };
-  }
-  const imported = specifier.imported;
-  return {
-    source,
-    imported:
-      imported.type === 'Identifier' ? imported.name : String(imported.value),
-  };
-}
 
 /**
  * `retryUntilReady(…)` or `namespace.retryUntilReady(…)`, imported from
