@@ -287,8 +287,8 @@ interface ProjectIdentity {
  * src/server.ts` in the project root, from the header of src/server.ts; Nx
  * loads the project's .env into it. @nx/node writes serve as continuous,
  * which a project value overrides over the discrete target default. NODE_ENV
- * is production,
- * as in every setup (ADR 0016). A serve that node-app wrote before has no
+ * is production, as in every setup (ADR 0016), and NODE_NO_WARNINGS is 1, as
+ * logging.ts logs each warning. A serve that node-app wrote before has no
  * executor, and keeps what other generators added to it, such as the `^up`
  * of prisma (#4868). The serve of @nx/node, with its executor, is replaced.
  */
@@ -299,7 +299,10 @@ function serveTarget(previous: ProjectTargets['serve']) {
     dependsOn: unique([...(own?.dependsOn ?? []), '^build']),
     options: {
       ...own?.options,
-      env: addMissingKeys(own?.options?.env, { NODE_ENV: 'production' }),
+      env: addMissingKeys(own?.options?.env, {
+        NODE_ENV: 'production',
+        NODE_NO_WARNINGS: '1',
+      }),
     },
   };
 }

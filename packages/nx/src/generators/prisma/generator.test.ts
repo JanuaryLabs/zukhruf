@@ -388,7 +388,7 @@ test("the backend's serve runs the up target of the db package it imports first"
     readJson(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
-      options: { env: { NODE_ENV: 'production' } },
+      options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
     },
   );
 });

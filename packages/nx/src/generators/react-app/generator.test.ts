@@ -320,7 +320,7 @@ test('the web dev servers run under development and its component tests under te
   );
   assert.deepEqual(
     readJson(tree, 'apps/backend/package.json').nx.targets.serve.options.env,
-    { NODE_ENV: 'production' },
+    { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' },
   );
 });
 

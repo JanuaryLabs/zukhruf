@@ -180,7 +180,7 @@ declare global {
 
 export function loggingTs(name: string): string {
   return `import { FileSink, serverPreset } from '@zukhruf/evlog';
-import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
+import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
 
 // This module is imported by env.ts (to report validation failures), so it
 // runs before the environment is validated and reads the raw variables. The
@@ -202,6 +202,8 @@ export const config = defineEvlog({
   env: {
     environment: process.env.DEPLOYMENT_ENVIRONMENT,
     commitHash: process.env.BUILD_SHA,
+    // evlog gives it to an error tracker as the release.
+    version: process.env.BUILD_SHA,
   },
   // Readable logs when LOG_PRETTY is true, JSON lines otherwise.
   pretty: process.env.LOG_PRETTY === 'true',
@@ -211,6 +213,13 @@ export const config = defineEvlog({
 });
 
 initLogger(toLoggerConfig(config));
+
+// A warning of Node or of a package, such as the logs that a sink dropped.
+// NODE_NO_WARNINGS=1, in serve and in the image, stops Node's own line on
+// stderr, which is not JSON.
+process.on('warning', (warning) => {
+  log.warn({ event: 'process.warning', error: warning });
+});
 
 export async function flushLogs(): Promise<void> {
   await file?.flush();
@@ -397,6 +406,8 @@ FROM node:lts-alpine AS runtime
 # passes it, and an image built without it does not start (env.ts).
 ARG BUILD_SHA
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
+# logging.ts logs each warning as JSON; Node prints no line of its own.
+ENV NODE_NO_WARNINGS=1
 RUN npm install -g npm@latest
 WORKDIR /app
 # prune-lockfile writes the runtime manifest (type: module, runtime deps only)

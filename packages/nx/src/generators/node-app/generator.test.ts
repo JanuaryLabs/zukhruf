@@ -144,7 +144,7 @@ test('the build is one ESM esbuild bundle with each npm package external', async
   assert.equal(targets.build.configurations.development.skipTypeCheck, true);
   assert.deepEqual(targets.serve, {
     dependsOn: ['^build'],
-    options: { env: { NODE_ENV: 'production' } },
+    options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
   });
   assert.ok(targets['prune-lockfile'], 'prune-lockfile stays');
   assert.equal(targets['copy-workspace-modules'], undefined);
@@ -773,6 +773,11 @@ process.stdout.write(response.headers.get('x-request-id') ?? '');
   ).run();
 
   assert.equal(run.exitCode, 0, run.stderr);
+  return { event: await onlyEvent(logDir), requestId: run.stdout };
+}
+
+/** The one event in the log files of `logDir`. */
+async function onlyEvent(logDir: string): Promise<Record<string, unknown>> {
   const events: unknown[] = [];
   // The drain also writes a .gitignore beside its .jsonl files.
   const logFiles = (await readdir(logDir)).filter((file) =>
@@ -788,7 +793,7 @@ process.stdout.write(response.headers.get('x-request-id') ?? '');
   assert.equal(events.length, 1, JSON.stringify(events));
   const [event] = events;
   assert.ok(typeof event === 'object' && event !== null);
-  return { event: { ...event }, requestId: run.stdout };
+  return { ...event };
 }
 
 /**
@@ -855,6 +860,70 @@ test('each wide event names the deployment environment and the commit, from DEPL
 
   assert.equal(event['environment'], 'test');
   assert.equal(event['commitHash'], 'c0ffee');
+});
+
+test('each wide event has the commit as its version, which evlog gives an error tracker as the release', async () => {
+  const { event } = await wideEventOfThrow("new Error('The pool is closed')");
+
+  assert.equal(event['version'], 'c0ffee');
+});
+
+test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which serve and the image set, the only line on stderr', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const written = (path: string) =>
+    tree.read(`apps/backend/${path}`, 'utf-8') ??
+    assert.fail(`node-app wrote no ${path}`);
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files: {
+      'package.json': written('package.json'),
+      'src/logging.ts': written('src/logging.ts'),
+      'probe.ts': `import { once } from 'node:events';
+
+import { flushLogs } from './src/logging.ts';
+
+const warned = once(process, 'warning');
+process.emitWarning('The lease was not given back', { code: 'LEASE_KEPT' });
+await warned;
+await flushLogs();
+`,
+    },
+  });
+  await linkPackages(folder.path, ['@zukhruf/evlog', 'evlog', 'hono']);
+  const logDir = join(folder.path, 'logs');
+  const { serve } = readJson(tree, 'apps/backend/package.json').nx.targets;
+
+  const run = await new Command(
+    process.execPath,
+    ['--conditions=@zukhruf/source', 'probe.ts'],
+    {
+      env: {
+        ...serve.options.env,
+        LOG_DIR: logDir,
+        DEPLOYMENT_ENVIRONMENT: 'test',
+      },
+      clock: globalThis,
+      cwd: folder.path,
+    },
+  ).run();
+
+  assert.equal(run.exitCode, 0, run.stderr);
+  // evlog writes a warning on stderr, and each line there is JSON.
+  const lines = run.stderr.split('\n').filter((line) => line !== '');
+  assert.deepEqual(
+    lines.map((line) => JSON.parse(line).event),
+    ['process.warning'],
+  );
+  assert.partialDeepStrictEqual(await onlyEvent(logDir), {
+    level: 'warn',
+    event: 'process.warning',
+    error: { message: 'The lease was not given back', code: 'LEASE_KEPT' },
+  });
+  const dockerfile = written('Dockerfile');
+  assert.match(
+    dockerfile.slice(dockerfile.indexOf('AS runtime')),
+    /^ENV NODE_NO_WARNINGS=1$/m,
+  );
 });
 
 // The modules that node-app writes type-check against @zukhruf/evlog's
@@ -1069,7 +1138,7 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
     readJson(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
-      options: { env: { NODE_ENV: 'production' } },
+      options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
     },
   );
 });
