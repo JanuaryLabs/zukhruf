@@ -829,7 +829,7 @@ describe('a name', () => {
     'of a lease that no exec holds is not free while its container runs',
     { skip },
     async (t) => {
-      // Arrange: the sweep lease of @zukhruf/testing, which a shell takes, is such a lease.
+      // Arrange: the value of its label says that something else than an exec holds it.
       await using scene = await engine(t.signal);
       await using scratch = await new TemporaryFiles().directory(
         'docker-lease-',
@@ -852,24 +852,27 @@ describe('a name', () => {
       const waiting = other.leases.acquire(scene.name, { signal: t.signal });
       // A waiter that fails, or that has the name too early, shows it here.
       await Promise.race([relay.seen, waiting]);
+      // Two whole tries on the client of the waiter, so its own look is done.
+      for (const _try of [1, 2])
+        assert.equal(await other.leases.tryAcquire(scene.name), undefined);
       const early = (await container.inspect()).State?.Running;
+      // Only a removal by force ends a container that runs. After the kill, one
+      // can come: the engine removes the container then too, and a removal that
+      // meets another one ends with force.
+      const forced = relay.requests.filter(
+        (line) =>
+          line.startsWith('DELETE ') &&
+          line.includes(container.id) &&
+          line.includes('force=true'),
+      );
       await container.kill();
       await using lease = await waiting;
 
       // Assert
       assert.equal(tried, undefined);
       assert.equal(early, true);
+      assert.deepEqual(forced, []);
       assert.equal(lease.signal.aborted, false);
-      // Only a removal by force ends a container that runs, and the end came from the kill above.
-      assert.deepEqual(
-        relay.requests.filter(
-          (line) =>
-            line.startsWith('DELETE ') &&
-            line.includes(container.id) &&
-            line.includes('force=true'),
-        ),
-        [],
-      );
     },
   );
 
@@ -1164,6 +1167,27 @@ describe('a lease', () => {
       assert.equal(lease.signal.aborted, false);
     },
   );
+
+  test('stays with an owner whose event loop is blocked for 20 s, past a byte of its lease', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    // The timer of 0 ms runs after each timer that the block held back.
+    await using child = await owner(
+      `const lease = await leases.acquire(name);
+       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+       setTimeout(async () => console.log(JSON.stringify([lease.signal.aborted, await lease.isHeld()])), 0);
+       await new Promise((resolve) => process.stdin.resume().on('end', resolve));`,
+      scene,
+      t.signal,
+    );
+
+    // Act
+    const { value: line } = await child.lines()[Symbol.asyncIterator]().next();
+
+    // Assert
+    assert.deepEqual(JSON.parse(String(line)), [false, true]);
+    assert.equal(await scene.leases.isHeld(scene.name), true);
+  });
 
   test('ends when its exec is killed, and its living owner is told', async (t) => {
     // Arrange
