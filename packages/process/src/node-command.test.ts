@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -610,26 +609,41 @@ test('the source runs as an ES module: an import and a top-level await work, and
 });
 
 test('process.pid is the pid of the Node.js that runs the source: SIGSTOP stops its messages, SIGCONT resumes them, SIGKILL ends it', async (t) => {
-  // Arrange
-  await using started = await node(
-    "process.send({ type: 'pid', pid: process.pid }); setInterval(() => process.send({ type: 'tick' }), 10);",
-  ).start({ ready: { message: 'pid' } });
+  // Arrange: each tick says when it was sent, on the monotonic clock that the
+  // processes of the machine share.
+  const now = () => Number(process.hrtime.bigint());
+  const sentAt = ({ at }: Message) => (typeof at === 'number' ? at : 0);
+  const source =
+    "process.send({ type: 'pid', pid: process.pid }); setInterval(() => process.send({ type: 'tick', at: Number(process.hrtime.bigint()) }), 10);";
+  await using started = await node(source).start({ ready: { message: 'pid' } });
+  await using witness = await node(source).start({ ready: { message: 'pid' } });
   const { pid } = await started.next('pid', { signal: t.signal });
   assert.equal(started.process.pid, pid);
 
-  // Act
+  // Act: the process stays stopped while a process of the same source sends
+  // ten ticks.
   process.kill(started.process.pid, 'SIGSTOP');
-  await setTimeout(100);
-  const whileStopped = started.messages.length;
-  await setTimeout(200);
-  const stopped = started.messages.length - whileStopped;
-  process.kill(started.process.pid, 'SIGCONT');
-  const from = started.messages.length;
-  const resumed = started.next(
-    (message) => started.messages.indexOf(message) >= from,
+  await poll(
+    async () =>
+      execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+        encoding: 'utf8',
+      }).startsWith('T') || undefined,
+    { interval: 10, signal: t.signal, clock: globalThis },
+  );
+  const stoppedAt = now();
+  let ticks = 0;
+  await witness.next(
+    (message) => sentAt(message) > stoppedAt && ++ticks === 10,
     { signal: t.signal },
   );
-  await resumed;
+  const resumedAt = now();
+  process.kill(started.process.pid, 'SIGCONT');
+  await started.next((message) => sentAt(message) > resumedAt, {
+    signal: t.signal,
+  });
+  const stopped = started.messages.filter(
+    (message) => sentAt(message) > stoppedAt && sentAt(message) <= resumedAt,
+  ).length;
   process.kill(started.process.pid, 'SIGKILL');
 
   // Assert

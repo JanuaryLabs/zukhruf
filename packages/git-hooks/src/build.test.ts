@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -420,6 +419,9 @@ test('a second pre-push build in the same repo waits for the first, prints that 
   const second = join(repo.top, 'second.git');
   await repo.gitIn(repo.top, 'init', '--quiet', '--bare', second);
   await repo.git('remote', 'add', 'second', second);
+  await using otherFolder = await new TemporaryFiles().directory('git-hooks-');
+  const other = await workspace(otherFolder.path, build);
+  await other.commit('first');
   const gate = join(repo.top, 'gate');
   const first = push(repo, { PROBE_GATE: gate }, '--quiet', 'origin', 'main');
   await waitFor(() => assert.ok(existsSync(`${gate}.started`)), {
@@ -437,14 +439,23 @@ test('a second pre-push build in the same repo waits for the first, prints that 
   await waitFor(() => assert.match(waiting.stderrTail(), /waiting/), {
     signal: t.signal,
   });
-  // The gate stays closed for 5 s, a window in which the second build must
-  // not start its tasks: if it does, it writes `<gate>.second` and fails.
-  await delay(5000);
+  // The gate stays closed for a whole push of the same workspace in another
+  // repo, which begins after the second build. A second build that does not
+  // wait does the same work, so it writes `<gate>.second` and fails.
+  const unblocked = await other.push('--quiet', 'origin', 'main');
+  const ranBesideFirst = existsSync(`${gate}.second`);
   await writeFile(`${gate}.release`, 'released');
   const [one, ended] = await Promise.all([first, waiting.ended]);
   const two = { code: ended.exitCode, stderr: waiting.stderrTail() };
 
   // Assert
+  assert.equal(unblocked.code, 0, unblocked.stderr);
+  assert.match(unblocked.stderr, /: built 2 projects, 0 of 2 tasks from cache/);
+  assert.equal(
+    ranBesideFirst,
+    false,
+    'The second build must not start its tasks beside the first',
+  );
   assert.equal(one.code, 0, one.stderr);
   assert.equal(two.code, 0, two.stderr);
   assert.match(

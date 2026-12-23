@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Mutex } from '@zukhruf/mutex';
 import { TicketQueueFileStore } from '@zukhruf/mutex/file-system';
+import { waitFor } from '@zukhruf/testing/async';
 
 import { createApp } from './create-app.ts';
 import { FencedStock } from './fenced-stock.ts';
@@ -97,7 +97,7 @@ describe('Reservation endpoint', () => {
     }
   });
 
-  test('a client that leaves while its reservation waits for the key reserves nothing', async () => {
+  test('a client that leaves while its reservation waits for the key reserves nothing', async (t) => {
     // Arrange: one item left, and another holder on the product's key.
     await using directory = await new TemporaryFiles().directory('app-test-');
     const stock = new FencedStock(join(directory.path, 'inventory.db'));
@@ -121,7 +121,10 @@ describe('Reservation endpoint', () => {
         method: 'POST',
         signal: leave.signal,
       });
-      await delay(100);
+      await waitFor(
+        async () => assert.equal(await mutex.waiting('product:42'), 1),
+        { signal: t.signal },
+      );
       leave.abort();
 
       // Assert: the request ends at once, the item is still there after the
@@ -140,6 +143,13 @@ describe('Reservation endpoint', () => {
         await mutex.acquire('product:42', async () => 'entered' as const),
         'entered',
         'A client that left must not keep the key',
+      );
+      // The callers get the key in their order, so a reservation that still
+      // waited for it has ended here.
+      assert.equal(
+        stock.quantity('product:42'),
+        1,
+        'A client that left must not consume the item later',
       );
     } finally {
       release.resolve();

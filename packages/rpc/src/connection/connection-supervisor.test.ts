@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { ChildProcessConnection } from '../channel/child-process-connection.ts';
 import { WorkerConnection } from '../channel/worker-connection.ts';
@@ -28,9 +28,6 @@ const processChannelConnectionUrl = new URL(
   '../channel/process-channel-connection.ts',
   import.meta.url,
 );
-
-/** How long a test gives a wrong step to happen. */
-const settle = 50;
 
 interface Message {
   n: number;
@@ -60,6 +57,7 @@ describe('Connection supervisor', () => {
   // Kept as a double: a real campaign cannot be held open to land a close inside it (be7d968).
   test('closing while connecting aborts the connect, and finishes only after it settles', async (t) => {
     // Arrange: a connector that settles only when the test says so.
+    await using clock = new TestClock(t, 0);
     const connecting = Promise.withResolvers<undefined>();
     let signal: AbortSignal | undefined;
     const supervisor = new ConnectionSupervisor<Message>({
@@ -73,7 +71,7 @@ describe('Connection supervisor', () => {
     // Act
     const close = supervisor.close();
     const closing = watch(close);
-    await delay(settle);
+    await clock.tick(0);
     const beforeSettled = closing.now.status;
     connecting.reject(signal?.reason);
 
@@ -421,6 +419,7 @@ describe('A connector that gives a connection it gave before', () => {
     (row) =>
       test(`over a ${row.adapter} whose peer is gone because ${row.loss}, the next attempt fails with a TypeError, so the link is never connected on a dead channel`, async (t) => {
         // Arrange: a connector that gives the same adapter on every connect, and its first connection.
+        await using clock = new TestClock(t, 0);
         await using peer = await row.start(t.signal);
         const supervisor = new ConnectionSupervisor<Message>({
           connect: async () => peer.connection,
@@ -445,7 +444,7 @@ describe('A connector that gives a connection it gave before', () => {
               ),
             { signal: t.signal },
           );
-          await delay(settle);
+          await clock.tick(0);
           assert.deepEqual(events, [
             'connected',
             'disconnected',
@@ -466,6 +465,7 @@ describe('A connector that gives a connection it gave before', () => {
 describe('A supervisor of one connection', () => {
   test('is unavailable once that connection is lost, and connects to it no more', async (t) => {
     // Arrange: a supervisor that takes the adapter itself, and its connection.
+    await using clock = new TestClock(t, 0);
     await using thread = startThread(`parentPort.on('message', () => {});`);
     const supervisor = new ConnectionSupervisor(
       new WorkerConnection<Message>(thread, { tag }),
@@ -486,7 +486,7 @@ describe('A supervisor of one connection', () => {
         () => assert.ok(events.length >= 3, 'The loss must end the link'),
         { signal: t.signal },
       );
-      await delay(settle);
+      await clock.tick(0);
       assert.deepEqual(events, ['connected', 'disconnected', 'unavailable']);
       assert.equal(supervisor.status, 'unavailable');
     } finally {

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
@@ -13,6 +12,7 @@ import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand, type NodeProcess } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { SingleFlight } from './index.ts';
 import { SocketStore } from './socket/index.ts';
@@ -919,29 +919,53 @@ describe('A single flight across processes when a leader is frozen past a failov
       await using leader = await caller(t, directory.path, 'leader');
       run(leader, 'l', 'sync');
       await heard(t, leader, 'leading', 'l');
-      await using probe = await connected(t, directory.path, 'probe');
+      // The probe is this process, so the test moves the clock of the next coordinator.
+      await using clock = new TestClock(t, 0);
+      await using store = new SocketStore<string>(directory.path, {
+        clock,
+        codec: { encode: JSON.stringify, decode: JSON.parse },
+      });
+      const probe = new SingleFlight(store);
+      await probe.run('probe-warm-up', async () => 'warm');
 
       // Act: the leader stays frozen until the next coordinator answered a run
-      // of another key, and for at least `frozenFor` since the handoff began.
-      // The freeze length is this test's input, so a timer that outlasts a
-      // short freeze cannot stand in for the lock.
-      const frozenFor = 2000;
-      leader.process.signal('SIGSTOP');
+      // of another key, and then for a minute on the clock of that coordinator,
+      // so a timer that outlasts a short freeze cannot stand in for the lock.
+      const roles: string[] = [];
+      const firstRole = Promise.withResolvers<string>();
+      const tell = (role: string) => {
+        roles.push(role);
+        firstRole.resolve(role);
+      };
+      let running: ReturnType<typeof probe.run>;
       let ledBesideLeader: boolean;
+      leader.process.signal('SIGSTOP');
       try {
-        const handoffBegan = performance.now();
-        await handOver(t, directory.path, coordinator, []);
-        run(probe, 'fresh', 'sync');
-        await heard(t, probe, 'called', 'fresh');
-        await runAlone(t, probe, 'other');
-        await setTimeout(
-          Math.max(0, frozenFor - (performance.now() - handoffBegan)),
+        coordinator.process.signal('SIGKILL');
+        await coordinator.process.ended;
+        await waitFor(
+          async () => {
+            await clock.tick(10);
+            assert.equal(await epochOf(directory.path), '2');
+          },
+          { signal: t.signal },
         );
-        ledBesideLeader = led(probe, 'fresh');
+        running = probe.run(
+          'sync',
+          async () => {
+            tell('leading');
+            await appendFile(journalOf(directory.path), 'probe:work:sync\n');
+            return 'twice';
+          },
+          { onJoin: () => tell('joined') },
+        );
+        await probe.run('other', async () => 'other');
+        await clock.tick(60_000);
+        ledBesideLeader = roles.includes('leading');
       } finally {
         leader.process.signal('SIGCONT');
       }
-      const first = await firstOf(t, probe, 'fresh', ['leading', 'joined']);
+      const first = await untilAborted(firstRole.promise, t.signal);
 
       // Assert
       assert.equal(
@@ -950,14 +974,14 @@ describe('A single flight across processes when a leader is frozen past a failov
         'The fresh run led while the frozen leader ran its work',
       );
       assert.equal(
-        first.type,
+        first,
         'joined',
         'The fresh run started the work beside the frozen leader instead of joining its flight',
       );
 
       // Act
       leader.send({ type: 'finish', call: 'l', value: 'once' });
-      const fresh = await heard(t, probe, 'value', 'fresh');
+      const fresh = await untilAborted(running, t.signal);
 
       // Assert
       assert.equal(

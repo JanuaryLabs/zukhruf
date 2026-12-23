@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { setTimeout } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -176,8 +175,10 @@ void test.each(ROLES, (role) =>
     { skip: noSsh },
     async () => {
       // Arrange: the server holds the opens until 32 are in flight, or until
-      // the last open of the burst came, and then 100 ms more, in which a
-      // 33rd would arrive; then it accepts them.
+      // the last open of the burst came, and then until it refused a session
+      // of the same connection; then it accepts them. A session needs no
+      // permit, and the server gets the opens in the order sent, so a 33rd
+      // open of the burst would arrive before it.
       const dials = 4 * OPENS_IN_FLIGHT;
       const targets: string[] = [];
       let inFlight = 0;
@@ -190,10 +191,15 @@ void test.each(ROLES, (role) =>
         const round = full;
         if (inFlight >= OPENS_IN_FLIGHT || targets.length === dials) {
           full = Promise.withResolvers<void>();
+          const [first] = shared;
+          assert.ok(first);
+          await assert.rejects(
+            first.newSession().start('after the burst'),
+            OpenChannelError,
+          );
           round.resolve();
         }
         await round.promise;
-        await setTimeout(100);
         inFlight--;
         open.accept().on('error', () => {});
       });

@@ -191,25 +191,40 @@ test(
   async (t) => {
     // Arrange
     await using agent = await startSshAgent();
-    const keyFile = await agent.generateKey('short lived');
+    const shortLived = await agent.generateKey('short lived');
+    const longLived = await agent.generateKey('long lived');
+    const reference = await agent.generateKey('reference');
+    const key = PrivateKey.parse(await readFile(shortLived));
     await using socket = connect(agent.socket);
     const client = new AgentClient(socket);
-
-    // Act
-    await client.add(PrivateKey.parse(await readFile(keyFile)), {
-      lifetime: 3000,
+    // On a busy machine, a key of 3 s can be gone before the first listing, so
+    // both keys start with an hour.
+    const hour = 60 * 60 * 1000;
+    await client.add(key, { lifetime: hour });
+    await client.add(PrivateKey.parse(await readFile(longLived)), {
+      lifetime: hour,
     });
+    assert.equal((await agent.listed()).length, 2);
+
+    // Act: an add of a key that the agent holds gives it the new lifetime
+    // (process_add_identity in OpenSSH's ssh-agent.c).
+    await client.add(key, { lifetime: 3000 });
 
     // Assert
-    // ssh-agent counts a lifetime in whole seconds of its monotonic clock
-    // (ssh-agent.c:1313, misc.c:1764-1770 of OpenSSH 10.0p1), so a key of
-    // 3 s goes between 2 s and 3 s after the add. Read as 3000 s, the key
-    // would stay until the limit of the test.
-    assert.equal((await agent.listed()).length, 1);
-    await poll(
-      async () => ((await agent.listed()).length === 0 ? true : undefined),
+    // ssh-add counts in seconds, and its key of 3 s comes after the one of
+    // 3000 ms, so the agent, which times both on its own clock, keeps it at
+    // least as long. Read as 3000 s, the key would still be there.
+    await agent.sshAdd(['-q', '-t', '3', reference]);
+    const last = await agent.fingerprint(reference);
+    const listed = await poll(
+      async () => {
+        const lines = await agent.listed();
+        return lines.some((line) => line.includes(last)) ? undefined : lines;
+      },
       { interval: 100, signal: t.signal, clock: globalThis },
     );
+    assert.equal(listed.length, 1, 'Only the key of an hour must stay');
+    assert.ok(listed[0]?.includes(await agent.fingerprint(longLived)));
   },
 );
 

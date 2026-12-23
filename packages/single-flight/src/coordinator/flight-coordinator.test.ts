@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { EpochExhaustedError, type TokenSource } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 import type { Connection, ConnectionEvents } from '@zukhruf/rpc';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { KeyLocks } from '../key-lock/key-locks.ts';
 import type { FlightResponse } from '../protocol/flight-protocol.ts';
@@ -13,8 +13,9 @@ import { FlightCoordinator } from './flight-coordinator.ts';
 
 describe('A run whose epoch has no tokens left', () => {
   // Kept as a double: no test can mint 2^32 tokens, so the token source throws what EpochTokenSource throws at its end.
-  test('the coordinator reports the exhausted epoch once, answers nothing, and keeps the connection', async () => {
+  test('the coordinator reports the exhausted epoch once, answers nothing, and keeps the connection', async (t) => {
     // Arrange
+    await using clock = new TestClock(t, 0);
     await using directory = await new TemporaryFiles().directory('flights-');
     const exhausted: TokenSource = {
       async next() {
@@ -24,7 +25,7 @@ describe('A run whose epoch has no tokens left', () => {
     let reports = 0;
     const coordinator = new FlightCoordinator({
       tokens: exhausted,
-      locks: new KeyLocks(directory.path, 10, globalThis),
+      locks: new KeyLocks(directory.path, 10, clock),
       onTokensExhausted: () => reports++,
     });
     const sent: FlightResponse[] = [];
@@ -46,7 +47,7 @@ describe('A run whose epoch has no tokens left', () => {
 
     // Act
     connection.emit('message', { op: 'run', id: 'a', key: 'product:42' });
-    await delay(50);
+    await clock.tick(0);
 
     // Assert: the leader steps down instead, so the run goes again to the next term's coordinator, as on a lost connection.
     assert.equal(reports, 1, 'The coordinator must report the exhausted epoch');
@@ -60,8 +61,9 @@ describe('A run whose epoch has no tokens left', () => {
 });
 
 describe('A run whose token source fails for another reason', () => {
-  test('the coordinator closes the connection once and does not step down', async () => {
+  test('the coordinator closes the connection once and does not step down', async (t) => {
     // Arrange
+    await using clock = new TestClock(t, 0);
     await using directory = await new TemporaryFiles().directory('flights-');
     const failing: TokenSource = {
       async next() {
@@ -71,7 +73,7 @@ describe('A run whose token source fails for another reason', () => {
     let reports = 0;
     const coordinator = new FlightCoordinator({
       tokens: failing,
-      locks: new KeyLocks(directory.path, 10, globalThis),
+      locks: new KeyLocks(directory.path, 10, clock),
       onTokensExhausted: () => reports++,
     });
     const sent: FlightResponse[] = [];
@@ -93,7 +95,7 @@ describe('A run whose token source fails for another reason', () => {
 
     // Act
     connection.emit('message', { op: 'run', id: 'a', key: 'product:42' });
-    await delay(50);
+    await clock.tick(0);
 
     // Assert: only an exhausted epoch is a reason for the leader to resign; any other failed mint ends this session only.
     assert.equal(
