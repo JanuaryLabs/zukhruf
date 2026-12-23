@@ -1,6 +1,6 @@
 import { LEASE_STATE_SCRIPT } from '@zukhruf/docker-lease';
 
-import { OWNER_LABEL } from './labels.ts';
+import { OWNER_LABEL, OWNER_LEASE_LABEL, REAPER_LABEL } from './labels.ts';
 
 /** The first line of a reaper that reached its engine. Any other first line says why it did not. */
 export const READY = 'ready';
@@ -110,6 +110,62 @@ sweep() (
   wait
 )
 
+# Each owner that an object or a reaper names.
+owners() {
+  docker container ls --all --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
+  docker network ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
+  docker volume ls --filter label=${OWNER_LABEL} --format '{{.Label "${OWNER_LABEL}"}}'
+  # Only the list of images cannot write a label.
+  docker image ls --quiet --no-trunc --filter label=${OWNER_LABEL} | xargs -r docker image inspect --format '{{index .Config.Labels "${OWNER_LABEL}"}}'
+  docker container ls --all --filter label=${REAPER_LABEL} --format '{{.Label "${REAPER_LABEL}"}}'
+}
+
+# bury <kind> <options of rm>
+# Tries each object of the owner once, and succeeds when none is left.
+bury() {
+  kind=$1
+  shift
+  ids=$(owned "$kind") || return
+  [ -n "$ids" ] || return 0
+  while read -r id; do
+    docker "$kind" rm "$@" "$id"
+  done << END
+$ids
+END
+  ids=$(owned "$kind") && [ -z "$ids" ]
+}
+
+# Removes what is left of $OWNER, when it ended and has no reaper. No answer
+# counts as an owner that lives.
+orphan() (
+  state=$(lease_state "$OWNER") && [ "$state" != living ] || exit
+  reapers=$(docker container ls --quiet --filter "label=${REAPER_LABEL}=$OWNER" --filter status=running --filter status=restarting) && [ -z "$reapers" ] || exit
+  stays=
+  bury container --force --volumes || stays=1
+  docker container rm --force --volumes "$OWNER" || stays=1
+  bury network --force || stays=1
+  bury volume || stays=1
+  bury image --force || stays=1
+  # The log of a stopped reaper is the only record of what stays.
+  [ -z "$stays" ] || exit
+  docker container ls --all --quiet --filter "label=${REAPER_LABEL}=$OWNER" | xargs -r docker container rm --volumes
+)
+
+# The leases that no object names. Without force, because an owner that starts
+# can have one of them. One that runs with no exec stays for the same reason:
+# lease_state calls it dead too.
+unnamed() {
+  docker container ls --all --quiet --filter label=${OWNER_LEASE_LABEL} --filter status=created --filter status=exited | xargs -r docker container rm --volumes
+}
+
+# What other owners left. A later reaper takes what stays. In a random order,
+# so that one that hangs does not stand before the same others in each reaper.
+orphans() {
+  { owners; echo unnamed; } | sort -u | shuf | while read -r OWNER; do
+    if [ "$OWNER" = unnamed ]; then unnamed; else orphan; fi
+  done
+}
+
 report() {
   cd /left
   for left in */*; do
@@ -145,10 +201,17 @@ exec 4>&1
   # The engine can finish a create after its client is gone, so a second look
   # comes later. One comes without a wait for what is stuck.
   { sleep 2; sweep; } &
+  second=$!
+  orphans > /dev/null 2>&1 &
+  orphans=$!
   sweep
   sleep 2
   sweep
-  wait
+  wait "$second"
+  # An orphan that hangs would else keep each reaper of the engine. The engine
+  # finishes a removal whose client is gone, and the next reaper takes the rest.
+  { sleep 10; kill "$orphans"; } 2> /dev/null &
+  wait "$orphans"
   insist "container/$self" docker container rm --force --volumes "$self"
 } &
 while next_event; do

@@ -7,14 +7,19 @@ import {
   type EngineApi,
 } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
-import type { Lease } from '@zukhruf/lease';
+import { type Lease, LeaseLostError } from '@zukhruf/lease';
 
 import { createContainer } from './create-container.ts';
 import { FirstProcessContainer } from './first-process-container.ts';
 import { OWNER_LABEL, OWNER_LEASE_LABEL } from './labels.ts';
 import type { LeasedContainer } from './leased-container.ts';
 import { NamespacedContainer } from './namespaced-container.ts';
-import { startReaper } from './start-reaper.ts';
+import { ReaperWatch } from './reaper-watch.ts';
+import {
+  type ReaperOptions,
+  likelySources,
+  startReaper,
+} from './start-reaper.ts';
 
 export interface DockerOwnerOptions {
   /** The client of the engine. The caller owns it, and it must live longer than the owner. */
@@ -59,7 +64,11 @@ export class DockerOwner implements Lease, AsyncDisposable {
     this.#labels = labels;
   }
 
-  /** Aborts with LeaseLostError when the owner lost its lease, because its connection was cut. */
+  /**
+   * Aborts with LeaseLostError when the owner lost its lease, because its
+   * connection was cut, or gave it up, because no reaper starts any more. The
+   * `cause` of the error tells why.
+   */
   get signal(): AbortSignal {
     return this.#lost.signal;
   }
@@ -168,6 +177,12 @@ export class DockerOwner implements Lease, AsyncDisposable {
     }
   }
 
+  #lose(reason: unknown): void {
+    // First, so that a call from a listener of the owner's signal rejects.
+    this.#ended.abort(reason);
+    this.#lost.abort(reason);
+  }
+
   /** The lease of the owner, with a reaper that waits for its end. */
   async #hold(): Promise<DockerLease> {
     const ended = this.#ended.signal;
@@ -176,23 +191,25 @@ export class DockerOwner implements Lease, AsyncDisposable {
       image: this.#images.lease,
       labels: { ...this.#labels, [OWNER_LEASE_LABEL]: 'true' },
     }).hold({ signal: ended });
-    addAbortListener(lease.signal, () => {
-      const { reason } = lease.signal;
-      // First, so that a call from a listener of the owner's signal rejects.
-      this.#ended.abort(reason);
-      this.#lost.abort(reason);
-    });
+    addAbortListener(lease.signal, () => this.#lose(lease.signal.reason));
     const abandoning = addAbortListener(ended, () => lease.abandon());
     try {
-      await startReaper(
-        {
-          docker: this.#docker,
-          image: this.#images.reaper,
-          labels: this.#labels,
-          owner: lease.id,
-        },
+      const reaper: ReaperOptions = {
+        docker: this.#docker,
+        image: this.#images.reaper,
+        labels: this.#labels,
+        owner: lease.id,
+      };
+      const first = await startReaper(
+        reaper,
+        likelySources(this.#docker),
         ended,
       );
+      new ReaperWatch(reaper, ended, globalThis)
+        .run(first)
+        .catch((cause: unknown) =>
+          this.#lose(new LeaseLostError(lease.id, { cause })),
+        );
       return lease;
     } catch (error) {
       abandoning[Symbol.dispose]();

@@ -21,37 +21,48 @@ export interface ReaperOptions {
   owner: string;
 }
 
+/** A reaper that answered that it reaches the engine that runs it. */
+export interface StartedReaper {
+  container: OwnedContainer;
+  /** The path of the socket that it reaches the engine through. */
+  source: string;
+}
+
 /**
- * Starts the reaper of an owner. Resolves once the reaper answered that it
- * reaches the engine that runs it. The engine can have its socket at another
- * path than its client sees, so it tries each path that is likely.
+ * The likely paths of the socket of the engine, which can have it at another
+ * path than its client sees.
  */
-export async function startReaper(
-  options: ReaperOptions,
-  cancel: AbortSignal,
-): Promise<void> {
-  const client = parseHost(options.docker.host);
-  const sources = new Set([
+export function likelySources(docker: Docker): ReadonlySet<string> {
+  const client = parseHost(docker.host);
+  return new Set([
     ENGINE_SOCKET,
     ...(client.kind === 'unix' ? [client.socketPath] : []),
   ]);
+}
+
+/** Starts the reaper of an owner with the first of the `sources` that works. */
+export async function startReaper(
+  options: ReaperOptions,
+  sources: Iterable<string>,
+  cancel: AbortSignal,
+): Promise<StartedReaper> {
   const results: string[] = [];
   for (const source of sources) {
-    const answer = await tryReaper(options, source, cancel);
-    if (answer === READY) return;
-    results.push(`${source}: ${answer}`);
+    const result = await tryReaper(options, source, cancel);
+    if (typeof result !== 'string') return result;
+    results.push(`${source}: ${result}`);
   }
   throw new Error(
     `No socket lets a reaper reach the engine that runs it, so nothing would remove what this process leaves.\n${results.join('\n')}`,
   );
 }
 
-/** The answer of a reaper with this socket. One that is not ready is gone when it resolves. */
+/** The reaper with this socket, or its answer when it is not ready. That one is then gone. */
 async function tryReaper(
   options: ReaperOptions,
   source: string,
   cancel: AbortSignal,
-): Promise<string> {
+): Promise<StartedReaper | string> {
   let container: OwnedContainer;
   try {
     container = await createReaper(options, source, cancel);
@@ -61,13 +72,13 @@ async function tryReaper(
   }
   try {
     const answer = await startAndAnswer(container, cancel);
-    if (answer !== READY)
-      await container.remove({
-        force: true,
-        v: true,
-        ref: false,
-        signal: cancel,
-      });
+    if (answer === READY) return { container, source };
+    await container.remove({
+      force: true,
+      v: true,
+      ref: false,
+      signal: cancel,
+    });
     return answer;
   } catch (error) {
     void discard(container);

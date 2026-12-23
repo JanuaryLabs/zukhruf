@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { Docker, type EngineApi } from '@zukhruf/docker';
+
+import { skip } from './engine.ts';
+import { IMAGES } from './images.ts';
+
+const DIND_IMAGE = 'docker:29.9.3-dind';
+
+/** Why a test with an engine of its own cannot run: it reaches the socket of an engine in a container through a folder. */
+export const skipOwnEngine =
+  skip ||
+  (process.platform === 'linux'
+    ? false
+    : 'a folder of this machine does not share a socket with a container');
+
+/**
+ * A dockerd with live-restore in a container of its own, with the socket at
+ * `socket` in it. `kill()` ends only the daemon, and the containers on it run on.
+ */
+export async function engineOfItsOwn(
+  { docker, labels }: { docker: Docker; labels: Record<string, string> },
+  {
+    directory,
+    mountedAt = directory,
+    binds = [],
+  }: { directory: string; mountedAt?: string; binds?: readonly string[] },
+  signal: AbortSignal,
+) {
+  if ((await docker.images.inspect(DIND_IMAGE, { signal })) === undefined)
+    await docker.images.pull(DIND_IMAGE, { signal });
+  await mkdir(directory, { recursive: true });
+  const container = await docker.containers.create({
+    Image: DIND_IMAGE,
+    Entrypoint: ['sleep'],
+    Cmd: ['infinity'],
+    Labels: labels,
+    // Init collects the killed daemon, else its pid stays.
+    HostConfig: {
+      Privileged: true,
+      Init: true,
+      Binds: [`${directory}:${mountedAt}`, ...binds],
+    },
+  });
+  await container.start();
+  const run = async (script: string) => {
+    const { exitCode, output } = await container.exec(
+      { Cmd: ['sh', '-c', script] },
+      { signal },
+    );
+    assert.equal(exitCode, 0, output);
+  };
+  const socket = `unix://${mountedAt}/docker.sock`;
+  const boot = () =>
+    run(`
+      dockerd --live-restore --group ${process.getgid?.() ?? 0} --pidfile /run/engine.pid --host ${socket} > /tmp/engine.log 2>&1 &
+      until docker --host ${socket} info > /dev/null 2>&1; do
+        kill -0 $! || { cat /tmp/engine.log; exit 1; }
+        sleep 0.1
+      done`);
+  await boot();
+  const inner = await Docker.connect({
+    clock: globalThis,
+    host: `unix://${join(directory, 'docker.sock')}`,
+  });
+  await inner.images.load(await docker.images.save(Object.values(IMAGES)));
+  return {
+    docker: inner,
+    containers: (): Promise<EngineApi.ContainerSummary[]> =>
+      inner.containers.list({ all: true }),
+    boot,
+    kill: () =>
+      run(`
+        pid=$(cat /run/engine.pid)
+        kill -9 $pid
+        while kill -0 $pid 2> /dev/null; do sleep 0.05; done
+        rm -f /run/engine.pid`),
+    [Symbol.asyncDispose]: () => inner[Symbol.asyncDispose](),
+  };
+}
