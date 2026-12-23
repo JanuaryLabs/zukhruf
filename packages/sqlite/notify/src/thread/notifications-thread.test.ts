@@ -10,7 +10,7 @@ import {
   describe,
   getTestContext,
 } from 'node:test';
-import { setTimeout as delay, setImmediate } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -273,7 +273,9 @@ describe('NotificationsThread', () => {
   // host has fired, so a host that waits for the lock sees the lock gone (at
   // the holder's own end) or its notify settled, by the time its timer runs.
   // An order, not a duration: the tests that run beside this one (@zukhruf/nx
-  // ADR 0026) and the load of the machine only delay the timer (#7980).
+  // ADR 0026) and the load of the machine only delay the timer (#7980). The
+  // thread cannot say that it waits, as SQLite holds it, but a held thread
+  // gives its event loop no idle time, and the host reads that.
   it("runs the host's timers while a notify waits for another process's write lock", async (t) => {
     // Arrange: another process holds the write lock, for 60 s at most.
     await using folder = await new TemporaryFiles().directory('notify-');
@@ -284,6 +286,9 @@ describe('NotificationsThread', () => {
     });
     const heard = hear(notifications);
     await notifications.listen('jobs');
+    const [thread] = watchThreads(t).workers;
+    assert.ok(thread);
+    const idleTime = () => thread.performance.eventLoopUtilization().idle;
     using writer = open(path, { timeout: 0 });
     const lockHeld = () => {
       try {
@@ -298,22 +303,36 @@ describe('NotificationsThread', () => {
     await using lock = await new Sqlite().writeLock(path, 60_000);
 
     // Act: a timer of the host is due while the notify waits for the lock.
-    let notifySettled = false;
-    const fired = delay(200).then(() => ({
-      lockHeld: lockHeld(),
-      notifySettled,
-    }));
     const sent = notifications.notify('jobs', 'email');
-    const settled = () => {
-      notifySettled = true;
+    const notify = settledFlag(sent);
+    let idle = idleTime();
+    await waitFor(
+      () => {
+        const last = idle;
+        idle = idleTime();
+        assert.ok(notify.settled || idle === last, 'nothing holds the thread');
+      },
+      { signal: t.signal },
+    );
+    let timerFired = false;
+    setTimeout(() => {
+      timerFired = true;
+    }, 1);
+    await waitFor(() => assert.ok(timerFired), { signal: t.signal });
+    const atTimer = {
+      lockHeld: lockHeld(),
+      notifySettled: notify.settled,
+      threadIdle: idleTime() - idle,
     };
-    sent.then(settled, settled);
-    const atTimer = await untilAborted(fired, t.signal);
     await lock[Symbol.asyncDispose]();
     await untilAborted(sent, t.signal);
 
     // Assert
-    assert.deepEqual(atTimer, { lockHeld: true, notifySettled: false });
+    assert.deepEqual(atTimer, {
+      lockHeld: true,
+      notifySettled: false,
+      threadIdle: 0,
+    });
     assert.deepEqual(await heard.count(1, { signal: t.signal }), [
       { processId: process.pid, channel: 'jobs', payload: 'email' },
     ]);
