@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import { Slicer, type Toxic, type ToxicStub } from '../index.ts';
-import { Received, eventually, proxied, settle } from '../testing/proxied.ts';
+import { Received, Recorder, eventually, proxied } from '../testing/proxied.ts';
 
 test('splits a chunk into pieces of about averageSize bytes by halving it, and waits delay microseconds after each piece', async () => {
   const clock = createClock();
@@ -20,16 +21,21 @@ test('splits a chunk into pieces of about averageSize bytes by halving it, and w
       delay: 100_000,
     }),
   );
+  const passed = new Recorder('upstream');
+  hop.proxy.add(passed);
 
   client.write('abcdef');
   const seen: string[] = [];
+  const given: string[] = [];
   for (const expected of ['a', 'abc', 'abcd', 'abcdef']) {
     await eventually(() => atServer.text.length >= expected.length, expected);
-    await settle();
+    await setImmediate();
+    given.push(passed.text);
     seen.push(atServer.text);
     await clock.tickAsync(100);
   }
 
+  assert.deepEqual(given, ['a', 'abc', 'abcd', 'abcdef']);
   assert.deepEqual(seen, ['a', 'abc', 'abcd', 'abcdef']);
 });
 

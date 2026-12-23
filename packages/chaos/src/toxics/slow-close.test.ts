@@ -5,7 +5,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import { test } from '@zukhruf/parameterized-test';
 
 import { SlowClose } from '../index.ts';
-import { Received, eventually, proxied, settle } from '../testing/proxied.ts';
+import { Received, Recorder, eventually, proxied } from '../testing/proxied.ts';
 
 test('chunks pass at once, and the end reaches the other side delay ms after the stream ended', async () => {
   const clock = createClock();
@@ -15,12 +15,14 @@ test('chunks pass at once, and the end reaches the other side delay ms after the
   using _slow = hop.proxy.add(
     new SlowClose({ stream: 'downstream', delay: 1_000 }),
   );
+  const passed = new Recorder('downstream');
+  hop.proxy.add(passed);
 
   server.end('bye');
   await eventually(() => atClient.text === 'bye', 'the chunk passes');
   await eventually(() => clock.countTimers() === 1, 'the close waits');
   await clock.tickAsync(999);
-  await settle();
+  assert.equal(passed.ended, false, 'the end does not pass at 999');
   const before = atClient.ended;
   await clock.tickAsync(1);
 
@@ -36,11 +38,13 @@ test('a reset of the sending side waits delay ms too, then the other side sees E
   using _slow = hop.proxy.add(
     new SlowClose({ stream: 'downstream', delay: 1_000 }),
   );
+  const passed = new Recorder('downstream');
+  hop.proxy.add(passed);
 
   server.resetAndDestroy();
   await eventually(() => clock.countTimers() === 1, 'the close waits');
   await clock.tickAsync(999);
-  await settle();
+  assert.equal(passed.ended, false, 'the reset does not pass at 999');
   const before = atClient.closed;
   await clock.tickAsync(1);
 

@@ -5,7 +5,7 @@ import { createClock } from '@sinonjs/fake-timers';
 import { test } from '@zukhruf/parameterized-test';
 
 import { ResetPeer } from '../index.ts';
-import { Received, eventually, proxied, settle } from '../testing/proxied.ts';
+import { Received, eventually, proxied } from '../testing/proxied.ts';
 
 test('at the first chunk, after timeout ms, the client and the server each see ECONNRESET, and the chunk drops', async () => {
   const clock = createClock();
@@ -20,7 +20,11 @@ test('at the first chunk, after timeout ms, the client and the server each see E
   client.write('first');
   await eventually(() => clock.countTimers() === 1, 'the reset waits');
   await clock.tickAsync(999);
-  await settle();
+  server.write('still open');
+  await eventually(
+    () => atClient.text === 'still open' || atClient.closed,
+    'a byte crosses the open connection at 999',
+  );
   const before = [atClient.closed, atServer.closed];
   await clock.tickAsync(1);
 

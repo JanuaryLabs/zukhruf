@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, connect } from 'node:net';
+import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -8,7 +9,7 @@ import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Latency, Proxy, type Toxic, type ToxicStub } from './index.ts';
-import { Received, eventually, proxied, settle } from './testing/proxied.ts';
+import { Received, Recorder, eventually, proxied } from './testing/proxied.ts';
 
 /** Appends `mark` to each chunk of its stream. */
 class Mark implements Toxic {
@@ -186,11 +187,17 @@ test('the return of pipe sends the end on, and a pipe that never returns holds i
   await using hop = await proxied();
   const { client, server } = await hop.connect();
   const atServer = new Received(server);
+  const reached = new Recorder('upstream');
+  hop.proxy.add(reached);
   const hold = hop.proxy.add(new HoldEnd());
+  const passed = new Recorder('upstream');
+  hop.proxy.add(passed);
 
   client.end('last');
   await eventually(() => atServer.text === 'last', 'the chunk passes');
-  await settle();
+  await eventually(() => reached.ended, 'the end reaches the toxic');
+  await setImmediate();
+  assert.equal(passed.ended, false, 'the end does not pass the toxic');
   const heldEnd = atServer.ended;
   hold[Symbol.dispose]();
 
@@ -313,11 +320,17 @@ test('at the removal, the signal aborts and chunks ends: what pipe gives then go
   await using hop = await proxied();
   const { client, server } = await hop.connect();
   const atServer = new Received(server);
+  const reached = new Recorder('upstream');
+  hop.proxy.add(reached);
   const takeOne = hop.proxy.add(new TakeOne());
+  const passed = new Recorder('upstream');
+  hop.proxy.add(passed);
   client.write('a');
-  await settle();
+  await eventually(() => reached.text === 'a', 'a reaches the toxic');
   client.write('b');
-  await settle();
+  await eventually(() => reached.text === 'ab', 'b reaches the toxic');
+  await setImmediate();
+  assert.equal(passed.text, '', 'the toxic holds a, and b waits for it');
   const before = atServer.text;
 
   takeOne[Symbol.dispose]();

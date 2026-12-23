@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, connect } from 'node:net';
-import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import type { Clock } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
-import { Proxy } from '../index.ts';
+import { Proxy, type Stream, type Toxic, type ToxicStub } from '../index.ts';
 
 /** One connection through the proxy: the client's socket, and the socket that the upstream server accepted for it. */
 export interface Ends {
@@ -93,6 +93,52 @@ export class Received {
   }
 }
 
+/** What reached a `Recorder`: a chunk, or the end of the stream of a connection. */
+type Recorded =
+  { readonly kind: 'chunk'; readonly text: string } | { readonly kind: 'end' };
+
+/**
+ * A toxic that passes its stream on as it is, and records what reached it, on
+ * all connections together. Added before a toxic, it tells what that toxic
+ * was given; added after it, what that toxic let out. Between two toxics there
+ * is only promise work and the clock of the proxy, so one turn of the event
+ * loop after the first recorder saw an input, the second one has seen all that
+ * came of it.
+ */
+export class Recorder implements Toxic {
+  readonly stream: Stream;
+  readonly #events: Recorded[] = [];
+
+  constructor(stream: Stream) {
+    this.stream = stream;
+  }
+
+  get text(): string {
+    return this.#events
+      .map((event) => (event.kind === 'chunk' ? event.text : ''))
+      .join('');
+  }
+
+  /** The stream of a connection has ended here: by an end, a close or an error. */
+  get ended(): boolean {
+    return this.#events.some((event) => event.kind === 'end');
+  }
+
+  async pipe(
+    chunks: AsyncIterable<Buffer>,
+    { write }: ToxicStub,
+  ): Promise<void> {
+    try {
+      for await (const chunk of chunks) {
+        this.#events.push({ kind: 'chunk', text: chunk.toString() });
+        await write(chunk);
+      }
+    } finally {
+      this.#events.push({ kind: 'end' });
+    }
+  }
+}
+
 /** Polls `check` on the real clock until it holds, for at most 5 s. */
 export async function eventually(
   check: () => boolean,
@@ -103,9 +149,4 @@ export async function eventually(
     assert.ok(performance.now() < end, `timed out: ${what}`);
     await setImmediate();
   }
-}
-
-/** Time on the real clock for bytes that would pass to arrive, before a test says that none did. */
-export function settle(): Promise<void> {
-  return sleep(100);
 }
