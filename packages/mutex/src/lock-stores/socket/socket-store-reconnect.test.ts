@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { type TestContext, describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { aborted } from 'node:util';
 
 import { Latch, untilAborted } from '@zukhruf/async';
@@ -15,8 +15,7 @@ import { LeaseLostError, type LockHandle, Mutex } from '../../index.ts';
 import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';
 import { linesOf } from '../../testing/lines-of.ts';
-import { settle } from '../../testing/timing.ts';
-import { watch } from '../../testing/watch.ts';
+import { type Settlement, watch } from '../../testing/watch.ts';
 import { SocketStore } from './index.ts';
 import { socketElection } from './socket-election.ts';
 
@@ -88,6 +87,7 @@ async function followerOfStandIn() {
   );
   const owned = stack.move();
   return {
+    directory: directory.path,
     leader,
     store,
     [Symbol.asyncDispose]: () => owned.disposeAsync(),
@@ -126,6 +126,85 @@ async function request(t: TestContext, side: LeaderSide, index: number) {
   return side.requests[index]!;
 }
 
+/**
+ * Resolves once every request that `store` sent before is in `side.requests`:
+ * the store looks at a key, and the leader reads the lines of a connection in
+ * order. The look is answered and taken out of the requests.
+ */
+async function everythingSent(
+  t: TestContext,
+  store: SocketStore,
+  side: LeaderSide,
+) {
+  const key = randomUUID();
+  watch(store.isHeld(key));
+  await waitFor(
+    () => {
+      const index = side.requests.findIndex((sent) => sent.key === key);
+      assert.ok(index !== -1, 'The leader must read the look');
+      const [look] = side.requests.splice(index, 1);
+      side.answer({ op: 'held', id: look!.id, held: false });
+    },
+    { signal: t.signal },
+  );
+}
+
+/**
+ * Another store of the directory reaches the leader and asks a look. It takes
+ * the same steps as every store that connects, and starts them now, so a
+ * connection that a store began to open before is in `leader.connections`
+ * when this resolves. The connection of the other store is taken out of them.
+ */
+async function anotherStoreConnected(
+  t: TestContext,
+  { leader, directory }: { leader: StandInLeader; directory: string },
+) {
+  await using other = new SocketStore(directory, { clock: globalThis });
+  const key = randomUUID();
+  watch(other.isHeld(key));
+  const greeted = new Set(leader.connections);
+  await waitFor(
+    () => {
+      for (const side of leader.connections) {
+        if (side.hello === undefined || greeted.has(side)) continue;
+        greeted.add(side);
+        side.welcome();
+      }
+      const index = leader.connections.findIndex(({ requests }) =>
+        requests.some((sent) => sent.key === key),
+      );
+      assert.ok(index !== -1, 'The other store must reach the leader');
+      leader.connections.splice(index, 1);
+    },
+    { signal: t.signal },
+  );
+}
+
+/**
+ * Resolves once the store behind `side` gave back two grants that nobody
+ * waits for, or its process ended. The second grant goes out after the answer
+ * to the first, when the process has nothing left to do but wait, so a process
+ * that its connection does not keep alive ends before it can answer.
+ */
+async function answeredTwiceOrEnded(
+  t: TestContext,
+  side: LeaderSide,
+  end: { readonly now: Settlement<unknown> },
+) {
+  for (const id of [randomUUID(), randomUUID()]) {
+    side.answer({ op: 'granted', id, token: '1' });
+    await waitFor(
+      () => {
+        if (end.now.status !== 'pending') return;
+        const index = side.requests.findIndex((sent) => sent.id === id);
+        assert.ok(index !== -1, 'The store must give the grant back');
+        side.requests.splice(index, 1);
+      },
+      { signal: t.signal },
+    );
+  }
+}
+
 /** Welcomes the first connection, grants the acquire on it, and gives back the lease. */
 async function holding(
   t: TestContext,
@@ -156,7 +235,9 @@ describe('A socket store that loses its leader', () => {
       (await connection(t, leader, 1)).refuse();
       // The key must be lost.
       await untilAborted(aborted(lease.signal, lease), t.signal);
-      await delay(settle);
+      // The store connects again for a new call, many turns after the refusal, so an unhandled rejection of it was reported.
+      watch(store.isHeld('product:42'));
+      await connection(t, leader, 2);
 
       // Assert: no leader heard the reassert, so another holder may have the
       // key; releasing it then has nothing left to release.
@@ -345,7 +426,7 @@ describe('A socket store that loses its leader', () => {
         run.catch(() => {}),
         t.signal,
       );
-      await delay(settle);
+      await everythingSent(t, store, second);
 
       // Assert: the task was told while it ran, the call reports the loss, and
       // the leader that refused the key is not asked to release it.
@@ -381,7 +462,7 @@ describe('A socket store whose caller gives up or disposes it', () => {
     giveUp.abort();
     await assert.rejects(acquiring, { name: 'AbortError' });
     first.welcome();
-    await delay(settle);
+    await everythingSent(t, store, first);
 
     // Assert
     assert.deepEqual(
@@ -426,7 +507,7 @@ describe('A socket store whose caller gives up or disposes it', () => {
     first.welcome();
     // The store must close the connection.
     await untilAborted(first.closed.wait(), t.signal);
-    await delay(settle);
+    await anotherStoreConnected(t, follower);
 
     // Assert
     const ended = acquiring.now;
@@ -478,7 +559,7 @@ describe('A socket store whose caller gives up or disposes it', () => {
       /closed/,
       'A disposed store must refuse new calls',
     );
-    await delay(settle);
+    await anotherStoreConnected(t, follower);
     assert.equal(
       leader.connections.length,
       1,
@@ -515,7 +596,7 @@ describe('A socket store that reconnects', () => {
     const sent = await request(t, second, 0);
     second.answer({ op: 'granted', id: sent.id, token: '1' });
     const lease = await trying;
-    await delay(settle);
+    await everythingSent(t, store, second);
 
     // Assert: no leader said busy, so the new one decides, and it is asked once.
     assert.ok(
@@ -540,7 +621,7 @@ describe('A socket store that reconnects', () => {
     watch(store.acquire('product:42'));
     second.welcome();
     await request(t, second, 0);
-    await delay(settle);
+    await everythingSent(t, store, second);
 
     // Assert
     assert.deepEqual(
@@ -566,7 +647,7 @@ describe('A socket store that reconnects', () => {
     const resent = await request(t, second, 0);
     second.answer({ op: 'granted', id: resent.id, token: '1' });
     const lease = await acquiring;
-    await delay(settle);
+    await everythingSent(t, store, second);
 
     // Assert
     assert.equal(lease.token.value, 1n);
@@ -598,7 +679,7 @@ describe('A socket store that reconnects', () => {
       undefined,
       'A try in flight when its connection drops must be answered busy',
     );
-    await delay(settle);
+    await everythingSent(t, store, second);
     assert.deepEqual(second.requests, [], 'A try must not be asked again');
   });
 
@@ -623,7 +704,7 @@ describe('A socket store that reconnects', () => {
     const second = await connection(t, leader, 1);
     second.welcome();
     await request(t, second, 1);
-    await delay(settle);
+    await everythingSent(t, store, second);
 
     // Assert
     assert.deepEqual(
@@ -701,7 +782,7 @@ describe('A socket store that reconnects', () => {
     // Arrange: the store is only built.
     await using follower = await followerOfStandIn();
     const { leader, store } = follower;
-    await delay(settle);
+    await anotherStoreConnected(t, follower);
     assert.equal(
       leader.connections.length,
       0,
@@ -714,7 +795,8 @@ describe('A socket store that reconnects', () => {
     const first = await connection(t, leader, 0);
     first.welcome();
     await request(t, first, 1);
-    await delay(settle);
+    await everythingSent(t, store, first);
+    await anotherStoreConnected(t, follower);
 
     // Assert
     assert.equal(
@@ -752,7 +834,7 @@ describe('A follower process through a reconnect', () => {
     const first = await connection(t, leader, 0);
     first.welcome();
     await request(t, first, 0);
-    await delay(settle);
+    await answeredTwiceOrEnded(t, first, waiterEnd);
     assert.equal(
       waiterEnd.now.status,
       'pending',
@@ -764,7 +846,7 @@ describe('A follower process through a reconnect', () => {
     const second = await connection(t, leader, 1);
     second.welcome();
     const resent = await request(t, second, 0);
-    await delay(settle);
+    await answeredTwiceOrEnded(t, second, waiterEnd);
 
     // Assert: still alive while it waits, then ends by itself once granted and released.
     assert.equal(

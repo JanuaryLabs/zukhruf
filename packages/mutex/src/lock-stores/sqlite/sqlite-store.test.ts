@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { type Stats, fstatSync, readdirSync, statSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
@@ -21,7 +20,25 @@ const posixOnly =
 
 const storeUrl = new URL('./sqlite-store.ts', import.meta.url);
 
-const openFiles = () => readdirSync('/dev/fd').length;
+/** How many times this process has a file of `directory` open. The tests beside a test open files of their own. */
+const openFilesIn = (directory: string) => {
+  const identity = (stats: Stats) => `${stats.dev}:${stats.ino}`;
+  const files = new Set(
+    readdirSync(directory)
+      .map((name) => statSync(join(directory, name), { throwIfNoEntry: false }))
+      .filter((stats) => stats !== undefined)
+      .map(identity),
+  );
+  return readdirSync('/dev/fd').filter((descriptor) => {
+    try {
+      return files.has(identity(fstatSync(Number(descriptor))));
+    } catch (error) {
+      // The descriptor that read the list is closed again.
+      if (isErrno(error, 'EBADF')) return false;
+      throw error;
+    }
+  }).length;
+};
 
 describe('SqliteStore', () => {
   test(
@@ -32,7 +49,7 @@ describe('SqliteStore', () => {
           ? 'Windows has no /dev/fd to count open files'
           : false,
     },
-    async () => {
+    async (t) => {
       // Arrange
       await using directory = await new TemporaryFiles().directory(
         'mutex-test-',
@@ -44,14 +61,17 @@ describe('SqliteStore', () => {
         }),
       );
       const { release } = await hold(mutex, 'report:daily');
-      const before = openFiles();
+      const before = openFilesIn(directory.path);
 
       // Act: fifty callers wait for the held key.
       const waiters = Array.from({ length: 50 }, () =>
         mutex.acquire('report:daily', async () => {}),
       );
-      await delay(100);
-      const whileWaiting = openFiles();
+      // A caller that asked after them opened the file of a free key and had its turn, so they had the time to open theirs.
+      await mutex.acquire('report:weekly', async () => {}, {
+        signal: t.signal,
+      });
+      const whileWaiting = openFilesIn(directory.path);
       await release();
       await Promise.all(waiters);
 
@@ -63,7 +83,7 @@ describe('SqliteStore', () => {
     },
   );
 
-  test('callers in one process get the key in the order they asked for it', async () => {
+  test('callers in one process get the key in the order they asked for it', async (t) => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('mutex-test-');
     const mutex = new Mutex(
@@ -81,7 +101,8 @@ describe('SqliteStore', () => {
         order.push(index);
       }),
     );
-    await delay(50);
+    // A caller that asked after them had its turn on a free key, so each of them had the time to try for the held one.
+    await mutex.acquire('report:weekly', async () => {}, { signal: t.signal });
     await release();
     await Promise.all(waiters);
 

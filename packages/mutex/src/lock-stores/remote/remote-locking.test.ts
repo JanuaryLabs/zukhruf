@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -77,7 +76,7 @@ describe('A coordinator that recovers the sessions of the term before', () => {
   test('a holder that reasserts long after the failover, within the lease duration of its session, keeps its key, and a waiter is granted only after the release', async (t) => {
     // Arrange: two recorded sessions with the default lease duration.
     const clock = createClock();
-    const { connect } = coordinatorAfterFailover(
+    const { coordinator, connect } = coordinatorAfterFailover(
       { holder: 15_000, waiter: 15_000 },
       clock,
     );
@@ -90,7 +89,10 @@ describe('A coordinator that recovers the sessions of the term before', () => {
     const holder = connect('holder');
     holder.deliver({ op: 'reassert', id: 'h', key: 'product:42', token: '5' });
     holder.deliver({ op: 'reasserted' });
-    await delay(settle);
+    // The coordinator works in memory only, so after the tick every answer has
+    // been sent; the recovery has ended, and the waiter stands in the line.
+    await clock.tickAsync(0);
+    assert.equal(await coordinator.waiting('product:42'), 1);
     const beforeRelease = [...waiter.sent];
     holder.deliver({ op: 'release', id: 'h' });
 

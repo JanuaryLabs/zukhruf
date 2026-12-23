@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -22,7 +21,7 @@ import type {
   SharedByProcesses,
   Subject,
 } from '../testing/contract/subject.ts';
-import { roundsFor, windowFor } from '../testing/contract/window.ts';
+import { roundsFor } from '../testing/contract/window.ts';
 import { hold } from '../testing/hold.ts';
 import { modesUrl, mutexUrl } from '../testing/module-urls.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
@@ -35,7 +34,6 @@ import * as socket from '../testing/subjects/socket.ts';
 import * as sqlite from '../testing/subjects/sqlite.ts';
 import * as sqlserver from '../testing/subjects/sqlserver.ts';
 import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
-import { settle } from '../testing/timing.ts';
 import { watch } from '../testing/watch.ts';
 
 /** A store whose child processes share its locks. */
@@ -176,16 +174,22 @@ function processes<H extends Host>(
 							return;
 						}
 						if (command.type !== 'start') return;
-						process.send({ type: 'attempted' });
 
 						try {
-							const result = await mutex.acquire(${JSON.stringify(key)}, async () => {
+							const acquiring = mutex.acquire(${JSON.stringify(key)}, async () => {
 								appendFileSync(journal, name + ':enter\\n');
 								process.send({ type: 'entered' });
 								await finish.promise;
 								appendFileSync(journal, name + ':leave\\n');
 								return name === 'first';
 							});
+							process.send({ type: 'attempted' });
+							const takeAnotherKeyTwice = async () => {
+								await mutex.acquire('of ' + name, async () => {});
+								await mutex.acquire('of ' + name, async () => {});
+								process.send({ type: 'had another key twice' });
+							};
+							const [result] = await Promise.all([acquiring, takeAnotherKeyTwice()]);
 							process.send({ type: 'completed', result }, () => process.exit(0));
 						} catch (error) {
 							console.error(error);
@@ -219,9 +223,11 @@ function processes<H extends Host>(
           second.send({ type: 'start' });
           // The second process must attempt the same resource key.
           await second.next('attempted', { signal: t.signal });
-          // Both workers are already running. Keep the first callback open briefly
-          // so an unprotected second callback has an opportunity to overlap it.
-          await delay(windowFor(store, 100), undefined, { signal: t.signal });
+          // Keep the first callback open until the second process, after its
+          // attempt, has had two turns of a free key, one after the other. Each
+          // is a whole grant and release, so an unprotected second callback
+          // overlaps the first by then.
+          await second.next('had another key twice', { signal: t.signal });
           first.send({ type: 'finish' });
           // After the first operation finishes, the second process must enter its callback.
           await Promise.all([
@@ -387,7 +393,7 @@ function processes<H extends Host>(
           await using host = await store.open(fixture.location);
           const mutex = new Mutex(host.store);
           await mutex.acquire('warm-up', async () => {});
-          const holderSource = `
+          const releasingHolder = `
 					${workerPrelude(fixture.location)}
 					const release = Promise.withResolvers();
 					process.on('message', (command) => {
@@ -400,12 +406,22 @@ function processes<H extends Host>(
 					process.send({ type: 'released' });
 				`;
           // The holder must take the key
-          await using holder = await new NodeCommand(holderSource, {
+          await using holder = await new NodeCommand(releasingHolder, {
             name: 'holder',
             env: process.env,
             clock: globalThis,
           }).start({
             ready: { message: 'holding' },
+            admit: (child) => sharing.admit(host, child),
+            signal: t.signal,
+          });
+
+          // Another process holds another key; it is killed below.
+          await using killed = await new NodeCommand(
+            holderSource(sharing.module, fixture.location),
+            { name: 'killed holder', env: process.env, clock: globalThis },
+          ).start({
+            ready: { message: 'entered' },
             admit: (child) => sharing.admit(host, child),
             signal: t.signal,
           });
@@ -417,7 +433,42 @@ function processes<H extends Host>(
             async (lease) => lease.token,
           );
           const waiter = watch(acquire);
-          await delay(windowFor(store, settle * 10));
+          if (store.leaseDuration === undefined) {
+            // This process takes the key of a holder that is killed only now,
+            // and then takes it again, so a store that mistakes the frozen
+            // holder for a gone one has given its key away by then.
+            killed.process.signal('SIGKILL');
+            await killed.process.ended;
+            for (const _turn of [1, 2])
+              await mutex.acquire('report:daily', async () => {}, {
+                signal: t.signal,
+              });
+          } else {
+            // The lease of a dead holder ends no sooner than the one of the
+            // frozen holder. So another store hands a key over three times, each
+            // time after this process asked for it and had a turn of a free key.
+            // A waiter gets it only at its next try, so the waiter for the key
+            // of the frozen holder has tried again too.
+            await using peer = await store.open(fixture.location);
+            for (const _handover of [1, 2, 3]) {
+              const holding = await hold(
+                new Mutex(peer.store),
+                'report:weekly',
+              );
+              const handedOver = mutex.acquire(
+                'report:weekly',
+                async () => {},
+                {
+                  signal: t.signal,
+                },
+              );
+              await mutex.acquire('report:monthly', async () => {}, {
+                signal: t.signal,
+              });
+              await holding.release();
+              await handedOver;
+            }
+          }
           const whileFrozen = waiter.now.status;
           holder.process.signal('SIGCONT');
           holder.send({ type: 'release' });

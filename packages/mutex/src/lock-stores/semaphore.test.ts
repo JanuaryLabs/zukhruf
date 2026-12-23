@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import type { Lease } from '@zukhruf/lease';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
@@ -18,7 +17,7 @@ import type {
   SharedByProcesses,
   Subject,
 } from '../testing/contract/subject.ts';
-import { roundsFor, windowFor } from '../testing/contract/window.ts';
+import { roundsFor } from '../testing/contract/window.ts';
 import { hold } from '../testing/hold.ts';
 import { mutexUrl, semaphoreUrl } from '../testing/module-urls.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
@@ -26,7 +25,7 @@ import * as memory from '../testing/subjects/memory.ts';
 import * as socket from '../testing/subjects/socket.ts';
 import * as thread from '../testing/subjects/thread.ts';
 import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
-import { settle } from '../testing/timing.ts';
+import { pollInterval } from '../testing/timing.ts';
 import { type Settlement, watch } from '../testing/watch.ts';
 import type { DockerEngineStore } from './docker/index.ts';
 import type {
@@ -53,6 +52,68 @@ const refusal = (settlement: Settlement<unknown>) =>
   settlement.status === 'rejected' && Error.isError(settlement.reason)
     ? settlement.reason.name
     : settlement.status;
+
+/** How many callers wait in the line of each permit key of the semaphore `name`, in the order of the keys (ADR 0038). */
+const waitingForPermits = (
+  mutex: Mutex<FifoLockStore>,
+  name: string,
+  permits: number,
+) =>
+  Promise.all(
+    Array.from({ length: permits }, (_, index) =>
+      mutex.waiting(`${name}/permit/${index}`),
+    ),
+  );
+
+/** One round of holders that give their permits back while waiters cancel. */
+interface Round {
+  /** Both holders give their permits back; resolves once the store has them. */
+  giveBack(): Promise<unknown>;
+  cancel(): void;
+  /** Resolves once the head of the line waits for both permits. */
+  headWaits(): Promise<void>;
+  /** Resolves once the head waits for both permits and every other waiter stands behind it, so both permits can come to the head at once. */
+  allWait(): Promise<void>;
+  /** Resolves once a waiter has its permit. */
+  granted(): Promise<unknown>;
+}
+
+/** The orders in which the give-back, the grants and the cancel of a round can meet. */
+const orders: Array<(round: Round) => Promise<unknown>> = [
+  async ({ giveBack, cancel }) => {
+    cancel();
+    await giveBack();
+  },
+  async ({ giveBack, cancel, headWaits }) => {
+    await headWaits();
+    cancel();
+    await giveBack();
+  },
+  async ({ giveBack, cancel, allWait }) => {
+    await allWait();
+    const givenBack = giveBack();
+    cancel();
+    await givenBack;
+  },
+  async ({ giveBack, cancel, allWait, granted }) => {
+    await allWait();
+    const givenBack = giveBack();
+    await granted();
+    cancel();
+    await givenBack;
+  },
+  async ({ giveBack, cancel, allWait }) => {
+    await allWait();
+    await giveBack();
+    cancel();
+  },
+  async ({ giveBack, cancel, granted }) => {
+    const givenBack = giveBack();
+    await granted();
+    cancel();
+    await givenBack;
+  },
+];
 
 /** Every lock store: one process, one Mutex. */
 function everyStore<H extends FifoHost>(store: Subject<H>): void {
@@ -122,12 +183,17 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       const waiter = semaphore
         .acquire({ signal: cancel.signal, weight: 2 })
         .catch((error: unknown) => error);
-      await waitFor(async () => assert.equal(await semaphore.holders(), 3), {
-        signal: t.signal,
-      });
+      const waiting = watch(waiter);
       // A store can show the third permit held before its grant reaches the
-      // waiter, so the waiter is given the time to take it and wait for more.
-      await delay(windowFor(store, settle));
+      // waiter; the waiter waits for the other two only once it has the third.
+      await waitFor(
+        async () => {
+          if (waiting.now.status !== 'pending') return;
+          assert.deepEqual(await waitingForPermits(mutex, name, 3), [1, 1, 0]);
+        },
+        { signal: t.signal },
+      );
+      assert.equal(await semaphore.holders(), 3);
       const reason = new Error('cancelled');
 
       // Act
@@ -158,14 +224,13 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
 
     test('after many acquires cancelled at varied moments, no permit stays held and a try for every permit succeeds', async (t) => {
       // Arrange: each round, two holders of one permit each give them back at
-      // the same moment while waiters cancel, at moments that vary by round.
+      // the same moment while waiters cancel, in an order that varies by round.
       // Both permits free at once, so a waiter for one can be granted both.
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const name = uniqueKey();
       const semaphore = new Semaphore({ mutex, name, permits: 2 });
-      const span = windowFor(store, 10);
 
       // Act
       for (let round = 0; round < roundsFor(store, 20); round++) {
@@ -174,18 +239,45 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
           await semaphore.acquire({ signal: t.signal }),
         ];
         const cancel = new AbortController();
+        const granted = new Latch();
         const waiters = [1, 2, 1].map(async (weight) => {
           const permit = await semaphore.acquire({
             signal: cancel.signal,
             weight,
           });
+          granted.open();
           await permit[Symbol.asyncDispose]();
         });
         await Promise.all([
-          delay((round * 3) % span).then(() =>
-            Promise.all(holders.map((holder) => holder[Symbol.asyncDispose]())),
-          ),
-          delay((round * 7) % span).then(() => cancel.abort()),
+          orders[round % orders.length]!({
+            giveBack: () =>
+              Promise.all(
+                holders.map((holder) => holder[Symbol.asyncDispose]()),
+              ),
+            cancel: () => cancel.abort(),
+            headWaits: () =>
+              waitFor(
+                async () =>
+                  assert.deepEqual(
+                    await waitingForPermits(mutex, name, 2),
+                    [1, 1],
+                  ),
+                { signal: t.signal, interval: pollInterval },
+              ),
+            allWait: () =>
+              waitFor(
+                async () =>
+                  assert.deepEqual(
+                    {
+                      forPermits: await waitingForPermits(mutex, name, 2),
+                      waiting: await semaphore.waiting(),
+                    },
+                    { forPermits: [1, 1], waiting: waiters.length },
+                  ),
+                { signal: t.signal, interval: pollInterval },
+              ),
+            granted: () => untilAborted(granted.wait(), t.signal),
+          }),
           Promise.allSettled(waiters),
         ]);
       }
@@ -235,8 +327,18 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         const acquired = watch(
           semaphore.acquire({ signal: cancel.signal, weight }),
         );
-        const tried = watch(semaphore.tryAcquire({ weight }));
-        await delay(windowFor(store, settle));
+        const trying = semaphore.tryAcquire({ weight });
+        const tried = watch(trying);
+        // A call that is not refused stands in the line behind the waiter.
+        await waitFor(
+          async () =>
+            assert.ok(
+              acquired.now.status !== 'pending' ||
+                (await semaphore.waiting()) === 2,
+            ),
+          { signal: t.signal },
+        );
+        await untilAborted(Promise.allSettled([trying]), t.signal);
 
         // Assert
         assert.deepEqual(
@@ -327,29 +429,47 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
       const permits = 9;
-      const semaphore = new Semaphore({ mutex, name: uniqueKey(), permits });
+      const name = uniqueKey();
+      const semaphore = new Semaphore({ mutex, name, permits });
       const rounds = roundsFor(store, 10);
-      // A caller works with its permit for longer than the grants of all the
-      // callers take, so the holds overlap and a caller that wrongly enters
-      // shows while the others hold.
-      const work = () => delay(windowFor(store, settle * 4));
+      const weights = [2, 3, 2, 3];
+      let active = weights.length;
+      let holding = 0;
+      // A caller works with its permit until every caller that has rounds left
+      // holds its permits, or the head of the line waits for a permit and the
+      // rest wait behind it. So the holds overlap, and a caller that wrongly
+      // enters shows while the others hold.
+      const work = () =>
+        waitFor(
+          async () => {
+            if (holding === active) return;
+            const forPermits = await waitingForPermits(mutex, name, permits);
+            const waiting = await semaphore.waiting();
+            assert.ok(forPermits.some((callers) => callers > 0));
+            assert.equal(holding + waiting, active);
+          },
+          { signal: t.signal, interval: pollInterval },
+        );
       let inUse = 0;
       const seen: number[] = [];
 
       // Act
       await untilAborted(
         Promise.all(
-          [2, 3, 2, 3].map(async (weight) => {
+          weights.map(async (weight) => {
             for (let round = 0; round < rounds; round++) {
               await using _permit = await semaphore.acquire({
                 signal: t.signal,
                 weight,
               });
               inUse += weight;
+              holding++;
               seen.push(inUse);
               await work();
               inUse -= weight;
+              holding--;
             }
+            active--;
           }),
         ),
         t.signal,
@@ -368,15 +488,19 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
-      const semaphore = new Semaphore({
-        mutex,
-        name: uniqueKey(),
-        permits: 1,
-      });
+      const name = uniqueKey();
+      const semaphore = new Semaphore({ mutex, name, permits: 1 });
       const holder = await semaphore.acquire({ signal: t.signal });
       const waiting = semaphore.acquire({ signal: t.signal });
       const waiter = watch(waiting);
-      await delay(windowFor(store, settle));
+      await waitFor(
+        async () =>
+          assert.ok(
+            waiter.now.status !== 'pending' ||
+              (await mutex.waiting(`${name}/permit/0`)) === 1,
+          ),
+        { signal: t.signal },
+      );
       const whileHeld = waiter.now.status;
 
       // Act
@@ -405,7 +529,11 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
 
       // Act
       await permit[Symbol.asyncDispose]();
-      await delay(windowFor(store, settle));
+      // The next holder of both keys has them, so every notice of the store about the give-back came before.
+      await using _next = await semaphore.acquire({
+        signal: t.signal,
+        weight: 2,
+      });
 
       // Assert: a host that stops its work on the signal would read a give-back as a lost permit.
       assert.equal(permit.signal.aborted, false);
@@ -493,26 +621,60 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
       const heavyAcquire = semaphore.acquire({ signal: t.signal, weight: 2 });
       const heavy = watch(heavyAcquire);
       await waitFor(
-        async () => assert.equal(await mutex.isHeld(`${name}/line`), true),
+        async () =>
+          assert.ok(
+            heavy.now.status !== 'pending' ||
+              (await waitingForPermits(mutex, name, 2)).includes(1),
+          ),
         { signal: t.signal },
       );
       const lightAcquire = semaphore.acquire({ signal: t.signal });
       const light = watch(lightAcquire);
+      // The head waits for each permit; the later caller waits behind it, or
+      // wrongly beside it.
+      await waitFor(
+        async () => {
+          if ([heavy, light].some(({ now }) => now.status !== 'pending'))
+            return;
+          const forPermits = await waitingForPermits(mutex, name, 2);
+          const inLine = await mutex.waiting(`${name}/line`);
+          const places = forPermits.reduce((sum, count) => sum + count, inLine);
+          assert.ok(places >= 3, `The callers wait in ${places} lines`);
+        },
+        { signal: t.signal },
+      );
 
       // Act: one permit frees, and the head takes it.
       await first[Symbol.asyncDispose]();
       await waitFor(async () => assert.equal(await semaphore.holders(), 2), {
         signal: t.signal,
       });
-      await delay(windowFor(store, settle));
       const afterOne = {
         heavy: heavy.now.status,
         light: light.now.status,
         holders: await semaphore.holders(),
       };
       await second[Symbol.asyncDispose]();
-      const heavyPermit = await untilAborted(heavyAcquire, t.signal);
-      await delay(windowFor(store, settle));
+      const served = await untilAborted(
+        Promise.race([
+          heavyAcquire.then(() => 'heavy'),
+          lightAcquire.then(() => 'light'),
+        ]),
+        t.signal,
+      );
+      assert.equal(served, 'heavy', 'The head must be served first');
+      const heavyPermit = await heavyAcquire;
+      // The later caller is now the head, and waits for both permits.
+      await waitFor(
+        async () =>
+          assert.ok(
+            light.now.status !== 'pending' ||
+              (await waitingForPermits(mutex, name, 2)).every(
+                (callers) => callers === 1,
+              ),
+          ),
+        { signal: t.signal },
+      );
       const lightWhileHeavyHolds = light.now.status;
       await heavyPermit[Symbol.asyncDispose]();
 
@@ -594,7 +756,10 @@ function firstCome<H extends FifoHost>(store: Subject<H>): void {
           }),
         );
         // Each caller asks only once the one before it waits.
-        await delay(windowFor(store, settle));
+        await waitFor(
+          async () => assert.equal(await semaphore.waiting(), waiters.length),
+          { signal: t.signal },
+        );
       }
 
       // Act
@@ -759,10 +924,19 @@ function processes<H extends FifoHost>(
           admit: (child) => sharing.admit(host, child),
           signal: t.signal,
         });
-        await delay(windowFor(store, settle));
-        const enteredWhileFull = late.messages.some(
-          (message) => message.type === 'entered',
+        const lateEntered = () =>
+          late.messages.some((message) => message.type === 'entered');
+        await waitFor(
+          async () =>
+            assert.ok(
+              lateEntered() ||
+                (await waitingForPermits(mutex, name, 2)).every(
+                  (callers) => callers === 1,
+                ),
+            ),
+          { signal: t.signal },
         );
+        const enteredWhileFull = lateEntered();
         const mineLost = mine.signal.aborted;
         await mine[Symbol.asyncDispose]();
 
@@ -801,21 +975,26 @@ function processes<H extends FifoHost>(
           admit: (child) => sharing.admit(host, child),
           signal: t.signal,
         });
-        const waiter = semaphore.acquire({ signal: t.signal });
-        await waitFor(
-          async () => assert.equal(await mutex.isHeld(`${name}/line`), true),
-          { signal: t.signal },
-        );
+        const waiting = semaphore.acquire({ signal: t.signal });
+        const waiter = watch(waiting);
         // The waiter has found the permit busy and waits for it, so only a
         // waiter that sees the permit free later gets it.
-        await delay(windowFor(store, settle));
+        await waitFor(
+          async () =>
+            assert.ok(
+              waiter.now.status !== 'pending' ||
+                (await mutex.waiting(`${name}/permit/0`)) === 1,
+            ),
+          { signal: t.signal },
+        );
+        assert.equal(waiter.now.status, 'pending');
 
         // Act
         holder.process.signal('SIGKILL');
         await holder.process.ended;
 
         // Assert: the waiter must get the permit of the killed holder.
-        await using _permit = await untilAborted(waiter, t.signal);
+        await using _permit = await untilAborted(waiting, t.signal);
         assert.equal(await semaphore.holders(), 1);
       });
 

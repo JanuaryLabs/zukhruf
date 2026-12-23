@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { getTestContext, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { describe } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { MutexWarning } from '../index.ts';
 import { MemoryStore } from '../lock-stores/memory/memory-store.ts';
@@ -312,6 +312,7 @@ describe('Cancelling a wait', () => {
   test('an acquire that stops with the caller’s own reason has nothing to give back, and warns of nothing', async (t) => {
     // Arrange: the built-in wait passes the signal on, so the lock store
     // rejects with the caller's reason.
+    await using clock = new TestClock(t, 0);
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
       if (getTestContext() === t) warnings.push(warning);
@@ -333,7 +334,8 @@ describe('Cancelling a wait', () => {
       // Act
       cancel.abort(reason);
       await assert.rejects(cancelled, (error) => error === reason);
-      await delay(settle);
+      // The mutex and its store work in memory only, so after a tick every warning has been given.
+      await clock.tick(0);
 
       // Assert
       assert.deepEqual(warnings, []);

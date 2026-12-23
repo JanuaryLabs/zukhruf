@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -156,7 +155,7 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       );
     });
 
-    test("a key's default mode applies, and one call can override it", async () => {
+    test("a key's default mode applies, and one call can override it", async (t) => {
       // Arrange: callers of this key skip by default.
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
@@ -169,7 +168,10 @@ function acquireModes<H extends Host>(store: Subject<H>): void {
       const waited = report.run(async () => 'admin run', {
         mode: Modes.wait(),
       });
-      await delay(50);
+      // A caller that asked later had its turn on a free key, so the store had the time to answer that this one is busy.
+      await mutex.acquire('report:weekly', async () => {}, {
+        signal: t.signal,
+      });
       await holder.release();
 
       // Assert

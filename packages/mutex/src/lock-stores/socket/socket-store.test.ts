@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -530,7 +529,14 @@ describe('Socket store disposal', () => {
 
     // Act
     await store[Symbol.asyncDispose]();
-    await delay(settle);
+    // Another store takes the same steps to the lead, and starts them now, so a
+    // campaign that outlived the disposal would lead before it, or follow it.
+    const nextRoles: SocketRole[] = [];
+    {
+      await using next = new SocketStore(directory.path, { clock: globalThis });
+      next.on('role', (role) => nextRoles.push(role));
+      await using _lease = await next.acquire('product:42');
+    }
 
     // Assert
     await using term = await socketElection(
@@ -539,6 +545,7 @@ describe('Socket store disposal', () => {
     ).campaign();
     assert.ok(term, 'A disposed store must not keep a leadership term');
     assert.deepEqual(roles, [], 'A disposed store must not start serving');
+    assert.deepEqual(nextRoles, ['leader'], 'The next store must lead');
     assert.equal(
       acquiring.now.status,
       'rejected',

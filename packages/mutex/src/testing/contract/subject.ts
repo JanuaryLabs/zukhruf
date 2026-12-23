@@ -48,6 +48,13 @@ export interface Subject<H extends Host = Host> {
   readonly process: ProcessSide<H>;
   /** Milliseconds: the usual time of one grant. It sizes a window in which a wrong grant would show; it is never a time limit. */
   readonly grantLatency: number;
+  /**
+   * Milliseconds after its last renewal at which a holder loses its key, in a
+   * store whose lease ends on the server's clock. Such a store cannot tell a
+   * dead holder from a frozen one. In every other store the key of a dead
+   * holder is free at its end, and a frozen holder keeps its key.
+   */
+  readonly leaseDuration?: number;
 }
 
 const shares = Symbol('shares');

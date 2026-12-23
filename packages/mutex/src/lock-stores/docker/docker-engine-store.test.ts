@@ -1107,7 +1107,7 @@ test(
   },
 );
 
-test('two stores on one engine never run tasks of one key at the same time', async () => {
+test('two stores on one engine never run tasks of one key at the same time', async (t) => {
   // Arrange: two stores, each with its own client, as two machines have.
   await using fixture = await engine();
   await using other = await Docker.connect({
@@ -1126,7 +1126,13 @@ test('two stores on one engine never run tasks of one key at the same time', asy
         inside += 1;
         most = Math.max(most, inside);
         tokens.push(lease.token.value);
-        await delay(20);
+        // The task stays inside for a whole grant and release of the other
+        // store, so a wrong grant to a task that waits shows by then.
+        await mutexes[(index + 1) % 2]?.acquire(
+          `report:weekly ${index}`,
+          async () => {},
+          { signal: t.signal },
+        );
         inside -= 1;
       }),
     ),

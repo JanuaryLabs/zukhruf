@@ -158,6 +158,9 @@ export const sqlServerStoreOn = (
     options,
   );
 
+/** The lease of a holder, dead or frozen, after its last renewal. */
+const leaseDuration = 10_000;
+
 /**
  * The store over a data source of its own. A waiter tries each 500 ms, and
  * the key of a killed holder is free 10 s after its last renewal. The lease
@@ -170,7 +173,7 @@ function pooledStore(location: string) {
   return {
     store: sqlServerStoreOn(source, {
       heartbeatInterval: 500,
-      leaseDuration: 10_000,
+      leaseDuration,
       clock: globalThis,
     }),
     close: () => source.close(),
@@ -195,6 +198,7 @@ export const subject: Subject<Host> = {
   process: { module, admit() {} },
   // A waiter sees a release only at its next try.
   grantLatency: 500,
+  leaseDuration,
 };
 
 export const sharing = sharesWithProcesses(subject.process);

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { getTestContext } from 'node:test';
-import {
-  setImmediate as afterPendingReactions,
-  setTimeout as delay,
-} from 'node:timers/promises';
+import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -28,7 +25,6 @@ import { type LockStore, Modes, Mutex, MutexElection } from './index.ts';
 import { MemoryStore } from './lock-stores/memory/index.ts';
 import { SocketStore } from './lock-stores/socket/index.ts';
 import { onUnixSockets } from './testing/on-unix-sockets.ts';
-import { settle } from './testing/timing.ts';
 
 // The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so the
 // process's 'warning' events also hold those of the tests beside it, and a
@@ -618,7 +614,15 @@ describe('Over a socket store', () => {
         writer('second'),
         { autoRequeue },
       );
-      await delay(settle);
+      // The second waits in the line of the key, or wrongly leads.
+      await waitFor(
+        async () =>
+          assert.ok(
+            leads.length > 1 ||
+              (await new Mutex(secondStore).waiting('warehouse-writer')) === 1,
+          ),
+        { signal: t.signal },
+      );
       assert.equal(
         leads.length,
         1,

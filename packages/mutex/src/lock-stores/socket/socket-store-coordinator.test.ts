@@ -5,7 +5,6 @@ import { mkdir } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -103,9 +102,16 @@ async function rawPeer(
   socket.on('error', () => {});
   await once(socket, 'connect');
   const received: Record<string, unknown>[] = [];
+  const asked = new Map<
+    unknown,
+    PromiseWithResolvers<Record<string, unknown>>
+  >();
   const reader = linesOf(socket).on('line', (line) => {
     const message: unknown = JSON.parse(line);
-    received.push(isRecord(message) ? message : { line });
+    const answer = isRecord(message) ? message : { line };
+    const question = asked.get(answer.id);
+    if (question) question.resolve(answer);
+    else received.push(answer);
   });
   const answered = once(reader, 'line');
   socket.write(
@@ -117,14 +123,31 @@ async function rawPeer(
   const lines = (requests: unknown[]) =>
     requests.map((request) => `${JSON.stringify(request)}\n`).join('');
   return {
-    /** Every answer after the welcome, in order. */
+    /** Every answer after the welcome, in order, but the answers to `ask`. */
     received,
     send: (...requests: unknown[]) => {
       socket.write(lines(requests));
     },
-    /** Sends `requests` and hangs up, so the leader reads them before the close. */
-    leave: (...requests: unknown[]) => {
+    /**
+     * Sends one request and gives back its answer. The leader reads the lines
+     * of a connection in order, so by then it read every request sent before.
+     */
+    ask: (request: Record<string, unknown>) => {
+      const id = randomUUID();
+      const question = Promise.withResolvers<Record<string, unknown>>();
+      asked.set(id, question);
+      socket.write(lines([{ ...request, id }]));
+      return untilAborted(question.promise, t.signal);
+    },
+    /**
+     * Sends `requests` and hangs up, so the leader reads them before the
+     * close. Resolves once the leader closed its side too, which it does only
+     * after it read the hang-up.
+     */
+    leave: async (...requests: unknown[]) => {
+      const closed = once(socket, 'close');
       socket.end(lines(requests));
+      await untilAborted(closed, t.signal);
     },
     drop: () => socket.destroy(),
     get closed() {
@@ -136,6 +159,19 @@ async function rawPeer(
   };
 }
 
+/**
+ * Resolves once the leader read and handled every request that `peer` sent
+ * during the recovery. It answers a try at once then, busy; the second try goes
+ * out after the answer to the first, so an answer that the leader gave to an
+ * earlier request in the turn of the first try is in `received` too.
+ */
+async function handledInRecovery(peer: RawPeer) {
+  for (let trip = 0; trip < 2; trip++) {
+    const { op } = await peer.ask({ op: 'try', key: 'probe' });
+    assert.equal(op, 'busy', 'The recovery must not be over');
+  }
+}
+
 describe('A leader after a failover', () => {
   test('an acquire that arrives during the recovery is granted only after it ends', async (t) => {
     // Arrange
@@ -145,7 +181,7 @@ describe('A leader after a failover', () => {
 
     // Act
     waiter.send(reasserted, { op: 'acquire', id: 'w', key: 'product:42' });
-    await delay(settle);
+    await handledInRecovery(waiter);
     const duringRecovery = [...waiter.received];
     other.send(reasserted);
 
@@ -194,7 +230,7 @@ describe('A leader after a failover', () => {
     await using waiter = await rawPeer(t, scene.directory, 'waiter');
     await using holder = await rawPeer(t, scene.directory, 'holder');
     waiter.send(reasserted, { op: 'acquire', id: 'w', key: 'product:42' });
-    await delay(settle);
+    await handledInRecovery(waiter);
     holder.send(
       { op: 'reassert', id: 'h', key: 'product:42', token: '5' },
       reasserted,
@@ -202,7 +238,9 @@ describe('A leader after a failover', () => {
 
     // Act: the recovery ends while the holder still has the key.
     const held = await scene.leader.isHeld('product:42');
-    await delay(settle);
+    // The count is answered on the connection of the waiter, so a grant would have come before it.
+    const line = await waiter.ask({ op: 'waiting', key: 'product:42' });
+    assert.equal(line.count, 1, 'The waiter must wait behind the holder');
     const afterRecovery = [...waiter.received];
     // Other keys do not wait for the holder's release.
     await untilAborted(scene.leader.acquire('other-key'), t.signal);
@@ -236,7 +274,7 @@ describe('A leader after a failover', () => {
       { op: 'reassert', id: 'o', key: 'product:42', token: '5' },
       reasserted,
     );
-    await delay(settle);
+    await handledInRecovery(older);
     newer.send(
       { op: 'reassert', id: 'n', key: 'product:42', token: '9' },
       reasserted,
@@ -250,8 +288,11 @@ describe('A leader after a failover', () => {
       { signal: t.signal },
     );
     const olderAnswers = [...older.received];
+    // The leader frees the keys of a peer that left in the order it got them, so once this last one is free, the older claim is gone.
+    const last = await older.ask({ op: 'acquire', key: 'last-of-older' });
+    assert.equal(last.op, 'granted');
     older.drop();
-    await delay(settle);
+    await untilAborted(scene.leader.acquire('last-of-older'), t.signal);
 
     // Assert: the older claim is refused, and its disconnect does not free the newer holder's key.
     assert.deepEqual(olderAnswers, [{ op: 'rejected', id: 'o' }]);
@@ -272,7 +313,7 @@ describe('A leader after a failover', () => {
     await using scene = await leaderAfterFailover(['holder']);
     await using holder = await rawPeer(t, scene.directory, 'holder');
     holder.send({ op: 'reassert', id: 'h', key: 'product:42', token: '5' });
-    await delay(settle);
+    await handledInRecovery(holder);
 
     // Act
     holder.drop();
@@ -295,7 +336,7 @@ describe('A leader after a failover', () => {
     await using scene = await leaderAfterFailover(['holder'], createClock());
     await using holder = await rawPeer(t, scene.directory, 'holder');
     holder.send({ op: 'reassert', id: 'h', key: 'product:42', token: '5' });
-    await delay(settle);
+    await handledInRecovery(holder);
     const waiter = scene.leader.acquire('product:42', { signal: t.signal });
 
     // Act: the process of the session stops: its presence frees, and its connection closes.
@@ -315,7 +356,7 @@ describe('A leader after a failover', () => {
     await using scene = await leaderAfterFailover(['holder'], clock);
     await using holder = await rawPeer(t, scene.directory, 'holder');
     holder.send({ op: 'reassert', id: 'h', key: 'product:42', token: '5' });
-    await delay(settle);
+    await handledInRecovery(holder);
     const warnings: Error[] = [];
     const onWarning = (warning: Error) => {
       if (warning.name === 'LockServerWarning') warnings.push(warning);
@@ -366,9 +407,9 @@ describe('A leader after a failover', () => {
     await using first = await rawPeer(t, scene.directory, 'first');
     await using second = await rawPeer(t, scene.directory, 'second');
     first.send({ op: 'acquire', id: 'f', key: 'product:42' });
-    await delay(settle);
+    await handledInRecovery(first);
     second.send({ op: 'acquire', id: 's', key: 'product:42' });
-    await delay(settle);
+    await handledInRecovery(second);
     first.send(reasserted);
     second.send(reasserted);
     await waitFor(
@@ -379,7 +420,9 @@ describe('A leader after a failover', () => {
         ),
       { signal: t.signal },
     );
-    await delay(settle);
+    // The count is answered on the connection of the second waiter, so a grant would have come before it.
+    const line = await second.ask({ op: 'waiting', key: 'product:42' });
+    assert.equal(line.count, 1, 'The second waiter must be in line');
     const secondBeforeRelease = [...second.received];
 
     // Act
@@ -438,10 +481,13 @@ describe('A leader after a failover', () => {
 
   void test.each(
     [
-      ['disconnects', (peer: RawPeer) => peer.drop()],
+      ['disconnects', (peer: RawPeer) => peer.leave()],
       [
         'releases',
-        (peer: RawPeer) => peer.send({ op: 'release', id: 'first' }),
+        async (peer: RawPeer) => {
+          peer.send({ op: 'release', id: 'first' });
+          await handledInRecovery(peer);
+        },
       ],
     ] as const,
     ([leaves, leave]) =>
@@ -459,9 +505,8 @@ describe('A leader after a failover', () => {
           },
           reasserted,
         );
-        await delay(settle);
-        leave(first);
-        await delay(settle);
+        await handledInRecovery(first);
+        await leave(first);
 
         // Act: a holder with a newer token reasserts the key, and the recovery ends.
         newer.send(
@@ -503,9 +548,9 @@ describe('A leader after a failover', () => {
     await using newer = await rawPeer(t, scene.directory, 'newer');
     await using stale = await rawPeer(t, scene.directory, 'stale');
     newer.send({ op: 'reassert', id: 'newer', key: 'product:42', token: '9' });
-    await delay(settle);
+    await handledInRecovery(newer);
     newer.send({ op: 'release', id: 'newer' });
-    await delay(settle);
+    await handledInRecovery(newer);
 
     // Act: a stale holder from an older term reasserts the same key.
     stale.send({ op: 'reassert', id: 'stale', key: 'product:42', token: '5' });
@@ -596,7 +641,7 @@ describe('Requests that a leader reads in one turn', () => {
     await using holder = await rawPeer(t, scene.directory, 'holder');
 
     // Act: the peer reasserts and hangs up in one step. Its claim resolves before the leader reads the close, so the leader releases it when the connection ends.
-    holder.leave(
+    await holder.leave(
       { op: 'reassert', id: 'h', key: 'product:42', token: '5' },
       reasserted,
     );
@@ -625,7 +670,9 @@ describe('Requests that a leader reads in one turn', () => {
       { signal: t.signal },
     );
     peer.send({ op: 'release', id: 'a' });
-    await delay(settle);
+    // The leader read both copies and the release before this look.
+    const look = await peer.ask({ op: 'isHeld', key: 'product:42' });
+    assert.equal(look.held, false, 'One release must free the key');
 
     // Assert: one grant, and the key is free again after that one release.
     assert.equal(
@@ -653,7 +700,9 @@ describe('Requests that a leader reads in one turn', () => {
       { signal: t.signal },
     );
     peer.send({ op: 'release', id: 't' });
-    await delay(settle);
+    // The leader read both copies and the release before this look.
+    const look = await peer.ask({ op: 'isHeld', key: 'product:42' });
+    assert.equal(look.held, false, 'One release must free the key');
 
     // Assert: one grant and no busy answer for the copy, and the key is free again after that one release.
     assert.deepEqual(
@@ -673,11 +722,20 @@ describe('A peer that gives up or leaves', () => {
     const holder = await scene.leader.acquire('product:42');
     await using quitter = await rawPeer(t, scene.directory);
     quitter.send({ op: 'acquire', id: 'q', key: 'product:42' });
-    await delay(settle);
+    const line = await quitter.ask({ op: 'waiting', key: 'product:42' });
+    assert.equal(line.count, 1, 'The peer must wait for the key');
 
     // Act: the peer disconnects, the leader ends its session, and then the holder releases.
     quitter.drop();
-    await delay(settle);
+    await waitFor(
+      async () =>
+        assert.equal(
+          await scene.leader.waiting('product:42'),
+          0,
+          'The peer that left must leave the line',
+        ),
+      { signal: t.signal },
+    );
     await holder[Symbol.asyncDispose]();
 
     // Assert: the key does not go to the peer that left.
@@ -701,7 +759,14 @@ describe('A peer that gives up or leaves', () => {
       { op: 'acquire', id: 'q', key: 'product:42' },
       { op: 'cancel', id: 'q' },
     );
-    await delay(settle);
+    // The answer to the look shows that the leader read the acquire and the cancel.
+    await quitter.ask({ op: 'isHeld', key: 'product:42' });
+    const line = await quitter.ask({ op: 'waiting', key: 'product:42' });
+    assert.equal(
+      line.count,
+      0,
+      'The waiter that cancelled must leave the line',
+    );
 
     // Act
     holder.send({ op: 'release', id: 'h' });
@@ -784,7 +849,7 @@ describe('Requests a leader does not know, and looks', () => {
       { op: 'isHeld', id: 'held', key: 'product:42' },
       { op: 'isHeld', id: 'free', key: 'product:7' },
     );
-    await delay(settle);
+    await handledInRecovery(looker);
     const duringRecovery = [...looker.received];
     looker.send(reasserted);
     await waitFor(

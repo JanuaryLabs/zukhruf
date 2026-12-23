@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import mysql from 'mysql2/promise';
 
+import { waitFor } from '@zukhruf/testing/async';
 import { Mysql, type MysqlPool, mysqlPool } from '@zukhruf/testing/mysql';
 
 import { Mutex } from '../../index.ts';
@@ -41,7 +41,7 @@ const storeOver = (pool: Pick<MysqlPool, 'getConnection'>) =>
     clock: globalThis,
   });
 
-test('a wait outlasts the max_execution_time of its session', async () => {
+test('a wait outlasts the max_execution_time of its session', async (t) => {
   // Arrange: the app's sessions stop each SELECT after 300 ms.
   await using database = await mysqlDatabase();
   const holderPool = database.pool();
@@ -59,24 +59,39 @@ test('a wait outlasts the max_execution_time of its session', async () => {
     ),
     key,
   );
+  const limited = async () => {
+    const session = await waiterPool.getConnection();
+    await session.query('SET SESSION max_execution_time = 300');
+    return session;
+  };
   const waiter = new MysqlStore({
-    connect: async () => {
-      const session = await waiterPool.getConnection();
-      await session.query('SET SESSION max_execution_time = 300');
-      return session;
-    },
+    connect: limited,
     table,
     heartbeatInterval,
     clock: globalThis,
   });
   const waiting = new Mutex(waiter).acquire(key, async () => 'ran');
 
-  // Act: the holder keeps the key longer than the time limit.
-  await delay(1000);
+  // Act: the holder keeps the key longer than the time limit. The server stops
+  // a statement that began after the wait at the same limit.
+  await waitFor(
+    async () => {
+      const [rows] = await holderPool.query(
+        "SELECT ID FROM information_schema.PROCESSLIST WHERE STATE = 'User lock' AND DB = DATABASE()",
+      );
+      assert.ok(Array.isArray(rows));
+      assert.equal(rows.length, 1);
+    },
+    { signal: t.signal },
+  );
+  const later = await limited();
+  const [stopped] = await later.query('SELECT SLEEP(600) AS stopped');
+  later.release();
   // The wait settles before the database's scope ends, also when the release throws.
   const [released] = await Promise.allSettled([holder.release(), waiting]);
 
   // Assert
+  assert.deepEqual(stopped, [{ stopped: 1 }]);
   if (released.status === 'rejected') throw released.reason;
   assert.equal(
     await waiting,

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import mariadb from 'mariadb';
 
+import { waitFor } from '@zukhruf/testing/async';
 import {
   Mariadb,
   type MariadbDatabase,
@@ -57,27 +57,41 @@ const storeOver = (pool: Pick<MariadbPool, 'getConnection'>) =>
     clock: globalThis,
   });
 
-test('a wait outlasts the max_statement_time of its session', async () => {
+test('a wait outlasts the max_statement_time of its session', async (t) => {
   // Arrange: the app's sessions stop each SELECT after 300 ms.
   await using database = await mariadbDatabase();
   const holderPool = database.pool();
   const waiterPool = database.pool();
   const key = uniqueKey();
   const holder = await hold(new Mutex(storeOver(holderPool)), key);
+  const limited = async () => {
+    const session = await waiterPool.getConnection();
+    await session.query('SET SESSION max_statement_time = 0.3');
+    return session;
+  };
   const waiter = new MariadbStore({
-    connect: async () => {
-      const session = await waiterPool.getConnection();
-      await session.query('SET SESSION max_statement_time = 0.3');
-      return session;
-    },
+    connect: limited,
     sequence,
     heartbeatInterval,
     clock: globalThis,
   });
   const waiting = new Mutex(waiter).acquire(key, async () => 'ran');
 
-  // Act: the holder keeps the key longer than the time limit.
-  await delay(1000);
+  // Act: the holder keeps the key longer than the time limit. The server stops
+  // a statement that began after the wait at the same limit.
+  await waitFor(
+    async () => {
+      const rows: unknown = await holderPool.query(
+        "SELECT ID FROM information_schema.PROCESSLIST WHERE STATE = 'User lock' AND DB = DATABASE()",
+      );
+      assert.ok(Array.isArray(rows));
+      assert.equal(rows.length, 1);
+    },
+    { signal: t.signal },
+  );
+  const later = await limited();
+  await assert.rejects(later.query('SELECT SLEEP(600)'), { errno: 1969 });
+  await later.release();
   await holder.release();
 
   // Assert

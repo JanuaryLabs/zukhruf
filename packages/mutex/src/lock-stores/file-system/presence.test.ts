@@ -6,6 +6,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError, NodeCommand } from '@zukhruf/process';
@@ -284,16 +285,26 @@ void test.each(stores, (store) => {
         'mutex-test-',
       );
       const mutex = new Mutex(store.create(directory.path));
+      const everyCallerKnows = new Latch();
+      let undecided = 20;
+      const decided = () => {
+        if (--undecided === 0) everyCallerKnows.open();
+      };
 
-      // Act: all of them ask at once, and the winner holds the key for a moment.
+      // Act: all of them ask at once, and the winner holds the key until every other caller has its answer.
       const results = await Promise.all(
-        Array.from({ length: 20 }, () =>
-          mutex.acquire(
+        Array.from({ length: undecided }, async () => {
+          const result = await mutex.acquire(
             'product-42',
-            () => new Promise((resolve) => setTimeout(resolve, 50)),
+            async () => {
+              decided();
+              await untilAborted(everyCallerKnows.wait(), t.signal);
+            },
             { mode: Modes.skipIfBusy() },
-          ),
-        ),
+          );
+          if (!result.acquired) decided();
+          return result;
+        }),
       );
       await takeAndRelease(store, directory.path, t.signal);
 

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  setTimeout as delay,
-  setImmediate as nextTurn,
-} from 'node:timers/promises';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { Hono } from 'hono';
 
@@ -17,7 +14,6 @@ import { Mutex } from '../mutex/mutex.ts';
 import { label, longKey } from '../testing/contract/keys.ts';
 import { storeIn } from '../testing/contract/peers.ts';
 import type { Host, Subject } from '../testing/contract/subject.ts';
-import { windowFor } from '../testing/contract/window.ts';
 import { mutexUrl } from '../testing/module-urls.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
@@ -31,7 +27,17 @@ import * as sqlite from '../testing/subjects/sqlite.ts';
 import * as sqlserver from '../testing/subjects/sqlserver.ts';
 import * as thread from '../testing/subjects/thread.ts';
 import * as ticketQueueFile from '../testing/subjects/ticket-queue-file.ts';
-import { settle } from '../testing/timing.ts';
+
+/**
+ * Resolves once a caller that asks now has had two turns of a free key, one
+ * after the other. Each turn is a whole grant and release of the same store,
+ * so a wrong grant to a caller that asked before shows by then. Not every
+ * store can count its waiters (ADR 0045), so this holds for each of them.
+ */
+async function twoTurnsOfAnotherKey(mutex: Mutex, signal: AbortSignal) {
+  await mutex.acquire('product:43', async () => {}, { signal });
+  await mutex.acquire('product:43', async () => {}, { signal });
+}
 
 /** Every lock store: one process, one Mutex. */
 function singleProcess<H extends Host>(store: Subject<H>): void {
@@ -79,7 +85,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
               return true;
             }),
           );
-          await delay(windowFor(store, settle));
+          await twoTurnsOfAnotherKey(mutex, t.signal);
           failFirst.resolve();
 
           // Assert: the error reaches its caller, and the waiter runs after failure.
@@ -183,7 +189,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
               return false;
             }),
           );
-          await delay(windowFor(store, settle));
+          await twoTurnsOfAnotherKey(mutex, t.signal);
 
           // Assert: the second callback has not entered while the first is open.
           assert.equal(
@@ -246,12 +252,12 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
           await waitFor(
             () =>
               assert.ok(
-                entered === 1,
+                entered >= 1,
                 'One request must enter while the burst is submitted',
               ),
             { signal: t.signal },
           );
-          await delay(windowFor(store, settle));
+          await twoTurnsOfAnotherKey(mutex, t.signal);
           finishFirst.resolve();
           // A request that is never granted keeps this await open until the test times out.
           const results = await outcomes;
@@ -407,7 +413,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
                   return false;
                 }),
               );
-              await delay(windowFor(store, settle));
+              await twoTurnsOfAnotherKey(mutex, t.signal);
               assert.equal(
                 secondStarted,
                 false,

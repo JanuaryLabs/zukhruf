@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
+import { Latch, untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -14,7 +14,6 @@ import {
   storeIn,
   threadSource,
 } from '../../testing/contract/peers.ts';
-import { windowFor } from '../../testing/contract/window.ts';
 import { hold } from '../../testing/hold.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import {
@@ -22,7 +21,6 @@ import {
   threadSharing as sharing,
   subject as store,
 } from '../../testing/subjects/thread.ts';
-import { settle } from '../../testing/timing.ts';
 import { tokensThatFailOnce } from '../../testing/tokens-that-fail-once.ts';
 import { ThreadLockCoordinator } from './index.ts';
 
@@ -50,8 +48,9 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
       threadSource(
         sharing.module,
         fixture.location,
-        `parentPort.postMessage('requested');
-						 await mutex.acquire('product:42', async () => parentPort.postMessage('entered'));`,
+        `const entering = mutex.acquire('product:42', async () => parentPort.postMessage('entered'));
+						 await mutex.acquire('product:43', async () => parentPort.postMessage('had another key'));
+						 await entering;`,
       ),
     );
     thread.on('message', (event) => {
@@ -59,12 +58,17 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     });
 
     try {
-      // Act: the thread asks for the same key while the main thread holds it.
+      // Act: the thread asks for the same key while the main thread holds it,
+      // and then for a free key. The answers come in the order of the
+      // requests, so a grant of the first key would come before the second key.
       await waitFor(
-        () => assert.ok(events.includes('requested'), 'The thread must start'),
+        () =>
+          assert.ok(
+            events.includes('had another key'),
+            'The thread must get the free key',
+          ),
         { signal: t.signal },
       );
-      await delay(windowFor(store, settle));
       const enteredWhileHeld = events.includes('entered');
       finishMain.resolve();
       await held;
@@ -89,7 +93,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     }
   });
 
-  test('a thread whose only pending work is waiting for the key still gets it', async () => {
+  test('a thread whose only pending work is waiting for the key still gets it', async (t) => {
     // Arrange: the main thread holds the key, and the worker thread has nothing to do but wait.
     await using fixture = await store.fixture(process.env);
     await using host = await store.open(fixture.location);
@@ -106,14 +110,27 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
       ),
     );
     const events: string[] = [];
-    thread.on('message', (event) => {
+    const asked = new Latch();
+    thread.on('message', (event: unknown) => {
       if (typeof event === 'string') events.push(event);
+      else asked.open();
     });
     const exited = once(thread, 'exit');
 
     try {
-      // Act: the key stays held long enough for an idle thread to give up.
-      await delay(300);
+      // Act: the key stays held until a thread that started after the request,
+      // and has nothing to wait for, has ended.
+      await untilAborted(asked.wait(), t.signal);
+      const idle = startThread(
+        sharing,
+        host,
+        threadSource(
+          sharing.module,
+          fixture.location,
+          `await mutex.isHeld('product:42');`,
+        ),
+      );
+      await once(idle, 'exit', { signal: t.signal });
       release.resolve();
       await held;
       const [code] = await exited;
@@ -194,7 +211,10 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
       threadSource(
         sharing.module,
         fixture.location,
-        `await mutex.acquire('product:42', async () => parentPort.postMessage('entered'));`,
+        `parentPort.on('message', (message) => {
+							 if (message === 'are you there?') parentPort.postMessage('here');
+						 });
+						 await mutex.acquire('product:42', async () => parentPort.postMessage('entered'));`,
       ),
     );
     const events: string[] = [];
@@ -217,7 +237,12 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
       thread.postMessage({
         '@lock': { op: 'granted', id: request, token: 'not-a-token' },
       });
-      await delay(windowFor(store, settle));
+      // The thread reads its messages in order, so its answer shows that it has read the grant.
+      thread.postMessage('are you there?');
+      await waitFor(
+        () => assert.ok(events.includes('here'), 'The thread must answer'),
+        { signal: t.signal },
+      );
       const enteredBeforeRelease = events.includes('entered');
       finishMain.resolve();
       await held;

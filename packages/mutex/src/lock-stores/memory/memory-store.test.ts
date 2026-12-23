@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { untilAborted } from '@zukhruf/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
-import { settle } from '../../testing/timing.ts';
 import { tokensThatFailOnce } from '../../testing/tokens-that-fail-once.ts';
 import { watch } from '../../testing/watch.ts';
 import { MemoryStore } from './memory-store.ts';
@@ -32,6 +31,7 @@ describe('MemoryStore', () => {
 
   test('a waiter that gives up in the middle of the line does not let the waiter behind it in early', async (t) => {
     // Arrange: a holder, then a waiter, a waiter that will give up, and a last waiter.
+    await using clock = new TestClock(t, 0);
     const store = new MemoryStore();
     const holder = await store.acquire('product:42');
     const first = store.acquire('product:42');
@@ -43,11 +43,12 @@ describe('MemoryStore', () => {
     // Act: the middle waiter gives up, then the holder and the first waiter release in turn.
     giveUp.abort();
     await assert.rejects(quitter, { name: 'AbortError' });
-    await delay(settle);
+    // The store works in memory only, so after a tick everything it does has happened.
+    await clock.tick(0);
     const lastAfterGiveUp = last.now.status;
     await holder[Symbol.asyncDispose]();
     const firstLease = await first;
-    await delay(settle);
+    await clock.tick(0);
     const lastWhileFirstHolds = last.now.status;
     await firstLease[Symbol.asyncDispose]();
 
@@ -94,7 +95,6 @@ describe('MemoryStore', () => {
     // Act: everyone ahead of the waiter that gave up releases.
     await holder[Symbol.asyncDispose]();
     await (await waiter)[Symbol.asyncDispose]();
-    await delay(0);
 
     // Assert
     assert.ok(

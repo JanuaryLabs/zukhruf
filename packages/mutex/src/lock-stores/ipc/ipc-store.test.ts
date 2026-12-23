@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
@@ -10,7 +9,6 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { Mutex } from '../../mutex/mutex.ts';
 import { mutexUrl } from '../../testing/module-urls.ts';
-import { settle } from '../../testing/timing.ts';
 import { tokensThatFailOnce } from '../../testing/tokens-that-fail-once.ts';
 import { IpcLockCoordinator } from './index.ts';
 
@@ -97,6 +95,9 @@ describe('Process-tree mutex with IpcStore', () => {
 					const coordinator = new IpcLockCoordinator();
 					const mutex = new Mutex(coordinator);
 					setInterval(() => {}, 1000);
+					process.on('message', async () => {
+						process.send({ type: 'line', waiting: await mutex.waiting('product:42') });
+					});
 					await mutex.acquire('product:42', async () => {
 						const child = spawn(process.execPath, ['--input-type=module', '--eval', ${JSON.stringify(childSource)}], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
 						coordinator.adopt(child);
@@ -132,7 +133,15 @@ describe('Process-tree mutex with IpcStore', () => {
         'requested',
         'The child must ask its parent for the key',
       );
-      await delay(settle);
+      // The parent must have the child in the line of the key.
+      await waitFor(
+        () => {
+          parent.send({ type: 'look' });
+          const looks = parent.messages.filter(({ type }) => type === 'line');
+          assert.equal(looks.at(-1)?.waiting, 1);
+        },
+        { signal: t.signal },
+      );
 
       // Act: the parent dies while the child is still waiting.
       parent.process.signal('SIGKILL');
