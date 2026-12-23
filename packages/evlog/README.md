@@ -161,7 +161,7 @@ const plugins = [
 ];
 ```
 
-The logs go to Better Stack through `evlog/better-stack`, and the issues to a Sentry-protocol error tracker, such as Better Stack error tracking, through evlog's `sendBatchToSentry`. It sends each event that it gets as a log, and each `error` or `fatal` event without a 4xx status also as an issue, so the drain gives it only the errors (`isErrorWideEvent`, evlog 2.41.0) ([ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md)). An issue that the tracker refuses is a line of evlog on stderr, not a `LogsDroppedWarning`. `retries: 0` leaves the retries to the sink's pipeline.
+The logs go to Better Stack through `evlog/better-stack`, and the issues to a Sentry-protocol error tracker, such as Better Stack error tracking, through evlog's `sendBatchToSentry`. It sends each event that it gets as a log, and each `error` or `fatal` event without a 4xx status also as an issue, so the drain gives it only the errors (`isErrorWideEvent`, evlog 2.41.0) ([ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md)). An issue that the tracker refuses is a line of evlog on stderr, not a `LogsDroppedWarning`. `retries: 0` leaves the retries to the sink's pipeline. The release of an issue is the event's `version`, so the config sets `env.version`, as `@zukhruf/nx:node-app` does with `BUILD_SHA`.
 
 `eventFields(fields)` is the enricher plugin `event-fields`. It sets the fields on each request event and each `withWideEvent()` event. A bare `log.info()` event does not get them until evlog fixes that upstream (backlog #9041). No sink adds them, because a sink does not know the content of an event.
 
