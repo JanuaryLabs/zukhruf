@@ -44,6 +44,13 @@ const machine: TargetConfiguration['inputs'] = [
   { env: 'DOCKER_CONTEXT' },
   { env: 'DOCKER_HOST' },
 ];
+// NODE_OPTIONS reaches every Node process of a run, so it changes what the run
+// proves: write-test's mutate.mjs carries each mutant in it alone, as
+// `--import=<hook>?mutant=<spec file>` with a spec file of its own, and a
+// mutant run of unchanged files must not replay the cached green run (#9848).
+const instrumentation: TargetConfiguration['inputs'] = [
+  { env: 'NODE_OPTIONS' },
+];
 // The rule of @nx/vitest and @nx/jest: a workspace that defines `production`
 // keys a test by the production files of its dependencies, so no edit of a
 // dependency's tests or documentation reruns it, and no edit of its own
@@ -71,8 +78,10 @@ const runnerFiles = [
 /**
  * Gives the `test` target, a `node --test` run, to each project root that
  * owns test files and is not a Vitest project (ADR 0004), cached and keyed by
- * the Node version, the platform, the CPU type and the Docker engine (ADR
- * 0023). Every project gets the same command: a Docker test needs no tag, no
+ * the Node version, the platform, the CPU type, the Docker engine (ADR 0023)
+ * and NODE_OPTIONS. A repeat of a run varies an input instead of skipping the
+ * cache: `-- --test-random-seed=<n>`, which Nx hashes with the other args.
+ * Every project gets the same command: a Docker test needs no tag, no
  * global setup and no `--test-force-exit`, because a test process of
  * `@zukhruf/testing` owns what it creates and exits by itself (ADR 0005). Its
  * runner owns how many files start at once (Node's default in each run, and at
@@ -172,6 +181,7 @@ export const createNodes: CreateNodes<TestOptions> = [
           inputs: [
             ...fileInputs(getNamedInputs(projectRoot, context)),
             ...machine,
+            ...instrumentation,
             ...runner,
           ],
           dependsOn: ['^build'],

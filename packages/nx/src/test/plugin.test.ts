@@ -51,13 +51,15 @@ const reporters =
 const runner = (workspaceRoot: string, root: string) =>
   `node "${relative(join(workspaceRoot, root), join(dirname(pluginEntry), 'scripts', `run${extname(pluginEntry)}`))}" --test --no-warnings --failed-first="${'../'.repeat(root.split('/').length)}node_modules/.cache/@zukhruf/nx/test/${root}/failed-first.json"`;
 
-// The key of every test target (ADR 0023).
+// The key of every test target (ADR 0023), with the NODE_OPTIONS that carries
+// a write-test mutant (#9848).
 const testInputs = [
   'default',
   '^default',
   { runtime: 'node -p process.version+process.platform+process.arch' },
   { env: 'DOCKER_CONTEXT' },
   { env: 'DOCKER_HOST' },
+  { env: 'NODE_OPTIONS' },
 ];
 
 const testCases = (report: string) =>
@@ -143,6 +145,27 @@ test('a second run of tests whose inputs did not change replays their result ins
   assert.equal(first.exitCode, 0, first.output);
   assert.equal(second.exitCode, 0, second.output);
   assert.equal(await probe.read('runs'), 'ran\n');
+});
+
+test('a repeat run with a seed of its own runs the tests again, and a run with the same seed replays them', async (t) => {
+  await using probe = await workspace(t.signal, {
+    '.gitignore': 'test-results.xml\nruns\n',
+    'packages/a/package.json': packageJson('a'),
+    'packages/a/src/x.test.ts':
+      "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
+  });
+
+  // The workspace runs one nx process at a time, in the order of the calls.
+  const runs = await Promise.all(
+    [1, 2, 2].map((seed) =>
+      probe.nx('run', 'a:test', '--', `--test-random-seed=${seed}`),
+    ),
+  );
+
+  for (const run of runs) {
+    assert.equal(run.exitCode, 0, run.output);
+  }
+  assert.equal(await probe.read('runs'), 'ran\nran\n');
 });
 
 // init's production files (#7104).
