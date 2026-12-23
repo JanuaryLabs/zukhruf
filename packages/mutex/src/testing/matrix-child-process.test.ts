@@ -88,7 +88,7 @@ test('a matrix child exits when its test process is killed', async (t) => {
   }
 });
 
-test('a matrix child that opens the DockerEngineStore holds the reaper of its run', async (t) => {
+test('a matrix child opens the DockerEngineStore and gets its answer', async (t) => {
   // Arrange
   const store = dockerSubject;
   await using fixture = await store.fixture(process.env);
@@ -102,7 +102,7 @@ test('a matrix child that opens the DockerEngineStore holds the reaper of its ru
 
 				const store = openInProcess(${JSON.stringify(fixture.location)});
 				process.send({ type: 'started' });
-				// A call waits for the store, which holds the run's reaper first.
+				// A call waits for the store, which waits for the reaper of its labels.
 				await store.isHeld('report:daily');
 				process.send({ type: 'held' });
 				setInterval(() => {}, 1000);
@@ -115,9 +115,6 @@ test('a matrix child that opens the DockerEngineStore holds the reaper of its ru
   });
 
   // Assert
-  // The disposal stops the child: a stop during its take of the hold would
-  // leave the run's reaper created.
-  // The matrix child must hold the run's reaper.
   await child.next('held', { signal: t.signal });
 });
 
@@ -237,7 +234,7 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
   // Platform setup that no product operation exposes: the second engine starts
   // with no image, and a pull from Docker Hub inside it in each test is slow
   // and meets the rate limit of Docker Hub. The engine of this process has
-  // each image that the store and the run's reaper use there, or pulls it
+  // each image that the store and the reaper of its labels use there, or pulls it
   // once, and loads it into the second engine. docker:28.5.2-cli is the
   // REAPER_IMAGE of @zukhruf/testing and busybox:1.37.0 the LEASE_IMAGE of the
   // lease of its owner; the package exports neither. The

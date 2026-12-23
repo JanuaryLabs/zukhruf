@@ -1,6 +1,6 @@
 # A test process that no global setup started is a run of its own, and holds its own reaper
 
-Superseded in part on 2026-12-23 (#5785) for the containers of `start()`, `serve()` and `run()`: they belong to the `DockerOwner` of the process and take no hold of the run's reaper ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
+Superseded in part on 2026-12-23 (#5785) for all but the shared servers: what a process creates belongs to its `DockerOwner`, and only `reuse()` holds the reaper of the run (items 2 and 3) ([ADR 0060](./0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)).
 
 Amended on 2026-12-06 (#7229 step c) for item 4: the global setup, its worker thread, `ZUKHRUF_TESTING_RUN_ID`, `ZUKHRUF_TESTING_RUN_DIR`, `run.json`, the records and recovery are deleted. Each test process is a run of its own with no exception: `runId` of `src/docker/run-records.ts` is the run of every testbed and fixture of the process, and no environment variable gives another. `@zukhruf/nx` gives every project the same `node --test` command, with no tag `test:docker`, no global setup and no `--test-force-exit` (its ADR 0005).
 

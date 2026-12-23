@@ -1477,7 +1477,7 @@ async function destroyed(
   });
 }
 
-test('a rung left by a killed test process is removed by the run’s reaper after the run ends', async (t) => {
+test('a rung left by a killed test process is removed by the reaper of that process', async (t) => {
   await using docker = await Docker.connect({
     clock: globalThis,
     environment: process.env,
@@ -1525,7 +1525,7 @@ test('a rung left by a killed test process is removed by the run’s reaper afte
     assert.deepEqual(
       [containers.length, volumes.length],
       [0, 0],
-      'The reaper of the run must remove the claims and rungs of a killed test process after the run ends',
+      'The reaper of a killed test process must remove its claims and rungs',
     );
   } finally {
     destroys.destroy();

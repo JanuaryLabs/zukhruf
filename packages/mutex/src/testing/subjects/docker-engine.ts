@@ -28,10 +28,10 @@ interface DockerEngineLocation {
   /**
    * The environment of each store and of its testbed: `DOCKER_HOST` with the
    * engine that the fixture resolved. The store connects its own client from
-   * it over the environment of its process, and the testbed reads the labels
-   * of its process's run and holds that run's reaper over a client of its
-   * own, so the store creates on the engine where the testbed holds the
-   * reaper, and a store that disposes its client never cuts that hold. Only
+   * it over the environment of its process, and the testbed gives the labels
+   * of its process over a client of its own, so the store creates on the
+   * engine where the reaper of these labels is, and a store that disposes its
+   * client never ends the owner of the labels. Only
    * this one: the location is in each child's source, so the rest of the
    * environment would reach argv.
    */
@@ -44,7 +44,7 @@ export const dockerImage = 'node:lts-alpine';
 /**
  * A new namespace on the engine that `environment` selects, with
  * `dockerImage` on it: the store never pulls its image. Each process that
- * opens a store of it is a run of its own, whose reaper removes what that
+ * opens a store of it has a reaper of its own, which removes what that
  * process left when it is killed. The disposal removes each container and volume with
  * the label of the namespace, through a client of its own, so it runs after
  * each store of the test ended its client.
@@ -104,9 +104,9 @@ export function dockerEngineStore(location: string) {
   const environment = { ...process.env, ...engine };
   const docker = Docker.connect({ clock: globalThis, environment });
   const store = docker.then(async (client) => {
-    // Before the first claim: the read holds the run's reaper on the engine
-    // of `client`, which removes what it created after the run
-    // (@zukhruf/testing ADR 0013 and ADR 0020).
+    // Before the first claim: the labels come when the reaper of this process
+    // answered on the engine of `client`, which removes what has them after
+    // this process ended (@zukhruf/testing ADR 0060).
     const { Labels: labels } = await new DockerTestbed({
       environment,
     }).defaults();
@@ -286,7 +286,7 @@ export const partitionable: Partitionable = {
     const direct = stack.use(
       await Docker.connect({ clock: globalThis, environment }),
     );
-    // The run's reaper is held on the engine itself, never through the proxy
+    // The reaper of the labels is on the engine itself, never behind the proxy
     // that partition() cuts.
     const { Labels: labels } = await new DockerTestbed({
       environment,

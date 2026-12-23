@@ -133,12 +133,12 @@ The disposal of a lease of `@zukhruf/docker-lease` waits until the engine confir
 
 ## Who uses it, and who will
 
-| Consumer                       | What it replaces                                                                                                                                                | Record                       |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `@zukhruf/testing`             | In use since 2026-12-23 for its containers, folders, databases and logins. Then: the reaper with its script of about 390 lines, and the sweep of shared servers | #5739, #5852, #5854 to #5858 |
-| The tests of `@zukhruf/docker` | Their copy of that reaper, once they have a project of their own and the package removes image tags                                                             | #5575                        |
-| finetuning                     | The removal of containers of dead processes at the next start                                                                                                   | to file with the release     |
-| Meddit's test stack            | The owner record of a Compose project                                                                                                                           | #6605                        |
+| Consumer                       | What it replaces                                                                                                                                                         | Record                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `@zukhruf/testing`             | In use since 2026-12-23 for all that a test process creates but the shared servers. Then: the reaper with its script of about 390 lines, and the sweep of shared servers | #5739, #5852, #5854 to #5858 |
+| The tests of `@zukhruf/docker` | Their copy of that reaper, once they have a project of their own and the package removes image tags                                                                      | #5575                        |
+| finetuning                     | The removal of containers of dead processes at the next start                                                                                                            | to file with the release     |
+| Meddit's test stack            | The owner record of a Compose project                                                                                                                                    | #6605                        |
 
 ## The same concepts in other systems
 
