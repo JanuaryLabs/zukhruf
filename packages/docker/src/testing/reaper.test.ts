@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
+import { poll } from '@zukhruf/async';
 import { Command } from '@zukhruf/process';
 
 import type { EngineApi } from '../index.ts';
@@ -152,6 +152,31 @@ test('a test process killed with SIGKILL leaves no container, network, volume, b
   );
 });
 
+/**
+ * The `date` of a reaper, as a clock that the test sets. The time stands at
+ * the create of `young`, so the ages of the leases do not grow while the
+ * reaper runs. In whole seconds, `young` was created 31 s before that time,
+ * and `abandoned` 32 s: the reaper counts 1 s less, so `young` is exactly at
+ * the lease patience of 30 s and `abandoned` is past it. Each other lease
+ * keeps its create time: the time is not ahead of the engine's, so no lease of
+ * another process gets older than it is.
+ */
+const leaseClock = ({
+  abandoned,
+  young,
+}: {
+  abandoned: number;
+  young: number;
+}) => `#!/bin/sh
+[ "$*" = '-u +%s' ] && { echo ${young}; exit; }
+time=$(busybox date "$@") || exit
+case "$time" in
+  ${abandoned}) echo ${young - 32} ;;
+  ${young}) echo ${young - 31} ;;
+  *) echo "$time" ;;
+esac
+`;
+
 test('the reaper of a killed test process removes each creator lease, of any run, that stayed created for longer than the lease patience, and keeps a younger one (#7238)', async (t) => {
   // Arrange
   await using docker = await connect(IMAGE, t.signal);
@@ -211,10 +236,41 @@ test('the reaper of a killed test process removes each creator lease, of any run
   });
   assert.ok(reaper, 'the test process holds a reaper of its run');
   const removed = reaper.wait({ condition: 'removed', signal: t.signal });
-  // The lease patience of the reaper, 30 s, and two seconds for the whole
-  // seconds of a create time.
-  await delay(32_000, undefined, { signal: t.signal });
+  /** The second of the engine's clock in which it created a lease, as the list of the reaper gives it. */
+  const createdAt = async ({ id }: { id: string }) => {
+    const [listed] = await docker.containers.list({
+      all: true,
+      filters: { id: [id] },
+      signal: t.signal,
+    });
+    assert.ok(listed?.Created, 'the engine lists the lease');
+    return listed.Created;
+  };
+  const abandonedAt = await createdAt(abandoned);
+  // The clock of the reaper tells the two leases apart by their seconds.
+  await poll(
+    async () => {
+      const { SystemTime } = await docker.info({ signal: t.signal });
+      return Date.parse(SystemTime ?? '') >= (abandonedAt + 1) * 1000
+        ? true
+        : undefined;
+    },
+    { interval: 50, signal: t.signal, clock: globalThis },
+  );
   const young = await lease();
+  await reaper.writeFiles(
+    [
+      {
+        path: '/bin/date',
+        data: leaseClock({
+          abandoned: abandonedAt,
+          young: await createdAt(young),
+        }),
+        mode: 0o755,
+      },
+    ],
+    { signal: t.signal },
+  );
 
   // Act
   child.signal('SIGKILL');

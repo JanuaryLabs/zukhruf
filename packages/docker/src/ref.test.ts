@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -296,24 +295,57 @@ describe('a call with ref: false', () => {
   );
 });
 
+/**
+ * Starts a list without ref. Once the engine has it, the process sends an
+ * info() with ref: false and has nothing else to do: a list that does not keep
+ * the process running lets it end before it can read an answer to either.
+ */
+const listed = `
+void docker.containers.list().then(() => console.log(JSON.stringify({ answered: true })));
+await docker.info();
+void docker.info({ ref: false });
+`;
+
+/**
+ * The answers to `listed`: the first info() gets its answer once the engine
+ * has the list, and the list gets its answer at the second info().
+ */
+function answersAtSecondInfo() {
+  const reached = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  let infos = 0;
+  return {
+    info(response: ServerResponse): void {
+      infos += 1;
+      if (infos === 2) second.resolve();
+      void (infos === 1 ? reached : second).promise.then(() =>
+        json(response, 200, {}),
+      );
+    },
+    list(response: ServerResponse): void {
+      reached.resolve();
+      void second.promise.then(() => json(response, 200, []));
+    },
+  };
+}
+
 describe('a call without ref', () => {
   test('keeps the process running until its answer', async (t) => {
-    // Arrange: a process that did not wait would end long before this answer.
+    // Arrange: a process that did not wait would end before this answer.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const answers = answersAtSecondInfo();
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
-      answer: (_request, response) => {
-        void delay(1000).then(() => json(response, 200, []));
+      answer: (request, response) => {
+        if (request.url?.endsWith('/info')) return answers.info(response);
+        answers.list(response);
       },
     });
 
     // Act
     const result = await runScenario(
-      scenario(
-        { host: engine.host },
-        `void docker.containers.list().then(() => console.log(JSON.stringify({ answered: true })));`,
-      ),
+      scenario({ host: engine.host }, listed),
       {},
       t.signal,
     );
@@ -327,15 +359,17 @@ describe('a call without ref', () => {
     // Arrange: a timer keeps the scenario running until the first call has its answer.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
     const connections = new Set<unknown>();
+    const answers = answersAtSecondInfo();
     let lists = 0;
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request, response) => {
+        if (request.url?.endsWith('/info')) return answers.info(response);
         connections.add(request.socket);
         lists += 1;
         if (lists === 1) return json(response, 200, []);
-        void delay(1000).then(() => json(response, 200, []));
+        answers.list(response);
       },
     });
 
@@ -347,7 +381,7 @@ describe('a call without ref', () => {
 await docker.containers.list({ ref: false });
 await new Promise((resolve) => setImmediate(resolve));
 clearInterval(running);
-void docker.containers.list().then(() => console.log(JSON.stringify({ answered: true })));`,
+${listed}`,
       ),
       {},
       t.signal,

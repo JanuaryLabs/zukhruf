@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -752,27 +752,32 @@ describe('container.spawn()', () => {
   });
 
   test('a command that writes faster than the caller reads waits for the caller', async (t) => {
-    // Arrange: the command writes 1000 blocks of 64 KB and records each block in a file by a rename, so a read never finds it empty.
+    // Arrange: each command writes 1000 blocks of 64 KB and records each block in a file by a rename, so a read never finds it empty.
     await using docker = await connect(IMAGE, t.signal);
     const run = await heldRun(t.signal);
     try {
       const container = await startSleeper(docker, run);
-      const writer = await container.spawn({
-        Cmd: [
-          'sh',
-          '-c',
-          'i=0; while [ $i -lt 1000 ]; do head -c 65536 /dev/zero; i=$((i+1)); echo $i > /tmp/progress.tmp; mv /tmp/progress.tmp /tmp/progress; done',
-        ],
-      });
+      const write = (progress: string) =>
+        container.spawn({
+          Cmd: [
+            'sh',
+            '-c',
+            `i=0; while [ $i -lt 1000 ]; do head -c 65536 /dev/zero; i=$((i+1)); echo $i > ${progress}.tmp; mv ${progress}.tmp ${progress}; done`,
+          ],
+        });
+      const writer = await write('/tmp/progress');
       const chunks = writer[Symbol.asyncIterator]();
 
-      // Act
+      // Act: the same command starts later, and its caller reads all of it, so the first command had the time to write each block.
       await chunks.next();
-      await setTimeout(1000);
+      let read = 0;
+      for await (const { data } of await write('/tmp/read'))
+        read += data.byteLength;
       const progress = await container.exec({ Cmd: ['cat', '/tmp/progress'] });
       await chunks.return?.();
 
       // Assert
+      assert.equal(read, 1000 * 65536);
       assert.equal(progress.exitCode, 0, progress.stderr);
       const written = Number(progress.stdout.trim());
       assert.ok(written >= 1 && written < 200, `${written} blocks written`);
@@ -814,13 +819,16 @@ describe('container.spawn()', () => {
     process.on('unhandledRejection', record);
     try {
       const container = await startSleeper(docker, run);
-      const shell = await container.spawn({
-        Cmd: ['sh', '-c', 'echo first; sleep 300'],
-      });
+      await using caller = await connect(IMAGE, t.signal);
+      const shell = await (
+        await caller.containers.find(container.id)
+      )?.spawn({ Cmd: ['sh', '-c', 'echo first; sleep 300'] });
+      assert.ok(shell);
 
-      // Act
+      // Act: the disposal resolves when each connection of the caller closed, and Node reports an unhandled rejection before the next turn.
       for await (const _chunk of shell) break;
-      await setTimeout(500);
+      await caller[Symbol.asyncDispose]();
+      await setImmediate();
 
       // Assert
       assert.deepEqual(unhandled, []);

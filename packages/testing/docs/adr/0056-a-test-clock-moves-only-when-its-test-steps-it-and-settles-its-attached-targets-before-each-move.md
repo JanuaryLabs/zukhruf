@@ -65,7 +65,7 @@ The consumers still need a clock that does not run ahead of their work (ADR 0055
 - `tick(10_000)` over a 10 s wait ends the wait at 10 s of monotonic time and of wall time.
 - `tick(ms)` fires each due timer at its own time, in the order of the due times, and a timer that a callback arms before the target fires in the same step.
 - Two timers due at the same instant fire in the order they were armed, and an attached target settles between them.
-- A step waits for an attached target: a target whose `idle()` waits 50 ms of real time for a promise delays the next timer until then, and a target that wakes another one makes the settle repeat.
+- A step waits for an attached target: a target whose `idle()` waits for its work delays the next timer until the work ended, and a target that wakes another one makes the settle repeat.
 - `next()` fires only the earliest timer and resolves `true`; with no timer armed it resolves `false` and moves nothing.
 - `until(promise)` fires timers in order until a promise that the third timer resolves settles, and the fourth timer stays armed; it rejects with the promise's reason; with nothing armed and the promise pending it rejects with `DeadlockError` at once; a target that settles the promise in its `idle()` wait makes it resolve, not reject; an abort of the test's signal rejects it with the signal's reason.
 - A step that starts while another runs rejects.

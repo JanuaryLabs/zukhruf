@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { hash, randomUUID } from 'node:crypto';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { once } from 'node:events';
+import type { ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { describe } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { packTar, unpackTar } from 'modern-tar';
 
@@ -129,6 +133,38 @@ async function bytesOf(
   return Buffer.concat(await Array.fromAsync(stream));
 }
 
+/**
+ * The connections of a client in this process to its fake engine: those that
+ * open in `run`, whose requests come one after the other. Disposal stops the
+ * watch for new ones.
+ */
+function clientConnections() {
+  const client = new AsyncLocalStorage<true>();
+  const sockets: Socket[] = [];
+  const onSocket = (message: unknown) => {
+    const socket: unknown = Reflect.get(Object(message), 'socket');
+    if (client.getStore() === true && socket instanceof Socket)
+      sockets.push(socket);
+  };
+  subscribe('net.client.socket', onSocket);
+  return {
+    run: <T>(call: () => T): T => client.run(true, call),
+    /**
+     * Resolves when the client read each byte that the engine wrote for
+     * `response`, so the next bytes come to the client in a read of their own.
+     */
+    async read(response: ServerResponse): Promise<void> {
+      const socket = sockets.at(-1);
+      assert.ok(socket && response.socket);
+      while (socket.bytesRead < response.socket.bytesWritten)
+        await once(socket, 'data');
+    },
+    [Symbol.dispose]: () => {
+      unsubscribe('net.client.socket', onSocket);
+    },
+  };
+}
+
 describe('docker.images', () => {
   test('inspect() gives the image by a short or a full reference, or undefined for an image that is not on the engine', async () => {
     // Arrange
@@ -192,8 +228,9 @@ describe('docker.images', () => {
   });
 
   test('an error in the progress of a pull is a DockerEngineError with no status, also when the lines arrive in parts', async () => {
-    // Arrange: the engine answers 200, then reports the error in the progress.
+    // Arrange: the engine answers 200, then reports the error in the progress. It sends each part once the client read the one before.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
+    using client = clientConnections();
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
@@ -205,21 +242,20 @@ describe('docker.images', () => {
           'tus":"Downloading"}\n{"errorDetail":{"message":"unexpected EOF é"},"error":"unexpected EOF é"}\n{"status":"Done"}\n',
         );
         const middle = rest.indexOf(Buffer.from('é')) + 1;
-        void setTimeout(20).then(() => {
+        void (async () => {
+          await client.read(response);
           response.write(rest.subarray(0, middle));
-          return setTimeout(20).then(() => {
-            response.end(rest.subarray(middle));
-          });
-        });
+          await client.read(response);
+          response.end(rest.subarray(middle));
+        })();
       },
     });
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
+    await using docker = await client.run(() =>
+      Docker.connect({ clock: globalThis, host: engine.host }),
+    );
 
     // Act
-    const pulling = docker.images.pull('app:1');
+    const pulling = client.run(() => docker.images.pull('app:1'));
 
     // Assert
     await assert.rejects(pulling, (error: unknown) => {
@@ -242,41 +278,50 @@ describe('docker.images', () => {
   test('a pull reads the progress to its end, names the tag latest for a bare repository, and sends auth as base64url JSON', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
+    using client = clientConnections();
     const auths: (string | undefined)[] = [];
-    const ended = Promise.withResolvers<void>();
+    const pullAnswer = Promise.withResolvers<ServerResponse>();
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request, response) => {
+        if (request.url?.endsWith('/info')) {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end('{}');
+          return;
+        }
         const header = request.headers['x-registry-auth'];
         auths.push(typeof header === 'string' ? header : undefined);
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.write('{"status":"Pulling"}\n');
-        void setTimeout(50).then(() => {
-          response.end('{"status":"Status: Downloaded newer image"}\n');
-          ended.resolve();
-        });
+        pullAnswer.resolve(response);
       },
     });
-    await using docker = await Docker.connect({
-      clock: globalThis,
-      host: engine.host,
-    });
+    await using docker = await client.run(() =>
+      Docker.connect({ clock: globalThis, host: engine.host }),
+    );
     const auth = {
       username: 'me',
       password: 'tok+/en?',
       serveraddress: 'ghcr.io',
     };
-    let endedFirst = false;
-    void ended.promise.then(() => (endedFirst = true));
+    let ended = false;
 
-    // Act
-    await docker.images.pull('ghcr.io/example/app', { auth });
-    const resolvedAfterEnd = endedFirst;
+    // Act: the client reads the first message, and then sends a request and reads its answer. A pull that does not wait for the end resolves meanwhile.
+    const pulling = client
+      .run(() => docker.images.pull('ghcr.io/example/app', { auth }))
+      .then(() => ended);
+    const response = await pullAnswer.promise;
+    await client.read(response);
+    await docker.info();
+    ended = true;
+    response.end('{"status":"Status: Downloaded newer image"}\n');
+    const resolvedAfterEnd = await pulling;
 
     // Assert
     assert.equal(resolvedAfterEnd, true);
-    const pullPath = engine.paths.at(-1) ?? '';
+    const pullPath =
+      engine.paths.find((path) => path.includes('/images/create')) ?? '';
     const query = new URL(pullPath, 'http://engine').searchParams;
     assert.equal(query.get('fromImage'), 'ghcr.io/example/app');
     assert.equal(query.get('tag'), 'latest');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { ServerResponse } from 'node:http';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 import { describe, test } from 'node:test';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
@@ -180,7 +180,7 @@ describe('the end of the output of an exec and an attach', () => {
       let received = 0;
       for await (const chunk of process) {
         received += chunk.data.byteLength;
-        await setTimeout(2);
+        await untilTheClientStopsReading(output.sent);
       }
 
       // Assert

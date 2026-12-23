@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
-import { WaitGroup, delay } from '@zukhruf/async';
+import { Latch, WaitGroup, delay } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -13,7 +12,17 @@ import { DeadlockError, PendingWorkError, TestClock } from './index.ts';
 /** Work that the test starts and counts, as a library counts its own statements: an attached target. */
 class Work {
   readonly #group = new WaitGroup();
+  readonly #held = new Latch();
   #inFlight = 0;
+
+  /**
+   * Resolves one turn of the event loop after the first idle() call that has
+   * work to wait for: a step that does not wait for the work has gone on by
+   * then. Work that ends with it ends only after the step held on it.
+   */
+  held(): Promise<void> {
+    return this.#held.wait();
+  }
 
   /** Counts `work` until it settles. */
   start(work: Promise<unknown>): void {
@@ -29,6 +38,7 @@ class Work {
   /** Resolves once no work is in flight: `true` when it had to wait. */
   async idle(): Promise<boolean> {
     if (this.#inFlight === 0) return false;
+    setImmediate(() => this.#held.open());
     await this.#group.wait({ signal: undefined });
     return true;
   }
@@ -118,7 +128,7 @@ test('two timers due at the same instant fire in the order they were armed, and 
   clock.setTimeout(() => {
     fired.push('first');
     work.start(
-      sleep(20).then(() => {
+      work.held().then(() => {
         written = true;
       }),
     );
@@ -135,7 +145,7 @@ test('two timers due at the same instant fire in the order they were armed, and 
   assert.deepEqual({ fired, seen }, { fired: ['first', 'second'], seen: true });
 });
 
-test('a step waits for an attached target: a target whose idle() waits 50 ms of real time delays the next timer until then', async (t) => {
+test('a step waits for an attached target: a target whose idle() waits for its work delays the next timer until the work ended', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
   const work = new Work();
@@ -144,7 +154,7 @@ test('a step waits for an attached target: a target whose idle() waits 50 ms of 
   let seen = false;
   clock.setTimeout(() => {
     work.start(
-      sleep(50).then(() => {
+      work.held().then(() => {
         done = true;
       }),
     );
@@ -170,7 +180,7 @@ test('a settle first waits one real turn: work that a timer callback hands to th
   clock.setTimeout(() => {
     setImmediate(() => {
       work.start(
-        sleep(20).then(() => {
+        work.held().then(() => {
           done = true;
         }),
       );
@@ -198,9 +208,9 @@ test('a target that wakes another one makes the settle repeat until no target ha
   let seen = false;
   clock.setTimeout(() => {
     first.start(
-      sleep(20).then(() => {
+      first.held().then(() => {
         second.start(
-          sleep(20).then(() => {
+          second.held().then(() => {
             done = true;
           }),
         );
@@ -295,7 +305,7 @@ test('next() settles after its timer: work that the timer starts in a target has
   let done = false;
   clock.setTimeout(() => {
     work.start(
-      sleep(20).then(() => {
+      work.held().then(() => {
         done = true;
       }),
     );
@@ -376,7 +386,7 @@ test('until(promise) resolves, not rejects, when an attached target settles the 
   const feed = Promise.withResolvers<string>();
   const work = new Work();
   work.start(
-    sleep(20).then(() => {
+    work.held().then(() => {
       feed.resolve('feed');
     }),
   );
@@ -542,7 +552,7 @@ test("setSystemTime settles first, jumps the wall time and fires nothing: the mo
   await clock.tick(500);
   let done = false;
   work.start(
-    sleep(20).then(() => {
+    work.held().then(() => {
       done = true;
     }),
   );
@@ -593,9 +603,16 @@ test('a disposal with a target that does not become idle within 100 ms rejects w
   const stuck = Promise.withResolvers<void>();
   const work = new Work();
   work.start(stuck.promise);
-  await using _stuck = await clock.attach(work);
+  let asked = Number.NaN;
+  await using _stuck = await clock.attach({
+    idle: () => {
+      asked = performance.now();
+      return work.idle();
+    },
+  });
   try {
     // Act
+    const began = performance.now();
     const disposed = clock[Symbol.asyncDispose]();
 
     // Assert
@@ -605,9 +622,12 @@ test('a disposal with a target that does not become idle within 100 ms rejects w
         error.pending.map(({ pendingMs: _, ...work }) => work),
         [{ kind: 'target', index: 2 }],
       );
+      // The 100 ms begin with the disposal, and the target is asked a turn of
+      // the event loop later, which takes its time on a busy machine.
+      const before = asked - began;
       assert.ok(
-        error.pending.every(({ pendingMs }) => pendingMs >= 99),
-        error.message,
+        error.pending.every(({ pendingMs }) => before + pendingMs >= 99),
+        `${error.message}, asked after ${before} ms`,
       );
       assert.match(
         error.message,
@@ -624,7 +644,12 @@ test('a disposal waits up to 100 ms for a target that becomes idle, and resolves
   // Arrange
   const clock = new TestClock(t, 0);
   const work = new Work();
-  work.start(sleep(30));
+  let done = false;
+  work.start(
+    work.held().then(() => {
+      done = true;
+    }),
+  );
   await using _attached = await clock.attach(work);
 
   // Act
@@ -632,6 +657,7 @@ test('a disposal waits up to 100 ms for a target that becomes idle, and resolves
 
   // Assert
   await disposed;
+  assert.equal(done, true);
 });
 
 test('a disposal during a step that the test did not await rejects with PendingWorkError, which names the step and the target that held it', async (t) => {
@@ -694,7 +720,8 @@ test("when the test's signal aborts during a step, the step rejects with its rea
   clock.setTimeout(() => {}, 62_000);
   const ticking = clock.tick(60_000);
   try {
-    await sleep(20);
+    // A step that ends without a hold on the work goes on to the assertions.
+    await Promise.race([work.held(), ticking]);
 
     // Act
     controller.abort(new Error('The test timed out'));
