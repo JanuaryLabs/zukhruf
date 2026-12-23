@@ -553,27 +553,35 @@ describe('Launchd', { concurrency: true }, () => {
     assert.equal(file, join(home.path, `Library/LaunchAgents/${label}.plist`));
     assert.notEqual(state, 'not loaded');
   });
-});
 
-// Outside the describe, so no other test writes a file under this umask.
-test('install writes the job file with mode 0644 under a umask that takes the read bits of the group and others', async () => {
-  // Arrange
-  const launchd = Launchd.agents({ clock: globalThis });
-  const service = launchd.service(`${PREFIX}umask`);
-  const umask = process.umask(0o077);
-  try {
-    // Act
-    await launchd.install({
-      Label: service.label,
-      ProgramArguments: ['/bin/sleep', '600'],
-    });
+  test('install writes the job file with mode 0644 under a umask that takes the read bits of the group and others', async () => {
+    // Arrange
+    const launchd = Launchd.agents({ clock: globalThis });
+    const service = launchd.service(`${PREFIX}umask`);
+    try {
+      // Act
+      const node = await new Command(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `const { Launchd } = await import(${JSON.stringify(import.meta.resolve('../index.ts'))});
+          process.umask(0o077);
+          await Launchd.agents({ clock: globalThis }).install({
+            Label: ${JSON.stringify(service.label)},
+            ProgramArguments: ['/bin/sleep', '600'],
+          });`,
+        ],
+        { env: process.env, clock: globalThis },
+      ).run();
+      if (node.exitCode !== 0) throw new ExitError('node', node);
 
-    // Assert
-    assert.equal((await stat(service.file)).mode & 0o777, 0o644);
-  } finally {
-    process.umask(umask);
-    await service.uninstall();
-  }
+      // Assert
+      assert.equal((await stat(service.file)).mode & 0o777, 0o644);
+    } finally {
+      await service.uninstall();
+    }
+  });
 });
 
 test('the tests of Launchd leave no job file and no service of theirs', async () => {

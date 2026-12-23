@@ -168,3 +168,48 @@ test('no-monkey-patch allows an assignment to process.exitCode anywhere, and no 
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });
+
+test('no-monkey-patch reports a call that changes the current folder or the umask of the process, and no read of one', () => {
+  typescriptRuleTester().run('no-monkey-patch', rule, {
+    valid: [
+      // Without an argument, umask only reads.
+      `const umask = process.umask();`,
+      `const folder = process.cwd();`,
+      // A reference is no call.
+      `const { chdir } = process;`,
+      // Code inside a string is the source of a child process.
+      `spawn(process.execPath, ['--eval', "process.chdir('/tmp'); process.umask(0o077);"]);`,
+      'const source = `process.chdir(${JSON.stringify(scratch.path)});`;\nexecFileSync(process.execPath, ["--input-type=module", "--eval", source]);',
+      // A name of the file's own, and the same name on another object.
+      `function chdir(folder) { return folder; }\nchdir('/tmp');`,
+      `import { chdir } from './shell.ts';\nchdir('/tmp');`,
+      `test('x', () => { const process = { chdir() {}, umask() {} }; process.chdir('/tmp'); process.umask(0o077); });`,
+      `import process from './process.ts';\nprocess.chdir('/tmp');`,
+      `const globalThis = { process: { chdir() {} } };\nglobalThis.process.chdir('/tmp');`,
+      `shell.process.chdir('/tmp');\nshell.chdir('/tmp');`,
+      // The environment is no-process-env-write's.
+      `process.loadEnvFile('.env');`,
+    ].map((code) => ({ code })),
+    invalid: [
+      ...[
+        `test('x', () => { process.chdir('/tmp'); });`,
+        `test('x', () => { process.umask(0o077); });`,
+        // At the top level of the module too.
+        `process.chdir(import.meta.dirname);`,
+        `process['chdir']('/tmp');`,
+        `process.chdir?.('/tmp');`,
+        `(process as any).umask(0o077);`,
+        `globalThis.process.chdir('/tmp');`,
+        `globalThis.process.umask(0o077);`,
+        `import process from 'node:process';\nprocess.chdir('/tmp');`,
+        `import proc from 'process';\nproc.umask(0o077);`,
+        `import * as proc from 'node:process';\nproc.chdir('/tmp');`,
+      ].map((code) => ({ code, errors: [{ messageId: 'processSetting' }] })),
+      // The restore changes it once more for the tests beside it.
+      {
+        code: `test('x', () => { const umask = process.umask(0o077); try { run(); } finally { process.umask(umask); } });`,
+        errors: 2,
+      },
+    ],
+  });
+});

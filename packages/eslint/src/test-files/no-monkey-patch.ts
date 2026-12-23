@@ -1,6 +1,13 @@
-import type { Rule } from 'eslint';
+import type { Rule, Scope } from 'eslint';
 
-import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import {
+  type AstNode,
+  argumentsOf,
+  identifierName,
+  isAstNode,
+  isType,
+  propertyName,
+} from '../authoring/ast.ts';
 import {
   dispatchesByScope,
   referencedVariable,
@@ -28,6 +35,14 @@ const PROTOTYPE_OF = new Set(['Object', 'Reflect']);
 
 /** The free names of a CommonJS module: its own exports, not shared ones. */
 const MODULE_SCOPE = new Set(['module', 'exports']);
+
+/** The calls of `process` that change a setting of the whole process, and the setting. */
+const PROCESS_SETTERS: ReadonlyMap<string, string> = new Map([
+  ['chdir', 'the current folder'],
+  ['umask', 'the umask'],
+]);
+
+const NODE_PROCESS = new Set<unknown>(['process', 'node:process']);
 
 /** `import('x')`, `await import('x')` and `require('x')`: a module object. */
 function isModuleLoad(init: unknown): boolean {
@@ -153,6 +168,11 @@ function sharedOwner(
   return path.includes('prototype') ? `the prototype of ${owner}` : owner;
 }
 
+/** A name the file never declares, or a global that the config or the TypeScript lib declares. */
+function isGlobal(variable: Scope.Variable): boolean {
+  return variable.defs.length === 0;
+}
+
 /** `the global x` or `the imported x` for the identifier at the root of a member chain. */
 function sharedBinding(
   context: Rule.RuleContext,
@@ -166,17 +186,51 @@ function sharedBinding(
   if (name === 'process' && path[0] === 'env') return undefined;
   const variable = referencedVariable(context, node);
   if (variable === undefined) return undefined;
-  // A name the file never declares, or a global that the config or the
-  // TypeScript lib declares.
-  if (variable === null || variable.defs.length === 0) {
-    return `the global ${name}`;
-  }
+  if (variable === null || isGlobal(variable)) return `the global ${name}`;
   const isModule = variable.defs.some(
     (definition) =>
       definition.type === 'ImportBinding' ||
       (definition.type === 'Variable' && isModuleLoad(definition.node.init)),
   );
   return isModule ? `the imported ${name}` : undefined;
+}
+
+/** Node's `process`: the global, `globalThis.process` or an import of `node:process`. */
+function isProcess(context: Rule.RuleContext, object: unknown): boolean {
+  const node = unwrap(object);
+  if (isType(node, 'MemberExpression')) {
+    const root = unwrap(node['object']);
+    return (
+      propertyName(node) === 'process' &&
+      isType(root, 'Identifier') &&
+      sharedBinding(context, root, []) === 'the global globalThis'
+    );
+  }
+  if (!isType(node, 'Identifier')) return false;
+  const variable = referencedVariable(context, node);
+  if (variable === undefined) return false;
+  if (variable === null || isGlobal(variable)) {
+    return identifierName(node) === 'process';
+  }
+  return variable.defs.some(
+    (definition) =>
+      definition.type === 'ImportBinding' &&
+      NODE_PROCESS.has(definition.parent.source.value),
+  );
+}
+
+/** The setting of the whole process that `call` changes, such as `the umask`. */
+function changedSetting(
+  context: Rule.RuleContext,
+  call: AstNode,
+): string | undefined {
+  const callee = unwrap(call['callee']);
+  // Without an argument, umask only reads, and chdir needs one.
+  return argumentsOf(call).length > 0 &&
+    isType(callee, 'MemberExpression') &&
+    isProcess(context, callee['object'])
+    ? PROCESS_SETTERS.get(propertyName(callee) ?? '')
+    : undefined;
 }
 
 /** The values that a setting can hold: no function, so nothing for a test to fake. */
@@ -239,20 +293,27 @@ interface SharedWrite {
  * value that is no function (a process setting such as Error.stackTraceLimit)
  * is the same for every test only when the module sets it once, at its top
  * level, and never writes it again. An assignment to process.exitCode sets how
- * the process ends and fakes nothing, so it passes anywhere. No inline
- * directive switches the rule off (zukhruf/base sets noInlineConfig, #3530).
+ * the process ends and fakes nothing, so it passes anywhere.
+ *
+ * A call can change the whole process too: process.chdir, and process.umask
+ * with a mask. The tests beside it then resolve paths against another folder, or
+ * make files with other permissions. Such a call is reported at the top level
+ * too: a child process has settings of its own. No inline directive switches the
+ * rule off (zukhruf/base sets noInlineConfig, #3530).
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Disallow a test that changes a member of a module, a global or a prototype while the other tests of the process run',
+        'Disallow a test that changes a member of a module, a global or a prototype, or a setting of the process such as its current folder, while the other tests of the process run',
     },
     schema: [],
     messages: {
       matched:
         'This changes a member of {{owner}}, one object for the whole process, while the tests beside this one run. Make the condition real (a real file, server or child process), or let the code take the dependency as an input. Only as a last resort, install a fake that dispatches through the scope of its test: a function that reads getTestContext() of node:test (the whole test) or getStore() of an AsyncLocalStorage that the test runs its Act in. A setting that is no function is set once, as a statement at the top level of the module, and never written, deleted or restored again.',
+      processSetting:
+        'This changes {{setting}} of the whole process, while the tests beside this one run. Run that part in a child process, which has its own folder and umask, or let the code take the value, such as the folder, as an input.',
     },
   },
   create(context) {
@@ -308,6 +369,16 @@ const rule: Rule.RuleModule = {
       CallExpression(node) {
         const replaced = replacement(node);
         if (replaced !== undefined) record(node, replaced);
+        const setting = isAstNode(node)
+          ? changedSetting(context, node)
+          : undefined;
+        if (setting !== undefined) {
+          context.report({
+            node,
+            messageId: 'processSetting',
+            data: { setting },
+          });
+        }
       },
       'Program:exit'() {
         for (const write of writes) {
