@@ -384,7 +384,7 @@ test('targetDefaults with "..." adds a lint package to the inputs of both plugin
   ]);
 });
 
-test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node: no-short-test-timeout reads it', async (t) => {
+test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node: no-own-test-timeout reads it', async (t) => {
   const built = (path: string) =>
     readFile(join(zukhrufModules, '@zukhruf/nx', path), 'utf8');
   await using probe = await temporaryWorkspace<{ inputs: unknown[] }>({

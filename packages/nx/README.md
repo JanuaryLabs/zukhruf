@@ -283,7 +283,7 @@ Unlike `format`, this plugin takes options. The repos use different flags, so ea
 | `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                           |
 | `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
 
-`@zukhruf/nx/test.json` holds the defaults of this plugin: `timeout`, and `testFile`, `viteConfig` and `vitestConfig` as RegExp source strings. The plugin and the `react-app` generator import it, and `tests/no-short-test-timeout` of `@zukhruf/eslint` reads it from the `@zukhruf/nx` that `nx.json` names, so a change of a default reaches the rule. It is a public export (#8509): `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
+`@zukhruf/nx/test.json` holds the defaults of this plugin: `timeout`, and `testFile`, `viteConfig` and `vitestConfig` as RegExp source strings. The plugin and the `react-app` generator import it, and `tests/no-own-test-timeout` of `@zukhruf/eslint` reads the three patterns from the `@zukhruf/nx` that `nx.json` names, so a change of a pattern reaches the rule. It is a public export (#8509): `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
 
 ### Which projects get the test target
 
@@ -533,7 +533,7 @@ The name of the target is the `targetName` of each `@nx/eslint/plugin` entry. An
 - `{workspaceRoot}/tools/eslint-rules/**/*`,
 - `externalDependencies` on `eslint`.
 
-The plugin keeps them, and it adds the packages of `@zukhruf/eslint` and the `test.json` of `@zukhruf/nx`, which `tests/no-short-test-timeout` reads. For `test.json` it adds `{ "externalDependencies": ["@zukhruf/nx"] }` when `@zukhruf/nx` is installed, and `{workspaceRoot}/packages/nx/test.json` when the workspace holds `@zukhruf/nx` as source (zukhruf). It finds `@zukhruf/eslint` from the workspace root, in one of two forms:
+The plugin keeps them, and it adds the packages of `@zukhruf/eslint` and the `test.json` of `@zukhruf/nx`, which `tests/no-own-test-timeout` reads. For `test.json` it adds `{ "externalDependencies": ["@zukhruf/nx"] }` when `@zukhruf/nx` is installed, and `{workspaceRoot}/packages/nx/test.json` when the workspace holds `@zukhruf/nx` as source (zukhruf). It finds `@zukhruf/eslint` from the workspace root, in one of two forms:
 
 | Form of `@zukhruf/eslint`                                           | Inputs that the plugin adds                                                                                                                                               |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

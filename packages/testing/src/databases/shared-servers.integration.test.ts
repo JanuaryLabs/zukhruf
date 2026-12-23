@@ -287,140 +287,131 @@ void test.each(
     ['sqlserver', 'SqlServer', {}],
   ] as const,
   ([engine, helper, config]) =>
-    test(
-      `${engine} shares across processes while one uses it, and is replaced once it is gone`,
-      { timeout: 300_000 },
-      async (t) => {
-        const scope = randomUUID();
-        const labels = { [VERIFICATION]: scope };
-        try {
-          // This process uses the server until it exits, also after the drop
-          // of its database, so the server outlives each worker.
-          const own = await new helpers[helper]({
-            ...config,
-            labels,
-            environment: process.env,
-          }).database();
-          await own.cleanup();
-          const run = async (fail: boolean): Promise<DatabaseHandle> => {
-            const worked = await new Command(
-              process.execPath,
-              [
-                '--input-type=module',
-                '--eval',
-                worker,
-                JSON.stringify({
-                  helper,
-                  config: {
-                    ...config,
-                    labels,
-                    database: `requested_${randomUUID()}`,
-                  },
-                  fail,
-                }),
-              ],
-              {
-                name: 'worker',
-                env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-                clock: globalThis,
-              },
-            ).run({ signal: t.signal });
-            if (worked.exitCode !== 0) throw new ExitError('worker', worked);
-            return JSON.parse(worked.stdout);
-          };
+    test(`${engine} shares across processes while one uses it, and is replaced once it is gone`, async (t) => {
+      const scope = randomUUID();
+      const labels = { [VERIFICATION]: scope };
+      try {
+        // This process uses the server until it exits, also after the drop
+        // of its database, so the server outlives each worker.
+        const own = await new helpers[helper]({
+          ...config,
+          labels,
+          environment: process.env,
+        }).database();
+        await own.cleanup();
+        const run = async (fail: boolean): Promise<DatabaseHandle> => {
+          const worked = await new Command(
+            process.execPath,
+            [
+              '--input-type=module',
+              '--eval',
+              worker,
+              JSON.stringify({
+                helper,
+                config: {
+                  ...config,
+                  labels,
+                  database: `requested_${randomUUID()}`,
+                },
+                fail,
+              }),
+            ],
+            {
+              name: 'worker',
+              env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+              clock: globalThis,
+            },
+          ).run({ signal: t.signal });
+          if (worked.exitCode !== 0) throw new ExitError('worker', worked);
+          return JSON.parse(worked.stdout);
+        };
 
-          const concurrent = await Promise.allSettled([
-            run(false),
-            run(false),
-            run(false),
+        const concurrent = await Promise.allSettled([
+          run(false),
+          run(false),
+          run(false),
+        ]);
+        const first = concurrent.map((result) => {
+          assert.equal(
+            result.status,
+            'fulfilled',
+            result.status === 'rejected' ? String(result.reason) : '',
+          );
+          return result.value;
+        });
+        // Each needs only the first processes ended, so they run at once.
+        const [restarted, failed] = await Promise.all([run(false), run(true)]);
+        const handles = [...first, restarted, failed];
+        const [server] = handles;
+        assert.ok(server);
+        assert.equal(
+          new Set(handles.map((handle) => handle.containerId)).size,
+          1,
+        );
+        assert.equal(
+          new Set(handles.map((handle) => handle.database)).size,
+          handles.length,
+        );
+
+        const names = handles.map(({ database }) => `'${database}'`).join(',');
+        if (engine === 'postgres') {
+          const stdout = await execIn(server.containerId, [
+            'psql',
+            '-U',
+            server.user,
+            '-d',
+            'postgres',
+            '-Atc',
+            `SELECT COUNT(*) FROM pg_database WHERE datname IN (${names})`,
           ]);
-          const first = concurrent.map((result) => {
-            assert.equal(
-              result.status,
-              'fulfilled',
-              result.status === 'rejected' ? String(result.reason) : '',
-            );
-            return result.value;
-          });
-          // Each needs only the first processes ended, so they run at once.
-          const [restarted, failed] = await Promise.all([
-            run(false),
-            run(true),
+          assert.equal(stdout.trim(), '0');
+        } else if (engine === 'mysql' || engine === 'mariadb') {
+          const stdout = await execIn(server.containerId, [
+            engine,
+            `-u${server.user}`,
+            `-p${server.password}`,
+            '--batch',
+            '--skip-column-names',
+            '--execute',
+            `SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN (${names})`,
           ]);
-          const handles = [...first, restarted, failed];
-          const [server] = handles;
-          assert.ok(server);
-          assert.equal(
-            new Set(handles.map((handle) => handle.containerId)).size,
-            1,
+          assert.equal(stdout.trim(), '0');
+        } else {
+          const stdout = await execIn(
+            server.containerId,
+            sqlserverCollector.execute(
+              `SELECT COUNT(*) FROM sys.databases WHERE name IN (${names})`,
+            ),
           );
-          assert.equal(
-            new Set(handles.map((handle) => handle.database)).size,
-            handles.length,
-          );
-
-          const names = handles
-            .map(({ database }) => `'${database}'`)
-            .join(',');
-          if (engine === 'postgres') {
-            const stdout = await execIn(server.containerId, [
-              'psql',
-              '-U',
-              server.user,
-              '-d',
-              'postgres',
-              '-Atc',
-              `SELECT COUNT(*) FROM pg_database WHERE datname IN (${names})`,
-            ]);
-            assert.equal(stdout.trim(), '0');
-          } else if (engine === 'mysql' || engine === 'mariadb') {
-            const stdout = await execIn(server.containerId, [
-              engine,
-              `-u${server.user}`,
-              `-p${server.password}`,
-              '--batch',
-              '--skip-column-names',
-              '--execute',
-              `SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN (${names})`,
-            ]);
-            assert.equal(stdout.trim(), '0');
-          } else {
-            const stdout = await execIn(
-              server.containerId,
-              sqlserverCollector.execute(
-                `SELECT COUNT(*) FROM sys.databases WHERE name IN (${names})`,
-              ),
-            );
-            assert.equal(stdout.trim(), '0');
-          }
-
-          const client = await docker.client();
-          const shared = await client.containers.find(server.containerId);
-          assert.equal((await shared?.inspect())?.State?.Running, true);
-          // The engine removes a shared server when it stops.
-          const destroyed = await client.watch({
-            filters: { container: [server.containerId], event: ['destroy'] },
-            signal: t.signal,
-          });
-          try {
-            // SQL Server outlasts Docker's 10 s grace period (a stop took
-            // 10.6 s), and the claim holds for any stop, so it gets none.
-            await shared?.stop({ t: 0 });
-            await destroyed.find(
-              (event: EngineApi.EventMessage) => event.Action === 'destroy',
-            );
-          } finally {
-            destroyed.destroy();
-          }
-          assert.equal(
-            await client.containers.find(server.containerId),
-            undefined,
-          );
-          const replacement = await run(false);
-          assert.notEqual(replacement.containerId, server.containerId);
-        } finally {
-          await removeScope(scope);
+          assert.equal(stdout.trim(), '0');
         }
-      },
-    ),
+
+        const client = await docker.client();
+        const shared = await client.containers.find(server.containerId);
+        assert.equal((await shared?.inspect())?.State?.Running, true);
+        // The engine removes a shared server when it stops.
+        const destroyed = await client.watch({
+          filters: { container: [server.containerId], event: ['destroy'] },
+          signal: t.signal,
+        });
+        try {
+          // SQL Server outlasts Docker's 10 s grace period (a stop took
+          // 10.6 s), and the claim holds for any stop, so it gets none.
+          await shared?.stop({ t: 0 });
+          await destroyed.find(
+            (event: EngineApi.EventMessage) => event.Action === 'destroy',
+          );
+        } finally {
+          destroyed.destroy();
+        }
+        assert.equal(
+          await client.containers.find(server.containerId),
+          undefined,
+        );
+        const replacement = await run(false);
+        assert.notEqual(replacement.containerId, server.containerId);
+      } finally {
+        await removeScope(scope);
+      }
+    }),
 );

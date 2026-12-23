@@ -5,7 +5,7 @@ import { Linter } from 'eslint';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
-import rule from './no-short-test-timeout.ts';
+import rule from './no-own-test-timeout.ts';
 
 const NX_PACKAGE = JSON.stringify({
   name: '@zukhruf/nx',
@@ -22,9 +22,8 @@ const NX_PACKAGE = JSON.stringify({
   },
 });
 
-// The defaults of the test plugin, as packages/nx/test.json holds them.
+// The patterns of the test plugin, as packages/nx/test.json holds them.
 const NX_TEST_DEFAULTS = {
-  timeout: 300_000,
   testFile: String.raw`\.test\.(?:ts|mts|cts|js|mjs)$`,
   viteConfig: String.raw`^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$`,
   vitestConfig: String.raw`^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$`,
@@ -38,7 +37,7 @@ const INSTALLED_NX = {
 
 const A_PACKAGE = JSON.stringify({ name: '@acme/a' });
 
-test('no-short-test-timeout reports a per-test timeout below the timeout option of the @zukhruf/nx/test entry in nx.json', async () => {
+test('no-own-test-timeout reports each timeout option of a test, whatever its value, in a workspace whose nx.json has the @zukhruf/nx/test entry', async () => {
   // Arrange
   await using workspace = await fixtureWorkspace({
     ...INSTALLED_NX,
@@ -53,15 +52,11 @@ test('no-short-test-timeout reports a per-test timeout below the timeout option 
   const filename = workspace.path('packages/a/src/a.test.ts');
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [
       // The limit of the test target, with no option.
       { code: `test('x', async () => {});`, filename },
       { code: `test('x', { skip: true }, async () => {});`, filename },
-      // At or above the limit.
-      { code: `test('x', { timeout: 240_000 }, async () => {});`, filename },
-      { code: `test('x', { timeout: 300_000 }, async () => {});`, filename },
-      { code: `describe('x', { timeout: 600_000 }, () => {});`, filename },
       // A timeout of something other than a test.
       {
         code: `await t.waitFor(check, { interval: 5, timeout: 10_000 });`,
@@ -72,7 +67,12 @@ test('no-short-test-timeout reports a per-test timeout below the timeout option 
       { code: `object.test('x', { timeout: 10 }, () => {});`, filename },
     ],
     invalid: [
+      // Shorter than the 240 s of the target, equal to it, and longer.
       `test('x', { timeout: 10_000 }, async () => {});`,
+      `test('x', { timeout: 240_000 }, async () => {});`,
+      `test('x', { timeout: 600_000 }, async () => {});`,
+      `describe('x', { timeout: 600_000 }, () => {});`,
+      `test('x', { timeout: Infinity }, async () => {});`,
       `it('x', { timeout: 2000 }, async () => {});`,
       `describe('x', { timeout: 60_000 }, () => {});`,
       `suite('x', { timeout: 60_000 }, () => {});`,
@@ -81,42 +81,14 @@ test('no-short-test-timeout reports a per-test timeout below the timeout option 
       `test.each(rows)('x', { timeout: 10 }, async () => {});`,
       `test('x', { skip, timeout: 10 }, async () => {});`,
       `test('x', { ...onUnix, timeout: 30_000 }, async () => {});`,
-      // A value that the rule cannot prove.
+      // A value that is not a literal.
       `test('x', { timeout: limit }, async () => {});`,
       `test('x', { timeout: timeoutForGrants(store) }, async () => {});`,
     ].map((code) => ({
       code,
       filename,
-      errors: [{ messageId: 'matched', data: { limit: '240000' } }],
+      errors: [{ messageId: 'matched' }],
     })),
-  });
-});
-
-test('an @zukhruf/nx/test entry without a timeout option gives the timeout of the test.json that the installed @zukhruf/nx exports', async () => {
-  // Arrange
-  await using workspace = await fixtureWorkspace({
-    ...INSTALLED_NX,
-    'node_modules/@zukhruf/nx/test.json': JSON.stringify({
-      ...NX_TEST_DEFAULTS,
-      timeout: 420_000,
-    }),
-    'packages/a/package.json': A_PACKAGE,
-    'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
-  });
-  const filename = workspace.path('packages/a/src/a.test.ts');
-
-  // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
-    valid: [
-      { code: `test('x', { timeout: 420_000 }, async () => {});`, filename },
-    ],
-    invalid: [
-      {
-        code: `test('x', { timeout: 300_000 }, async () => {});`,
-        filename,
-        errors: [{ messageId: 'matched', data: { limit: '420000' } }],
-      },
-    ],
   });
 });
 
@@ -131,8 +103,8 @@ test('an @zukhruf/nx that exports no test.json fails the rule with an error that
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
   });
   const config: Linter.Config = {
-    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'tests/no-short-test-timeout': 'error' },
+    plugins: { tests: { rules: { 'no-own-test-timeout': rule } } },
+    rules: { 'tests/no-own-test-timeout': 'error' },
   };
 
   // Act + Assert
@@ -145,7 +117,7 @@ test('an @zukhruf/nx that exports no test.json fails the rule with an error that
           filename: workspace.path('packages/a/src/a.test.mjs'),
         },
       ),
-    /no-short-test-timeout: the @zukhruf\/nx of .*node_modules\/@zukhruf\/nx\/package\.json exports no \.\/test\.json .* install the @zukhruf\/nx of the same release as @zukhruf\/eslint\./,
+    /no-own-test-timeout: the @zukhruf\/nx of .*node_modules\/@zukhruf\/nx\/package\.json exports no \.\/test\.json .* install the @zukhruf\/nx of the same release as @zukhruf\/eslint\./,
   );
 });
 
@@ -156,8 +128,8 @@ test('an nx.json that names @zukhruf/nx/test when @zukhruf/nx does not resolve f
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
   });
   const config: Linter.Config = {
-    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'tests/no-short-test-timeout': 'error' },
+    plugins: { tests: { rules: { 'no-own-test-timeout': rule } } },
+    rules: { 'tests/no-own-test-timeout': 'error' },
   };
 
   // Act + Assert
@@ -170,7 +142,7 @@ test('an nx.json that names @zukhruf/nx/test when @zukhruf/nx does not resolve f
           filename: workspace.path('packages/a/src/a.test.mjs'),
         },
       ),
-    /no-short-test-timeout: .*nx\.json names @zukhruf\/nx\/test, but @zukhruf\/nx cannot be resolved from /,
+    /no-own-test-timeout: .*nx\.json names @zukhruf\/nx\/test, but @zukhruf\/nx cannot be resolved from /,
   );
 });
 
@@ -194,7 +166,7 @@ test('the test files and the Vitest configs of the rule are the testFile and vit
   const code = `test('x', { timeout: 10_000 }, async () => {});`;
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [
       { code, filename: workspace.path('packages/a/src/a.test.ts') },
       { code, filename: workspace.path('packages/b/src/a.check.ts') },
@@ -203,12 +175,12 @@ test('the test files and the Vitest configs of the rule are the testFile and vit
       {
         code,
         filename: workspace.path('packages/a/src/a.check.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
       {
         code,
         filename: workspace.path('packages/c/src/a.check.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
     ],
   });
@@ -219,12 +191,7 @@ test('an nx.json entry that names the plugin by the path of the file @zukhruf/nx
   await using workspace = await fixtureWorkspace({
     'packages/a/package.json': A_PACKAGE,
     'nx.json': JSON.stringify({
-      plugins: [
-        {
-          plugin: './packages/nx/src/test/plugin.ts',
-          options: { timeout: 240_000 },
-        },
-      ],
+      plugins: ['./packages/nx/src/test/plugin.ts'],
     }),
     'packages/nx/package.json': NX_PACKAGE,
     'packages/nx/test.json': JSON.stringify(NX_TEST_DEFAULTS),
@@ -232,13 +199,13 @@ test('an nx.json entry that names the plugin by the path of the file @zukhruf/nx
   });
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [],
     invalid: [
       {
         code: `test('x', { timeout: 10_000 }, async () => {});`,
         filename: workspace.path('packages/a/src/a.test.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '240000' } }],
+        errors: [{ messageId: 'matched' }],
       },
     ],
   });
@@ -265,7 +232,7 @@ test('a workspace whose nx.json has no @zukhruf/nx/test entry gets no report: it
   });
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [
       {
         code: `test('x', { timeout: 10 }, async () => {});`,
@@ -276,17 +243,17 @@ test('a workspace whose nx.json has no @zukhruf/nx/test entry gets no report: it
   });
 });
 
-test('a host config that gives no-short-test-timeout a minimum is refused: the limit is a fact of nx.json', () => {
+test('a host config that gives no-own-test-timeout a minimum is refused: the rule takes no options', () => {
   // Arrange
   const config: Linter.Config = {
-    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'tests/no-short-test-timeout': ['error', { minimum: 300_000 }] },
+    plugins: { tests: { rules: { 'no-own-test-timeout': rule } } },
+    rules: { 'tests/no-own-test-timeout': ['error', { minimum: 300_000 }] },
   };
 
   // Act + Assert
   assert.throws(
     () => new Linter().verify(`test('x', async () => {});`, config),
-    /"tests\/no-short-test-timeout":\s+Value \[\{"minimum":300000\}\] should NOT have more than 0 items/,
+    /"tests\/no-own-test-timeout":\s+Value \[\{"minimum":300000\}\] should NOT have more than 0 items/,
   );
 });
 
@@ -309,7 +276,7 @@ test('a file that the @zukhruf/nx/test target does not run gets no report: a Vit
   const code = `test('x', { timeout: 10_000 }, async () => {});`;
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [
       { code, filename: workspace.path('packages/vitest/src/a.test.ts') },
       { code, filename: workspace.path('packages/vite/src/a.test.ts') },
@@ -323,12 +290,12 @@ test('a file that the @zukhruf/nx/test target does not run gets no report: a Vit
       {
         code,
         filename: workspace.path('packages/a/src/a.test.mts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
       {
         code,
         filename: workspace.path('packages/a/src/testing/wait.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
     ],
   });
@@ -355,13 +322,13 @@ test('a project whose plugin names the hooks file of a plugin nested inside it d
   const code = `test('x', { timeout: 10_000 }, async () => {});`;
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [],
     invalid: [
       {
         code,
         filename: workspace.path('packages/outer/src/a.test.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
     ],
   });
@@ -399,7 +366,7 @@ test('a file of a project that owns a Claude Code mod gets no report, as @zukhru
   const code = `test('x', { timeout: 10_000 }, async () => {});`;
 
   // Act + Assert
-  typescriptRuleTester().run('no-short-test-timeout', rule, {
+  typescriptRuleTester().run('no-own-test-timeout', rule, {
     valid: [
       { code, filename: workspace.path('packages/mod/src/a.test.ts') },
       { code, filename: workspace.path('apps/coding/mods/src/a.test.ts') },
@@ -408,12 +375,12 @@ test('a file of a project that owns a Claude Code mod gets no report, as @zukhru
       {
         code,
         filename: workspace.path('packages/hooks/src/a.test.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
       {
         code,
         filename: workspace.path('packages/broken/src/a.test.ts'),
-        errors: [{ messageId: 'matched', data: { limit: '300000' } }],
+        errors: [{ messageId: 'matched' }],
       },
     ],
   });

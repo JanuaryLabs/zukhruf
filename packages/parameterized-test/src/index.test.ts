@@ -515,7 +515,7 @@ function checkTypes() {
     }),
   );
   void test.each([1], (n) =>
-    test(String(n), { timeout: 300_000, skip: false }, async (t) => {
+    test(String(n), { skip: false }, async (t) => {
       t.assert.equal(n.toFixed(), '1');
     }),
   );

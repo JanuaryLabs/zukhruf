@@ -7,7 +7,7 @@ import {
   isType,
 } from '../authoring/ast.ts';
 import { DECLARATIONS, rootName } from './declarations.ts';
-import { testTargetTimeout } from './test-target.ts';
+import { runsInTestTarget } from './test-target.ts';
 
 /** The name at the root of `test.each(rows)` or `describe.skip`, or `test` for `t.test`. */
 function declarationName(callee: unknown): string | undefined {
@@ -32,35 +32,29 @@ function timeoutOption(options: AstNode): AstNode | undefined {
 }
 
 /**
- * The test target sets the time limit of each test. A shorter limit on one test
- * counts the work and a loaded runner together, so it fails on the runner and
- * not on the code, and a real hang fails at the target's limit anyway. The rule
+ * The test target sets the time limit of each test, so a test sets none. A
+ * shorter limit counts the work and a loaded runner together, so it fails on
+ * the runner and not on the code. A longer one lets a hang take longer, and it
+ * stays when its reason is gone. An equal one says nothing (ADR 0032). The rule
  * reads an options object written in the call. A shared options object in a
- * variable is not seen. A value that is not a number literal is reported,
- * because the rule cannot prove it. The limit is the `timeout` option of the
- * `@zukhruf/nx/test` entry in the workspace's nx.json, or the `timeout` of the
- * `./test.json` that the entry's `@zukhruf/nx` exports when the entry sets
- * none. A workspace whose nx.json has no such entry writes its test
- * target itself, and a file that the plugin's target does not run (a Vitest
- * project's, a `.spec` or `.tsx` test) has a limit of another runner, so the
- * rule has no limit to compare with there and reports nothing.
+ * variable is not seen. A file that no target of `@zukhruf/nx/test` runs has
+ * the limit of another runner, or none, so the rule reports nothing there.
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        "Disallow a per-test timeout option below the limit of the repository's test target",
+        "Disallow a timeout option on a test that the repository's test target runs",
     },
     schema: [],
     messages: {
       matched:
-        "This limit is below the {{limit}} ms of the test target: remove the timeout option, and let the target's limit catch a hang.",
+        'The test target sets the time limit of each test: remove the timeout option. Tests that need longer go into files that this target does not run, such as *.network.spec.ts, with a target of their own that has --test-timeout in its args.',
     },
   },
   create(context) {
-    const limit = testTargetTimeout(context.physicalFilename);
-    if (limit === undefined) return {};
+    if (!runsInTestTarget(context.physicalFilename)) return {};
     return {
       CallExpression(node: Rule.Node) {
         if (!isAstNode(node)) return;
@@ -71,17 +65,7 @@ const rule: Rule.RuleModule = {
           if (!isType(argument, 'ObjectExpression')) continue;
           const property = timeoutOption(argument);
           if (property === undefined) continue;
-          const value = property['value'];
-          const proven =
-            isType(value, 'Literal') &&
-            typeof value['value'] === 'number' &&
-            value['value'] >= limit;
-          if (proven) continue;
-          context.report({
-            node: property,
-            messageId: 'matched',
-            data: { limit: String(limit) },
-          });
+          context.report({ node: property, messageId: 'matched' });
         }
       },
     };

@@ -9,10 +9,10 @@ import noDirectMswServer from './no-direct-msw-server.ts';
 import noGlobalTestMock from './no-global-test-mock.ts';
 import noMonkeyPatch from './no-monkey-patch.ts';
 import noOwnModuleMock from './no-own-module-mock.ts';
+import noOwnTestTimeout from './no-own-test-timeout.ts';
 import noOwnWaitLimit from './no-own-wait-limit.ts';
 import noProcessEnvWrite from './no-process-env-write.ts';
 import noSerialTests from './no-serial-tests.ts';
-import noShortTestTimeout from './no-short-test-timeout.ts';
 import noSleepPollLoop from './no-sleep-poll-loop.ts';
 import noSleep from './no-sleep.ts';
 import noTabularTest from './no-tabular-test.ts';
@@ -42,7 +42,7 @@ export default {
     'no-sleep-poll-loop': noSleepPollLoop,
     'no-sleep': noSleep,
     'no-wall-clock-bound': noWallClockBound,
-    'no-short-test-timeout': noShortTestTimeout,
+    'no-own-test-timeout': noOwnTestTimeout,
     'no-own-wait-limit': noOwnWaitLimit,
     'no-global-test-mock': noGlobalTestMock,
     'no-monkey-patch': noMonkeyPatch,

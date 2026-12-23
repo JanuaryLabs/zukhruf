@@ -11,7 +11,7 @@ import { readJsonc, readText } from '../workspace/root-files.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
 // @zukhruf/eslint cannot import @zukhruf/nx, which depends on it, so the rule
-// reads the defaults of the test plugin from the `./test.json` of the
+// reads the patterns of the test plugin from the `./test.json` of the
 // @zukhruf/nx that nx.json names, as Nx loads that plugin from it.
 const TEST_PLUGIN = {
   name: '@zukhruf/nx',
@@ -21,8 +21,6 @@ const TEST_PLUGIN = {
 
 /** The test target that the test plugin gives each project of a workspace. */
 interface TestTarget {
-  /** The `--test-timeout` of the target. */
-  timeout: number;
   /** The files that the target runs. */
   testFile: RegExp;
   /** The config files of a project that the plugin gives no target. */
@@ -49,7 +47,7 @@ function testPluginManifest(
     } catch (error) {
       if (isRecord(error) && error['code'] === 'ERR_MODULE_NOT_FOUND') {
         throw new Error(
-          `no-short-test-timeout: ${join(root, 'nx.json')} names ${specifier}, but ${TEST_PLUGIN.name} cannot be resolved from ${root}. Install ${TEST_PLUGIN.name} in the workspace root.`,
+          `no-own-test-timeout: ${join(root, 'nx.json')} names ${specifier}, but ${TEST_PLUGIN.name} cannot be resolved from ${root}. Install ${TEST_PLUGIN.name} in the workspace root.`,
           { cause: error },
         );
       }
@@ -80,13 +78,8 @@ function testPluginManifest(
   return isPlugin ? manifestPath : undefined;
 }
 
-/** The `./test.json` that the @zukhruf/nx of `manifestPath` exports. */
-function pluginDefaults(manifestPath: string): {
-  timeout: number;
-  testFile: string;
-  viteConfig: string;
-  vitestConfig: string;
-} {
+/** The patterns in the `./test.json` that the @zukhruf/nx of `manifestPath` exports. */
+function pluginPatterns(manifestPath: string): TestTarget {
   const [target] = subpathTargets(
     readJsonc(manifestPath),
     'exports',
@@ -97,20 +90,20 @@ function pluginDefaults(manifestPath: string): {
   const defaults = path === undefined ? undefined : readJsonc(path);
   if (
     !isRecord(defaults) ||
-    typeof defaults['timeout'] !== 'number' ||
     typeof defaults['testFile'] !== 'string' ||
     typeof defaults['viteConfig'] !== 'string' ||
     typeof defaults['vitestConfig'] !== 'string'
   ) {
     throw new TypeError(
-      `no-short-test-timeout: the ${TEST_PLUGIN.name} of ${manifestPath} exports no ${TEST_PLUGIN.defaults} with a number timeout and the string patterns testFile, viteConfig and vitestConfig. This @zukhruf/eslint needs an ${TEST_PLUGIN.name} that exports ${TEST_PLUGIN.defaults}: install the ${TEST_PLUGIN.name} of the same release as @zukhruf/eslint.`,
+      `no-own-test-timeout: the ${TEST_PLUGIN.name} of ${manifestPath} exports no ${TEST_PLUGIN.defaults} with the string patterns testFile, viteConfig and vitestConfig. This @zukhruf/eslint needs an ${TEST_PLUGIN.name} that exports ${TEST_PLUGIN.defaults}: install the ${TEST_PLUGIN.name} of the same release as @zukhruf/eslint.`,
     );
   }
   return {
-    timeout: defaults['timeout'],
-    testFile: defaults['testFile'],
-    viteConfig: defaults['viteConfig'],
-    vitestConfig: defaults['vitestConfig'],
+    testFile: new RegExp(defaults['testFile']),
+    vitestConfigs: [
+      new RegExp(defaults['viteConfig']),
+      new RegExp(defaults['vitestConfig']),
+    ],
   };
 }
 
@@ -123,23 +116,7 @@ function pluginTarget(root: string): TestTarget | undefined {
     const specifier = isRecord(entry) ? entry['plugin'] : entry;
     if (typeof specifier !== 'string') continue;
     const manifestPath = testPluginManifest(specifier, root);
-    if (manifestPath === undefined) continue;
-    const defaults = pluginDefaults(manifestPath);
-    const options = isRecord(entry) ? entry['options'] : undefined;
-    const timeout = isRecord(options) ? options['timeout'] : undefined;
-    if (timeout !== undefined && typeof timeout !== 'number') {
-      throw new TypeError(
-        `no-short-test-timeout: the timeout option of ${specifier} in ${join(root, 'nx.json')} must be a number.`,
-      );
-    }
-    return {
-      timeout: timeout ?? defaults.timeout,
-      testFile: new RegExp(defaults.testFile),
-      vitestConfigs: [
-        new RegExp(defaults.viteConfig),
-        new RegExp(defaults.vitestConfig),
-      ],
-    };
+    if (manifestPath !== undefined) return pluginPatterns(manifestPath);
   }
   return undefined;
 }
@@ -240,28 +217,25 @@ const targetByRoot = new Map<string, TestTarget | undefined>();
 const hasTargetByProject = new Map<string, boolean>();
 
 /**
- * The limit of the @zukhruf/nx/test target that runs `filename`: a
- * `node:test` file of a project the plugin gives a target, or a test helper
- * of such a project. None when the workspace's nx.json has no such plugin, or
- * when the target does not run the file: a `.spec` or `.tsx` test, and each
- * file of a Vitest project, whose limit is Vitest's own.
+ * Whether a target of @zukhruf/nx/test runs `filename`: a `node:test` file of
+ * a project the plugin gives a target, or a test helper of such a project. Not
+ * when the workspace's nx.json has no such plugin, nor for a `.spec` or `.tsx`
+ * test, nor for a file of a Vitest project.
  */
-export function testTargetTimeout(filename: string): number | undefined {
+export function runsInTestTarget(filename: string): boolean {
   const root = workspaceRootOf(dirname(resolve(filename)));
-  if (root === undefined) return undefined;
+  if (root === undefined) return false;
   if (!targetByRoot.has(root)) targetByRoot.set(root, pluginTarget(root));
   const target = targetByRoot.get(root);
-  if (target === undefined) return undefined;
-  if (isTestFile(filename) && !target.testFile.test(filename)) return undefined;
+  if (target === undefined) return false;
+  if (isTestFile(filename) && !target.testFile.test(filename)) return false;
   const project = projectOf(filename);
-  if (project === undefined) return undefined;
+  if (project === undefined) return false;
   if (!hasTargetByProject.has(project.root)) {
     hasTargetByProject.set(
       project.root,
       hasTestTarget(project.root, root, target),
     );
   }
-  return hasTargetByProject.get(project.root) === true
-    ? target.timeout
-    : undefined;
+  return hasTargetByProject.get(project.root) === true;
 }

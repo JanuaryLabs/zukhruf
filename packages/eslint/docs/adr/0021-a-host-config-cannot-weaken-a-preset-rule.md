@@ -2,6 +2,8 @@
 
 # A host config cannot weaken a preset rule: a check compares each file's config with the preset's
 
+Superseded in part on 2026-12-24 (#9837) for the rule `no-short-test-timeout`. It is `tests/no-own-test-timeout` now, and it reports each `timeout` option of a test, so it reads no limit from `nx.json`. It still takes no options, and it still acts only in a workspace whose `nx.json` has the `@zukhruf/nx/test` entry ([ADR 0032](./0032-a-test-sets-no-time-limit-of-its-own.md)).
+
 Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar, so `show <id>` is now `items inspect <id>`. The citation `agent-backlog show 7445` below is kept as written; the item prints with `agent-backlog items inspect 7445`.
 
 Status: Accepted 2026-12-15 (backlog #7445).

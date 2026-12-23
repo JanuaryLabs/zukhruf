@@ -404,7 +404,7 @@ function resolvesTo(spec: string, paths: string[], self: string) {
   }
 }
 
-// `tests/no-short-test-timeout` reads the defaults of the test plugin from
+// `tests/no-own-test-timeout` reads the patterns of the test plugin from
 // the test.json of this package. Installed, the lockfile node of this package
 // keys it; as the workspace's own source, its path does; Nx hashes no file
 // outside the workspace (#7054).
