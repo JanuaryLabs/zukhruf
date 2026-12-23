@@ -358,6 +358,21 @@ jobs:
         id: sqlserver-image
         run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
+      # The tests pull their images (postgres, mysql, busybox, docker) from
+      # Docker Hub, and in run 51414059870 Docker Hub's CDN dropped a layer in
+      # the middle of a test. So the engine asks mirror.gcr.io first, as the
+      # BuildKit image below does, and Docker Hub when the mirror has no answer.
+      # The mirror can serve an older image for a tag that moved a short time
+      # ago. The restart ends before the first use of Docker in this job.
+      - name: Pull the images of Docker Hub through its mirror
+        run: |
+          config=/etc/docker/daemon.json
+          [ -f "$config" ] || echo '{}' | sudo tee "$config" > /dev/null
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' "$config" > "$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" "$config"
+          sudo systemctl restart docker
+          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
+
       # The action pulls its BuildKit image from Docker Hub by default, and
       # Docker Hub's token endpoint answered the runner's anonymous pull with
       # 429 Too Many Requests in runs 49897708862 and 49905207656, so no test
