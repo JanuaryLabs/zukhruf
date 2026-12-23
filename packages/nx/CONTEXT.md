@@ -41,7 +41,7 @@ A file whose name ends with `.test.ts`, `.test.mts`, `.test.cts`, `.test.js` or 
 _Avoid_: Spec file, test suite
 
 **Test target**:
-The target `test` that the `test` area gives. It runs `node --test` in the project root. A project root gets it when it owns a test file, has no Vitest config, owns no mod, and is not the workspace root. It is cached, keyed by the files of the project and of its dependencies, the Node version, the platform, the CPU type and the Docker engine (ADR 0023). The `timeout` and `flags` options of the plugin entry change it for each project. The `args` of one project change it for that project.
+The target `test` that the `test` area gives. It runs `node --test` in the project root. A project root gets it when it owns a test file, has no Vitest config, owns no mod, and is not the workspace root. It is cached, keyed by the files of the project and of its dependencies, the Node version, the platform, the CPU type, the Docker engine and `NODE_OPTIONS` (ADR 0023). The `timeout` and `flags` options of the plugin entry change it for each project. The `args` of one project change it for that project.
 _Avoid_: Unit target, node test target, `test:node` (that is an old tag)
 
 **Test selection**:
