@@ -4,16 +4,9 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import manifest from '../package.json' with { type: 'json' };
+import { packageNameOf } from './manifest/package-name.ts';
 
 const root = join(import.meta.dirname, '..');
-
-/** The package of a bare specifier: `@scope/name` or `name`, without its subpath. */
-function packageName(specifier: string): string {
-  const parts = specifier.split('/');
-  return (
-    specifier.startsWith('@') ? parts.slice(0, 2) : parts.slice(0, 1)
-  ).join('/');
-}
 
 test('each package that the declarations of an export import is a dependency or a peer, so a host that installs @zukhruf/eslint can read its types', async () => {
   const declared = new Set([
@@ -37,9 +30,9 @@ test('each package that the declarations of an export import is a dependency or 
         files.add(
           join(dirname(file), specifier.replace(/\.(?:js|ts)$/, '.d.ts')),
         );
-      else if (!declared.has(packageName(specifier)))
+      else if (!declared.has(packageNameOf(specifier)))
         undeclared.add(
-          `${packageName(specifier)} (${file.slice(root.length + 1)})`,
+          `${packageNameOf(specifier)} (${file.slice(root.length + 1)})`,
         );
     }
   }

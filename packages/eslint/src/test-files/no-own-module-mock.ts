@@ -46,7 +46,6 @@ function specifierOf(argument: unknown): string | undefined {
     : undefined;
 }
 
-/** `@scope/name` of `@scope/name/sub`, `name` of `name/sub`. */
 /**
  * A module mock replaces a module by its path. Of a module the workspace owns
  * (a relative path, or a package of the same workspace), it binds the test to

@@ -1,3 +1,4 @@
+import { packageNameOf } from '../manifest/package-name.ts';
 import { isRecord } from '../unknown-values.ts';
 
 // The conditions Node itself sets for an ESM import, after the command's own.
@@ -83,9 +84,7 @@ export function splitSpecifier(specifier: string): {
   name: string;
   subpath: string;
 } {
-  const segments = specifier.split('/');
-  const length = specifier.startsWith('@') ? 2 : 1;
-  const name = segments.slice(0, length).join('/');
-  const rest = segments.slice(length);
-  return { name, subpath: rest.length === 0 ? '.' : `./${rest.join('/')}` };
+  const name = packageNameOf(specifier);
+  const rest = specifier.slice(name.length);
+  return { name, subpath: rest === '' ? '.' : `.${rest}` };
 }
