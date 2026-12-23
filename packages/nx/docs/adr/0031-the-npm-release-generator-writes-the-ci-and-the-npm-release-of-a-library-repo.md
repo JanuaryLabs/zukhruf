@@ -2,6 +2,8 @@
 
 Amended on 2026-12-13 (#7081): decision 2.2's `ci.yml` also takes the full run by hand of zukhruf's root [ADR 0015](../../../../docs/adr/0015-a-ci-run-started-by-hand-tests-every-project-with-no-cached-result.md): a `workflow_dispatch` run uses `nx run-many` on every project with `NX_SKIP_NX_CACHE=true`, skips `affected-range`, and has a concurrency group of its own. The owner approved it on 2026-12-13, because a run by hand that tests only what changed repeats the last push run. Amended on 2026-12-13 (#8035) a second time, after ezzabuzaid/capricious's first Release run failed with "Release group \"**default**\" matches no projects": `nx-release-version` reports nothing to release when the release group matches no project, as in a new repo before its first public package, and `release.json` sets `version.fallbackCurrentVersionResolver: "disk"`, so a repo's first release, with no `release/*` tag yet, starts from the package.json versions.
 
+Amended on 2026-12-23 (#9654), after elt 4786c66e, a `feat` that only added a private package, released 15 public packages as 0.24.49: `release.json` also sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates: "auto"` (decision 9).
+
 Status: Accepted 2026-12-06 by the owner (#7081, #7386, #4677), after the paper was shown in full. The owner asked for this ADR before a go, ruled that `perf` is a patch in every repo (#4677), that only elt moves onto the generator now and its switch is the live proof, and that Nx moves to 24.1.1 first (#7384).
 
 ## Context
@@ -43,6 +45,8 @@ That is four places, past the third (Rule of Three), so the shared parts move in
 
 8. **The README says what only the owner can do:** add the repo secret `NPM_ACCESS_TOKEN` (a granular npm token that can publish the scope), and own the npm org of the scope. The generator checks neither.
 
+9. **`release.json` sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates` to `"auto"`** (#9654). nx release gives the files of each commit to `filterAffected`, the function that finds the projects a commit touches. The default of `@nx/js` is `"all"`: each change of `package-lock.json` touches every project. A new private package adds its workspace link to the lock file, so its `feat` commit released every public package. With `"auto"`, Nx compares the two versions of the lock file and touches only the projects that depend on a changed npm package. A workspace link is not an npm package. A `fix` commit that moves the locked version of a dependency of a public package still releases it. `packages/nx/src/release.test.ts` proves the three cases with `nx release version`.
+
 ## Considered options
 
 - **Options for extra targets, excludes, timeouts, Zig or Bun.** Rejected: each has one repo's value (strike 1), and write-once lets that repo edit its file.
@@ -55,4 +59,7 @@ That is four places, past the third (Rule of Three), so the shared parts move in
 
 - neveragain and littlebit publish with one generator run and one secret.
 - A change to `release.json` reaches zukhruf, deepagents, sdk-it and elt at once, `perf` included.
+- A repo that extends the file must not set `affected.legacy: true`, which the Nx 24 migration `enable-legacy-affected` writes. The old selection finds projects, not tasks: with `"auto"`, a change of only the eslint version tests 1 of 93 projects (measured on elt, #9654). The task selection, which is the default, still selects lint, typecheck, test and build.
+- A commit that removes an npm package from the lock file still touches every project: Nx finds no project graph node for that package and falls back to `"all"` (nx 24.1.1, `lock-file-changes.js`).
+- A `pluginsConfig` key in the `nx.json` of a repo replaces the one of the file, because `extends` is a shallow merge. That repo must set `"auto"` itself.
 - elt's next `perf:` commit releases a patch, as before; zukhruf's, deepagents' and sdk-it's now do too.

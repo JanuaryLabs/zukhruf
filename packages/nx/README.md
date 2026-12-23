@@ -1176,7 +1176,9 @@ The release block of `nx.json` was the same in zukhruf, elt, deepagents and sdk-
 }
 ```
 
-Nx's `extends` is a shallow merge (commit 001377af). A `release` key in the `nx.json` of the workspace replaces the whole block of the file.
+Nx's `extends` is a shallow merge (commit 001377af). A `release` key in the `nx.json` of the workspace replaces the whole block of the file, and a `pluginsConfig` key replaces the `pluginsConfig` of the file.
+
+The `release` block has these fields:
 
 | Field                                      | Value                                              | What it does                                                                                                                                                                                     |
 | ------------------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1190,6 +1192,10 @@ Nx's `extends` is a shallow merge (commit 001377af). A `release` key in the `nx.
 | `version.fallbackCurrentVersionResolver`   | `"disk"`                                           | When no `release/<version>` tag exists yet, as at a new repo's first release, takes the current version from each package.json in place of failing (#8035). A repo with tags keeps reading them. |
 | `version.git`                              | `{ "commit": false, "tag": false, "push": false }` | Writes the versions into the checkout only: no commit, no tag and no push. The release job tags the pushed commit through the GitHub API (root ADR 0008).                                        |
 | `releaseTag.pattern`                       | `release/{version}`                                | Names each tag `release/<version>`, such as `release/0.8.40`.                                                                                                                                    |
+
+The file also sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates` to `"auto"` (#9654). A change of `package-lock.json` then touches only the projects that depend on a changed npm package. With the default of Nx, `"all"`, it touches every project, so a `feat` commit that only added a private package released every public package.
+
+Do not set `affected.legacy: true` in a workspace that extends the file. The Nx 24 migration `enable-legacy-affected` writes that key, so remove it. With both settings, `nx affected` misses the tests of most projects when only a tool such as eslint changes ([ADR 0031](./docs/adr/0031-the-npm-release-generator-writes-the-ci-and-the-npm-release-of-a-library-repo.md)).
 
 zukhruf ([nx.json](../../nx.json)), deepagents and tokenshare (through the npm-release generator, tokenshare 09498ff) extend the file. Their release workflows run zukhruf's `nx-release-version` action, which passes the same git switches, and the `preVersionCommand` builds the `tag:npm:public` packages before the versions change; zukhruf's `release-tag` action then makes the tag `release/<version>` on the pushed commit (root ADR 0008, #4985).
 
