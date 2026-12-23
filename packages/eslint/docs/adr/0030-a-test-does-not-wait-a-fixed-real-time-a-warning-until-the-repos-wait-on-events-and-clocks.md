@@ -62,7 +62,7 @@ There is no helper for a sleep. A helper gives the guess another name.
 ### One place gives one finding
 
 - **`tests/no-sleep-poll-loop` owns a sleep in a poll loop.** Its message names the one replacement, `waitFor`, it is an error already, and its finding is the loop, which goes as a whole. `tests/no-sleep` asks that rule whether it reports the loop. A loop that it does not know, such as `for … of` or a timer with another name, is a finding of `tests/no-sleep`.
-- **`tests/no-timer-race` owns a timer in `Promise.race`**, in place or from a variable. [ADR 0013](./0013-no-timer-race-allows-a-race-against-a-timer-only-when-it-asserts-that-the-timer-won.md) lets such a race pass when the test asserts that the timer won. That is a fixed wait too. This decision does not change that rule.
+- **A timer in `Promise.race` is a finding of `tests/no-sleep`**, in place or from a variable. [ADR 0013](./0013-no-timer-race-allows-a-race-against-a-timer-only-when-it-asserts-that-the-timer-won.md) let a race pass when its test asserts that the timer won, such as `Promise.race([waiting, delay(500, 'pending')])`. That race never fails on a busy machine, but it passes there on broken code too, because what must not happen comes after the timer. Ezz decided on 2026-12-23 that it is reported ("Yes, report them too"). `tests/no-timer-race` stays for another fault: a race that gives the test a limit of its own. A race with both faults has both findings.
 
 ### No event for a caller that waits for a mutex
 

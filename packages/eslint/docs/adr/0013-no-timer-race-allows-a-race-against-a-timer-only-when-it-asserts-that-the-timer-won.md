@@ -2,6 +2,8 @@
 
 Status: Accepted on 2026-11-24 (#5487). Ezz chose "Accept".
 
+Superseded in part on 2026-12-23 (#9751), Ezz: "Yes, report them too". The race that this decision allows, whose test asserts that the timer won, is a fixed wait on the real clock, and `tests/no-sleep` reports its timer ([ADR 0030](./0030-a-test-does-not-wait-a-fixed-real-time-a-warning-until-the-repos-wait-on-events-and-clocks.md)). This rule does not change: it still reports a race that gives a test a limit of its own.
+
 A race between a promise and a timer that resolves a marker, such as `Promise.race([waiting, delay(500, 'pending')])`, ends the wait when the timer fires. The test then has a limit of its own. Under load, the promise comes later than the window, and the test fails. #5483 is such a failure: `docker-engine-store.test.ts:167` waited at most `heartbeatInterval + engineBound` (10.5 s) through the helper `outcomeOf`. In a full gate the tests of that file ran 11 to 26 times slower than alone, and the waiter came after 13.4 s.
 
 `zukhruf/no-timer-race` reported a race only when an assertion compared its result with a value that is not the marker (the message `deadline`). The wait of #5483 and 23 others in zukhruf escaped it:

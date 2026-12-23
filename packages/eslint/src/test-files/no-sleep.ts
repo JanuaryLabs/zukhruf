@@ -6,7 +6,6 @@ import {
   identifierName,
   importOf,
   isAstNode,
-  isMemberOf,
   isType,
   parentOf,
   propertyName,
@@ -150,62 +149,15 @@ function isSleepPromise(context: Rule.RuleContext, node: AstNode): boolean {
   );
 }
 
-/** Whether `promise` is an element of the array of `Promise.race([…])`. */
-function isRaced(context: Rule.RuleContext, promise: AstNode): boolean {
-  const array = parentOf(promise);
-  const race = array && parentOf(array);
-  if (
-    !isType(array, 'ArrayExpression') ||
-    !isType(race, 'CallExpression') ||
-    argumentsOf(race)[0] !== array
-  ) {
-    return false;
-  }
-  const callee = race['callee'];
-  return (
-    isType(callee, 'MemberExpression') &&
-    propertyName(callee) === 'race' &&
-    isGlobal(context, callee['object'], 'Promise')
-  );
-}
-
-/** `promise`, or the last call of the chain on it: `sleep(ms).then(…).catch(…)`. */
-function wholeChain(promise: AstNode): AstNode {
-  const member = parentOf(promise);
-  if (!isMemberOf(member, promise)) return promise;
-  const call = parentOf(member);
-  return isType(call, 'CallExpression') && call['callee'] === member
-    ? wholeChain(call)
-    : promise;
-}
-
-/** Whether `tests/no-timer-race` checks this sleep: a race takes it, in place or from a variable. */
-function isTimerOfRace(context: Rule.RuleContext, sleep: AstNode): boolean {
-  const promise = wholeChain(sleep);
-  if (isRaced(context, promise)) return true;
-  const declarator = parentOf(promise);
-  return (
-    isType(declarator, 'VariableDeclarator') &&
-    context.sourceCode
-      .getDeclaredVariables(declarator)
-      .some(({ references }) =>
-        references.some(
-          ({ identifier }) =>
-            isAstNode(identifier) && isRaced(context, identifier),
-        ),
-      )
-  );
-}
-
 /**
  * A test that waits a fixed time on the real clock is slow when the time is
  * long and fails under load when it is short, and it never proves what it waits
  * for. The rule answers only "does this test wait a fixed time on the real
  * clock?", not whether the wait is justified (ADR 0030). It follows names
  * through scope, so a `sleep` that is no timer passes, and so does a timer of a
- * clock that the test gives. Each place has one finding: a sleep in a poll loop
- * belongs to `tests/no-sleep-poll-loop`, and a timer in a race belongs to
- * `tests/no-timer-race`.
+ * clock that the test gives. A timer in a race is such a wait too: on a busy
+ * machine, what must not happen comes after it. A sleep in a poll loop belongs
+ * to `tests/no-sleep-poll-loop`, so that place has one finding.
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -216,7 +168,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       matched:
-        'This test waits a fixed time on the real clock: it is slow when the time is long, and it fails under load when the time is short. Take the first of these that fits. 1. Await an event that the code under test publishes, or a promise that the fake opens. 2. To see that nothing more happens, `await clock.tick(0)` of a TestClock (@zukhruf/testing/clock): it returns when the promise work of this process and the targets attached to the clock have run, and it does not know of an open file, socket or child process. 3. When the code waits on time, give it a TestClock as an input and step it. 4. For a fact that nothing pushes, `waitFor(check, { signal: t.signal })` of @zukhruf/testing/async. A fake that must be slow waits on a promise that the test opens. Do not move the sleep into a helper.',
+        'This test waits a fixed time on the real clock: it is slow when the time is long, and it fails under load when the time is short. Take the first of these that fits. 1. Await an event that the code under test publishes, or a promise that the fake opens. 2. To see that nothing more happens, `await clock.tick(0)` of a TestClock (@zukhruf/testing/clock): it returns when the promise work of this process and the targets attached to the clock have run, and it does not know of an open file, socket or child process. 3. When the code waits on time, give it a TestClock as an input and step it. 4. For a fact that nothing pushes, `waitFor(check, { signal: t.signal })` of @zukhruf/testing/async. A race against a timer is such a wait too: to assert that a promise is still pending, first await a fact that shows that it could have settled. A fake that must be slow waits on a promise that the test opens. Do not move the sleep into a helper.',
     },
   },
   create(context) {
@@ -227,7 +179,6 @@ const rule: Rule.RuleModule = {
       if (!isAstNode(node) || !isSleep(context, node)) return;
       const parent = parentOf(node);
       if (parent && reportedLoop(parent)) return;
-      if (isTimerOfRace(context, node)) return;
       context.report({ node, messageId: 'matched' });
     };
     return {

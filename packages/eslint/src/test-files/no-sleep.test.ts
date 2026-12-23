@@ -45,20 +45,6 @@ test('no-sleep reports a wait of a fixed time on the real clock', () => {
       `await new Promise((resolve) => emitter.once('ready', resolve));`,
       `await new Promise(() => {});`,
       `await new Job((resolve) => setTimeout(resolve, 50));`,
-      // tests/no-timer-race checks the timer of a race.
-      timers(
-        '{ setTimeout as sleep }',
-        `assert.equal(await Promise.race([work, sleep(50, 'pending')]), 'pending');`,
-      ),
-      timers(
-        '{ setTimeout as sleep }',
-        `await Promise.race([work, sleep(50).then(() => 'quiet').catch(() => 'quiet')]);`,
-      ),
-      timers(
-        '{ setTimeout as sleep }',
-        `const timer = sleep(50, 'pending');\nawait Promise.race([work, timer]);`,
-      ),
-      `await Promise.race([work, new Promise((resolve) => setTimeout(() => resolve(false), 300))]);`,
       // tests/no-sleep-poll-loop reports the loop.
       timers('{ setTimeout }', `while (!ready()) await setTimeout(10);`),
       timers(
@@ -121,6 +107,20 @@ test('no-sleep reports a wait of a fixed time on the real clock', () => {
         `for (const step of steps) { run(step); await sleep(50); }`,
       ),
       timers('{ setTimeout as pause }', `while (!ready()) await pause(10);`),
+      // The timer of a race, in place or from a variable.
+      timers(
+        '{ setTimeout as sleep }',
+        `assert.equal(await Promise.race([work, sleep(50, 'pending')]), 'pending');`,
+      ),
+      timers(
+        '{ setTimeout as sleep }',
+        `await Promise.race([work, sleep(50).then(() => 'quiet').catch(() => 'quiet')]);`,
+      ),
+      timers(
+        '{ setTimeout as sleep }',
+        `const timer = sleep(50, 'pending');\nawait Promise.race([work, timer]);`,
+      ),
+      `await Promise.race([work, new Promise((resolve) => setTimeout(() => resolve(false), 300))]);`,
       // Not a race: every promise is awaited.
       timers(
         '{ setTimeout as sleep }',

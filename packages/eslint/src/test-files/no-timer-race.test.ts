@@ -226,7 +226,7 @@ test('no-timer-race follows a helper of another file through the type checker', 
       },
       include: ['*.ts', '*.mts'],
     }),
-    // The shape of packages/mutex/src/testing/granted-within.ts.
+    // A helper that returns the race, as grantedWithin of @zukhruf/mutex did.
     'helpers.ts': [
       `declare function delay<T>(ms: number, value: T, options?: { ref?: boolean }): Promise<T>;`,
       `export function grantedWithin(lease: Promise<unknown>, milliseconds: number) {`,
