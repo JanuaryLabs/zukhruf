@@ -45,7 +45,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       untagged:
-        'Project "{{project}}" is named as a dataset ("{{name}}") but has no type:dataset tag. Add "type:dataset" to its tags: the dataset target of @zukhruf/nx checks the Hugging Face card of each project with that tag (#9426). A warning until the dataset repos are tagged (ADR 0025).',
+        'Project "{{project}}" is named as a dataset ("{{name}}") but has no type:dataset tag. Add "type:dataset" to its tags: the dataset target of @zukhruf/nx checks the Hugging Face card of each project with that tag (#9426).',
     },
   },
   create(context) {

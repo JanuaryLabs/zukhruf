@@ -190,25 +190,6 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
-  // The tests of zukhruf write their dates as constants, so the rule is an
-  // error here before it is one in the preset (packages/eslint/docs/adr/0027).
-  {
-    files: [...TESTS, ...TEST_SUPPORT],
-    rules: { 'tests/no-current-date': 'error' },
-  },
-  // Each assertion on an error in the tests of zukhruf names the error, so the
-  // rule is an error here before it is one in the preset
-  // (packages/eslint/docs/adr/0029).
-  {
-    files: [...TESTS, ...TEST_SUPPORT],
-    rules: { 'node-test/require-throws-expectation': 'error' },
-  },
-  // No test of zukhruf waits a fixed time on the real clock, so the rule is an
-  // error here before it is one in the preset (packages/eslint/docs/adr/0030).
-  {
-    files: [...TESTS, ...TEST_SUPPORT],
-    rules: { 'tests/no-sleep': 'error' },
-  },
   // The evals of information-filtering and the benchmarks of retrieval are
   // not shipped. Like the tests, they run the package with real Collections of
   // @zukhruf/embeddings or on a database they make.

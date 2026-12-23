@@ -2,7 +2,7 @@ import eslintReact from '@eslint-react/eslint-plugin';
 import jsxA11y from 'eslint-plugin-jsx-a11y-x';
 import reactHooks from 'eslint-plugin-react-hooks';
 import youMightNotNeedAnEffect from 'eslint-plugin-react-you-might-not-need-an-effect';
-import { defineConfig } from 'eslint/config';
+import { type Config, defineConfig } from 'eslint/config';
 
 import { TYPESCRIPT } from './files.ts';
 
@@ -38,11 +38,26 @@ const KIT_CONTROLS = [
   'Textarea',
 ];
 
+// The presets set their rules to error (docs/adr/0031), and these community
+// configs set some of theirs to warn.
+function warningsAsErrors(config: Config): Config {
+  if (config.rules === undefined) return config;
+  const rules = Object.entries(config.rules).map(
+    ([rule, entry]): [string, typeof entry] => {
+      const [severity, ...options] = Array.isArray(entry) ? entry : [entry];
+      return severity === 'warn' || severity === 1
+        ? [rule, ['error', ...options]]
+        : [rule, entry];
+    },
+  );
+  return { ...config, rules: Object.fromEntries(rules) };
+}
+
 // The community configs set no `files`. @eslint-react's type-checked rules need the
 // parser services that zukhruf/base/typed gives to TYPESCRIPT only, and they
 // throw on any other file, for example a package.json under
 // jsonc-eslint-parser.
-export default defineConfig(
+const react: Config[] = defineConfig(
   {
     name: 'zukhruf/react/recommended',
     files: TYPESCRIPT,
@@ -67,4 +82,6 @@ export default defineConfig(
       ],
     },
   },
-);
+).map(warningsAsErrors);
+
+export default react;

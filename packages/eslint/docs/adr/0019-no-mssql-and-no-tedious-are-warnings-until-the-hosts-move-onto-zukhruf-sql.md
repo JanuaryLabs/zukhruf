@@ -1,5 +1,7 @@
 # no-mssql and no-tedious are warnings until the hosts move onto @zukhruf/sql
 
+Superseded in part on 2026-12-23 for the severity. `zukhruf/no-mssql` and `zukhruf/no-tedious` are errors in `base`, also in a repo that has not moved onto `@zukhruf/sql` ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-10 (backlog #6882).
 
 Amended on 2026-12-10 (zukhruf 1a04b038): zukhruf's `eslint.config.mjs` also turns `no-tedious` off for two test files that drive tedious itself: `packages/sql/src/sqlserver/sqlserver-data-source.test.ts` (it proves that `mapDriverError` reads tedious's errors; `tedious` is a devDependency of `@zukhruf/sql` for it) and `packages/mutex/src/testing/subjects/sqlserver.ts` (mutex's lease session over a tedious `Connection`, mutex ADR 0035). The code of `@zukhruf/sql` still imports no tedious.

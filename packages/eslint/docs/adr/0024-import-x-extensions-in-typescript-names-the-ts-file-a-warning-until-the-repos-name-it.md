@@ -1,5 +1,7 @@
 # import-x/extensions in TypeScript names the .ts file, a warning until the repos name it
 
+Superseded in part on 2026-12-23 for the severity. The TypeScript block of `import-x/extensions` is an error in `base`, also for a repo that does not name the `.ts` file yet ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-18 (backlog #9314).
 
 Decision-makers: Ezz, on the scope and the severity (2026-12-18: put it in `base`, as a warning first, then make it an error). The zukhruf session of 2026-12-18 that built the entry, on its options.

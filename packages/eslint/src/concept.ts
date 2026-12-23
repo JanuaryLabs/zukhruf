@@ -24,13 +24,12 @@ export interface Concept {
   config(plugins: Readonly<Record<string, ESLint.Plugin>>): Linter.Config[];
 }
 
-/** `severity` for every rule of `rules`, under the prefix of the plugin that holds them. */
+/** `error` for every rule of `rules`, under the prefix of the plugin that holds them. */
 export function enable(
   rules: Readonly<Record<string, RuleDefinition>>,
-  severity: Linter.RuleSeverity = 'error',
   namespace: Namespace = 'zukhruf',
 ): Linter.RulesRecord {
   return Object.fromEntries(
-    Object.keys(rules).map((name) => [`${namespace}/${name}`, severity]),
+    Object.keys(rules).map((name) => [`${namespace}/${name}`, 'error']),
   );
 }

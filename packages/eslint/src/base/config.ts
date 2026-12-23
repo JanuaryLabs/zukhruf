@@ -60,6 +60,8 @@ const importBans = {
   'no-zod-to-json-schema': noZodToJsonSchema,
   'no-nock': noNock,
   'no-hono-validator': noHonoValidator,
+  'no-mssql': noMssql,
+  'no-tedious': noTedious,
 };
 
 const rules = {
@@ -83,8 +85,6 @@ const rules = {
   'unique-error-name': uniqueErrorName,
   'require-shadcn-config': requireShadcnConfig,
   'no-allow-default-project': noAllowDefaultProject,
-  'no-mssql': noMssql,
-  'no-tedious': noTedious,
   ...importBans,
 };
 
@@ -232,8 +232,7 @@ export const base: Concept = {
         // maps `./x.js` to x.ts, so --fix rewrites both to `./x.ts`. A package
         // subpath (`@scope/pkg/sub.js`) names a file of its dist and keeps
         // .js, and so does a relative path into a dist folder; a `#`
-        // subpath import is skipped as above. A warning until the
-        // repos name the .ts file (ADR 0024, #9314).
+        // subpath import is skipped as above (ADR 0024, #9314).
         name: 'zukhruf/base/import-extensions-typescript',
         files: TYPESCRIPT,
         ignores: COMMONJS,
@@ -247,7 +246,7 @@ export const base: Concept = {
         },
         rules: {
           'import-x/extensions': [
-            'warn',
+            'error',
             'ignorePackages',
             {
               checkTypeImports: true,
@@ -301,14 +300,6 @@ export const base: Concept = {
         name: 'zukhruf/base/static-method',
         files: TYPESCRIPT,
         rules: { 'zukhruf/no-static-method': 'warn' },
-      },
-      {
-        // A SQL Server client written over mssql or tedious owns its sessions,
-        // signals, timeouts and error classes again; @zukhruf/sql owns them
-        // once. A warning until the hosts move onto @zukhruf/sql (ADR 0019).
-        name: 'zukhruf/base/sql-server-client',
-        files: SOURCE,
-        rules: { 'zukhruf/no-mssql': 'warn', 'zukhruf/no-tedious': 'warn' },
       },
       {
         // A payload walked with Reflect.get one field at a time guesses its

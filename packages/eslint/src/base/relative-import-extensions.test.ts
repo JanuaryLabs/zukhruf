@@ -64,7 +64,7 @@ const extensionFindings = (
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('relative-import-extensions', () => {
-  test('base warns on a relative import of a .ts file that names it .js, also in a type import', async () => {
+  test('base reports as an error a relative import of a .ts file that names it .js, also in a type import', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({
       ...files,
@@ -88,7 +88,7 @@ describe('relative-import-extensions', () => {
     const rules = isRecord(config) ? config['rules'] : undefined;
     const entry = isRecord(rules) ? rules['import-x/extensions'] : undefined;
     assert.ok(Array.isArray(entry));
-    assert.equal(entry[0], 1);
+    assert.equal(entry[0], 2);
   });
 
   test('base --fix rewrites a relative .js import of a .ts file to name the .ts file', async () => {
@@ -118,7 +118,7 @@ describe('relative-import-extensions', () => {
     );
   });
 
-  test('base skips a relative import into a dist folder, which names built JavaScript, and warns on a file whose name starts with dist', async () => {
+  test('base skips a relative import into a dist folder, which names built JavaScript, and reports a file whose name starts with dist', async () => {
     // Arrange: a type test of published output imports the built dist.
     await using workspace = await fixtureWorkspace({
       ...files,

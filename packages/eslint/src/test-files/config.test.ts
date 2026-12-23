@@ -36,18 +36,14 @@ const TEST_FILE_RULES = [
 describe('config', () => {
   void test.each(
     [
-      { rule: 'tests/prefer-each', as: 'an error', severity: 2 },
-      { rule: 'tests/no-tabular-test', as: 'an error', severity: 2 },
-      { rule: 'tests/no-current-date', as: 'a warning', severity: 1 },
-      { rule: 'tests/no-sleep', as: 'a warning', severity: 1 },
-      {
-        rule: 'node-test/require-throws-expectation',
-        as: 'a warning',
-        severity: 1,
-      },
+      'tests/prefer-each',
+      'tests/no-tabular-test',
+      'tests/no-current-date',
+      'tests/no-sleep',
+      'node-test/require-throws-expectation',
     ],
-    ({ rule, as, severity }) =>
-      test(`the tests config turns ${rule} on as ${as} for a test file`, async () => {
+    (rule) =>
+      test(`the tests config turns ${rule} on as an error for a test file`, async () => {
         // Arrange
         await using workspace = await fixtureWorkspace({
           'nx.json': '{}',
@@ -67,7 +63,7 @@ describe('config', () => {
         // Assert
         const rules = isRecord(config) ? config['rules'] : undefined;
         const entry = isRecord(rules) ? rules[rule] : undefined;
-        assert.deepEqual(entry, [severity]);
+        assert.deepEqual(entry, [2]);
       }),
   );
 

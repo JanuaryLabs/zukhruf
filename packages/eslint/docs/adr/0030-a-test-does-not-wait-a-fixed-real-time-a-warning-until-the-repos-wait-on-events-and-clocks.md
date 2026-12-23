@@ -1,5 +1,7 @@
 # A test does not wait a fixed real time, a warning until the repos wait on events and clocks
 
+Superseded in part on 2026-12-23 for the severity: "at `warn`" in the decision, the option "`error` in `tests` now", and the first two consequences. `tests/no-sleep` is an error in `tests`, its message no longer says that it is a warning, and the entry in zukhruf's `eslint.config.mjs` is gone ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-23.
 
 Decision-makers: Ezz, on the rule and on the replacements: "instead of sleeping it should rely on events. push based", "no helpers", "learn from the leaders", and "rules are better than items or instructions"; and on how strict it is: no exceptions, and the designs are fixed first ("take one by one. zoom out and shift left. I don't mind big refactoring as long as it aligns with leaders"). The zukhruf session of 2026-12-23 on the rest, from the measurements below.

@@ -1,5 +1,7 @@
 # no-untagged-dataset is a warning until the dataset repos tag their datasets
 
+Superseded in part on 2026-12-23 for the severity and the end of the message. `zukhruf/no-untagged-dataset` is an error, also for a repo with an untagged dataset, and its message no longer says that it is a warning ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-19 (backlog #9426).
 
 Decision-makers: Ezz, on the rule and on the way it is enforced. On 2026-12-19 he said "adhere to huggingface format from day zero and make sure if there are some intricacies to force this somehow through package or rules", and he chose "Generator + lint rule" for the check. When a rule that also checked the card could not ship, he chose "A: split by owner" the same day. The zukhruf session of 2026-12-19 that built the rule decided the cases that the ruling did not name. They are in [Decision](#decision).

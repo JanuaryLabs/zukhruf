@@ -133,14 +133,14 @@ describe('zukhruf-eslint-overrides', () => {
     }),
   );
 
-  test('a host block that turns the rule of eslint-node-test off is a finding, and the raise of it to an error is none', async () => {
+  test('a host block that turns the rule of eslint-node-test off is a finding, and the raise of a warning to an error is none', async () => {
     // Arrange
     await using fixture = await workspace(
-      `{ plugins: { zukhruf }, extends: ['zukhruf/tests'] },
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] },
        {
          name: 'host/raised',
          files: ['**/*.test.js'],
-         rules: { 'node-test/require-throws-expectation': 'error' },
+         rules: { 'zukhruf/no-of-suffix': 'error' },
        },
        {
          name: 'host/legacy',
@@ -161,7 +161,7 @@ describe('zukhruf-eslint-overrides', () => {
     assert.deepEqual(
       lines.map((line) => line.replace(/block \d+/, 'block N')),
       [
-        'eslint.config.mjs, block N "host/legacy": node-test/require-throws-expectation is off (preset: warn) in 1 file, e.g. packages/app/src/legacy/a.test.js',
+        'eslint.config.mjs, block N "host/legacy": node-test/require-throws-expectation is off (preset: error) in 1 file, e.g. packages/app/src/legacy/a.test.js',
       ],
     );
   });

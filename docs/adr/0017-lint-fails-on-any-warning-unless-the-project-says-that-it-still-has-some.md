@@ -1,5 +1,7 @@
 # Lint fails on any warning, unless the project says that it still has some
 
+Amended on 2026-12-23: every rule that the presets of `@zukhruf/eslint` set is an `error`, and only `no-of-suffix` and `no-static-method` stay at `warn` ([eslint ADR 0031](../../packages/eslint/docs/adr/0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-22.
 
 Decision-makers: Ezz, on 2026-12-22 ("you need to enable all the warn ESLint as errors for the new packages till we migrate all the other warnings to errors across the repo"). He ruled on 2026-12-17 that `@zukhruf/eslint` keeps these rules at `warn` in its base, because the base also lints other repositories.

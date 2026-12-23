@@ -1,5 +1,7 @@
 # An assertion on an error names the error, with a rule of eslint-node-test, a warning until the repos name theirs
 
+Superseded in part on 2026-12-23 for the severity. `node-test/require-throws-expectation` is an error in `tests`, and the entry in zukhruf's `eslint.config.mjs` is gone ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-23.
 
 Decision-makers: Ezz, on a rule. He first chose no rule, and changed that on the same day: "rules are better than items or instructions, because a rule makes everyone follow the guidance". The zukhruf session of 2026-12-23 on the rest, from the measurements and probes below.

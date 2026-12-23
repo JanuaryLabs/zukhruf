@@ -1,5 +1,7 @@
 # no-current-date is a warning until the repos write their dates as constants
 
+Superseded in part on 2026-12-23 for the severity and the end of the message. `tests/no-current-date` is an error in `tests`, its message no longer says that it is a warning, and the entry in zukhruf's `eslint.config.mjs` is gone ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
+
 Status: Accepted 2026-12-23.
 
 Decision-makers: the zukhruf session of 2026-12-23 that built the rule, from the measurements below.

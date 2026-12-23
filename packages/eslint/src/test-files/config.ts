@@ -18,14 +18,10 @@ export const tests: Concept = {
       name: 'zukhruf/tests',
       files: [...TESTS, ...TEST_SUPPORT],
       rules: {
-        ...enable(testsPlugin.rules, 'error', 'tests'),
-        // A warning until the repos write their dates as constants (ADR 0027).
-        'tests/no-current-date': 'warn',
-        // A warning until the repos wait on events and clocks (ADR 0030).
-        'tests/no-sleep': 'warn',
+        ...enable(testsPlugin.rules, 'tests'),
         // One rule of eslint-node-test: an assertion on an error names the
-        // error. A warning until the repos name theirs (ADR 0029).
-        'node-test/require-throws-expectation': 'warn',
+        // error (ADR 0029).
+        'node-test/require-throws-expectation': 'error',
       },
     },
     {

@@ -162,7 +162,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       matched:
-        "This test takes its date from the real clock ({{read}}), so each run uses another date: it can fail on New Year's Eve or on a leap day, and nobody can run it again as it was. Write the date as a constant, or give the code under test a clock that starts at a constant, such as new TestClock(t, Date.UTC(2026, 0, 1)). When a database or a file's time compares with the date, the constant must be on the right side of it. This rule is a warning now, and it becomes an error soon.",
+        "This test takes its date from the real clock ({{read}}), so each run uses another date: it can fail on New Year's Eve or on a leap day, and nobody can run it again as it was. Write the date as a constant, or give the code under test a clock that starts at a constant, such as new TestClock(t, Date.UTC(2026, 0, 1)). When a database or a file's time compares with the date, the constant must be on the right side of it.",
     },
   },
   create(context) {

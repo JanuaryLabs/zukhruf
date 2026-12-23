@@ -31,8 +31,7 @@ const targetDefaultRules = {
 
 /**
  * Rules of a project, which run on its project.json, or on its package.json
- * when the folder has no project.json. A warning until the dataset repos are
- * tagged (ADR 0025).
+ * when the folder has no project.json (ADR 0025).
  */
 const projectRules = {
   'no-untagged-dataset': noUntaggedDataset,
@@ -43,6 +42,7 @@ const rules = {
   'no-missing-dependency-build': noMissingDependencyBuild,
   'no-duplicate-nx-key': noDuplicateNxKey,
   ...targetRules,
+  ...projectRules,
 };
 
 /**
@@ -53,20 +53,20 @@ const rules = {
 export const nxProjectJson: Concept = {
   name: 'nx-project-json',
   applies: 'everywhere',
-  rules: { ...rules, ...projectRules },
+  rules,
   config: (plugins) => [
     { name: 'zukhruf/nx-project-json/plugins', plugins },
     {
       name: 'zukhruf/nx-project-json',
       files: PROJECT_JSON,
       languageOptions: { parser: jsonc },
-      rules: { ...enable(rules), ...enable(projectRules, 'warn') },
+      rules: enable(rules),
     },
     {
       name: 'zukhruf/nx-project-json/package-json',
       files: PACKAGE_JSON,
       languageOptions: { parser: jsonc },
-      rules: { ...enable(targetRules), ...enable(projectRules, 'warn') },
+      rules: enable({ ...targetRules, ...projectRules }),
     },
     {
       name: 'zukhruf/nx-project-json/nx-json',
