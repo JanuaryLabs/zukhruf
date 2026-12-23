@@ -143,7 +143,9 @@ const sqlserver = kinds[3]!;
 /**
  * A test file that takes a database of `kind` on the server of
  * `scope`, writes its name to `statePath`, then runs `ending`, which
- * reads the database's handle as `handle`.
+ * reads the database's handle as `handle`. `node --test` sets no time limit, so
+ * the test sets one, below that of the test that runs the file: a hang then
+ * shows the error of this file.
  */
 const workerSource = (
   kind: Kind,
@@ -154,7 +156,7 @@ const workerSource = (
   import { test } from 'node:test';
   import { writeFile } from 'node:fs/promises';
   import { ${kind.fixture} } from ${JSON.stringify(new URL(kind.module, import.meta.url).href)};
-  test('a database', { timeout: 400000 }, async () => {
+  test('a database', { timeout: 180000 }, async () => {
     const handle = await new ${kind.fixture}({ environment: process.env, labels: ${JSON.stringify(labels(scope))} }).database();
     const { database } = handle;
     await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ database }));
@@ -186,52 +188,48 @@ async function readState(
 // Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run at the same time.
 describe('the databases of a test process', () => {
   void test.each(kinds, (kind) =>
-    test(
-      `a database whose test process was killed is dropped by the reaper of that process (${kind.name})`,
-      { timeout: 600_000 },
-      async (t) => {
-        await using directory = await new TemporaryFiles().directory(
-          'zukhruf-testing-database-cleanup-',
+    test(`a database whose test process was killed is dropped by the reaper of that process (${kind.name})`, async (t) => {
+      await using directory = await new TemporaryFiles().directory(
+        'zukhruf-testing-database-cleanup-',
+      );
+      const scope = randomUUID();
+      try {
+        // The database of this test process, another owner, on the same server:
+        // the reaper of the killed process leaves it.
+        await using own = await kind.create(process.env, scope);
+        const statePath = join(directory.path, 'state.json');
+        const file = join(directory.path, 'worker.test.ts');
+        await writeFile(
+          file,
+          workerSource(
+            kind,
+            scope,
+            statePath,
+            "process.kill(process.pid, 'SIGKILL');",
+          ),
         );
-        const scope = randomUUID();
-        try {
-          // The database of this test process, another owner, on the same server:
-          // the reaper of the killed process leaves it.
-          await using own = await kind.create(process.env, scope);
-          const statePath = join(directory.path, 'state.json');
-          const file = join(directory.path, 'worker.test.ts');
-          await writeFile(
-            file,
-            workerSource(
-              kind,
-              scope,
-              statePath,
-              "process.kill(process.pid, 'SIGKILL');",
-            ),
-          );
 
-          const run = await runFile(file);
+        const run = await runFile(file);
 
-          assert.notEqual(run.exitCode, 0, run.output);
-          const { database } = await readState(t, statePath);
-          // The reaper drops it after the end of the test process.
-          await waitFor(
-            async () =>
-              assert.equal(await kind.exists(own, database), false, run.output),
-            { signal: t.signal, interval: 200 },
-          );
-          assert.equal(await kind.exists(own, own.database), true);
-        } finally {
-          await removeScope(scope);
-        }
-      },
-    ),
+        assert.notEqual(run.exitCode, 0, run.output);
+        const { database } = await readState(t, statePath);
+        // The reaper drops it after the end of the test process.
+        await waitFor(
+          async () =>
+            assert.equal(await kind.exists(own, database), false, run.output),
+          { signal: t.signal, interval: 200 },
+        );
+        assert.equal(await kind.exists(own, own.database), true);
+      } finally {
+        await removeScope(scope);
+      }
+    }),
   );
 
   void test.each(kinds, (kind) =>
     test(
       `a process killed after the undo step of its database and before the create leaves neither (${kind.name})`,
-      { skip: proxyless, timeout: 600_000 },
+      { skip: proxyless },
       async (t) => {
         await using directory = await new TemporaryFiles().directory(
           'zukhruf-testing-database-cleanup-',
@@ -295,216 +293,184 @@ describe('the databases of a test process', () => {
   );
 
   void test.each(kinds, (kind) =>
-    test(
-      `a disposal drops its database and removes its undo step, which holds no password (${kind.name})`,
-      { timeout: 300_000 },
-      async () => {
-        const scope = randomUUID();
-        try {
-          await using own = await kind.create(process.env, scope);
-          const handle = await kind.create(process.env, scope);
-          const records = await recordsOf(handle.database);
-          assert.equal(records.length, 1);
-          assert.ok(!records.join('').includes(handle.password));
-
-          await handle[Symbol.asyncDispose]();
-
-          assert.deepEqual(await recordsOf(handle.database), []);
-          assert.equal(await kind.exists(own, handle.database), false);
-        } finally {
-          await removeScope(scope);
-        }
-      },
-    ),
-  );
-
-  test(
-    'a login of a SQL Server database whose test process was killed is dropped by the reaper of that process',
-    { timeout: 600_000 },
-    async (t) => {
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-database-cleanup-',
-      );
+    test(`a disposal drops its database and removes its undo step, which holds no password (${kind.name})`, async () => {
       const scope = randomUUID();
       try {
-        await using own = await sqlserver.create(process.env, scope);
-        const statePath = join(directory.path, 'state.json');
-        const loginPath = join(directory.path, 'login');
-        const file = join(directory.path, 'worker.test.ts');
-        await writeFile(
-          file,
-          workerSource(
-            sqlserver,
-            scope,
-            statePath,
-            `const login = await handle.login();
-    await writeFile(${JSON.stringify(loginPath)}, login.user);
-    process.kill(process.pid, 'SIGKILL');`,
-          ),
-        );
-
-        const run = await runFile(file);
-
-        assert.notEqual(run.exitCode, 0, run.output);
-        const { database } = await readState(t, statePath);
-        const user = await readFile(loginPath, 'utf8');
-        // The reaper drops the login before its database, so a dropped database says that the login is gone.
-        await waitFor(
-          async () =>
-            assert.equal(
-              await sqlserver.exists(own, database),
-              false,
-              run.output,
-            ),
-          { signal: t.signal, interval: 200 },
-        );
-        assert.equal(await loginsOn(own, user), 0, run.output);
-        await waitFor(
-          async () => assert.deepEqual(await recordsOf(user), [], run.output),
-          { signal: t.signal, interval: 200 },
-        );
-      } finally {
-        await removeScope(scope);
-      }
-    },
-  );
-
-  test(
-    'a disposal of a SQL Server login drops it and removes its undo step, which holds no password',
-    { timeout: 300_000 },
-    async () => {
-      const scope = randomUUID();
-      try {
-        await using own = await sqlserver.create(process.env, scope);
-        await using handle = await new SqlServer({
-          environment: process.env,
-          labels: labels(scope),
-        }).database();
-        const login = await handle.login();
-        const records = await recordsOf(login.user);
+        await using own = await kind.create(process.env, scope);
+        const handle = await kind.create(process.env, scope);
+        const records = await recordsOf(handle.database);
         assert.equal(records.length, 1);
-        assert.ok(!records.join('').includes(login.password));
         assert.ok(!records.join('').includes(handle.password));
 
-        await login[Symbol.asyncDispose]();
-
-        assert.deepEqual(await recordsOf(login.user), []);
-        assert.equal(await loginsOn(own, login.user), 0);
-      } finally {
-        await removeScope(scope);
-      }
-    },
-  );
-
-  test(
-    'a login of a SQL Server database whose create fails leaves no login and no undo step',
-    { timeout: 300_000 },
-    async () => {
-      const scope = randomUUID();
-      try {
-        await using own = await sqlserver.create(process.env, scope);
-        const handle = await new SqlServer({
-          environment: process.env,
-          labels: labels(scope),
-        }).database();
-        // CREATE USER fails in a database that is gone, and rolls back its CREATE LOGIN.
         await handle[Symbol.asyncDispose]();
-
-        await assert.rejects(handle.login(), /Database .* does not exist/);
 
         assert.deepEqual(await recordsOf(handle.database), []);
-        assert.equal(await loginsOn(own, 'zukhruf[_]login[_]%'), 0);
+        assert.equal(await kind.exists(own, handle.database), false);
       } finally {
         await removeScope(scope);
       }
-    },
+    }),
   );
 
-  test(
-    'a disposal drops a Postgres database whose server has a user of its own',
-    { timeout: 300_000 },
-    async () => {
-      const scope = randomUUID();
-      const server = new Postgres({
-        environment: process.env,
-        user: 'owner',
-        labels: labels(scope),
-      });
-      try {
-        await using own = await server.database();
-        const handle = await server.database();
-
-        await handle[Symbol.asyncDispose]();
-
-        assert.equal(await postgres.exists(own, handle.database), false);
-      } finally {
-        await removeScope(scope);
-      }
-    },
-  );
-
-  test(
-    'a disposal whose drop fails rejects, and keeps the database and its undo step',
-    { timeout: 300_000 },
-    async () => {
-      const scope = randomUUID();
-      try {
-        await using own = await postgres.create(process.env, scope);
-        const handle = await postgres.create(process.env, scope);
-        const server = await docker.containers.find(handle.containerId);
-        assert.ok(server);
-
-        // A paused server refuses each exec, and still holds its databases.
-        await server.pause();
-        try {
-          await assert.rejects(
-            async () => await handle[Symbol.asyncDispose](),
-            ContainerNotRunningError,
-          );
-        } finally {
-          await server.unpause();
-        }
-
-        assert.equal((await recordsOf(handle.database)).length, 1);
-        assert.equal(await postgres.exists(own, handle.database), true);
-      } finally {
-        await removeScope(scope);
-      }
-    },
-  );
-
-  test(
-    'a database that a test process only took is dropped when the process ends',
-    { timeout: 300_000 },
-    async (t) => {
-      await using directory = await new TemporaryFiles().directory(
-        'zukhruf-testing-database-cleanup-',
+  test('a login of a SQL Server database whose test process was killed is dropped by the reaper of that process', async (t) => {
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-database-cleanup-',
+    );
+    const scope = randomUUID();
+    try {
+      await using own = await sqlserver.create(process.env, scope);
+      const statePath = join(directory.path, 'state.json');
+      const loginPath = join(directory.path, 'login');
+      const file = join(directory.path, 'worker.test.ts');
+      await writeFile(
+        file,
+        workerSource(
+          sqlserver,
+          scope,
+          statePath,
+          `const login = await handle.login();
+    await writeFile(${JSON.stringify(loginPath)}, login.user);
+    process.kill(process.pid, 'SIGKILL');`,
+        ),
       );
-      const scope = randomUUID();
+
+      const run = await runFile(file);
+
+      assert.notEqual(run.exitCode, 0, run.output);
+      const { database } = await readState(t, statePath);
+      const user = await readFile(loginPath, 'utf8');
+      // The reaper drops the login before its database, so a dropped database says that the login is gone.
+      await waitFor(
+        async () =>
+          assert.equal(
+            await sqlserver.exists(own, database),
+            false,
+            run.output,
+          ),
+        { signal: t.signal, interval: 200 },
+      );
+      assert.equal(await loginsOn(own, user), 0, run.output);
+      await waitFor(
+        async () => assert.deepEqual(await recordsOf(user), [], run.output),
+        { signal: t.signal, interval: 200 },
+      );
+    } finally {
+      await removeScope(scope);
+    }
+  });
+
+  test('a disposal of a SQL Server login drops it and removes its undo step, which holds no password', async () => {
+    const scope = randomUUID();
+    try {
+      await using own = await sqlserver.create(process.env, scope);
+      await using handle = await new SqlServer({
+        environment: process.env,
+        labels: labels(scope),
+      }).database();
+      const login = await handle.login();
+      const records = await recordsOf(login.user);
+      assert.equal(records.length, 1);
+      assert.ok(!records.join('').includes(login.password));
+      assert.ok(!records.join('').includes(handle.password));
+
+      await login[Symbol.asyncDispose]();
+
+      assert.deepEqual(await recordsOf(login.user), []);
+      assert.equal(await loginsOn(own, login.user), 0);
+    } finally {
+      await removeScope(scope);
+    }
+  });
+
+  test('a login of a SQL Server database whose create fails leaves no login and no undo step', async () => {
+    const scope = randomUUID();
+    try {
+      await using own = await sqlserver.create(process.env, scope);
+      const handle = await new SqlServer({
+        environment: process.env,
+        labels: labels(scope),
+      }).database();
+      // CREATE USER fails in a database that is gone, and rolls back its CREATE LOGIN.
+      await handle[Symbol.asyncDispose]();
+
+      await assert.rejects(handle.login(), /Database .* does not exist/);
+
+      assert.deepEqual(await recordsOf(handle.database), []);
+      assert.equal(await loginsOn(own, 'zukhruf[_]login[_]%'), 0);
+    } finally {
+      await removeScope(scope);
+    }
+  });
+
+  test('a disposal drops a Postgres database whose server has a user of its own', async () => {
+    const scope = randomUUID();
+    const server = new Postgres({
+      environment: process.env,
+      user: 'owner',
+      labels: labels(scope),
+    });
+    try {
+      await using own = await server.database();
+      const handle = await server.database();
+
+      await handle[Symbol.asyncDispose]();
+
+      assert.equal(await postgres.exists(own, handle.database), false);
+    } finally {
+      await removeScope(scope);
+    }
+  });
+
+  test('a disposal whose drop fails rejects, and keeps the database and its undo step', async () => {
+    const scope = randomUUID();
+    try {
+      await using own = await postgres.create(process.env, scope);
+      const handle = await postgres.create(process.env, scope);
+      const server = await docker.containers.find(handle.containerId);
+      assert.ok(server);
+
+      // A paused server refuses each exec, and still holds its databases.
+      await server.pause();
       try {
-        await using own = await postgres.create(process.env, scope);
-        const statePath = join(directory.path, 'state.json');
-        const file = join(directory.path, 'worker.test.ts');
-        // The test never disposes its database.
-        await writeFile(file, workerSource(postgres, scope, statePath, ''));
-
-        const run = await runFile(file);
-
-        assert.equal(run.exitCode, 0, run.output);
-        const { database } = await readState(t, statePath);
-        // The reaper drops it after the end of the test process.
-        await waitFor(
-          async () =>
-            assert.equal(
-              await postgres.exists(own, database),
-              false,
-              run.output,
-            ),
-          { signal: t.signal, interval: 200 },
+        await assert.rejects(
+          async () => await handle[Symbol.asyncDispose](),
+          ContainerNotRunningError,
         );
       } finally {
-        await removeScope(scope);
+        await server.unpause();
       }
-    },
-  );
+
+      assert.equal((await recordsOf(handle.database)).length, 1);
+      assert.equal(await postgres.exists(own, handle.database), true);
+    } finally {
+      await removeScope(scope);
+    }
+  });
+
+  test('a database that a test process only took is dropped when the process ends', async (t) => {
+    await using directory = await new TemporaryFiles().directory(
+      'zukhruf-testing-database-cleanup-',
+    );
+    const scope = randomUUID();
+    try {
+      await using own = await postgres.create(process.env, scope);
+      const statePath = join(directory.path, 'state.json');
+      const file = join(directory.path, 'worker.test.ts');
+      // The test never disposes its database.
+      await writeFile(file, workerSource(postgres, scope, statePath, ''));
+
+      const run = await runFile(file);
+
+      assert.equal(run.exitCode, 0, run.output);
+      const { database } = await readState(t, statePath);
+      // The reaper drops it after the end of the test process.
+      await waitFor(
+        async () =>
+          assert.equal(await postgres.exists(own, database), false, run.output),
+        { signal: t.signal, interval: 200 },
+      );
+    } finally {
+      await removeScope(scope);
+    }
+  });
 });
