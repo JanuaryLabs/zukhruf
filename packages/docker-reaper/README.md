@@ -19,6 +19,7 @@ const docker = await Docker.connect({
 await using owner = new DockerOwner({
   docker,
   images: { lease: 'busybox:1.37.0', reaper: 'docker:28.5.2-cli' },
+  clock: globalThis,
 });
 ```
 
@@ -162,6 +163,8 @@ export interface DockerOwnerOptions {
   };
   /** On each object, to tell whose leftover it is, for example the repository. */
   labels?: Readonly<Record<string, string>>;
+  /** What the pauses of the owner and the time that a reaper ran count on: `globalThis`, or a fake clock in a test. */
+  clock: Clock;
 }
 
 /** What this process creates on one engine goes when the process ends or disposes the owner. */

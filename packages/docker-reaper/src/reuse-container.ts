@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
 
+import type { Clock } from '@zukhruf/async';
 import {
   type Container,
   ContainerNotFoundError,
@@ -39,6 +40,8 @@ export interface ReuseOptions {
   owner: string;
   /** The path of the socket that the reaper of the owner reaches the engine through. */
   source: string;
+  /** The clock of the owner. */
+  clock: Clock;
 }
 
 /** `ended` aborts when the owner ends. */
@@ -70,7 +73,7 @@ export async function reuseContainer(
         if (keeper === undefined) continue;
         const container = await sharing.container(body, keeper);
         if (container === undefined) continue;
-        return new ContainerUse(container, keeper, lease, ended);
+        return new ContainerUse(container, keeper, lease, ended, options.clock);
       } catch (error) {
         // The keeper or the container went between two steps.
         if (!(error instanceof ContainerNotFoundError)) throw error;

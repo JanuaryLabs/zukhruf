@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
+import { createClock } from '@sinonjs/fake-timers';
+
+import { untilAborted } from '@zukhruf/async';
 import type { Container } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -72,7 +76,11 @@ describe('a shared container', () => {
     await first.ended;
     // The two leases of the first process and its reaper.
     await left(scene, 5, t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const third = await mine.reuse(body);
     await using other = await mine.reuse({ ...body, Env: [...Env, 'A=1'] });
     second.signal('SIGKILL');
@@ -124,7 +132,11 @@ describe('a shared container', () => {
   test('that never started goes with its last user', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
     const before = await use.container.inspect();
 
@@ -140,8 +152,16 @@ describe('a shared container', () => {
   test('that lost its keeper ends, and the signal of each user aborts', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using a = new DockerOwner({ ...scene, images: IMAGES });
-    await using b = new DockerOwner({ ...scene, images: IMAGES });
+    await using a = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    await using b = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const body = { ...SLEEP, Labels: scene.labels };
     const uses = await Promise.all([a.reuse(body), b.reuse(body)]);
     await uses[0].container.start();
@@ -163,7 +183,11 @@ describe('a shared container', () => {
   test('that did not start yet aborts the signal of its user when it lost its keeper', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
 
     // Act
@@ -177,7 +201,11 @@ describe('a shared container', () => {
   test('that somebody removes aborts the signal of each user, and the next call gives a new one', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const body = { ...SLEEP, Labels: scene.labels };
     const [first, second] = [await mine.reuse(body), await mine.reuse(body)];
     await first.container.start();
@@ -200,7 +228,11 @@ describe('a shared container', () => {
   test('gives its root no way to the socket of the engine', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
     await use.container.start();
 
@@ -225,7 +257,11 @@ describe('a shared container', () => {
   test('has no zombie of 200 processes that lost their parent in it', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
     await use.container.start();
     // A zombie keeps its name.
@@ -251,8 +287,16 @@ describe('a shared container', () => {
   test('stays when the reaper of one user and the one of another owner end, also when its image belongs to that user', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
-    await using other = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    await using other = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const Labels = await mine.labels();
     const base = await scene.docker.containers.create({ ...SLEEP, Labels });
     const { ID: Image } = await base.commit();
@@ -276,13 +320,60 @@ describe('a shared container', () => {
     await gone(scene.docker, use.container, t.signal);
     await gone(scene.docker, reaper, t.signal);
   });
+
+  test(
+    'stays in use when the connection to it was cut, and is asked for its end again after 1 s',
+    { skip },
+    async (t) => {
+      // Arrange
+      const clock = createClock();
+      await using scene = await engine(t.signal);
+      await using relay = await relayTo(scene.docker.host);
+      await using docker = await relay.connect();
+      await using mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels: scene.labels,
+        clock,
+      });
+      await using use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
+      const wait = `/containers/${use.container.id}/wait?condition=removed`;
+      const limit = AbortSignal.any([t.signal, use.signal]);
+      await relay.sent(wait, limit);
+
+      // Act
+      relay.cut(wait);
+      while (clock.countTimers() === 0) {
+        limit.throwIfAborted();
+        await setImmediate();
+      }
+      // The engine answers a wait once it knows it, and again at its end.
+      relay.keepBack(wait);
+      await clock.tickAsync(999);
+      const pausing = clock.countTimers();
+      await clock.tickAsync(1);
+      await untilAborted(relay.seen, limit);
+      relay.pass();
+      const lostByTheCut = use.signal.aborted;
+      await removeOutside(scene.docker, use.container.id);
+      await aborted(use.signal, t.signal);
+
+      // Assert
+      assert.equal(pausing, 1);
+      assert.equal(lostByTheCut, false);
+    },
+  );
 });
 
 describe('reuse()', () => {
   test('rejects with NameTakenError when something else has the name of the keeper', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const body = { ...SLEEP, Labels: scene.labels };
     const use = await mine.reuse(body);
     const keeper = await findKeeper(scene.docker, use.container);
@@ -337,7 +428,12 @@ describe('reuse()', () => {
         await using relay = await relayTo(scene.docker.host);
         await using docker = await relay.connect();
         const { labels } = scene;
-        await using mine = new DockerOwner({ docker, images: IMAGES, labels });
+        await using mine = new DockerOwner({
+          docker,
+          images: IMAGES,
+          labels,
+          clock: globalThis,
+        });
         relay.keepBack(marker, hold);
         const reusing = mine.reuse({ ...SLEEP, Labels: labels });
         await relay.seen;
@@ -370,7 +466,12 @@ describe('reuse()', () => {
       await using relay = await relayTo(scene.docker.host);
       await using docker = await relay.connect();
       const { labels } = scene;
-      await using mine = new DockerOwner({ docker, images: IMAGES, labels });
+      await using mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        labels,
+        clock: globalThis,
+      });
       relay.keepBack(SHARED_CREATE);
       const stop = new AbortController();
       const reusing = mine.reuse(
@@ -415,9 +516,21 @@ describe('a keeper', () => {
       await using beforeDocker = await before.connect();
       await using afterDocker = await after.connect();
       const images = IMAGES;
-      await using user = new DockerOwner({ docker: own.docker, images });
-      await using first = new DockerOwner({ docker: beforeDocker, images });
-      await using second = new DockerOwner({ docker: afterDocker, images });
+      await using user = new DockerOwner({
+        docker: own.docker,
+        images,
+        clock: globalThis,
+      });
+      await using first = new DockerOwner({
+        docker: beforeDocker,
+        images,
+        clock: globalThis,
+      });
+      await using second = new DockerOwner({
+        docker: afterDocker,
+        images,
+        clock: globalThis,
+      });
       const ENDED = `/rename?name=${KEEPER_NAME}ended-`;
 
       // Act
@@ -470,7 +583,11 @@ describe('a keeper', () => {
   test('whose events broke still ends the container with its last user, and not before', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
     await use.container.start();
     const keeper: Container = await findKeeper(scene.docker, use.container);
@@ -507,6 +624,7 @@ describe('a keeper', () => {
       await using mine = new DockerOwner({
         docker: own.docker,
         images: IMAGES,
+        clock: globalThis,
       });
       const use = await mine.reuse(SLEEP);
       await use.container.start();
@@ -527,7 +645,11 @@ describe('a keeper', () => {
 test('a reaper removes a keeper and a shared container that nobody is left to start, and no other one', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
-  await using mine = new DockerOwner({ ...scene, images: IMAGES });
+  await using mine = new DockerOwner({
+    ...scene,
+    images: IMAGES,
+    clock: globalThis,
+  });
   const use = await mine.reuse({ ...SLEEP, Labels: scene.labels });
   const keeper = await findKeeper(scene.docker, use.container);
   const starter = (await scene.containers()).find(

@@ -45,7 +45,7 @@ export async function reap(
   signal: AbortSignal,
   images = IMAGES,
 ) {
-  const mine = new DockerOwner({ docker, images, labels });
+  const mine = new DockerOwner({ docker, images, labels, clock: globalThis });
   const reaper = await findReaper(docker, await mine.labels());
   await mine[Symbol.asyncDispose]();
   while ((await docker.containers.find(reaper.id)) !== undefined)

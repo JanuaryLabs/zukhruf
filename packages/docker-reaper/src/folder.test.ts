@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { describe } from 'node:test';
 
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner } from './index.ts';
@@ -24,16 +22,7 @@ import { left } from './testing/waits.ts';
 async function throwawayEngine(signal: AbortSignal) {
   await using stack = new AsyncDisposableStack();
   const scene = stack.use(await engine(signal));
-  const scratch = stack.use(
-    await new TemporaryFiles().directory('docker-reaper-'),
-  );
-  const own = stack.use(
-    await engineOfItsOwn(
-      scene,
-      { directory: join(scratch.path, 'engine') },
-      signal,
-    ),
-  );
+  const own = stack.use(await engineOfItsOwn(scene, {}, signal));
   const disposal = stack.move();
   return {
     docker: own.docker,
@@ -107,7 +96,7 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
   test('goes only after a container of its process that still writes to it, for which a volume does not wait', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({ ...at, images: IMAGES });
+    const mine = new DockerOwner({ ...at, images: IMAGES, clock: globalThis });
     await mine.folder('/srv/test/mine');
     const [step] = await at.steps();
     const Labels = await mine.labels();
@@ -157,7 +146,11 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     test(`goes through ${way} by its exact name`, async (t) => {
       // Arrange
       await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({ ...at, images: IMAGES });
+      const mine = new DockerOwner({
+        ...at,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const paths = [
         '/srv/a "quoted", \'parent\'\n/a "quoted"\n\'name\', ',
         '/srv/ {{.Name}} $(touch /evil)/-rf',
@@ -193,7 +186,11 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     test(`goes through ${way} with no content of what is mounted in it or of what it links to`, async (t) => {
       // Arrange
       await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({ ...at, images: IMAGES });
+      const mine = new DockerOwner({
+        ...at,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const mounted = await mine.folder('/srv/test/mounted');
       const linked = await mine.folder('/srv/test/linked');
       await at.host(`
@@ -221,7 +218,11 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     test(`that is missing, or whose parent is, is done for ${way}, which makes nothing`, async (t) => {
       // Arrange
       await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({ ...at, images: IMAGES });
+      const mine = new DockerOwner({
+        ...at,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const steps = [
         await mine.folder('/srv/mine'),
         await mine.folder('/srv/no\nparent/mine'),
@@ -302,7 +303,11 @@ describe('folder()', { skip: skipOwnEngine }, () => {
   test('rejects a path that names no folder, or that a reaper cannot give to the engine, and records nothing', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({ ...at, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const paths = [
       '/',
       '/srv/..',
@@ -335,7 +340,11 @@ describe('folder()', { skip: skipOwnEngine }, () => {
   test('rejects a UNC path, says so, and records nothing', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({ ...at, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
 
     // Act
     const step = async () => {
@@ -357,7 +366,11 @@ describe('folder()', { skip: skipOwnEngine }, () => {
       test(`records the path ${path} of a Windows host as ${resolved}`, async (t) => {
         // Arrange
         await using at = await throwawayEngine(t.signal);
-        await using mine = new DockerOwner({ ...at, images: IMAGES });
+        await using mine = new DockerOwner({
+          ...at,
+          images: IMAGES,
+          clock: globalThis,
+        });
 
         // Act
         const step = await mine.folder(path);
@@ -373,7 +386,7 @@ describe('folder()', { skip: skipOwnEngine }, () => {
   test('records the path that it resolved', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({ ...at, images: IMAGES });
+    const mine = new DockerOwner({ ...at, images: IMAGES, clock: globalThis });
     await at.host('mkdir -p /srv/mine /srv/other');
 
     // Act
@@ -392,7 +405,11 @@ describe('the step of a folder', { skip: skipOwnEngine }, () => {
   test('stays through a prune of the volumes', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    await using mine = new DockerOwner({ ...at, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...at,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await mine.folder('/srv/mine');
     const steps = await at.steps();
     // One that the prune removes.
@@ -412,7 +429,7 @@ describe('the step of a folder', { skip: skipOwnEngine }, () => {
   test('keeps the folder after keep()', async (t) => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
-    const mine = new DockerOwner({ ...at, images: IMAGES });
+    const mine = new DockerOwner({ ...at, images: IMAGES, clock: globalThis });
     const step = await mine.folder('/srv/mine');
     await at.host('mkdir -p /srv/mine');
 
@@ -431,7 +448,11 @@ describe('the step of a folder', { skip: skipOwnEngine }, () => {
     test(`stays when its disposal cannot remove the folder and rejects, and ${way} then removes both`, async (t) => {
       // Arrange
       await using at = await throwawayEngine(t.signal);
-      const mine = new DockerOwner({ ...at, images: IMAGES });
+      const mine = new DockerOwner({
+        ...at,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const step = await mine.folder('/srv/mine');
       await at.host(`
         mount -t tmpfs none /srv

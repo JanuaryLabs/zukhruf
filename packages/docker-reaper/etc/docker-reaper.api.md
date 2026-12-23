@@ -5,6 +5,7 @@
 ```ts
 
 import { CancelOptions } from '@zukhruf/docker';
+import { Clock } from '@zukhruf/async';
 import { Container } from '@zukhruf/docker';
 import { Docker } from '@zukhruf/docker';
 import { EngineApi } from '@zukhruf/docker';
@@ -29,6 +30,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
 
 // @public (undocumented)
 export interface DockerOwnerOptions {
+    clock: Clock;
     docker: Docker;
     images: {
         lease: string;

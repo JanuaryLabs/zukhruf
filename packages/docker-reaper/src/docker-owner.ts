@@ -1,6 +1,12 @@
 import { addAbortListener } from 'node:events';
 
-import { Future, IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
+import {
+  type Clock,
+  Future,
+  IdleHandle,
+  RefCount,
+  untilAborted,
+} from '@zukhruf/async';
 import {
   type CancelOptions,
   type Container,
@@ -39,6 +45,8 @@ export interface DockerOwnerOptions {
   };
   /** On each object, to tell whose leftover it is, for example the repository. */
   labels?: Readonly<Record<string, string>>;
+  /** What the pauses of the owner and the time that a reaper ran count on: `globalThis`, or a fake clock in a test. */
+  clock: Clock;
 }
 
 /** What an owner has once its lease is held and its reaper answered. */
@@ -61,14 +69,16 @@ export class DockerOwner implements Lease, AsyncDisposable {
   readonly #docker: Docker;
   readonly #images: DockerOwnerOptions['images'];
   readonly #labels: Readonly<Record<string, string>>;
+  readonly #clock: Clock;
   readonly #lost = new AbortController();
   /** Aborts at the loss and at the disposal. Its reason is the one of each later call. */
   readonly #ended = new AbortController();
   #start: Start = { phase: 'none' };
   #steps = 0;
 
-  constructor({ docker, images, labels = {} }: DockerOwnerOptions) {
+  constructor({ docker, images, labels = {}, clock }: DockerOwnerOptions) {
     this.#docker = docker;
+    this.#clock = clock;
     this.#images = images;
     this.#labels = labels;
   }
@@ -228,6 +238,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
         labels: this.#labels,
         owner: labels[OWNER_LABEL],
         source,
+        clock: this.#clock,
       },
       request,
       this.#ended.signal,
@@ -307,7 +318,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
         likelySources(this.#docker),
         ended,
       );
-      new ReaperWatch(reaper, ended, globalThis)
+      new ReaperWatch(reaper, ended, this.#clock)
         .run(first)
         .catch((cause: unknown) =>
           this.#lose(new LeaseLostError(lease.id, { cause })),

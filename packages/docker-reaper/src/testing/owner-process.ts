@@ -27,7 +27,7 @@ export function owner(
     import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
     import { DockerOwner } from ${JSON.stringify(new URL('../index.ts', import.meta.url).href)};
     const docker = await Docker.connect({ clock: globalThis, environment: process.env });
-    const owner = new DockerOwner({ docker, images: ${JSON.stringify(IMAGES)}, labels: ${JSON.stringify(labels)} });
+    const owner = new DockerOwner({ docker, images: ${JSON.stringify(IMAGES)}, labels: ${JSON.stringify(labels)}, clock: globalThis });
     ${body}`;
   return new Command(
     process.execPath,

@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 
-import { delay } from '@zukhruf/async';
+import { type Clock, delay } from '@zukhruf/async';
 import { type Container, ContainerNotFoundError } from '@zukhruf/docker';
 import type { DockerLease } from '@zukhruf/docker-lease';
 import { type Lease, LeaseController } from '@zukhruf/lease';
@@ -18,6 +18,7 @@ export class ContainerUse implements SharedContainer {
   readonly container: Container;
   readonly #lease: DockerLease;
   readonly #controller: LeaseController;
+  readonly #clock: Clock;
   /** Ends the two waits. */
   readonly #over = new AbortController();
   /** The owner can live much longer than this use, so its signal must not keep it. */
@@ -29,8 +30,10 @@ export class ContainerUse implements SharedContainer {
     keeper: Container,
     lease: DockerLease,
     ended: AbortSignal,
+    clock: Clock,
   ) {
     this.container = container;
+    this.#clock = clock;
     this.#lease = lease;
     this.#controller = new LeaseController(container.id);
     this.#listening = addAbortListener(ended, () => this.#lose(ended.reason));
@@ -77,7 +80,7 @@ export class ContainerUse implements SharedContainer {
       // A cut connection tells nothing about the container. When the lease was
       // cut too, its signal ends the pause.
       try {
-        await delay(PAUSE, { ...options, clock: globalThis });
+        await delay(PAUSE, { ...options, clock: this.#clock });
       } catch {
         return;
       }

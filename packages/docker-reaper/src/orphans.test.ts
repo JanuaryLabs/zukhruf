@@ -38,14 +38,7 @@ describe('the reaper of another owner', () => {
         async (t) => {
           // Arrange
           await using scene = await engine(t.signal);
-          await using scratch = await new TemporaryFiles().directory(
-            'docker-reaper-',
-          );
-          await using own = await engineOfItsOwn(
-            scene,
-            { directory: join(scratch.path, 'engine') },
-            t.signal,
-          );
+          await using own = await engineOfItsOwn(scene, {}, t.signal);
           await using child = await owner(
             `${CREATE_EACH_KIND}
              const { container } = await owner.container(${JSON.stringify(SLEEP)});
@@ -116,15 +109,12 @@ describe('the reaper of another owner', () => {
     async (t) => {
       // Arrange
       await using scene = await engine(t.signal);
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-reaper-',
-      );
-      await using own = await engineOfItsOwn(
-        scene,
-        { directory: join(scratch.path, 'engine') },
-        t.signal,
-      );
-      const mine = new DockerOwner({ ...own, images: IMAGES });
+      await using own = await engineOfItsOwn(scene, {}, t.signal);
+      const mine = new DockerOwner({
+        ...own,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const Labels = await mine.labels();
       const { volume: used, user } = await volumeInUse(own.docker, Labels, {});
       const stopped = await findReaper(own.docker, Labels);
@@ -159,14 +149,7 @@ describe('the reaper of another owner', () => {
     async (t) => {
       // Arrange
       await using scene = await engine(t.signal);
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-reaper-',
-      );
-      await using own = await engineOfItsOwn(
-        scene,
-        { directory: join(scratch.path, 'engine') },
-        t.signal,
-      );
+      await using own = await engineOfItsOwn(scene, {}, t.signal);
       const Labels = await killedOwner(own.docker, '', t.signal);
       const { volume: used, user } = await volumeInUse(own.docker, Labels, {});
       await reap({ docker: own.docker, labels: {} }, t.signal);
@@ -201,8 +184,8 @@ describe('the reaper of another owner', () => {
       const id = endedOwner();
       await own.docker.volumes.create({ Labels: { [OWNER_LABEL]: id } });
       const owners = [
-        new DockerOwner({ docker, images: IMAGES }),
-        new DockerOwner({ docker, images: IMAGES }),
+        new DockerOwner({ docker, images: IMAGES, clock: globalThis }),
+        new DockerOwner({ docker, images: IMAGES, clock: globalThis }),
       ];
       for (const one of owners) await one.labels();
       using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
@@ -351,7 +334,11 @@ describe('the reaper of another owner', () => {
       relay.keepBack(`/volumes/${silent.name}`, 'request');
       /** The end of an owner that left a volume, and of its reaper. */
       const ownerEnds = async () => {
-        const mine = new DockerOwner({ docker, images: IMAGES });
+        const mine = new DockerOwner({
+          docker,
+          images: IMAGES,
+          clock: globalThis,
+        });
         const Labels = await mine.labels();
         const { name } = await own.docker.volumes.create({ Labels });
         const reaper = await findReaper(own.docker, Labels);
@@ -434,7 +421,11 @@ describe('the reaper of another owner', () => {
       await own.docker.volumes.create({
         Labels: { [OWNER_LABEL]: endedOwner() },
       });
-      const mine = new DockerOwner({ docker, images: IMAGES });
+      const mine = new DockerOwner({
+        docker,
+        images: IMAGES,
+        clock: globalThis,
+      });
       await mine.labels();
       using reapers = await watchActions(own.docker, `${REAPER_LABEL}=${id}`);
       relay.keepBack('/images/json');
@@ -465,14 +456,7 @@ describe('the reaper of another owner', () => {
     async (t) => {
       // Arrange
       await using scene = await engine(t.signal);
-      await using scratch = await new TemporaryFiles().directory(
-        'docker-reaper-',
-      );
-      await using own = await engineOfItsOwn(
-        scene,
-        { directory: join(scratch.path, 'engine') },
-        t.signal,
-      );
+      await using own = await engineOfItsOwn(scene, {}, t.signal);
       const [noOwner, noReaper, orphan] = [
         endedOwner(),
         endedOwner(),

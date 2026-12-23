@@ -88,7 +88,11 @@ describe('the reaper', () => {
       });
       return lines(output);
     };
-    await using other = new DockerOwner({ ...scene, images: IMAGES });
+    await using other = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using _step = await other.undoIn(
       server,
       psql('DROP TABLE IF EXISTS of_another'),
@@ -145,7 +149,11 @@ describe('the reaper', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     // More than ten, because 10 comes before 9 in the order of a text.
     for (const number of Array(12).keys())
       await mine.undoIn(
@@ -185,7 +193,11 @@ describe('the reaper', () => {
       one.id < other.id ? -1 : 1,
     );
     assert.ok(hangs && server);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const Labels = await mine.labels();
     await mine.undoIn(hangs, ['sleep', '600']);
     const [silent] = await scene.objects();
@@ -210,7 +222,11 @@ describe('the reaper', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await mine.undoIn(server, runOnceFixed('undone'));
     const [step] = await scene.objects();
     const reaper = await findReaper(scene.docker, await mine.labels());
@@ -339,7 +355,11 @@ describe('undoIn()', () => {
         // Arrange
         await using scene = await engine(t.signal);
         const server = await sharedServer(scene);
-        await using mine = new DockerOwner({ ...scene, images: IMAGES });
+        await using mine = new DockerOwner({
+          ...scene,
+          images: IMAGES,
+          clock: globalThis,
+        });
 
         // Act
         const step = mine.undoIn(server, ['true', argument]);
@@ -359,7 +379,12 @@ describe('undoIn()', () => {
       const server = await sharedServer(scene);
       await using relay = await relayTo(scene.docker.host);
       await using docker = await relay.connect();
-      await using mine = new DockerOwner({ ...scene, docker, images: IMAGES });
+      await using mine = new DockerOwner({
+        ...scene,
+        docker,
+        images: IMAGES,
+        clock: globalThis,
+      });
       await mine.labels();
       relay.keepBack('/volumes/create');
       const abort = new AbortController();
@@ -387,7 +412,11 @@ describe('the disposal of an undo step', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const step = await mine.undoIn(server, run('undone'));
     assert.equal((await scene.objects()).length, 1);
 
@@ -417,7 +446,11 @@ describe('the disposal of an undo step', () => {
         // Arrange
         await using scene = await engine(t.signal);
         const server = await sharedServer(scene);
-        const mine = new DockerOwner({ ...scene, images: IMAGES });
+        const mine = new DockerOwner({
+          ...scene,
+          images: IMAGES,
+          clock: globalThis,
+        });
         const step = await mine.undoIn(server, runOnceFixed('undone'));
 
         // Act
@@ -445,7 +478,11 @@ describe('the disposal of an undo step', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const step = await mine.undoIn(server, run('undone'));
     await server.pause();
 
@@ -468,7 +505,11 @@ describe('the disposal of an undo step', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const step = await mine.undoIn(server, run('undone'));
 
     // Act
@@ -487,7 +528,11 @@ describe('the disposal of an undo step', () => {
     // Arrange
     await using scene = await engine(t.signal);
     const server = await sharedServer(scene);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const step = await mine.undoIn(server, run('undone'));
     await server.remove({ force: true });
 
@@ -516,7 +561,11 @@ void test.each(
       // Arrange
       await using scene = await engine(t.signal);
       const server = await sharedServer(scene);
-      const mine = new DockerOwner({ ...scene, images: IMAGES });
+      const mine = new DockerOwner({
+        ...scene,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const steps = [];
       for (const [index, command] of Object.values(COMMANDS).entries())
         steps.push(

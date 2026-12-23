@@ -61,6 +61,7 @@ export class ProcessOwner {
     return new DockerOwner({
       docker: this.#docker,
       images: { lease: LEASE_IMAGE, reaper: REAPER_IMAGE },
+      clock: globalThis,
     });
   }
 }

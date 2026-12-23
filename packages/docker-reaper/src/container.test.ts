@@ -16,7 +16,11 @@ describe('a container', () => {
   test('sees neither the processes of another container of its owner nor those of the host', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using first = await mine.container({
       Image: IMAGE,
       Cmd: ['sleep', '601'],
@@ -46,6 +50,7 @@ describe('a container', () => {
       docker: scene.docker,
       images: IMAGES,
       labels: { ...scene.labels, 'test.a': 'options', 'test.b': 'options' },
+      clock: globalThis,
     });
 
     // Act
@@ -72,7 +77,11 @@ describe('a container', () => {
   test('that exits by itself ends its lease while the process lives, with no loss', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using leased = await mine.container({ Image: IMAGE, Cmd: ['true'] });
 
     // Act
@@ -87,7 +96,11 @@ describe('a container', () => {
   test('that somebody removes before its start ends its lease, with no loss', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using leased = await mine.container(SLEEP);
 
     // Act
@@ -102,7 +115,11 @@ describe('a container', () => {
     test(`that ${state} is gone after its disposal, and its lease ends with no loss`, async (t) => {
       // Arrange
       await using scene = await engine(t.signal);
-      await using mine = new DockerOwner({ ...scene, images: IMAGES });
+      await using mine = new DockerOwner({
+        ...scene,
+        images: IMAGES,
+        clock: globalThis,
+      });
       const leased = await mine.container(SLEEP);
       if (state === 'runs') await leased.container.start();
 
@@ -122,7 +139,11 @@ describe('a container', () => {
   test('that is disposed as a container of its client ends its lease, with no loss', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using leased = await mine.container(SLEEP);
     await leased.container.start();
 
@@ -137,7 +158,11 @@ describe('a container', () => {
   test('whose lease somebody removes ends with LeaseLostError, and another one runs on', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     await using cut = await mine.container(SLEEP);
     await using other = await mine.container(SLEEP);
     await cut.container.start();
@@ -173,6 +198,7 @@ describe('a container', () => {
         docker,
         images: IMAGES,
         labels: scene.labels,
+        clock: globalThis,
       });
       await using leased = await mine.container(SLEEP);
       await leased.container.start();
@@ -204,6 +230,7 @@ describe('a container', () => {
         docker,
         images: IMAGES,
         labels: scene.labels,
+        clock: globalThis,
       });
       const leased = await mine.container({ Image: IMAGE, Cmd: ['true'] });
       const { HostConfig } = await leased.container.inspect();
@@ -225,7 +252,11 @@ describe('a container', () => {
   test('whose image is missing rejects with ImageNotFoundError, and leaves no lease of its own', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
 
     // Act
     const creating = mine.container({ Image: `missing:${scene.run}` });
@@ -248,6 +279,7 @@ describe('a container', () => {
         docker,
         images: IMAGES,
         labels: scene.labels,
+        clock: globalThis,
       });
       const controller = new AbortController();
       const reason = new Error('the caller stopped waiting');
@@ -269,7 +301,11 @@ describe('a container', () => {
   test('with firstProcess runs its program as process 1, and has no AutoRemove and no lease of its own', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
 
     // Act
     await using leased = await mine.container(SLEEP, { firstProcess: true });
@@ -291,7 +327,11 @@ describe('a container with firstProcess', () => {
   test('ends with LeaseLostError at the disposal of its owner', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const leased = await mine.container(SLEEP, { firstProcess: true });
 
     // Act
@@ -305,7 +345,11 @@ describe('a container with firstProcess', () => {
   test('ends with LeaseLostError when somebody removes the lease of its owner', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    await using mine = new DockerOwner({ ...scene, images: IMAGES });
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const leased = await mine.container(SLEEP, { firstProcess: true });
     const { Config } = await leased.container.inspect();
 
@@ -320,7 +364,11 @@ describe('a container with firstProcess', () => {
   test('is gone after its own disposal with no loss, also when its owner is disposed later', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
-    const mine = new DockerOwner({ ...scene, images: IMAGES });
+    const mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
     const leased = await mine.container(SLEEP, { firstProcess: true });
     await leased.container.start();
 

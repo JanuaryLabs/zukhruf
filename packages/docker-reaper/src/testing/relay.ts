@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 
@@ -29,6 +29,8 @@ export async function relayTo(engineHost: string, directory?: string) {
   const sockets = new Set<Socket>();
   const kept = new Set<Socket>();
   const cuts = new Set<(marker: string) => void>();
+  const requests = new Set<() => string>();
+  const arrivals = new EventEmitter();
   // An attach with no input ends its side at once, and the output still comes.
   const server = createServer({ allowHalfOpen: true }, (client) => {
     const target = connectSocket(new URL(engineHost).pathname);
@@ -41,6 +43,7 @@ export async function relayTo(engineHost: string, directory?: string) {
     }
     let sent = '';
     let opened = false;
+    requests.add(() => sent);
     cuts.add((marker) => {
       if (!sent.includes(marker)) return;
       client.destroy();
@@ -54,6 +57,7 @@ export async function relayTo(engineHost: string, directory?: string) {
     const opens = () => !opened && holds('output');
     client.on('data', (chunk: Buffer) => {
       sent += chunk.toString('latin1');
+      arrivals.emit('request');
       if (!holds('request')) {
         target.write(chunk);
         return;
@@ -98,6 +102,11 @@ export async function relayTo(engineHost: string, directory?: string) {
       void markers.set(marker, hold),
     seen: seen.promise,
     kept: () => kept.size,
+    /** Resolves when a client has sent `marker`, before or after the call. */
+    async sent(marker: string, signal: AbortSignal) {
+      while (![...requests].some((request) => request().includes(marker)))
+        await once(arrivals, 'request', { signal });
+    },
     pass: () => passed.resolve(),
     /** Ends each open connection whose client sent `marker`, by default all. */
     cut: (marker = '') => {
