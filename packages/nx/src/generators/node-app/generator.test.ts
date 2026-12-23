@@ -4,7 +4,7 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { type NxJsonConfiguration, readJson, writeJson } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -29,7 +29,7 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
   const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
   assert.match(
     server,
-    /^#!\/usr\/bin\/env tsx\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
+    /^#!\/usr\/bin\/env node\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
   );
   assert.match(server, /createTerminus\(/);
   assert.match(server, /await flushLogs\(\)/);
@@ -1020,6 +1020,39 @@ test('the .env written from the example sets NODE_ENV=production, and the sdk ta
     readJson(tree, 'apps/backend/.sdk-it/package.json').nx.targets.sdk.options,
     { cwd: '{projectRoot}', env: { NODE_ENV: 'production' } },
   );
+});
+
+test('serve runs on Node: nx.json registers @nx/js/node in place of @nx/js/tsx, and the root installs no tsx (#9834)', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
+  const names = plugins.map((entry) =>
+    typeof entry === 'string' ? entry : entry.plugin,
+  );
+  assert.ok(names.includes('@nx/js/node'), names.join(', '));
+  assert.ok(!names.includes('@nx/js/tsx'), names.join(', '));
+  assert.ok(!rootPackageNames(tree).includes('tsx'));
+});
+
+test('a @nx/js/tsx entry and a tsx that were there stay, and @nx/js/node joins them', async () => {
+  const tree = generatorTree();
+  writeJson(tree, 'nx.json', {
+    ...readJson<NxJsonConfiguration>(tree, 'nx.json'),
+    plugins: ['@nx/js/tsx'],
+  });
+  writeJson(tree, 'package.json', {
+    ...readJson(tree, 'package.json'),
+    devDependencies: { tsx: '4.23.16' },
+  });
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
+  assert.ok(plugins.includes('@nx/js/tsx'));
+  assert.ok(plugins.includes('@nx/js/node'));
+  assert.equal(readJson(tree, 'package.json').devDependencies.tsx, '4.23.16');
 });
 
 test('node-app run again on a backend that prisma wired keeps the ^up of its serve', async () => {

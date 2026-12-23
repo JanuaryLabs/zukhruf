@@ -239,6 +239,11 @@
       "version": "0.8.682",
       "description": "init writes TypeScript 7.1, @typescript/native npm:typescript@7.1.2, which the @sdk-it packages of node-app peer on (#9477). A packageJsonUpdates entry cannot move the alias: nx migrate writes its plain version, and npm cannot fetch @typescript/native@7.1.2 (ADR 0017 decision 9). In the root package.json and in each project's package.json that declares @typescript/native, a version below npm:typescript@7.1.2 moves to it, in its section and never down (npm:typescript@7.0.2 and npm:typescript@7.1.1-rc move; npm:typescript@~7.1.2 stays); a manifest that does not declare it is not given it. The typescript alias (npm:@typescript/typescript6@6.0.2, the TypeScript 6 API of typescript-eslint and Nx) stays: 6.0.2 is its newest. 7.1 removes no tsconfig option. Each move is logged, with the steps after it: npm install, then what TypeScript 7.1 reports, such as an exported destructuring, which 7.1 keeps as a binding pattern in the .d.ts and API Extractor fails on.",
       "implementation": "./dist/migrations/update-0-8-682/move-typescript-native-to-7-1.js"
+    },
+    "serve-backends-on-node": {
+      "version": "0.8.730",
+      "description": "node-app wrote #!/usr/bin/env tsx as the first line of a backend's src/server.ts, and @nx/node registered @nx/js/tsx in nx.json and tsx in the root package.json, so serve ran tsx watch src/server.ts (#9834). Node runs the TypeScript itself: node-app writes #!/usr/bin/env node now, and @nx/js/node infers serve as node --watch src/server.ts in the project root, with the .env that Nx loads. In each backend that node-app wrote (a project with sdk-it.config.ts), a src/server.ts whose first line is a tsx shebang with no arguments gets #!/usr/bin/env node, or #!/usr/bin/env -S node --import ./src/instrumentation.ts when the project has that module, and nx.json registers @nx/js/node. Once no file runs tsx (a tsx shebang, an import of tsx in source, a tsx command in a package.json, project.json or nx.json), @nx/js/tsx leaves nx.json and tsx the root package.json; otherwise both stay and each use is logged. A tsx shebang with arguments stays and is logged.",
+      "implementation": "./dist/migrations/update-0-8-730/serve-backends-on-node.js"
     }
   },
   "packageJsonUpdates": {

@@ -1,6 +1,7 @@
 import {
   type GeneratorCallback,
   type NxJsonConfiguration,
+  type PluginConfiguration,
   type Tree,
   formatFiles,
   installPackagesTask,
@@ -10,6 +11,7 @@ import {
   writeJson,
 } from '@nx/devkit';
 
+import { hasPlugin } from '../../migrations/workspace.ts';
 import { addMissingKeys } from '../add-keys.ts';
 import { addLines } from '../add-lines.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
@@ -17,6 +19,7 @@ import initGenerator from '../init/generator.ts';
 import {
   addGeneratedSourceDefaults,
   mergeGeneratorDefaults,
+  pluginName,
   unique,
   updateTargetDefault,
 } from '../init/nx-json.ts';
@@ -78,6 +81,21 @@ type ProjectTargets = Record<string, unknown> & {
 export const createRequireBanner =
   "import { createRequire as nodeCreateRequire } from 'node:module'; const require = nodeCreateRequire(import.meta.url);";
 
+/** The plugin that @nx/node registers to infer serve from a tsx header. */
+export const tsxPlugin = '@nx/js/tsx';
+
+/** The plugin that infers serve from the `#!/usr/bin/env node` header of src/server.ts. */
+const nodeScriptsPlugin = '@nx/js/node';
+
+/** The plugin entries with @nx/js/node at the end, as @nx/node registers it, unless an entry registers it already. */
+export function registerNodeScripts(
+  entries: PluginConfiguration[],
+): PluginConfiguration[] {
+  return entries.some((entry) => pluginName(entry) === nodeScriptsPlugin)
+    ? entries
+    : [...entries, nodeScriptsPlugin];
+}
+
 const tsSolutionTsconfigInput = {
   json: '{workspaceRoot}/tsconfig.json',
   fields: ['extends', 'files', 'include'],
@@ -106,6 +124,8 @@ export default async function nodeAppGenerator(
     ? readJson<ProjectPackageJson>(tree, `${projectRoot}/package.json`).nx
         ?.targets?.serve
     : undefined;
+  // @nx/node registers @nx/js/tsx for an esbuild app; one that was there stays.
+  const hadTsxPlugin = hasPlugin(tree, tsxPlugin);
   const appTask = await applicationGenerator(tree, {
     directory: projectRoot,
     framework: 'none',
@@ -161,7 +181,7 @@ export default async function nodeAppGenerator(
   if (!tree.exists('.dockerignore')) {
     tree.write('.dockerignore', dockerignore);
   }
-  mergeNodeNxJson(tree);
+  mergeNodeNxJson(tree, hadTsxPlugin);
 
   settleRootDependencies(tree, before, {
     devDependencies: {
@@ -178,7 +198,8 @@ export default async function nodeAppGenerator(
     },
     // @nx/js adds the swc toolchain, and nothing here runs it: esbuild
     // bundles and typescript-eslint parses.
-    residue: ['@swc/cli', '@swc/core', '@swc/helpers'],
+    // @nx/node adds tsx to serve an esbuild app, and Node serves it (#9834).
+    residue: ['@swc/cli', '@swc/core', '@swc/helpers', 'tsx'],
     // esbuild's postinstall puts the native binary in place of its JS
     // wrapper. @nx/node brings @parcel/watcher through @nx/jest, and it
     // builds from source only when asked, so its script does not run.
@@ -262,9 +283,11 @@ interface ProjectIdentity {
 }
 
 /**
- * The serve of a backend. @nx/js/tsx infers its command from the header of
- * src/server.ts, and @nx/node writes serve as continuous, which a project
- * value overrides over the discrete target default. NODE_ENV is production,
+ * The serve of a backend. @nx/js/node infers its command, `node --watch
+ * src/server.ts` in the project root, from the header of src/server.ts; Nx
+ * loads the project's .env into it. @nx/node writes serve as continuous,
+ * which a project value overrides over the discrete target default. NODE_ENV
+ * is production,
  * as in every setup (ADR 0016). A serve that node-app wrote before has no
  * executor, and keeps what other generators added to it, such as the `^up`
  * of prisma (#4868). The serve of @nx/node, with its executor, is replaced.
@@ -423,8 +446,13 @@ function wireSdk(tree: Tree, options: SdkOptions): void {
  * default away from a backend build. The esbuild entry also gets the
  * generated-source rule of init, which the `build` entry has (ADR 0019).
  */
-function mergeNodeNxJson(tree: Tree): void {
+function mergeNodeNxJson(tree: Tree, hadTsxPlugin: boolean): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
+    nxJson.plugins = registerNodeScripts(
+      (nxJson.plugins ?? []).filter(
+        (entry) => hadTsxPlugin || pluginName(entry) !== tsxPlugin,
+      ),
+    );
     updateTargetDefault(nxJson, '@nx/esbuild:esbuild', (entry) => ({
       ...entry,
       cache: true,

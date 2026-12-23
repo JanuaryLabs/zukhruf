@@ -7,6 +7,7 @@ import { test } from '@zukhruf/parameterized-test';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import exit1AfterACrash from './exit-1-after-a-crash.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -97,6 +98,8 @@ void test.each(
       const tree = await beforeTheCrashRecord(stack);
 
       const { nextSteps } = await exit1AfterACrash(tree);
+      // The migration of 0.8.730 then brings the node header of server.ts.
+      await serveBackendsOnNode(tree);
 
       assert.equal(
         tree.read(serverPath, 'utf-8'),

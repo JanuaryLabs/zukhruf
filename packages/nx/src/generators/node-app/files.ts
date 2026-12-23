@@ -259,7 +259,12 @@ export const onShutdownOption = `async onShutdown() {
   },
 `;
 
-export const serverTs = `#!/usr/bin/env tsx
+/**
+ * The entry of the backend. Its header names the serve target that
+ * @nx/js/node infers, `node --watch src/server.ts`: Node runs the TypeScript
+ * itself, so serve needs no tsx (#9834).
+ */
+export const serverTs = `#!/usr/bin/env node
 // @nx-target-name: serve
 import './startup.ts';
 
