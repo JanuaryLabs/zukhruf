@@ -503,11 +503,11 @@ describe('a create that the engine refuses', () => {
     }
   });
 
-  test('a bind mount whose source does not exist is a BindSourceNotFoundError with the path', async (t) => {
+  test('a bind mount whose source does not exist is a BindSourceNotFoundError with the path, also when it has a line break', async (t) => {
     // Arrange
     await using docker = await connect(IMAGE, t.signal);
     const run = await heldRun(t.signal);
-    const source = `/zukhruf-missing-${run}`;
+    const source = `/zukhruf-missing-${run}\nsecond line`;
     try {
       // Act
       const creating = docker.containers.create({

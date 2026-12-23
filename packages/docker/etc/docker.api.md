@@ -902,7 +902,10 @@ interface Mount {
     // (undocumented)
     BindOptions?: {
         Propagation?: string;
+        NonRecursive?: boolean;
         CreateMountpoint?: boolean;
+        ReadOnlyNonRecursive?: boolean;
+        ReadOnlyForceRecursive?: boolean;
     };
     // (undocumented)
     Consistency?: string;

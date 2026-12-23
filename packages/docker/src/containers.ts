@@ -184,7 +184,7 @@ const REMOVAL_POLL_MS = 50;
 const NAME_RACE_DELAY_MS = 20;
 
 /** The fixed text of Moby for a missing bind source: errBindSourceDoesNotExist in daemon/volume/mounts/validate.go. */
-const BIND_SOURCE_NOT_FOUND = /bind source path does not exist: (.+)$/;
+const BIND_SOURCE_NOT_FOUND = /bind source path does not exist: (.+)$/s;
 
 /**
  * The BindSourceNotFoundError of an answer, or the DockerEngineError. The

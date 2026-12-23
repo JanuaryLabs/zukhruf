@@ -69,7 +69,14 @@ export interface Mount {
   Type?: 'bind' | 'volume' | 'tmpfs' | 'npipe' | 'cluster' | 'image';
   ReadOnly?: boolean;
   Consistency?: string;
-  BindOptions?: { Propagation?: string; CreateMountpoint?: boolean };
+  BindOptions?: {
+    Propagation?: string;
+    /** Leaves out what is mounted below the source. */
+    NonRecursive?: boolean;
+    CreateMountpoint?: boolean;
+    ReadOnlyNonRecursive?: boolean;
+    ReadOnlyForceRecursive?: boolean;
+  };
   VolumeOptions?: {
     NoCopy?: boolean;
     Labels?: Record<string, string>;
