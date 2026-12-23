@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #6437).
 
+Amended on 2026-12-23 (#9684) by [ADR 0019](./0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md): sqlite-notify, pool, the session directory of the mutex and the leases of git-hooks join a `PresenceGroup`, whose `join` calls `Presence.open`. So the two places below that still opened with `tryOpen` are gone, and so are the two test files of the takes in sqlite-notify and pool. `src/presence-group.test.ts` and `src/presence.test.ts` hold their claims.
+
 Decision-makers: the owner, on the split of where the wait lives, with the words "Add Presence.open" (AskUserQuestion on #6437: "#6437's wait is a 3rd place (fs, notify, pool). Add Presence.open(path, { clock }) to @zukhruf/fs?"); the zukhruf agents of #6437, from the diagnosis and the tests below.
 
 `Presence.tryOpen` opens the file, creating it when it is absent, and then takes its lock ([ADR 0007](./0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md)). It returns `undefined` at once when another handle holds the lock. That handle is an owner, a deleter that holds the exclusive lock while it deletes the file, or a check that reads the file in a transaction for a moment. `tryOpen` cannot tell them apart.
