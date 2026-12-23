@@ -6,6 +6,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DockerOwner } from './index.ts';
+import { STEP_FOLDER_LABEL } from './labels.ts';
 import { engineOfItsOwn, skipOwnEngine } from './testing/engine-of-its-own.ts';
 import { engine } from './testing/engine.ts';
 import { IMAGE, IMAGES } from './testing/images.ts';
@@ -161,6 +162,7 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
         '/srv/a "quoted", \'parent\'\n/a "quoted"\n\'name\', ',
         '/srv/ {{.Name}} $(touch /evil)/-rf',
         '/top',
+        '/srv/C:\\parent\\/C:\\a\\b',
       ];
       const steps = await Promise.all(paths.map((path) => mine.folder(path)));
       await at.host(
@@ -178,10 +180,10 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
           'for path; do [ -e "$path" ] && echo yes || echo no; done',
           ...names,
         );
-      assert.equal(await exists(...paths, '/evil'), 'no\n'.repeat(4));
+      assert.equal(await exists(...paths, '/evil'), 'no\n'.repeat(5));
       assert.equal(
         await exists(...paths.map((path) => `${path}-sibling`)),
-        'yes\n'.repeat(3),
+        'yes\n'.repeat(4),
       );
       assert.deepEqual(await at.steps(), []);
     }),
@@ -301,7 +303,18 @@ describe('folder()', { skip: skipOwnEngine }, () => {
     // Arrange
     await using at = await throwawayEngine(t.signal);
     await using mine = new DockerOwner({ ...at, images: IMAGES });
-    const paths = ['/', '/srv/..', 'srv/mine', '/srv/a\0b', '/srv/a\r\nb/mine'];
+    const paths = [
+      '/',
+      '/srv/..',
+      'srv/mine',
+      '/srv/a\0b',
+      '/srv/a\r\nb/mine',
+      'C:\\',
+      'C:/',
+      'C:\\Users\\..',
+      'C:mine',
+      'C:\\a\0b',
+    ];
 
     // Act
     const steps = await Promise.allSettled(
@@ -318,6 +331,44 @@ describe('folder()', { skip: skipOwnEngine }, () => {
     );
     assert.deepEqual(await at.steps(), []);
   });
+
+  test('rejects a UNC path, says so, and records nothing', async (t) => {
+    // Arrange
+    await using at = await throwawayEngine(t.signal);
+    await using mine = new DockerOwner({ ...at, images: IMAGES });
+
+    // Act
+    const step = async () => {
+      await mine.folder('\\\\server\\share\\mine');
+    };
+
+    // Assert
+    await assert.rejects(step, { name: 'RangeError', message: /UNC path/ });
+    assert.deepEqual(await at.steps(), []);
+  });
+
+  void test.each(
+    [
+      ['C:\\Users\\me\\Temp\\x', 'C:\\Users\\me\\Temp\\x'],
+      ['c:/Users//me/../you\\x/', 'c:\\Users\\you\\x'],
+      ['C:/x', 'C:\\x'],
+    ] as const,
+    ([path, resolved]) =>
+      test(`records the path ${path} of a Windows host as ${resolved}`, async (t) => {
+        // Arrange
+        await using at = await throwawayEngine(t.signal);
+        await using mine = new DockerOwner({ ...at, images: IMAGES });
+
+        // Act
+        const step = await mine.folder(path);
+
+        // Assert
+        const [recorded] = await at.docker.volumes.list();
+        // A Linux engine cannot mount the parent, so the step must not run.
+        await step.keep();
+        assert.equal(recorded?.Labels?.[STEP_FOLDER_LABEL], resolved);
+      }),
+  );
 
   test('records the path that it resolved', async (t) => {
     // Arrange

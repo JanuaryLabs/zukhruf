@@ -180,8 +180,10 @@ export class DockerOwner implements Lease, AsyncDisposable {
    * left, because a container can write to it. A folder that is missing is no
    * error. The disposal of the step does not wait for the containers.
    *
-   * The path is absolute and not `/`. A `..` in it is resolved by its text, not
-   * through links. What is mounted in the folder is detached and keeps its
+   * The path is absolute and no root. One that starts with a drive letter, such
+   * as `C:\Temp\x`, is a path of a Windows host, whatever the platform of this
+   * process. A UNC path is refused. A `..` is resolved by its text, not through
+   * links. What is mounted in the folder is detached and keeps its
    * content.
    */
   async folder(

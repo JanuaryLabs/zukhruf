@@ -144,7 +144,18 @@ folder() (
   # The sign at the end keeps the line breaks that $( ) would cut, here and below.
   path=$(docker volume inspect --format '{{index .Labels "${STEP_FOLDER_LABEL}"}}' "$step" && echo x) || exit
   path=${'$'}{path%??}
-  parent=${'$'}{path%/*}
+  # As HostFolder of folder-step.ts decides: a drive letter says that the host is
+  # Windows, and the label then has only backslashes.
+  case "$path" in
+    [A-Za-z]:\\*)
+      parent=${'$'}{path%\\*}
+      name=${'$'}{path##*\\}
+      # A drive without its slash is no absolute path.
+      case "$parent" in ?:) parent="$parent\\" ;; esac ;;
+    *)
+      parent=${'$'}{path%/*}
+      name=${'$'}{path##*/} ;;
+  esac
   # --mount reads CSV, where a quote is written twice.
   quoted=$(printf %s "$parent" | sed 's/"/""/g' && echo x)
   quoted=${'$'}{quoted%x}
@@ -154,7 +165,7 @@ folder() (
   image=$(docker container inspect --format '{{.Image}}' "$self") || exit
   # Not --volume, which would make a parent that is missing. Not recursive, so
   # that what is mounted in the folder keeps its content.
-  result=$(docker run --rm --name "${HELPER_NAME}$step" --network none --mount "type=bind,\"src=${'$'}{quoted:-/}\",dst=${PARENT},bind-recursive=disabled" --entrypoint sh "$image" -c '${REMOVE_SCRIPT}' sh "${'$'}{path##*/}" 2>&1)
+  result=$(docker run --rm --name "${HELPER_NAME}$step" --network none --mount "type=bind,\"src=${'$'}{quoted:-/}\",dst=${PARENT},bind-recursive=disabled" --entrypoint sh "$image" -c '${REMOVE_SCRIPT}' sh "$name" 2>&1)
   code=$?
   case "$code $result" in
     # The folder went with its parent, or was never there.

@@ -113,7 +113,7 @@ On devbox, Docker Engine 29.9.3, 2026-12-22. Reports: `~/.claude/scratch/researc
 - When the connection of the process to the engine is cut, its containers end, the reaper removes its other objects, `signal` aborts with the reason, and each later call rejects with `LeaseLostError`. Make a new owner to go on.
 - An abort of `signal` in the options ends the wait of that caller only, and leaves no object without an owner. An error names the step that did not finish.
 - A disposal of an undo step whose command fails rejects and keeps the step, so the reaper tries it again.
-- An argument of an undo command that has 128 KiB or more rejects with a `RangeError`, because Linux starts no program with it. So does a folder that is not an absolute path, that is `/`, or that has a zero byte or a CR LF in its path.
+- An argument of an undo command that has 128 KiB or more rejects with a `RangeError`, because Linux starts no program with it. So does a folder that is not an absolute path, that is a root, that is a UNC path, or that has a zero byte or a CR LF in its path. A path that starts with a drive letter, such as `C:\Temp\x`, is one of a Windows host (not proven on one yet, #2753).
 - The client `docker` must live longer than the owner. A call that waits keeps the process running until it settles. Leases, containers and everything in the background do not.
 - `HostConfig.Init` has no effect in the namespace of a lease. Inside the container, process 1 is the lease. The shell of the lease reaps the orphans: 1,000 of them left no zombie.
 - A reaper works for at most 10 minutes after its owner ended. For what is left then, the next reaper on the engine starts a new one. No single call has a time limit.

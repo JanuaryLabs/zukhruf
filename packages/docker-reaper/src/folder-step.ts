@@ -1,4 +1,4 @@
-import { posix } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 import {
   BindSourceNotFoundError,
@@ -22,36 +22,55 @@ export async function recordFolder(
   { image, path, ...options }: FolderStepOptions,
   cancel: AbortSignal,
 ): Promise<UndoStep> {
-  const folder = normalized(path);
+  const folder = new HostFolder(path);
   const { docker, labels } = options;
   return await recordStep(
     options,
-    { [STEP_FOLDER_LABEL]: folder },
+    { [STEP_FOLDER_LABEL]: folder.path },
     (step) =>
       removeFolder(docker, { image, labels, name: HELPER_NAME + step }, folder),
     cancel,
   );
 }
 
-/** The path that goes on the label, so that the label shows what is removed. */
-function normalized(path: string): string {
-  const shown = JSON.stringify(path);
-  if (!posix.isAbsolute(path))
-    throw new RangeError(
-      `The path ${shown} is not absolute, so it names no folder of the engine's host.`,
-    );
-  // The shell of the reaper drops a zero byte, and the CSV of `docker run
-  // --mount` the first sign of CR LF. Each would name another folder.
-  if (/\0|\r\n/.test(path))
-    throw new RangeError(
-      `The path ${shown} has a zero byte or a CR LF, which a reaper cannot give to the engine.`,
-    );
-  const folder = posix.resolve(path);
-  if (folder === '/')
-    throw new RangeError(
-      `The path ${shown} is the root of the engine's host, which no step removes.`,
-    );
-  return folder;
+/** A folder of the engine's host, which can be another machine than this one. */
+class HostFolder {
+  /** Resolved, so that the label of the step shows what is removed. */
+  readonly path: string;
+  readonly parent: string;
+  readonly name: string;
+
+  constructor(path: string) {
+    const shown = JSON.stringify(path);
+    if (/^\\[\\/]/.test(path))
+      throw new RangeError(
+        `The path ${shown} is a UNC path, and a reaper removes only a folder on a drive of the engine's host.`,
+      );
+    // The path decides, not the platform of this process. The program of the
+    // reaper decides in the same way.
+    const { basename, dirname, isAbsolute, resolve } = /^[a-z]:[\\/]/i.test(
+      path,
+    )
+      ? win32
+      : posix;
+    if (!isAbsolute(path))
+      throw new RangeError(
+        `The path ${shown} is not absolute, so it names no folder of the engine's host.`,
+      );
+    // The shell of the reaper drops a zero byte, and the CSV of `docker run
+    // --mount` the first sign of CR LF. Each would name another folder.
+    if (/\0|\r\n/.test(path))
+      throw new RangeError(
+        `The path ${shown} has a zero byte or a CR LF, which a reaper cannot give to the engine.`,
+      );
+    this.path = resolve(path);
+    this.parent = dirname(this.path);
+    this.name = basename(this.path);
+    if (this.parent === this.path)
+      throw new RangeError(
+        `The path ${shown} is a root of the engine's host, which no step removes.`,
+      );
+  }
 }
 
 async function removeFolder(
@@ -61,7 +80,7 @@ async function removeFolder(
     labels,
     name,
   }: { image: string; labels: Readonly<Record<string, string>>; name: string },
-  folder: string,
+  folder: HostFolder,
 ): Promise<void> {
   let result: ExecResult;
   try {
@@ -69,7 +88,7 @@ async function removeFolder(
       {
         Image: image,
         Entrypoint: ['sh'],
-        Cmd: ['-c', REMOVE_SCRIPT, 'sh', posix.basename(folder)],
+        Cmd: ['-c', REMOVE_SCRIPT, 'sh', folder.name],
         Labels: labels,
         HostConfig: {
           NetworkMode: 'none',
@@ -77,7 +96,7 @@ async function removeFolder(
           Mounts: [
             {
               Type: 'bind',
-              Source: posix.dirname(folder),
+              Source: folder.parent,
               Target: PARENT,
               // What is mounted in the folder belongs to another place.
               BindOptions: { NonRecursive: true },
@@ -91,12 +110,12 @@ async function removeFolder(
     // The folder went with its parent, or was never there.
     if (cause instanceof BindSourceNotFoundError) return;
     throw new Error(
-      `The container that removes the folder ${folder} did not run to its end, so the step stays.`,
+      `The container that removes the folder ${folder.path} did not run to its end, so the step stays.`,
       { cause },
     );
   }
   if (result.exitCode !== 0)
     throw new Error(
-      `The folder ${folder} was not removed, so the step stays:\n${result.output}`,
+      `The folder ${folder.path} was not removed, so the step stays:\n${result.output}`,
     );
 }
