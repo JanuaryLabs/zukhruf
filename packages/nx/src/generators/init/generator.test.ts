@@ -83,6 +83,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
     packageJson.devDependencies['typescript'],
     'npm:@typescript/typescript6@6.0.2',
   );
+  assert.equal(packageJson.devDependencies['eslint-node-test'], '1.0.1');
   for (const name of ['@zukhruf/eslint', '@zukhruf/git-hooks', '@zukhruf/nx']) {
     assert.equal(packageJson.devDependencies[name], zukhrufVersion, name);
   }

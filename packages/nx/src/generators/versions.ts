@@ -29,6 +29,7 @@ export const rootToolVersions = {
   '@trivago/prettier-plugin-sort-imports': '6.0.2',
   '@typescript/native': 'npm:typescript@7.1.2',
   eslint: '10.16.0',
+  'eslint-node-test': '1.0.1',
   'eslint-plugin-functional': '10.0.1',
   'eslint-plugin-import-x': '4.19.0',
   'eslint-plugin-package-json': '1.15.0',
