@@ -3,6 +3,7 @@ import * as ts from 'typescript';
 
 import {
   type AstNode,
+  argumentsOf,
   identifierName,
   isAstNode,
   isType,
@@ -50,10 +51,6 @@ function isTimerCall(node: unknown, names: Set<string>): node is AstNode {
   if (!isType(node, 'CallExpression')) return false;
   const name = calleeName(node);
   return name !== undefined && names.has(name);
-}
-
-function argumentsOf(call: AstNode): unknown[] {
-  return Array.isArray(call['arguments']) ? call['arguments'] : [];
 }
 
 /** Whether a reference to `variable` sits in the arguments of a callback timer. */

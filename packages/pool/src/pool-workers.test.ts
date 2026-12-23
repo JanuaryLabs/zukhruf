@@ -4343,9 +4343,8 @@ describe(
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
       // The owner's clock stands still, so its own backstop never reads the
-      // store. It stands at the real date, by which the Pool below deletes the
-      // jobs that are past their retention.
-      await using clock = new TestClock(t, Date.now());
+      // store.
+      await using clock = new TestClock(t, start);
       await using owner = lendingOn(clock, store, {
         size: new Fixed(1),
         startup: new Parallel(),
@@ -4362,7 +4361,15 @@ describe(
       await using sending = await sender(store, clock);
       const id = await sending.jobs.send(queue, { input: 'missed' });
       assert.ok(id, 'the store took the job');
-      await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+      // The Pool's clock runs from the date of the owner's clock: by the real
+      // date, the job would be past its retention.
+      const running: WallClock = {
+        Date: { now: () => start + performance.now() },
+        performance,
+        setTimeout: globalThis.setTimeout,
+        clearTimeout,
+      };
+      await using pool = new Pool({ kind: echo(), store, clock: running });
 
       assert.equal(await pool.handle(id).result(), 'missed');
     });

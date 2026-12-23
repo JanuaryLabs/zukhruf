@@ -190,6 +190,12 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': moduleBoundaryRule('tests'),
     },
   },
+  // The tests of zukhruf write their dates as constants, so the rule is an
+  // error here before it is one in the preset (packages/eslint/docs/adr/0027).
+  {
+    files: [...TESTS, ...TEST_SUPPORT],
+    rules: { 'zukhruf/no-current-date': 'error' },
+  },
   // The evals of information-filtering and the benchmarks of retrieval are
   // not shipped. Like the tests, they run the package with real Collections of
   // @zukhruf/embeddings or on a database they make.

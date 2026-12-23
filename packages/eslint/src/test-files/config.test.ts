@@ -13,6 +13,7 @@ describe('config', () => {
     [
       { rule: 'prefer-each', as: 'an error', severity: 2 },
       { rule: 'no-tabular-test', as: 'an error', severity: 2 },
+      { rule: 'no-current-date', as: 'a warning', severity: 1 },
     ],
     ({ rule, as, severity }) =>
       test(`the tests config turns ${rule} on as ${as} for a test file`, async () => {

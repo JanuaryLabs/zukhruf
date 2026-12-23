@@ -2,6 +2,7 @@ import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT } from '../files.ts';
 import noAssertInRetryUntilReady from './no-assert-in-retry-until-ready.ts';
 import noCatchAllMswHandler from './no-catch-all-msw-handler.ts';
+import noCurrentDate from './no-current-date.ts';
 import noDirectMswServer from './no-direct-msw-server.ts';
 import noGlobalTestMock from './no-global-test-mock.ts';
 import noMonkeyPatch from './no-monkey-patch.ts';
@@ -41,6 +42,7 @@ const testFileRules = {
 
 const rules = {
   ...testFileRules,
+  'no-current-date': noCurrentDate,
   'no-vitest-globals': noVitestGlobals,
 };
 
@@ -53,7 +55,11 @@ export const tests: Concept = {
     {
       name: 'zukhruf/tests',
       files: [...TESTS, ...TEST_SUPPORT],
-      rules: enable(testFileRules),
+      rules: {
+        ...enable(testFileRules),
+        // A warning until the repos write their dates as constants (ADR 0027).
+        'zukhruf/no-current-date': 'warn',
+      },
     },
     {
       // Vitest reads its test options from a Vite or Vitest config.

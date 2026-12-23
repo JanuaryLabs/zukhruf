@@ -2,9 +2,15 @@ import type { Rule } from 'eslint';
 
 import {
   type AstNode,
+  argumentsOf,
+  globalReferences,
   identifierName,
+  isAssignedTo,
   isAstNode,
+  isMemberOf,
   isType,
+  parentOf,
+  propertyName,
 } from '../authoring/ast.ts';
 
 /**
@@ -76,7 +82,7 @@ const rule: Rule.RuleModule = {
         if (
           (isType(use, 'NewExpression') || isType(use, 'CallExpression')) &&
           use['callee'] === object &&
-          argumentCount(use) === 0
+          argumentsOf(use).length === 0
         ) {
           report(use, isType(use, 'NewExpression') ? 'new Date()' : 'Date()');
           return;
@@ -145,53 +151,6 @@ const rule: Rule.RuleModule = {
 };
 
 export default rule;
-
-/** The identifiers that read the global `name`, unless a local binding shadows it. */
-function globalReferences(
-  scope: ReturnType<Rule.RuleContext['sourceCode']['getScope']>,
-  name: string,
-): AstNode[] {
-  const declared = scope.set.get(name);
-  if (declared?.defs.length) return [];
-  const references =
-    declared?.references ??
-    scope.through.filter(({ identifier }) => identifier.name === name);
-  return references
-    .map(({ identifier }) => identifier)
-    .filter((identifier) => isAstNode(identifier));
-}
-
-function parentOf(node: AstNode): AstNode | undefined {
-  const parent = node['parent'];
-  return isAstNode(parent) ? parent : undefined;
-}
-
-function isMemberOf(parent: unknown, object: AstNode): parent is AstNode {
-  return isType(parent, 'MemberExpression') && parent['object'] === object;
-}
-
-function isAssignedTo(member: AstNode): boolean {
-  const use = parentOf(member);
-  return (
-    isType(use, 'AssignmentExpression') &&
-    use['operator'] === '=' &&
-    use['left'] === member
-  );
-}
-
-function propertyName(member: AstNode): string | undefined {
-  const property = member['property'];
-  if (member['computed'] === true)
-    return isType(property, 'Literal') && typeof property['value'] === 'string'
-      ? property['value']
-      : undefined;
-  return identifierName(property);
-}
-
-function argumentCount(call: AstNode): number {
-  const args = call['arguments'];
-  return Array.isArray(args) ? args.length : 0;
-}
 
 function specifiersOf(declaration: AstNode): AstNode[] {
   const specifiers: unknown = declaration['specifiers'];
