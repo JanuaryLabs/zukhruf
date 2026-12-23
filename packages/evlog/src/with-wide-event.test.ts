@@ -127,7 +127,7 @@ describe('withWideEvent', () => {
         throw thrown;
       });
 
-      await assert.rejects(outcome);
+      await assert.rejects(outcome, thrown);
       const error = events[0]?.error;
       assert.ok(typeof error === 'object' && error !== null);
       assert.deepEqual(
@@ -164,7 +164,7 @@ describe('withWideEvent', () => {
         throw first;
       });
 
-      await assert.rejects(outcome);
+      await assert.rejects(outcome, first);
       assert.partialDeepStrictEqual(events, [
         {
           error: {
@@ -192,7 +192,7 @@ describe('withWideEvent', () => {
         throw thrown;
       });
 
-      await assert.rejects(outcome);
+      await assert.rejects(outcome, thrown);
       const hops: unknown[] = [];
       let level: unknown = events[0]?.error;
       while (typeof level === 'object' && level !== null) {

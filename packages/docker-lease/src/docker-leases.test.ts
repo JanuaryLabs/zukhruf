@@ -1952,6 +1952,7 @@ describe('a restart of an engine with live-restore', () => {
       const unnamed = await scene.leases.hold();
       const waiting = assert.rejects(
         scene.leases.acquire(scene.name, { signal: t.signal }),
+        { name: 'ConnectionFailedError' },
       );
       await running(scene, 3, t.signal);
 
@@ -2039,7 +2040,9 @@ describe('a restart of an engine with live-restore', () => {
       await daemon.kill();
 
       // Act
-      const disposing = assert.rejects(lease[Symbol.asyncDispose]());
+      const disposing = assert.rejects(lease[Symbol.asyncDispose](), {
+        name: 'ConnectionFailedError',
+      });
       await first[Symbol.asyncDispose]();
       await disposing;
       await daemon.boot();

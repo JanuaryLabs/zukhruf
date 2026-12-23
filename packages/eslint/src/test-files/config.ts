@@ -1,3 +1,5 @@
+import nodeTest from 'eslint-node-test';
+
 import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT } from '../files.ts';
 import noVitestGlobals from './no-vitest-globals.ts';
@@ -10,7 +12,7 @@ export const tests: Concept = {
   config: (plugins) => [
     {
       name: 'zukhruf/tests/plugins',
-      plugins: { ...plugins, tests: testsPlugin },
+      plugins: { ...plugins, tests: testsPlugin, 'node-test': nodeTest },
     },
     {
       name: 'zukhruf/tests',
@@ -19,6 +21,9 @@ export const tests: Concept = {
         ...enable(testsPlugin.rules, 'error', 'tests'),
         // A warning until the repos write their dates as constants (ADR 0027).
         'tests/no-current-date': 'warn',
+        // One rule of eslint-node-test: an assertion on an error names the
+        // error. A warning until the repos name theirs (ADR 0029).
+        'node-test/require-throws-expectation': 'warn',
       },
     },
     {

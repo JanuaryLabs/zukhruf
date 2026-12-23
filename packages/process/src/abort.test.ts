@@ -159,7 +159,7 @@ test('the grace is 5 seconds when the command gives none', async (t) => {
   try {
     // Act
     controller.abort(new Error('stop'));
-    const rejected = assert.rejects(run);
+    const rejected = assert.rejects(run, { message: 'stop' });
     const killedAt = await clock.nextAsync();
 
     // Assert

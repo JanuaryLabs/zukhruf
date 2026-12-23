@@ -153,7 +153,7 @@ describe('ProviderBatch', () => {
     );
     await fake.checked(1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const second = Array.fromAsync(
@@ -201,7 +201,7 @@ describe('ProviderBatch', () => {
     );
     await fake.checked(1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const second = Array.fromAsync(
@@ -798,7 +798,7 @@ describe('ProviderBatch', () => {
     );
     await fake.checked(1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const second = Array.fromAsync(
@@ -854,7 +854,7 @@ describe('ProviderBatch', () => {
     );
     await fake.checked(1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const second = Array.fromAsync(
@@ -1512,7 +1512,7 @@ describe('ProviderBatch failover', () => {
     await seen.seen('stalled', 1);
     const file = savedFile.parse(JSON.parse(await readFile(reference, 'utf8')));
     controller.abort(new Error('the test ended'));
-    await assert.rejects(sent);
+    await assert.rejects(sent, { message: 'the test ended' });
 
     // Assert
     assert.deepEqual(second.sentIds(0), ['q1', 'q2']);
@@ -1630,7 +1630,7 @@ describe('ProviderBatch failover', () => {
     await polls(clock, first, 1, 3);
     await seen.seen('stalled', 1);
     controller.abort(new Error('the test ended'));
-    await assert.rejects(sent);
+    await assert.rejects(sent, { message: 'the test ended' });
 
     // Assert
     assert.equal(second.started.length, 1);
@@ -2222,7 +2222,7 @@ describe('ProviderBatch failover', () => {
     );
     await seen.seen('started', 1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(crashed);
+    await assert.rejects(crashed, { message: 'the process ended' });
     const file = z
       .object({ attempts: z.array(z.looseObject({})) })
       .parse(JSON.parse(await readFile(reference, 'utf8')));
@@ -2297,7 +2297,7 @@ describe('ProviderBatch failover', () => {
     await polls(clock, first, 1, 3);
     await seen.seen('stalled', 1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(crashed);
+    await assert.rejects(crashed, { message: 'the process ended' });
 
     // Act
     const rerun = Array.fromAsync(
@@ -2360,7 +2360,7 @@ describe('ProviderBatch failover', () => {
     await polls(clock, first, 1, 3);
     await seen.seen('stalled', 1);
     controller.abort(new Error('the process ended'));
-    await assert.rejects(crashed);
+    await assert.rejects(crashed, { message: 'the process ended' });
 
     // Act
     const rerun = Array.fromAsync(
@@ -2807,7 +2807,7 @@ describe('ProviderBatch failover', () => {
     await second.checked(1);
     const file = savedFile.parse(JSON.parse(await readFile(reference, 'utf8')));
     controller.abort(new Error('the process ended'));
-    await assert.rejects(crashed);
+    await assert.rejects(crashed, { message: 'the process ended' });
 
     // Act
     const rerun = Array.fromAsync(

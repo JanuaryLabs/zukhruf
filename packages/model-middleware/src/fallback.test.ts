@@ -652,7 +652,7 @@ void test.each(KINDS, ({ name, wrap }) =>
       milliseconds: MS,
       clock,
     });
-    await assert.rejects(call({}));
+    await assert.rejects(call({}), { message: 'status 503' });
     await clock.tick(MS / 4);
 
     // Act

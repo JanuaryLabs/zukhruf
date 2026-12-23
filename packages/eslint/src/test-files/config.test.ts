@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { basename } from 'node:path';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
@@ -34,9 +35,14 @@ const TEST_FILE_RULES = [
 describe('config', () => {
   void test.each(
     [
-      { rule: 'prefer-each', as: 'an error', severity: 2 },
-      { rule: 'no-tabular-test', as: 'an error', severity: 2 },
-      { rule: 'no-current-date', as: 'a warning', severity: 1 },
+      { rule: 'tests/prefer-each', as: 'an error', severity: 2 },
+      { rule: 'tests/no-tabular-test', as: 'an error', severity: 2 },
+      { rule: 'tests/no-current-date', as: 'a warning', severity: 1 },
+      {
+        rule: 'node-test/require-throws-expectation',
+        as: 'a warning',
+        severity: 1,
+      },
     ],
     ({ rule, as, severity }) =>
       test(`the tests config turns ${rule} on as ${as} for a test file`, async () => {
@@ -58,7 +64,7 @@ describe('config', () => {
 
         // Assert
         const rules = isRecord(config) ? config['rules'] : undefined;
-        const entry = isRecord(rules) ? rules[`tests/${rule}`] : undefined;
+        const entry = isRecord(rules) ? rules[rule] : undefined;
         assert.deepEqual(entry, [severity]);
       }),
   );
@@ -96,6 +102,69 @@ describe('config', () => {
             .map(({ ruleId }) => ruleId)
             .filter((id) => id?.includes('/')),
           ['tests/no-test-lifecycle-hooks'],
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      {
+        form: 'assert.rejects with no expected error',
+        call: `await assert.rejects(Promise.reject(new Error('late')));`,
+        expected: [
+          {
+            file: 'sum.test.ts',
+            ruleId: 'node-test/require-throws-expectation',
+          },
+        ],
+      },
+      {
+        form: 'assert.throws with no expected error',
+        call: `assert.throws(() => JSON.parse('{'));`,
+        expected: [
+          {
+            file: 'sum.test.ts',
+            ruleId: 'node-test/require-throws-expectation',
+          },
+        ],
+      },
+      {
+        form: 'assert.throws that names its error',
+        call: `assert.throws(() => JSON.parse('{'), SyntaxError);`,
+        expected: [],
+      },
+    ],
+    ({ form, call, expected }) =>
+      test(`${form} in a test of @zukhruf/parameterized-test gives ${expected.length} findings, and the same call in shipped source gives none`, async () => {
+        // Arrange
+        const source = [
+          `import assert from 'node:assert/strict';`,
+          `import { test } from '@zukhruf/parameterized-test';`,
+          `test('sum', async () => { ${call} });`,
+          '',
+        ].join('\n');
+        await using workspace = await fixtureWorkspace({
+          'nx.json': '{}',
+          'tsconfig.json': JSON.stringify({
+            compilerOptions: { strict: true, noEmit: true, types: [] },
+            include: ['**/*.ts'],
+          }),
+          'eslint.config.mjs': fixtureConfig(
+            `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/tests'] }`,
+          ),
+          'src/sum.test.ts': source,
+          'src/sum.ts': source,
+        });
+
+        // Act
+        const findings = await lint(workspace.root, ['src']);
+
+        // Assert
+        assert.deepEqual(
+          findings
+            .filter(({ ruleId }) => ruleId?.startsWith('node-test/'))
+            .map(({ file, ruleId }) => ({ file: basename(file), ruleId })),
+          expected,
         );
       }),
   );

@@ -1119,7 +1119,7 @@ test("a statement of NodePostgresQueryable whose client the host's pool destroye
     // Assert: the disposal reports the client that was still checked out.
     await assert.rejects(disposal, /destroyed 1 client .* still checked out/);
     await terminated;
-    await assert.rejects(outcome);
+    await assert.rejects(outcome, { name: 'Error' });
     await setImmediate();
     assert.deepEqual(unhandled, []);
   } finally {
@@ -1390,7 +1390,10 @@ void suite('PostgresJsReservedQueryable over a reserved connection', () => {
     // Act: a call of the queryable itself runs on the same connection, in the transaction, and fails it.
     const outcome = queryable.transaction(async (transaction) => {
       await transaction.query('INSERT INTO messages (id) VALUES ($1)', [1]);
-      await assert.rejects(queryable.query('SELECT 1 / $1::int AS n', [0]));
+      await assert.rejects(queryable.query('SELECT 1 / $1::int AS n', [0]), {
+        name: 'PostgresError',
+        sqlState: '22012',
+      });
     });
 
     // Assert

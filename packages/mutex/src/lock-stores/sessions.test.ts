@@ -198,7 +198,7 @@ function sessions<H extends Host>(
       );
       await control.untilASessionWaits(t, fixture.location);
       cancel.abort(new Error('cancelled'));
-      await assert.rejects(waiting);
+      await assert.rejects(waiting, { message: 'cancelled' });
 
       // Act: the holder releases, so the server can grant the cancelled waiter's place first.
       await holder.release();

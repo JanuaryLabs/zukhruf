@@ -124,7 +124,7 @@ function inOneProcess<H extends FifoHost>(store: Subject<H>): void {
 
         // Act: the second gives up, then the holder hands the key on, and the first enters and leaves.
         quitting.abort();
-        await assert.rejects(second);
+        await assert.rejects(second, { name: 'AbortError' });
         const afterGivingUp = await waitFor(
           async () => {
             const count = await mutex.waiting(key);

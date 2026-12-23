@@ -113,6 +113,7 @@ describe('createSentryIssuesDrain', () => {
         withWideEvent('nightly.import', async () => {
           throw new Error('the import failed');
         }),
+        { message: 'the import failed' },
       );
       await sink.flush();
 

@@ -84,7 +84,7 @@ test('close destroys the connection of an unfinished response and resolves', asy
   });
   const site = await server.serve(new TcpEndpoint());
   const answer = await fetch(site.origin);
-  const bodyFailed = assert.rejects(answer.text());
+  const bodyFailed = assert.rejects(answer.text(), TypeError);
 
   await site.close();
 
@@ -183,7 +183,7 @@ test('at the abort of its signal, shutdown destroys a connection with a request 
   controller.abort(reason);
 
   await assert.rejects(shutdown, reason);
-  await assert.rejects(answer);
+  await assert.rejects(answer, TypeError);
   assert.equal(site.connections, 0);
 });
 

@@ -195,7 +195,9 @@ test(
       environment: await reaching(sshd),
     });
     await host.shell('true');
-    const cut = assert.rejects(host.shell('sleep 30'));
+    const cut = assert.rejects(host.shell('sleep 30'), {
+      name: 'ExitMissingError',
+    });
     sshd.kill('SIGKILL');
     await cut;
 

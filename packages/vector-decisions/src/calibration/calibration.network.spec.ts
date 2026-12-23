@@ -313,8 +313,15 @@ test('a refused registration changes no temperature, in calibrations.json and in
   );
 
   for (const { logits, targets } of golden.refused)
-    assert.throws(() =>
-      decisions.registerCalibration(first.family, logits, targets, first.kind),
+    assert.throws(
+      () =>
+        decisions.registerCalibration(
+          first.family,
+          logits,
+          targets,
+          first.kind,
+        ),
+      { name: 'ContractError' },
     );
 
   assert.equal(

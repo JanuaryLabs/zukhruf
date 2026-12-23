@@ -501,7 +501,7 @@ describe('estimate', () => {
     );
     await pending.checked;
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const estimate = await batch.estimate({
@@ -546,7 +546,7 @@ describe('estimate', () => {
     );
     await pending.checked;
     controller.abort(new Error('the process ended'));
-    await assert.rejects(first);
+    await assert.rejects(first, { message: 'the process ended' });
 
     // Act
     const estimate = batch.estimate({
