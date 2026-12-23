@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-11.
 
+Amended on 2026-12-24 (f1916e4af): the engine of a test machine asks `mirror.gcr.io` for the images of Docker Hub first, because Docker Hub's CDN dropped a layer in the middle of a test. The mirror can serve an older image for a short time after a tag moved, so a weekly run right after a move can still test the old version, and the next one tests the new. On 2026-12-24 the mirror had the same digests as Docker Hub for `mysql:lts`, whose tag had moved less than two days before, `mariadb:lts`, `postgres:18-alpine` and `alpine:latest`.
+
 Amended on 2026-12-22 (#9581, 2c72dbe0): the plan job also reads the test profiles of the newest finished run by hand or by schedule, because only those runs build every dependency and so give the dependency builds their times. The consequence below that a full run's profile never moves the plan of a push run no longer holds: a task takes its measure from the newest run that has it, which can be that full run.
 
 Amended on 2026-12-15 (#6687, Ezz chose a weekly run): `ci.yml` also runs this full run on a schedule, each Monday at 04:43 UTC. Nx keys a cached test by its files, so a test of a database whose image tag floats (`mysql:lts`, `mariadb:lts`, `postgres:18-alpine`) would replay an old pass after the tag moves to a new server version; the weekly run tests that version. A scheduled run, like a run by hand, writes nothing to the shared cache.
