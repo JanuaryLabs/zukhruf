@@ -404,6 +404,79 @@ describe('Presence', () => {
     assert.deepEqual(await readdir(directory.path), []);
   });
 
+  test('processes that remove one path while owners open it again and again never delete the file of an owner that runs, and none of them fails', async () => {
+    // Arrange: three deleters work on the one path in which each owner makes a
+    // new file. A deleter can thus lock the file that another one deleted,
+    // while the next owner holds the new file at the path (#9684).
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = JSON.stringify(join(directory.path, 'owner.presence'));
+    await using deleters = new AsyncDisposableStack();
+    const started = Array.from({ length: 3 }, () => {
+      const deleter = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `
+            ${importPresence}
+            let stopped = false;
+            process.stdin.once('data', () => (stopped = true));
+            let failure = 'none';
+            console.log('deleting');
+            while (!stopped) {
+              try {
+                await Presence.removeIfEnded(${path}, { clock: globalThis });
+              } catch (error) {
+                failure = String(error);
+              }
+              await new Promise(setImmediate);
+            }
+            console.log(failure);
+            process.exit(0);
+          `,
+        ],
+        { stdio: ['pipe', 'pipe', 'inherit'] },
+      );
+      const exited = once(deleter, 'exit');
+      deleters.defer(async () => {
+        deleter.kill('SIGKILL');
+        await exited;
+      });
+      const lines = createInterface({ input: deleter.stdout })[
+        Symbol.asyncIterator
+      ]();
+      return { deleter, lines };
+    });
+    for (const { lines } of started) {
+      assert.equal((await lines.next()).value, 'deleting');
+    }
+
+    // Act
+    const lost = await inAnotherProcess(`await (async () => {
+      let lost = 0;
+      for (let opened = 0; opened < 3000; ) {
+        using owner = Presence.tryOpen(${path});
+        if (owner) {
+          opened++;
+          const until = performance.now() + 1;
+          while (performance.now() < until);
+          if (Presence.check(${path}) !== 'present') lost++;
+        }
+        await new Promise(setImmediate);
+      }
+      return String(lost);
+    })()`);
+    const failures = [];
+    for (const { deleter, lines } of started) {
+      deleter.stdin.write('stop\n');
+      failures.push((await lines.next()).value);
+    }
+
+    // Assert
+    assert.equal(lost, '0', 'A deleter removed the file of a live owner');
+    assert.deepEqual(failures, ['none', 'none', 'none']);
+  });
+
   test('remove ends the presence and deletes its file, and a disposal after it does nothing', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');

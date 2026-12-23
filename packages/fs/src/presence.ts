@@ -6,6 +6,7 @@ import { DeniedError, UnavailableError } from '@zukhruf/sqlite-open';
 
 import { isErrno } from './errno.ts';
 import { FileLock } from './file-lock.ts';
+import { FileStamp } from './file-stamp.ts';
 import { PATIENCE, PATIENCE_BACKOFF, patiently } from './patiently.ts';
 
 /**
@@ -83,10 +84,23 @@ export class Presence implements Disposable {
    * when you use it.
    */
   static check(path: string): 'present' | 'ended' | 'missing' {
-    const state = FileLock.check(path);
-    if (state === 'locked') return 'present';
-    if (state === 'unlocked') return 'ended';
-    return 'missing';
+    for (;;) {
+      const before = stampOf(path);
+      try {
+        const state = FileLock.check(path);
+        if (state === 'locked') return 'present';
+        if (state === 'unlocked') return 'ended';
+        return 'missing';
+      } catch (error) {
+        // A file that is removed or made during the open reads as one that
+        // cannot be opened, so the path decides: no file, a new file to check
+        // again, or the same file, whose error is true.
+        if (!(error instanceof UnavailableError)) throw error;
+        const after = stampOf(path);
+        if (after.modifiedAt === undefined) return 'missing';
+        if (after.equals(before)) throw error;
+      }
+    }
   }
 
   /**
@@ -103,14 +117,17 @@ export class Presence implements Disposable {
   ): Promise<'removed' | 'present' | 'missing'> {
     const started = clock.performance.now();
     for (let attempt = 0; ; attempt++) {
-      const ended = Presence.#lockExisting(path);
+      const before = stampOf(path);
+      if (before.modifiedAt === undefined) return 'missing';
+      const ended = Presence.#lockExisting(path, before);
       // The lock can be on a file that another deleter removed from the path
-      // meanwhile. A check in this process sees its own lock as present.
-      const state = Presence.check(path);
-      if (ended && state === 'present') {
+      // meanwhile, while a new owner holds a new file there. The path named one
+      // file from before the open until now only when its stamp is the same.
+      if (ended && stampOf(path).equals(before)) {
         await ended.remove({ clock });
         return 'removed';
       }
+      const state = Presence.check(path);
       ended?.[Symbol.dispose]();
       if (state === 'missing' || (!ended && state === 'present')) return state;
       if (clock.performance.now() - started > PATIENCE) {
@@ -125,8 +142,12 @@ export class Presence implements Disposable {
     }
   }
 
-  /** The presence of the file at `path` when its lock is free; `undefined` when another handle holds the lock or the file cannot be opened. */
-  static #lockExisting(path: string): Presence | undefined {
+  /**
+   * The presence of the file at `path` when its lock is free. `undefined` when
+   * another handle holds the lock, or the file cannot be opened, or a new file
+   * took the place of the one with the stamp `before`.
+   */
+  static #lockExisting(path: string, before: FileStamp): Presence | undefined {
     using opened = new DisposableStack();
     let lock: FileLock;
     try {
@@ -142,9 +163,12 @@ export class Presence implements Disposable {
     try {
       locked = lock.tryLock();
     } catch (error) {
+      if (!(error instanceof DeniedError)) throw error;
+      // SQLite opens a file that it could not open to write a second time,
+      // read-only, which looks denied when a new file came between the two.
+      if (!stampOf(path).equals(before)) return undefined;
       // The error names the URI of the open; the caller passed the path.
-      if (error instanceof DeniedError) throw new DeniedError(path, error);
-      throw error;
+      throw new DeniedError(path, error);
     }
     if (!locked) return undefined;
     return new Presence(path, opened.move());
@@ -191,6 +215,15 @@ export class Presence implements Disposable {
       );
     }
     return this.#held.move();
+  }
+}
+
+/** The stamp of the file at `path`. A folder that the process may not search fails as an open of the file does. */
+function stampOf(path: string): FileStamp {
+  try {
+    return FileStamp.readSync(path);
+  } catch (error) {
+    throw UnavailableError.from(path, error) ?? error;
   }
 }
 
