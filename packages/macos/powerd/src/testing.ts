@@ -152,8 +152,12 @@ const net = require('node:net');
 const readline = require('node:readline');
 
 const state = JSON.parse(readFileSync(${JSON.stringify(statePath)}, 'utf8'));
-process.stdout.write(JSON.stringify({ state }) + '\\n');
 const control = net.connect(${JSON.stringify(socket)});
+// The state comes after the connection: a program can end the stand-in as soon
+// as it has the state, and exited() learns of the end by the connection.
+control.once('connect', () =>
+  process.stdout.write(JSON.stringify({ state }) + '\\n'),
+);
 readline.createInterface({ input: control }).on('line', (line) => {
   const order = JSON.parse(line);
   if ('write' in order)

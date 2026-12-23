@@ -70,18 +70,24 @@ describe('PowerHelper', { concurrency: true }, () => {
     assert.deepEqual(power.state, state);
   });
 
-  test('an abort of the start signal ends the helper with no error', async () => {
-    await using folder = await new TemporaryFiles().directory('powerd-');
-    await using fake = new FakePowerHelper(folder.path, awake);
-    const controller = new AbortController();
-    await using power = await new PowerHelper(fake.path).start({
-      signal: controller.signal,
-    });
-    power.on('error', (error) => assert.fail(error));
+  // Ten at once: a stand-in that wrote its state before it could tell of its
+  // end hung about 4 of 10 such starts (#9506).
+  test('an abort of the start signal ends the helper with no error, also right after its state', async () => {
+    const abortedStart = async () => {
+      await using folder = await new TemporaryFiles().directory('powerd-');
+      await using fake = new FakePowerHelper(folder.path, awake);
+      const controller = new AbortController();
+      await using power = await new PowerHelper(fake.path).start({
+        signal: controller.signal,
+      });
+      power.on('error', (error) => assert.fail(error));
 
-    controller.abort();
+      controller.abort();
 
-    await fake.exited();
+      await fake.exited();
+    };
+
+    await Promise.all(Array.from({ length: 10 }, abortedStart));
   });
 });
 
