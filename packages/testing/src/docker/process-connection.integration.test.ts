@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { quote } from 'shlex';
 
+import type { Container } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError, ProcessEndedError } from '@zukhruf/process';
 
+import { waitFor } from '../async/index.ts';
 import { docker } from '../testing/engine-client.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
 
@@ -34,7 +37,7 @@ interface SshEngineHost extends AsyncDisposable {
   /** DOCKER_HOST is the engine through the server, as the Host `engine` of an ssh_config that the PATH's ssh reads. */
   readonly environment: NodeJS.ProcessEnv;
   /** The SSH connections that the server accepted so far. */
-  logins(): Promise<number>;
+  logins(signal: AbortSignal): Promise<number>;
 }
 
 /** Runs `command` with `args` on this machine, and rejects when it fails. */
@@ -45,6 +48,31 @@ async function run(command: string, args: string[]): Promise<string> {
   }).run();
   if (result.exitCode !== 0) throw new ExitError(command, result);
   return result.stdout;
+}
+
+/**
+ * The logins in the log of sshd, the main process of `container`. A line
+ * reaches the log of the engine some milliseconds after sshd wrote it, so this
+ * writes a mark behind the lines of sshd, on the same pipe, and reads the log
+ * until it has the mark (#9823).
+ */
+async function acceptedLogins(
+  container: Container,
+  signal: AbortSignal,
+): Promise<number> {
+  const mark = `mark ${randomUUID()}`;
+  const written = await container.exec({
+    Cmd: ['sh', '-c', `echo '${mark}' > /proc/1/fd/2`],
+  });
+  assert.equal(written.exitCode, 0, written.stderr);
+  return waitFor(
+    async () => {
+      const [before, after] = (await container.logs()).output.split(mark);
+      assert.ok(before !== undefined && after !== undefined);
+      return before.match(/Accepted publickey/g)?.length ?? 0;
+    },
+    { signal },
+  );
 }
 
 /**
@@ -117,9 +145,7 @@ async function sshEngineHost(
       DOCKER_HOST: 'ssh://engine/var/run/docker.sock',
       PATH: `${bin}:${process.env.PATH ?? ''}`,
     },
-    logins: async () =>
-      (await server.container.logs()).output.match(/Accepted publickey/g)
-        ?.length ?? 0,
+    logins: (signal) => acceptedLogins(server.container, signal),
     [Symbol.asyncDispose]: () => removal.disposeAsync(),
   };
 }
@@ -176,7 +202,7 @@ async function nodeProgram(
 test(
   'a test process reaches an SSH engine over one SSH connection, however many testbeds it opens, and SqlServer.emulation() uses it too',
   { skip: noShell },
-  async () => {
+  async (t) => {
     // Arrange
     await using host = await sshEngineHost();
 
@@ -195,14 +221,14 @@ test(
     );
 
     // Assert
-    assert.equal(await host.logins(), 1);
+    assert.equal(await host.logins(t.signal), 1);
   },
 );
 
 test(
   'a test process runs the shells of the host directories of its testbeds over one more SSH connection',
   { skip: noShell },
-  async () => {
+  async (t) => {
     // Arrange
     await using host = await sshEngineHost();
 
@@ -219,14 +245,14 @@ test(
     );
 
     // Assert
-    assert.equal(await host.logins(), 2);
+    assert.equal(await host.logins(t.signal), 2);
   },
 );
 
 test(
   'a test process connects to an SSH engine on its own, not through the control master that another process hosts at the ControlPath of its config',
   { skip: noShell },
-  async () => {
+  async (t) => {
     // Arrange: a socket path must fit sun_path, 104 bytes on macOS.
     await using sockets = await new TemporaryFiles().directory('zukhruf-cm-', {
       parent: '/tmp',
@@ -244,7 +270,7 @@ test(
       host.environment,
     );
     const hosted = (await stat(`${controlPath}.zukhruf`)).isSocket();
-    const loginsOfTheMaster = await host.logins();
+    const loginsOfTheMaster = await host.logins(t.signal);
 
     // Act
     await using _program = await nodeProgram(
@@ -259,7 +285,7 @@ test(
     // Assert
     assert.equal(hosted, true);
     assert.equal(loginsOfTheMaster, 1);
-    assert.equal(await host.logins(), 2);
+    assert.equal(await host.logins(t.signal), 2);
   },
 );
 
