@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import type { Rule } from 'eslint';
 
 import { identifierName, isType } from '../authoring/ast.ts';
+import { packageNameOf } from '../manifest/package-name.ts';
 import { workspacePackageNames } from '../workspace/workspace-packages.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
@@ -46,11 +47,6 @@ function specifierOf(argument: unknown): string | undefined {
 }
 
 /** `@scope/name` of `@scope/name/sub`, `name` of `name/sub`. */
-function packageOf(specifier: string): string {
-  const parts = specifier.split('/');
-  return parts.slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
-}
-
 /**
  * A module mock replaces a module by its path. Of a module the workspace owns
  * (a relative path, or a package of the same workspace), it binds the test to
@@ -77,7 +73,7 @@ const rule: Rule.RuleModule = {
       specifier.startsWith('./') ||
       specifier.startsWith('../') ||
       (root !== undefined &&
-        workspacePackageNames(root).has(packageOf(specifier)));
+        workspacePackageNames(root).has(packageNameOf(specifier)));
     return {
       CallExpression(node) {
         if (!isModuleMock(node.callee)) return;
