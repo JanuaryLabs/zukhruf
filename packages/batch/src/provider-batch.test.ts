@@ -597,7 +597,7 @@ describe('ProviderBatch', () => {
     );
 
     // Assert
-    await assert.rejects(sent);
+    await assert.rejects(sent, z.ZodError);
     assert.equal(fake.started.length, 0);
   });
 

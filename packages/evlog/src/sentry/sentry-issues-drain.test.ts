@@ -188,6 +188,7 @@ describe('createSentryIssuesDrain', () => {
         withWideEvent('order.lookup', async () => {
           throw Object.assign(new Error('no such order'), { status: 404 });
         }),
+        { status: 404 },
       );
       await sink.flush();
 

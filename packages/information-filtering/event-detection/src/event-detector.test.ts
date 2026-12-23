@@ -554,6 +554,7 @@ describe('EventDetector', () => {
         report('b', 'B', day(1)),
         report('b', 'B', day(1)),
       ]),
+      { code: 'ERR_SQLITE_ERROR', errcode: 1555 }, // SQLITE_CONSTRAINT_PRIMARYKEY
     );
     const afterFailure = everything(events);
     await events.add([report('a', 'A', day(1)), report('b', 'B', day(1))]);
@@ -591,6 +592,7 @@ describe('EventDetector', () => {
         report('left-2', 'Left two', day(1)),
         report('left-2', 'Left two', day(1)),
       ]),
+      { code: 'ERR_SQLITE_ERROR', errcode: 1555 }, // SQLITE_CONSTRAINT_PRIMARYKEY
     );
     // Ten shared numbers join the report and the target at a cosine of 0.7
     // (0.60). The decoys are nearer, but no decoy can join (0.05).
@@ -648,6 +650,7 @@ describe('EventDetector', () => {
         report('left-2', 'Left two', day(1)),
         report('left-2', 'Left two', day(1)),
       ]),
+      { code: 'ERR_SQLITE_ERROR', errcode: 1555 }, // SQLITE_CONSTRAINT_PRIMARYKEY
     );
     const numbers = 'The count was 11, 12, 13, 14, 15, 16, 17, 18, 19 and 20.';
     await events.add([

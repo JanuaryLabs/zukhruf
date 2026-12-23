@@ -1331,7 +1331,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       signal: t.signal,
       interval: 10,
     });
-    const ready = assert.rejects(workers.ready());
+    const ready = assert.rejects(workers.ready(), /Echo worker exited/);
 
     await workers[Symbol.asyncDispose]();
 

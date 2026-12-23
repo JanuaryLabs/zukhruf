@@ -824,7 +824,10 @@ describe('container.spawn()', () => {
 
       // Assert
       assert.deepEqual(unhandled, []);
-      await assert.rejects(shell.exitCode);
+      await assert.rejects(
+        shell.exitCode,
+        /The iteration ended before the output ended/,
+      );
     } finally {
       process.off('unhandledRejection', record);
       await removeLabeled(docker, run);

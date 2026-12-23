@@ -90,7 +90,11 @@ test('close destroys the connection of an unfinished response and resolves', asy
 
   await bodyFailed;
   assert.equal(site.connections, 0);
-  await assert.rejects(fetch(site.origin));
+  await assert.rejects(
+    fetch(site.origin),
+    (error: { cause?: { code?: unknown } }) =>
+      error.cause?.code === 'ECONNREFUSED',
+  );
 });
 
 test('close destroys a socket that an upgrade took', async () => {

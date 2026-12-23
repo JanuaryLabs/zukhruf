@@ -1061,7 +1061,7 @@ test("a late connect of NodePostgresQueryable whose client the host's pool destr
     const disposal = Promise.try(() => owned[Symbol.asyncDispose]());
 
     // Assert: the disposal reports the client that was still checked out.
-    await assert.rejects(disposal);
+    await assert.rejects(disposal, /destroyed 1 client .* still checked out/);
     await setImmediate();
     assert.deepEqual(unhandled, []);
   } finally {
@@ -1117,7 +1117,7 @@ test("a statement of NodePostgresQueryable whose client the host's pool destroye
     );
 
     // Assert: the disposal reports the client that was still checked out.
-    await assert.rejects(disposal);
+    await assert.rejects(disposal, /destroyed 1 client .* still checked out/);
     await terminated;
     await assert.rejects(outcome);
     await setImmediate();

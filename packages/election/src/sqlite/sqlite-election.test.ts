@@ -569,7 +569,7 @@ describe('The last epoch of a SQLite election', () => {
     const reading = electionIn(directory.path).lastEpoch();
 
     // Assert
-    await assert.rejects(reading);
+    await assert.rejects(reading, { code: 'EISDIR' });
   });
 
   test('another election on the directory reads the epoch of the last term without campaigning, while the term lasts and after it ends', async () => {

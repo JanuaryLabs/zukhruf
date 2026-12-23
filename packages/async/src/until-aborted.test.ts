@@ -34,6 +34,7 @@ describe('untilAborted', () => {
       await untilAborted(Promise.resolve(wait), shutdown.signal);
       await assert.rejects(
         untilAborted(Promise.reject(new Error('work failed')), shutdown.signal),
+        { message: 'work failed' },
       );
     }
 

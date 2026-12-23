@@ -421,7 +421,9 @@ test(
     process.kill(await reports.pid(t.signal), 'SIGKILL');
 
     // Assert
-    await assert.rejects(client.wait());
+    await assert.rejects(client.wait(), {
+      message: 'ssh: the server closed the connection',
+    });
   },
 );
 
@@ -481,7 +483,9 @@ test(
     process.kill(await holderReports.pid(t.signal), 'SIGKILL');
 
     // Assert
-    await assert.rejects(client.wait());
+    await assert.rejects(client.wait(), {
+      message: 'ssh: the server closed the connection',
+    });
     await client.close();
   },
 );

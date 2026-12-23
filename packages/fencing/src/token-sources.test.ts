@@ -127,7 +127,7 @@ describe('Token sources', () => {
     }).next('product:42');
 
     // Assert
-    await assert.rejects(minting);
+    await assert.rejects(minting, SyntaxError);
     assert.equal(await readFile(path, 'utf8'), 'abc');
   });
 

@@ -375,7 +375,7 @@ describe('TokenBucketRateLimiter', () => {
     const afterTheGrant = clock.countTimers();
     const controller = new AbortController();
     const cancelled = limiter.acquire({ signal: controller.signal });
-    const rejected = assert.rejects(cancelled);
+    const rejected = assert.rejects(cancelled, { name: 'AbortError' });
     controller.abort();
     await rejected;
     const afterTheCancel = clock.countTimers();
