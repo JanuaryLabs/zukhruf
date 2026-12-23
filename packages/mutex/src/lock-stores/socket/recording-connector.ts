@@ -1,5 +1,5 @@
 import type { ClientConnection, ClientConnector } from '../remote/protocol.ts';
-import type { SessionDirectory, SessionRecord } from './session-directory.ts';
+import type { SessionDirectory } from './session-directory.ts';
 
 /**
  * Records the session of a store before its first connection, so each request
@@ -38,9 +38,9 @@ export class RecordingConnector implements ClientConnector, AsyncDisposable {
 
 /** No record yet: before the first connect, or after one whose record failed. */
 class Unrecorded implements AsyncDisposable {
-  readonly #make: () => Promise<SessionRecord>;
+  readonly #make: () => Promise<AsyncDisposable>;
 
-  constructor(make: () => Promise<SessionRecord>) {
+  constructor(make: () => Promise<AsyncDisposable>) {
     this.#make = make;
   }
 
@@ -53,9 +53,9 @@ class Unrecorded implements AsyncDisposable {
 
 /** The session has its record and its presence. */
 class Recorded implements AsyncDisposable {
-  readonly #record: SessionRecord;
+  readonly #record: AsyncDisposable;
 
-  constructor(record: SessionRecord) {
+  constructor(record: AsyncDisposable) {
     this.#record = record;
   }
 

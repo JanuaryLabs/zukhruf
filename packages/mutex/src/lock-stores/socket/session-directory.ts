@@ -1,14 +1,10 @@
-import { mkdir, readFile, readdir, unlink } from 'node:fs/promises';
+import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import type { Clock } from '@zukhruf/async';
-import { Presence, atomicWrite, isErrno, patiently } from '@zukhruf/fs';
+import { PresenceGroup, atomicWrite, isErrno, patiently } from '@zukhruf/fs';
 
 import { isRecord } from '../../shared/is-record.ts';
-
-/** How long a new session tries to open its presence while a recovery holds the file for a moment, as long as `patiently` of `@zukhruf/fs` tries. */
-const PRESENCE_PATIENCE = 1000;
 
 /** What a session writes in its record. No step of the lock store reads `processId`: it is for a person who reads the directory. */
 interface SessionRecordContent {
@@ -17,62 +13,63 @@ interface SessionRecordContent {
 }
 
 /**
- * The folder `sessions` of a socket store's directory: one record and one
- * presence for each live store (ADR 0033). A session takes its presence, a
- * kernel lock on `<id>.presence`, before its record `<id>.json` appears, and
- * frees it only after the record is gone. So a record whose presence is free
- * belongs to a session that stopped, and that session never comes back: its
- * id is new for each store.
+ * The folder `sessions` of a socket store's directory: one record for each
+ * live store, and the presence group that the stores join (ADR 0033). A
+ * session joins, with the file `<id>.presence`, before its record `<id>.json`
+ * appears, and leaves only after the record is gone. So a record whose session
+ * is no member belongs to a session that stopped, and that session never comes
+ * back: its id is new for each store.
  */
 export class SessionDirectory {
   readonly #path: string;
+  readonly #running: PresenceGroup;
   readonly #clock: Clock;
 
   constructor(directory: string, clock: Clock) {
     this.#path = join(directory, 'sessions');
+    this.#running = new PresenceGroup(this.#path);
     this.#clock = clock;
   }
 
-  /** Takes the presence of `session`, then writes its record. Disposing the result deletes the record, then removes the presence. */
-  async record(session: string, leaseDuration: number): Promise<SessionRecord> {
-    await mkdir(this.#path, { recursive: true });
-    const presence = await this.#takePresence(session);
-    try {
-      const content: SessionRecordContent = {
-        leaseDuration,
-        processId: process.pid,
-      };
-      await atomicWrite(this.#recordPath(session), JSON.stringify(content), {
-        clock: this.#clock,
-      });
-    } catch (error) {
-      await presence.remove({ clock: this.#clock });
-      throw error;
-    }
-    return new SessionRecord(this.#recordPath(session), presence, this.#clock);
+  /**
+   * Joins as `session`, then writes its record. Disposing the result deletes
+   * the record, then leaves, so the presence outlasts the record. A record that
+   * cannot be deleted still ends the presence. A second disposal does nothing.
+   */
+  async record(
+    session: string,
+    leaseDuration: number,
+  ): Promise<AsyncDisposable> {
+    const clock = this.#clock;
+    const path = this.#recordPath(session);
+    const content: SessionRecordContent = {
+      leaseDuration,
+      processId: process.pid,
+    };
+    await using recording = new AsyncDisposableStack();
+    recording.use(await this.#running.join(session, { clock }));
+    await atomicWrite(path, JSON.stringify(content), { clock });
+    recording.defer(() => deleteFile(path, clock));
+    return recording.move();
   }
 
   /**
    * The listing of a recovery: each recorded session that still runs, with
    * its lease duration. `own` is the session of the lock server, which lives,
-   * so its presence is not checked. It deletes the files of each session that
-   * stopped, and each presence file that has no record and no lock.
+   * so it is not asked for. It deletes the files of each session that stopped,
+   * also of one that has no record.
    */
   async recover(own: string): Promise<Map<string, number>> {
     const recovering = new Map<string, number>();
-    for (const [session, files] of await this.#list()) {
-      if (files.record) {
-        if (session !== own && (await this.endIfStopped(session))) continue;
-        const leaseDuration = await this.#leaseDuration(session);
-        if (leaseDuration !== undefined) {
-          recovering.set(session, leaseDuration);
-        }
-      } else if (files.presence) {
-        await Presence.removeIfEnded(this.#presencePath(session), {
-          clock: this.#clock,
-        });
+    for (const session of await this.#recorded()) {
+      if (session !== own && !this.#running.has(session)) {
+        await deleteFile(this.#recordPath(session), this.#clock);
+        continue;
       }
+      const leaseDuration = await this.#leaseDuration(session);
+      if (leaseDuration !== undefined) recovering.set(session, leaseDuration);
     }
+    await this.#running.sweep({ clock: this.#clock });
     return recovering;
   }
 
@@ -81,10 +78,9 @@ export class SessionDirectory {
    * presence file are deleted. A frozen session still holds its presence.
    */
   async endIfStopped(session: string): Promise<boolean> {
-    const presence = this.#presencePath(session);
-    if (Presence.check(presence) === 'present') return false;
+    if (this.#running.has(session)) return false;
     await deleteFile(this.#recordPath(session), this.#clock);
-    await Presence.removeIfEnded(presence, { clock: this.#clock });
+    await this.#running.sweep({ clock: this.#clock });
     return true;
   }
 
@@ -92,52 +88,17 @@ export class SessionDirectory {
     return join(this.#path, `${session}.json`);
   }
 
-  #presencePath(session: string) {
-    return join(this.#path, `${session}.presence`);
-  }
-
-  /**
-   * Takes a new presence. A recovery that found the file before the lock
-   * holds it for a moment while it checks or deletes it, so the open is
-   * tried again on each turn, for at most 1 second on the clock, as
-   * `patiently` of `@zukhruf/fs` allows Windows.
-   */
-  async #takePresence(session: string): Promise<Presence> {
-    const path = this.#presencePath(session);
-    const started = this.#clock.performance.now();
-    for (;;) {
-      const presence = Presence.tryOpen(path);
-      if (presence) return presence;
-      if (this.#clock.performance.now() - started > PRESENCE_PATIENCE) {
-        throw new Error(
-          `The presence file ${JSON.stringify(path)} stayed locked for 1 second, but it belongs to one session only. Another program opened it.`,
-        );
-      }
-      await nextTurn();
-    }
-  }
-
-  /** Each session id with the files it has. Drafts of `atomicWrite` are no files of a session. */
-  async #list(): Promise<Map<string, { record: boolean; presence: boolean }>> {
-    let names: string[];
+  /** The id of each session that has a record. Drafts of `atomicWrite` are no records. */
+  async #recorded(): Promise<string[]> {
     try {
-      names = await readdir(this.#path);
+      return (await readdir(this.#path))
+        .filter((name) => /^[^.]+\.json$/.test(name))
+        .map((name) => name.slice(0, -'.json'.length));
     } catch (error) {
       // No store recorded a session in this directory yet.
-      if (isErrno(error, 'ENOENT')) return new Map();
+      if (isErrno(error, 'ENOENT')) return [];
       throw error;
     }
-    const sessions = new Map<string, { record: boolean; presence: boolean }>();
-    for (const name of names) {
-      const [session, kind, ...rest] = name.split('.');
-      if (!session || rest.length > 0) continue;
-      const files = sessions.get(session) ?? { record: false, presence: false };
-      if (kind === 'json') files.record = true;
-      else if (kind === 'presence') files.presence = true;
-      else continue;
-      sessions.set(session, files);
-    }
-    return sessions;
   }
 
   /** `undefined` when the record is gone: its session was disposed since the listing, and holds no key. */
@@ -170,27 +131,5 @@ async function deleteFile(path: string, clock: Clock): Promise<void> {
     await patiently(() => unlink(path), { clock });
   } catch (error) {
     if (!isErrno(error, 'ENOENT')) throw error;
-  }
-}
-
-/** The record and the presence of one session. */
-export class SessionRecord implements AsyncDisposable {
-  readonly #ending = new AsyncDisposableStack();
-
-  constructor(recordPath: string, presence: Presence, clock: Clock) {
-    this.#ending.defer(async () => {
-      try {
-        await deleteFile(recordPath, clock);
-      } catch (error) {
-        presence[Symbol.dispose]();
-        throw error;
-      }
-      await presence.remove({ clock });
-    });
-  }
-
-  /** Deletes the record first and removes the presence second, so the presence outlasts the record. A record that cannot be deleted still ends the presence. A second disposal does nothing. */
-  async [Symbol.asyncDispose](): Promise<void> {
-    await this.#ending.disposeAsync();
   }
 }

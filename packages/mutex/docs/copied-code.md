@@ -79,12 +79,12 @@ Backlog #2899 is about this code. A third dialect with a pool is the time to mov
 - Differs: `reclaim-lock.test.ts` adds `evictionStep`.
 - Not counted: `stores` in `file-system/containers.test.ts` holds only the names, because its stores run in a container.
 
-**The holders of a presence file (test helper), copied from `@zukhruf/sqlite-notify`.**
+**The holders of a presence file (test helper).** The source was `src/listener-presence.test.ts` of `@zukhruf/sqlite-notify` (#6437). It and the copy of `@zukhruf/pool` went with the classes that they tested (#9684).
 
-- Places: `momentaryHolders` in `file-system/caller-presence.test.ts`, in `src/listener-presence.test.ts` of `@zukhruf/sqlite-notify` (the source, #6437), in `src/caller-presence.test.ts` of `@zukhruf/pool`, and in `src/presence.test.ts` of `@zukhruf/fs`.
+- Places: `momentaryHolders` in `file-system/caller-presence.test.ts` and in `src/presence.test.ts` of `@zukhruf/fs`.
 - Same: two holders, a check that reads the file in a read-only transaction and a deleter that holds its `FileLock`, and a take that a `setTimeout` of 100 ms lets through.
-- Differs: each copy writes the path of its own class, and the fs copy opens an ended presence and calls `Presence.open`.
-- Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into each, and the commit names all four files.
+- Differs: the copy here writes the path of `CallerPresence`, and the fs copy opens an ended presence and calls `Presence.open`.
+- Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into the other, and the commit names both files.
 
 **The skip outside POSIX (test helper).**
 
@@ -173,7 +173,7 @@ The maintainer chose the copies over a shared helper on 2026-11-20, and again on
 **A presence that outlasts its record.** This code is no longer a copy. The knowledge moved to `Presence` of `@zukhruf/fs` ([its ADR 0007](../../fs/docs/adr/0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md), #5463): an owner holds a file lock on a file of its own from before its record appears until after the record is gone, and a deleter deletes another owner's file only while it holds the lock, in the order of each system. It was in four places: `Presence` of this package (now `CallerPresence`), `SessionDirectory` with `SessionRecord`, `ListenerPresence` of `@zukhruf/sqlite-notify`, and the install lease of `@zukhruf/git-hooks`. Each place keeps its own records, names of files and rule for a missing file:
 
 - `CallerPresence` (`file-system/caller-presence.ts`) keeps `pathOf`, `judge`, `isNamedCallerPresent`, and the rule that a missing presence file is a fault while the record names the caller. The delete of a gone caller's file now holds its lock.
-- `SessionDirectory` (`socket/session-directory.ts`) keeps `sessions/<id>.json` and `sessions/<id>.presence`, its listing, and the rule that a missing presence file is a session that stopped. Its open of a new presence tries again for at most 1 second while a recovery holds the file. `#deleteIfFree` and `unlinkRefused` are gone.
+- `SessionDirectory` (`socket/session-directory.ts`) keeps the records `sessions/<id>.json`, their listing and the recovery. Its presences are a `PresenceGroup` of `@zukhruf/fs` in the same folder ([its ADR 0019](../../fs/docs/adr/0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md), #9684), so its own wait for a held file (`#takePresence`), its paths of the presence files and the class `SessionRecord` are gone. A recorded session that is no member of the group stopped.
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
