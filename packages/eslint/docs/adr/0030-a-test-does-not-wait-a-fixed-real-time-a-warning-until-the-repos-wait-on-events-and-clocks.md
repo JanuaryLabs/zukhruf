@@ -22,7 +22,7 @@ The research read the 40 tests. It did not write the replacements.
 
 A second judge then read 40 other places, with more tests of containers, databases and other programs. For 22 of them the design of that day gave no way. Each of the 22 was read one by one, and each had a way once the test asked another question or the package took its clock as an input. So "no way" is a finding about a design, not a reason for an exception.
 
-The waits of nine projects were then replaced. In these five of them a first look had found no way:
+All waits of zukhruf were then replaced. In these five projects a first look had found no way:
 
 | Project                  | What a sleep waited for                   | What the test reads now                                                                   |
 | ------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -77,7 +77,7 @@ An event for a waiting caller of `@zukhruf/mutex` was looked at on 2026-12-23 an
 ## Consequences
 
 - Each repo that extends `zukhruf/tests` shows the warnings when it installs the release. The lint of a repo that passes `--max-warnings 0` fails.
-- A project becomes strict when it has no finding: its lint fails on a warning. `tests` sets the rule to `error` when the repos that extend it have no findings. The end of the message, "This rule is a warning now, and it becomes an error soon.", then goes.
+- In zukhruf the rule is an error since 2026-12-23, in the `eslint.config.mjs` of the repo: its 138 places are gone, and none of its test files has a finding. `tests` sets the rule to `error` when the other repos that extend it have no findings. The end of the message, "This rule is a warning now, and it becomes an error soon.", then goes.
 - There is no exception, also not with a reason, and `zukhruf/base` turns inline config off (#3530). A test that has no way without a sleep shows a gap in a design: a package hides its clock, or the test asks a question that only time can answer. Fix that first. For a clock that is not ours, such as the one of the Docker engine or of SQL Server, ask that clock with `waitFor`, or prove an order in place of a duration.
 - `sleep(0)` is reported: Node waits at least 1 ms for it. Use `setImmediate()` of `node:timers/promises` for one turn of the event loop.
 - The rule does not see `setTimeout(latch.resolve, ms)` on a promise of `Promise.withResolvers()`, a timer that a dynamic import gives, `delay` with a variable that holds `globalThis`, or a timer that does a step of the test, such as `setTimeout(() => controller.abort(), 10)`.
