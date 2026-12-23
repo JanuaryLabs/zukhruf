@@ -52,7 +52,7 @@ function resolvesWithNoValue(
 /**
  * The global setImmediate call of `new Promise((resolve) =>
  * setImmediate(resolve))`. A value, as in `setImmediate(resolve, 'pending')`,
- * is left alone: it is the marker of a race, which zukhruf/no-timer-race reads.
+ * is left alone: it is the marker of a race, which tests/no-timer-race reads.
  */
 function immediateCallOf(
   sourceCode: Readonly<TSESLint.SourceCode>,

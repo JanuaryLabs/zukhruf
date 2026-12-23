@@ -17,7 +17,7 @@ The 50 places of the second row are other places than the 46 of the first, from 
 
 ## Decision
 
-`zukhruf/no-current-date` is a check under its own key in `tests`, at `warn`, for the test files and the test support. It reports a bare read: `Date.now()`, `new Date()`, `new Date(Date.now())`, `Temporal.Now.<member>()`, and `Date.now` given as a value (`now: Date.now`). The message asks for a constant, or for a clock that starts at a constant.
+`tests/no-current-date` is a check under its own key in `tests`, at `warn`, for the test files and the test support. It reports a bare read: `Date.now()`, `new Date()`, `new Date(Date.now())`, `Temporal.Now.<member>()`, and `Date.now` given as a value (`now: Date.now`). The message asks for a constant, or for a clock that starts at a constant.
 
 These pass:
 

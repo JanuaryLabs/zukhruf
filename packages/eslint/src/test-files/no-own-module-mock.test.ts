@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
-const RULE = 'zukhruf/no-own-module-mock';
+const RULE = 'tests/no-own-module-mock';
 
 /**
  * Lints `packages/app/src/view.test.ts`, holding `lines`, with `zukhruf/tests`

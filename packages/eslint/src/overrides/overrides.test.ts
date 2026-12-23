@@ -101,6 +101,38 @@ describe('zukhruf-eslint-overrides', () => {
     );
   });
 
+  // The second name starts as the names of the rules do, and the block is still
+  // the host's: a preset block of the tests rules is named zukhruf/tests.
+  void test.each(['host/legacy', 'tests/legacy'], (name) =>
+    test(`a host block named ${name} that turns a rule of the tests namespace off is a finding of its block`, async () => {
+      // Arrange
+      await using fixture = await workspace(
+        `{ plugins: { zukhruf }, extends: ['zukhruf/tests'] },
+         {
+           name: '${name}',
+           files: ['packages/app/src/legacy/**'],
+           rules: { 'tests/no-monkey-patch': 'off' },
+         }`,
+        {
+          'src/legacy/a.test.js': 'export {};\n',
+          'src/b.test.js': 'export {};\n',
+        },
+      );
+
+      // Act
+      const { exitCode, lines } = await overrides(fixture.root);
+
+      // Assert
+      assert.equal(exitCode, 1);
+      assert.deepEqual(
+        lines.map((line) => line.replace(/block \d+/, 'block N')),
+        [
+          `eslint.config.mjs, block N "${name}": tests/no-monkey-patch is off (preset: error) in 1 file, e.g. packages/app/src/legacy/a.test.js`,
+        ],
+      );
+    }),
+  );
+
   test('a block named generated/… that turns a preset rule off is printed as generated code and is not a finding', async () => {
     // Arrange
     await using fixture = await workspace(

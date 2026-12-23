@@ -37,7 +37,7 @@ describe('composition', () => {
 
     // Assert
     assert.ok(ruleIds(findings).includes('zukhruf/no-process-global-write'));
-    assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
+    assert.ok(ruleIds(findings).includes('tests/no-test-lifecycle-hooks'));
   });
 
   test('a project config that re-exports the root config still applies path-scoped checks', async () => {
@@ -125,7 +125,7 @@ describe('composition', () => {
     const findings = await lint(workspace.root, ['src']);
 
     // Assert
-    assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
+    assert.ok(ruleIds(findings).includes('tests/no-test-lifecycle-hooks'));
   });
 
   test('the tests config checks a file of a type-tests folder as a test file', async () => {
@@ -144,7 +144,7 @@ describe('composition', () => {
     const findings = await lint(workspace.root, ['type-tests']);
 
     // Assert
-    assert.ok(ruleIds(findings).includes('zukhruf/no-test-lifecycle-hooks'));
+    assert.ok(ruleIds(findings).includes('tests/no-test-lifecycle-hooks'));
   });
 
   test('no test helper in src/testing may write process.env, also one named as the Docker global setup that @zukhruf/nx no longer passes to --test-global-setup', async () => {
@@ -166,7 +166,7 @@ describe('composition', () => {
 
     // Assert
     const envWrites = findings.filter(
-      ({ ruleId }) => ruleId === 'zukhruf/no-process-env-write',
+      ({ ruleId }) => ruleId === 'tests/no-process-env-write',
     );
     assert.deepEqual(envWrites.map(({ file }) => file).toSorted(), [
       workspace.path('src/testing/database.ts'),

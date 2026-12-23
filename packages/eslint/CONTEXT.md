@@ -26,6 +26,10 @@ _Avoid_: File reference, line reference
 The namespace `modern-node` and the config `modern-node/recommended`. Its checks report code that a newer Node or JavaScript API can replace. A new check of this kind joins the namespace, and it does not get a name under `zukhruf/`.
 _Avoid_: Modernization preset, node-native rule
 
+**Test rules**:
+The namespace `tests`: the checks that read only test files and test support, such as `tests/no-monkey-patch`. The config `zukhruf/tests` registers the plugin and turns its rules on; there is no `tests/recommended`. A new check of this kind joins the namespace, and it does not get a name under `zukhruf/`.
+_Avoid_: Test config rules, `zukhruf/no-monkey-patch` (an old name)
+
 **shadcn**:
 The config `zukhruf/shadcn`. Its checks are on the use of `@zukhruf/shadcn`, the component kit. `@zukhruf/eslint/react` is another thing: the configs of the React community, with no check of the package.
 _Avoid_: React config, `zukhruf/react` (its old name)

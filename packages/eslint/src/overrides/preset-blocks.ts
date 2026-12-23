@@ -79,8 +79,12 @@ export class PackagePresets {
         if (isOwnPlugin(plugin)) plugins.set(key, plugin);
       }
     }
+    // Only a plugin with configs names blocks: the blocks of the plugin `tests`
+    // are zukhruf/tests, so a host block named tests/… is the host's.
     this.#namespaces = new Set(
-      [...plugins.values()].map(({ meta }) => meta.namespace),
+      [...plugins.values()]
+        .filter(({ configs }) => configs !== undefined)
+        .map(({ meta }) => meta.namespace),
     );
     for (const [key, plugin] of plugins) {
       for (const [config, value] of Object.entries(plugin.configs ?? {})) {

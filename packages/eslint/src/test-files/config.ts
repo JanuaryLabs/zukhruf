@@ -1,64 +1,24 @@
 import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT } from '../files.ts';
-import noAssertInRetryUntilReady from './no-assert-in-retry-until-ready.ts';
-import noCatchAllMswHandler from './no-catch-all-msw-handler.ts';
-import noCurrentDate from './no-current-date.ts';
-import noDirectMswServer from './no-direct-msw-server.ts';
-import noGlobalTestMock from './no-global-test-mock.ts';
-import noMonkeyPatch from './no-monkey-patch.ts';
-import noOwnModuleMock from './no-own-module-mock.ts';
-import noOwnWaitLimit from './no-own-wait-limit.ts';
-import noProcessEnvWrite from './no-process-env-write.ts';
-import noSerialTests from './no-serial-tests.ts';
-import noShortTestTimeout from './no-short-test-timeout.ts';
-import noSleepPollLoop from './no-sleep-poll-loop.ts';
-import noTabularTest from './no-tabular-test.ts';
-import noTestLifecycleHooks from './no-test-lifecycle-hooks.ts';
-import noTimerRace from './no-timer-race.ts';
 import noVitestGlobals from './no-vitest-globals.ts';
-import noWallClockBound from './no-wall-clock-bound.ts';
-import oneTestRunner from './one-test-runner.ts';
-import preferEach from './prefer-each.ts';
-
-const testFileRules = {
-  'no-test-lifecycle-hooks': noTestLifecycleHooks,
-  'no-process-env-write': noProcessEnvWrite,
-  'no-direct-msw-server': noDirectMswServer,
-  'no-catch-all-msw-handler': noCatchAllMswHandler,
-  'no-timer-race': noTimerRace,
-  'no-sleep-poll-loop': noSleepPollLoop,
-  'no-wall-clock-bound': noWallClockBound,
-  'no-short-test-timeout': noShortTestTimeout,
-  'no-own-wait-limit': noOwnWaitLimit,
-  'no-global-test-mock': noGlobalTestMock,
-  'no-monkey-patch': noMonkeyPatch,
-  'no-assert-in-retry-until-ready': noAssertInRetryUntilReady,
-  'no-own-module-mock': noOwnModuleMock,
-  'one-test-runner': oneTestRunner,
-  'prefer-each': preferEach,
-  'no-tabular-test': noTabularTest,
-  'no-serial-tests': noSerialTests,
-};
-
-const rules = {
-  ...testFileRules,
-  'no-current-date': noCurrentDate,
-  'no-vitest-globals': noVitestGlobals,
-};
+import testsPlugin from './plugin.ts';
 
 export const tests: Concept = {
   name: 'tests',
   applies: 'everywhere',
-  rules,
+  rules: { 'no-vitest-globals': noVitestGlobals },
   config: (plugins) => [
-    { name: 'zukhruf/tests/plugins', plugins },
+    {
+      name: 'zukhruf/tests/plugins',
+      plugins: { ...plugins, tests: testsPlugin },
+    },
     {
       name: 'zukhruf/tests',
       files: [...TESTS, ...TEST_SUPPORT],
       rules: {
-        ...enable(testFileRules),
+        ...enable(testsPlugin.rules, 'error', 'tests'),
         // A warning until the repos write their dates as constants (ADR 0027).
-        'zukhruf/no-current-date': 'warn',
+        'tests/no-current-date': 'warn',
       },
     },
     {

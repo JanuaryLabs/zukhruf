@@ -5,7 +5,7 @@ import { describe, test } from 'node:test';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from '../testing/run-eslint.ts';
 
-const RULE = 'zukhruf/one-test-runner';
+const RULE = 'tests/one-test-runner';
 const NODE_TEST = `import { test } from 'node:test';\ntest('x', () => {});\n`;
 const VITEST = `import { test } from 'vitest';\ntest('x', () => {});\n`;
 

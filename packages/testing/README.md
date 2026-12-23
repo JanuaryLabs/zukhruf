@@ -482,9 +482,9 @@ await waitFor(() => assert.equal(clock.countTimers(), 1), { signal: t.signal });
 
 Wait for an event when one exists; `waitFor` is for a fact that only a read shows. Precedent: vitest `vi.waitFor` and Testing Library `waitFor` also retry while the check throws, and keep its last error. They take a timeout; `waitFor` takes a signal. Node's `t.waitFor` takes no signal.
 
-A wait for an event in a test is `untilAborted(promise, t.signal)` of `@zukhruf/async`, and an operation that accepts an `AbortSignal` gets `t.signal`. A test sets no number of its own. `AbortSignal.timeout(ms)` sets one, and `zukhruf/no-own-wait-limit` of `@zukhruf/eslint` reports it in a test, as it reports `t.waitFor`. `t.signal` aborts only when the runner has a test limit, so a direct `node --test` run needs `--test-timeout=<ms>` (the nx test target sets 300000). Then a hung wait ends.
+A wait for an event in a test is `untilAborted(promise, t.signal)` of `@zukhruf/async`, and an operation that accepts an `AbortSignal` gets `t.signal`. A test sets no number of its own. `AbortSignal.timeout(ms)` sets one, and `tests/no-own-wait-limit` of `@zukhruf/eslint` reports it in a test, as it reports `t.waitFor`. `t.signal` aborts only when the runner has a test limit, so a direct `node --test` run needs `--test-timeout=<ms>` (the nx test target sets 300000). Then a hung wait ends.
 
-`retryUntilReady(fn, options)` retries `fn` until it stops throwing, every 250 ms for at most 30 seconds by default. It takes every p-retry option. It is for readiness where no test context exists, such as the wait strategy of a server that writes no ready line. A test that polls an assertion uses `waitFor(check, { signal: t.signal })`, and `zukhruf/no-assert-in-retry-until-ready` of `@zukhruf/eslint` reports a `retryUntilReady` call that polls one.
+`retryUntilReady(fn, options)` retries `fn` until it stops throwing, every 250 ms for at most 30 seconds by default. It takes every p-retry option. It is for readiness where no test context exists, such as the wait strategy of a server that writes no ready line. A test that polls an assertion uses `waitFor(check, { signal: t.signal })`, and `tests/no-assert-in-retry-until-ready` of `@zukhruf/eslint` reports a `retryUntilReady` call that polls one.
 
 ## Step a test's clock
 

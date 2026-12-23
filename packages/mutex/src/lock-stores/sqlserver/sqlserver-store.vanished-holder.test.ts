@@ -33,7 +33,7 @@ import { leaseName } from './sqlserver-store.ts';
  * after the last renewal, on the server's clock, plus one heartbeat interval
  * of the waiter (ADR 0035). The test waits for the grant until its own limit and asserts no
  * upper bound on real time, because load breaks a speed claim
- * (zukhruf/no-wall-clock-bound).
+ * (tests/no-wall-clock-bound).
  */
 
 const heartbeatInterval = 200;

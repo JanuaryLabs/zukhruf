@@ -131,8 +131,8 @@ test('an @zukhruf/nx that exports no test.json fails the rule with an error that
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
   });
   const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'zukhruf/no-short-test-timeout': 'error' },
+    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
+    rules: { 'tests/no-short-test-timeout': 'error' },
   };
 
   // Act + Assert
@@ -156,8 +156,8 @@ test('an nx.json that names @zukhruf/nx/test when @zukhruf/nx does not resolve f
     'nx.json': JSON.stringify({ plugins: ['@zukhruf/nx/test'] }),
   });
   const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'zukhruf/no-short-test-timeout': 'error' },
+    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
+    rules: { 'tests/no-short-test-timeout': 'error' },
   };
 
   // Act + Assert
@@ -279,14 +279,14 @@ test('a workspace whose nx.json has no @zukhruf/nx/test entry gets no report: it
 test('a host config that gives no-short-test-timeout a minimum is refused: the limit is a fact of nx.json', () => {
   // Arrange
   const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-short-test-timeout': rule } } },
-    rules: { 'zukhruf/no-short-test-timeout': ['error', { minimum: 300_000 }] },
+    plugins: { tests: { rules: { 'no-short-test-timeout': rule } } },
+    rules: { 'tests/no-short-test-timeout': ['error', { minimum: 300_000 }] },
   };
 
   // Act + Assert
   assert.throws(
     () => new Linter().verify(`test('x', async () => {});`, config),
-    /"zukhruf\/no-short-test-timeout":\s+Value \[\{"minimum":300000\}\] should NOT have more than 0 items/,
+    /"tests\/no-short-test-timeout":\s+Value \[\{"minimum":300000\}\] should NOT have more than 0 items/,
   );
 });
 

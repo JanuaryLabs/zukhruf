@@ -180,7 +180,7 @@ describe('timers-promises-set-immediate', () => {
   test('a value, a callback that does more, or a setImmediate or Promise that is not the global is left alone', () => {
     typescriptRuleTester().run('timers-promises-set-immediate', rule, {
       valid: [
-        // The marker of a race, which zukhruf/no-timer-race reads.
+        // The marker of a race, which tests/no-timer-race reads.
         {
           code: `await Promise.race([work, new Promise((r) => setImmediate(r, 'pending'))]);`,
         },

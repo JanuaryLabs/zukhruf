@@ -31,7 +31,7 @@ function isFileModuleMock(reference: unknown): boolean {
  * The `mock` export of node:test belongs to no test: what it patches stays
  * patched until someone calls `mock.restoreAll()`, and that call also restores
  * the mocks of every other test that runs at the same time. `t.mock` belongs to
- * the test, but only for an object the test made itself: zukhruf/no-monkey-patch
+ * the test, but only for an object the test made itself: tests/no-monkey-patch
  * refuses it on a shared object, which the tests beside it read. The import is
  * allowed only when every use of it is a
  * `mock.module(...)` statement of the program (see `isFileModuleMock`).

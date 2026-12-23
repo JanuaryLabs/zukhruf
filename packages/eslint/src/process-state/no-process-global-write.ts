@@ -12,7 +12,7 @@ const CONSOLE = `:matches(Identifier[name="console"], MemberExpression[object.na
  * passes). A test runs the code in a child process and reads its real stdout
  * or stderr, or gives the code a logger: a fake of console in the process
  * reaches every test of the file that runs beside it, which
- * `zukhruf/no-monkey-patch` judges. Reading console and calling its methods
+ * `tests/no-monkey-patch` judges. Reading console and calling its methods
  * stay allowed.
  */
 export default selectorRule({

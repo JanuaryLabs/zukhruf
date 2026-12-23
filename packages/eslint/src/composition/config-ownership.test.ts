@@ -12,6 +12,7 @@ import zukhruf from '../plugin.ts';
 import react from '../react.ts';
 import shadcnStrict from '../react/strict.ts';
 import tailwind from '../tailwind.ts';
+import tests from '../test-files/plugin.ts';
 
 // Rules whose options are one list a repo fills with its own entries. Flat
 // config keeps one options array per key, so a package that set them would be
@@ -22,8 +23,9 @@ const REPO_OWNED = [
   '@typescript-eslint/no-restricted-imports',
 ];
 
-const plugins = [zukhruf, island, manifest, hermes, modernNode];
-const namespaces = plugins.map(({ meta }) => meta.namespace);
+const presetPlugins = [zukhruf, island, manifest, hermes, modernNode];
+// `tests` has rules and no config: `zukhruf/tests` turns them on (ADR 0028).
+const plugins = [...presetPlugins, tests];
 
 function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
   return Object.entries(plugin.configs).flatMap(([name, configs]) =>
@@ -35,15 +37,17 @@ function configsOf(plugin: { configs: Record<string, Linter.Config[]> }) {
 // `@zukhruf/eslint/tailwind` turn on rules of the plugin that no config of the
 // plugin turns on, and `@zukhruf/eslint/react` turns on community rules.
 const shipped = [
-  ...plugins.flatMap(configsOf),
+  ...presetPlugins.flatMap(configsOf),
   ...react.map((config) => ({ name: 'react', config })),
   ...shadcnStrict.map((config) => ({ name: 'shadcn-strict', config })),
   ...tailwind.map((config) => ({ name: 'tailwind', config })),
 ];
 
 // ADR 0021: the check finds a preset's blocks in a host's config by a segment
-// of the block's name, between `>`, that starts with a namespace of the package.
-test('every shipped block has a name with a segment that a namespace of the package starts', () => {
+// of the block's name, between `>`, that starts with the namespace of a plugin
+// that has configs.
+test('every shipped block has a name with a segment that the namespace of a plugin with configs starts', () => {
+  const namespaces = presetPlugins.map(({ meta }) => meta.namespace);
   const offenders = shipped
     .filter(
       ({ config }) =>
@@ -91,6 +95,7 @@ test('every shipped glob starts with ** so it matches from any folder', () => {
 });
 
 test('each package rule is turned on by exactly one config', () => {
+  const namespaces = plugins.map(({ meta }) => meta.namespace);
   const owners = new Map<string, Set<string>>();
   for (const { name, config } of shipped) {
     for (const rule of Object.keys(config.rules ?? {})) {

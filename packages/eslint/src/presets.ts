@@ -8,15 +8,16 @@ export type Applies = 'everywhere' | 'by-place';
 
 /** The `meta.namespace` of each plugin of the package. */
 export type Namespace =
-  'zukhruf' | 'island' | 'manifest' | 'hermes' | 'modern-node';
+  'zukhruf' | 'tests' | 'island' | 'manifest' | 'hermes' | 'modern-node';
 
 /**
  * Where the one `recommended` preset of each plugin other than zukhruf
- * applies. Each concept of zukhruf says where its own preset applies.
+ * applies. Each concept of zukhruf says where its own preset applies, and the
+ * concept `tests` turns on the rules of the plugin `tests`, which has no preset.
  */
 export const RECOMMENDED = {
   island: 'everywhere',
   manifest: 'everywhere',
   hermes: 'by-place',
   'modern-node': 'by-place',
-} as const satisfies Record<Exclude<Namespace, 'zukhruf'>, Applies>;
+} as const satisfies Record<Exclude<Namespace, 'zukhruf' | 'tests'>, Applies>;

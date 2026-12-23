@@ -5,7 +5,7 @@ import { runsTestsWithoutTimeout } from './command-scripts.ts';
 import { commandLines, projectTargets } from './targets.ts';
 
 /**
- * A wait in a test ends on `t.signal` (`zukhruf/no-own-wait-limit`), and
+ * A wait in a test ends on `t.signal` (`tests/no-own-wait-limit`), and
  * `t.signal` aborts only at the runner's `--test-timeout`. Node's own limit is
  * Infinity, so a target that runs `node --test` without the flag lets a hung
  * wait run until the CI job limit. The test target that `@zukhruf/nx` infers

@@ -7,7 +7,7 @@ import {
 } from '../testing/reported-lines.ts';
 
 const RULE: RuleUnderTest = {
-  id: 'zukhruf/no-assert-in-retry-until-ready',
+  id: 'tests/no-assert-in-retry-until-ready',
   configs: ['zukhruf/base', 'zukhruf/tests'],
   message:
     /use waitFor\(\(\) => \{ assert… \}, \{ signal: t\.signal \}\) from @zukhruf\/testing\/async/,

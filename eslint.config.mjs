@@ -194,7 +194,7 @@ export default defineConfig(
   // error here before it is one in the preset (packages/eslint/docs/adr/0027).
   {
     files: [...TESTS, ...TEST_SUPPORT],
-    rules: { 'zukhruf/no-current-date': 'error' },
+    rules: { 'tests/no-current-date': 'error' },
   },
   // The evals of information-filtering and the benchmarks of retrieval are
   // not shipped. Like the tests, they run the package with real Collections of

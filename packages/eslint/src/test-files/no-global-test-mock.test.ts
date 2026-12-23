@@ -64,8 +64,8 @@ test('no-global-test-mock allows mock.module as a top-level statement, which liv
 test('no-global-test-mock points at a real condition or an injected dependency, and keeps t.mock to an object the test made', () => {
   // Arrange
   const config: Linter.Config = {
-    plugins: { zukhruf: { rules: { 'no-global-test-mock': rule } } },
-    rules: { 'zukhruf/no-global-test-mock': 'error' },
+    plugins: { tests: { rules: { 'no-global-test-mock': rule } } },
+    rules: { 'tests/no-global-test-mock': 'error' },
   };
 
   // Act

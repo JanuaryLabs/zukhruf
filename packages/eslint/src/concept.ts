@@ -1,6 +1,6 @@
 import type { ESLint, Linter } from 'eslint';
 
-import type { Applies } from './presets.ts';
+import type { Applies, Namespace } from './presets.ts';
 
 /** A rule of any language that a plugin can hold: JavaScript, JSON, YAML or Markdown. */
 export type RuleDefinition = NonNullable<ESLint.Plugin['rules']>[string];
@@ -15,6 +15,7 @@ export interface Concept {
   readonly name: string;
   /** Whether the config covers each file of its kind or the place a host gives it. */
   readonly applies: Applies;
+  /** The concept's rules in the `zukhruf` plugin. */
   readonly rules: Readonly<Record<string, RuleDefinition>>;
   /**
    * Builds the config. Its first object registers `plugins` with no `files`, so
@@ -23,12 +24,13 @@ export interface Concept {
   config(plugins: Readonly<Record<string, ESLint.Plugin>>): Linter.Config[];
 }
 
-/** `severity` for every rule of `rules`, under the plugin's `zukhruf/` prefix. */
+/** `severity` for every rule of `rules`, under the prefix of the plugin that holds them. */
 export function enable(
   rules: Readonly<Record<string, RuleDefinition>>,
   severity: Linter.RuleSeverity = 'error',
+  namespace: Namespace = 'zukhruf',
 ): Linter.RulesRecord {
   return Object.fromEntries(
-    Object.keys(rules).map((name) => [`zukhruf/${name}`, severity]),
+    Object.keys(rules).map((name) => [`${namespace}/${name}`, severity]),
   );
 }
