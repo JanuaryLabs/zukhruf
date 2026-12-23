@@ -14,7 +14,6 @@ import { library } from '../testing/child-process.ts';
 import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
 import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
-import { runId } from './run-records.ts';
 
 const image = 'alpine:latest';
 
@@ -119,7 +118,7 @@ test('a started container gets no memory limit, CPU quota or CPU weight from the
   });
 });
 
-test('a started container runs with the hostname, environment, labels, binds, tmpfs and IPC namespace of its body, and the run label', async () => {
+test('a started container runs with the hostname, environment, labels, binds, tmpfs and IPC namespace of its body', async () => {
   // Arrange
   const testbed = new DockerTestbed({ environment: process.env });
   await using volume = await testbed.volume();
@@ -153,13 +152,9 @@ test('a started container runs with the hostname, environment, labels, binds, tm
   );
   const inspected = await container.inspect();
   assert.equal(inspected.HostConfig?.IpcMode, 'host');
-  const labels = inspected.Config?.Labels ?? {};
-  assert.deepEqual(
-    {
-      verification: labels['dev.zukhruf.testing.verification'],
-      run: labels['dev.zukhruf.testing.run'],
-    },
-    { verification: scope, run: runId },
+  assert.equal(
+    inspected.Config?.Labels?.['dev.zukhruf.testing.verification'],
+    scope,
   );
 });
 

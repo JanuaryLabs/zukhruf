@@ -14,15 +14,17 @@ import {
   type EngineApi,
   type Environment,
   type ExecResult,
-  ImageNotFoundError,
   type OwnedContainer,
   type OwnedVolume,
 } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
+import type { DockerOwner } from '@zukhruf/docker-reaper';
 
 import { DockerDirectory } from './directory.ts';
 import { DockerHost, SSH_FLAGS, engineHost } from './host.ts';
+import { ProcessOwner } from './process-owner.ts';
 import { engineEndpoints, publishedPorts } from './published-ports.ts';
+import { pullingMissingImages } from './pull-missing-images.ts';
 import {
   LEASED_SERVER_LABEL,
   LEASE_IMAGE,
@@ -79,9 +81,10 @@ export interface DockerTestbedOptions {
  */
 export type SharedDocker = Omit<Docker, typeof Symbol.asyncDispose>;
 
-/** The engine of this process: the client, its host for SSH shells, and the address of that host where it publishes ports. */
+/** The engine of this process: the client, the owner of its containers there, its host for SSH shells, and the address of that host where it publishes ports. */
 interface Engine {
   client: Docker;
+  owner: ProcessOwner;
   host: DockerHost;
   address: string;
 }
@@ -121,6 +124,7 @@ async function connect(
   try {
     return {
       client,
+      owner: new ProcessOwner(client),
       host: new DockerHost(client.host, { environment }),
       address: (reach ?? (await engineHost(client.host, environment))).address,
     };
@@ -228,6 +232,24 @@ function canonical(value: unknown, key?: string): unknown {
   return value;
 }
 
+/** The engine of each testbed, for processOwner(): a method for it would be public. */
+const engines = new WeakMap<DockerTestbed, () => Promise<Engine>>();
+
+/**
+ * Gives the owner of this process on the engine of `testbed`, for the other
+ * areas of this package. The index does not export it. An owner can be lost,
+ * so take it again for each use.
+ */
+export async function processOwner(
+  testbed: DockerTestbed,
+  { signal }: CancelOptions = {},
+): Promise<DockerOwner> {
+  const engine = engines.get(testbed);
+  if (engine === undefined)
+    throw new TypeError('The testbed was not made by its constructor.');
+  return (await untilAborted(engine(), signal)).owner.current;
+}
+
 /**
  * A testbed of containers on the engine that `environment` selects. The
  * process's engine is connected on the first acquisition of any testbed, and
@@ -246,6 +268,7 @@ export class DockerTestbed {
 
   constructor({ environment }: DockerTestbedOptions) {
     this.#environment = environment;
+    engines.set(this, this.#engine);
   }
 
   /**
@@ -295,29 +318,24 @@ export class DockerTestbed {
     body: EngineApi.ContainerCreateRequest,
     options: { name?: string; wait?: Wait<{ container: Container }> } = {},
   ): Promise<OwnedContainer> {
-    const { wait } = options;
+    const { name, wait } = options;
     const engine = await this.#engine();
-    const container = await this.#creating(engine, () =>
-      engine.client.containers.create(this.#owned(body), options),
-    );
-    if (wait === undefined) {
-      await this.#startOrRemove(container);
-      return container;
-    }
+    const owned = await engine.owner.container(body, { name });
+    const { container, signal: lost } = owned;
     try {
-      return await this.#ready(
-        container,
-        () => this.#startOrRemove(container),
-        async (signal, exited) => {
-          await waitUntilReady(container, { container }, wait, signal, exited);
-          return container;
-        },
-        {},
-      );
+      if (wait === undefined) await container.start();
+      else
+        await this.#ready(
+          container,
+          (cancel) => container.start(cancel),
+          (signal, exited) =>
+            waitUntilReady(container, { container }, wait, signal, exited),
+          { signal: lost },
+        );
+      return container;
     } catch (error) {
-      await using removal = new AsyncDisposableStack();
-      removal.defer(() => container.remove({ force: true, v: true }));
-      throw error;
+      await using _removal = owned;
+      throw owned.failure(error);
     }
   }
 
@@ -333,7 +351,7 @@ export class DockerTestbed {
   ): Promise<DedicatedServer> {
     const engine = await untilAborted(this.#engine(), options.signal);
     const published = this.#published(
-      this.#owned(body),
+      body,
       options.internalPort,
       engine.address,
     );
@@ -348,23 +366,15 @@ export class DockerTestbed {
     earlier: ContainerExitedError | undefined,
   ): Promise<DedicatedServer> {
     const { signal } = options;
-    const cancel: CancelOptions = signal === undefined ? {} : { signal };
-    // The create takes no signal: an abort after the engine made the
-    // container would leave it. The start that follows takes it, and a
-    // failed start removes the container.
-    const container = await this.#creating(
-      engine,
-      () =>
-        engine.client.containers.create(
-          published,
-          options.name === undefined ? {} : { name: options.name },
-        ),
-      cancel,
-    );
+    const created = await engine.owner.container(published, {
+      name: options.name,
+      ...(signal !== undefined && { signal }),
+    });
+    const { container, signal: lost } = created;
     // The removal of the container, and of its published port once the
     // testbed has read it.
     const owned = new AsyncDisposableStack();
-    owned.defer(() => container.remove({ force: true, v: true }));
+    owned.use(created);
     try {
       return await this.#ready(
         container,
@@ -384,7 +394,9 @@ export class DockerTestbed {
             },
             { signal: ready, exited },
           ),
-        cancel,
+        {
+          signal: signal === undefined ? lost : AbortSignal.any([signal, lost]),
+        },
         earlier,
       );
     } catch (error) {
@@ -392,6 +404,8 @@ export class DockerTestbed {
       removal.use(owned);
       // An abort is the caller's: it gets its own reason, not the output.
       signal?.throwIfAborted();
+      // The reaper ended the container, so its exit is not the reason.
+      if (lost.aborted) throw created.failure(error);
       const output = await container.logs().then(
         (logs) => logs.output,
         (reading: unknown) => {
@@ -501,10 +515,21 @@ export class DockerTestbed {
     options?: { name?: string },
   ): Promise<ExecResult> {
     const engine = await this.#engine();
-    const owned = this.#owned(body);
-    return this.#creating(engine, () =>
-      engine.client.containers.run(owned, options),
-    );
+    await using owned = await engine.owner.container(body, options);
+    const { container, signal: lost } = owned;
+    // The engine never ends the attach of a start that it refuses.
+    const attachment = new AbortController();
+    try {
+      const attached = await container.attach({
+        signal: AbortSignal.any([attachment.signal, lost]),
+      });
+      await container.start();
+      return await attached.collect();
+    } catch (error) {
+      throw owned.failure(error);
+    } finally {
+      attachment.abort();
+    }
   }
 
   /**
@@ -562,7 +587,7 @@ export class DockerTestbed {
 
   /**
    * Runs `create` after this process holds the reaper of its run, and pulls
-   * a missing image before a second try, as `docker run` does.
+   * what is missing.
    */
   async #creating<T>(
     engine: Engine,
@@ -570,13 +595,7 @@ export class DockerTestbed {
     cancel: CancelOptions = {},
   ): Promise<T> {
     await this.#reaper(engine, cancel.signal);
-    try {
-      return await create();
-    } catch (error) {
-      if (!(error instanceof ImageNotFoundError)) throw error;
-      await engine.client.images.pull(error.image, cancel);
-      return await create();
-    }
+    return pullingMissingImages(engine.client, create, cancel);
   }
 
   /**
@@ -687,13 +706,6 @@ export class DockerTestbed {
   /** The run's labels. */
   #defaults(): Defaults {
     return { Labels: { [TEST_RUN_LABEL]: runId } };
-  }
-
-  /** The body of a container this process owns: the run's labels win. */
-  #owned(
-    body: EngineApi.ContainerCreateRequest,
-  ): EngineApi.ContainerCreateRequest {
-    return { ...body, Labels: { ...body.Labels, ...this.#defaults().Labels } };
   }
 
   /** Publishes `internalPort` on `address` of the engine's host only (ADR 0049). */

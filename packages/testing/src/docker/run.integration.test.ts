@@ -97,7 +97,7 @@ interface SmallState {
   pid: number;
 }
 
-/** A test file of a run that starts one container, records it, then runs `ending`. */
+/** A test file of a run that holds its reaper, starts one container, records it, then runs `ending`. */
 const smallWorkerSource = (statePath: string, ending: string) => `
   import { test } from 'node:test';
   import { writeFile } from 'node:fs/promises';
@@ -106,6 +106,7 @@ const smallWorkerSource = (statePath: string, ending: string) => `
   import { runId } from ${runModule};
   test('one container', { timeout: 150000 }, async () => {
     const docker = new DockerTestbed({ environment: process.env });
+    await docker.defaults();
     const container = await docker.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
     await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, run: runId, pid: process.pid }));
     ${ending}
@@ -897,9 +898,12 @@ describe('the run of a test process', () => {
       import { runId } from ${runModule};
       test('a slow create', { timeout: 150000 }, async () => {
         const testbed = new DockerTestbed({ environment: process.env });
-        const early = await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
+        const { Labels } = await testbed.defaults();
+        const { containers } = await testbed.client();
+        const early = await containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels });
+        await early.start();
         await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, pid: process.pid, early: early.id }));
-        await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: { 'dev.zukhruf.testing.probe': ${JSON.stringify(late)} } });
+        await containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: { ...Labels, 'dev.zukhruf.testing.probe': ${JSON.stringify(late)} } });
       });
     `,
       );

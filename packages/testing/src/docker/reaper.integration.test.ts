@@ -3878,9 +3878,7 @@ group('a test process is a run of its own', () => {
           )?.remove({ force: true });
         });
         const ofRun = { label: [`${RUN_LABEL}=${made.run}`] };
-        const containersOfRun = (
-          await docker.containers.list({ all: true, filters: ofRun })
-        ).map(({ Id }) => Id);
+        const servedWhileItLives = await exists(made.dedicated);
         const volumesOfRun = (
           await docker.volumes.list({ filters: ofRun })
         ).map(({ Name }) => Name);
@@ -3897,7 +3895,7 @@ group('a test process is a run of its own', () => {
           assert.equal((await maker.child.ended).exitCode, 0);
         }
 
-        assert.ok(containersOfRun.includes(made.dedicated));
+        assert.equal(servedWhileItLives, true);
         assert.ok(volumesOfRun.includes(made.volume));
         assert.equal(reapersWhileItLives.length, 1);
         assert.equal(madeOnHost, true);

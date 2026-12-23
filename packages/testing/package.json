@@ -156,6 +156,7 @@
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/docker": "^0.8.70",
     "@zukhruf/docker-lease": "^0.8.70",
+    "@zukhruf/docker-reaper": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70",
