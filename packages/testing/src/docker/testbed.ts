@@ -20,7 +20,7 @@ import {
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
 
-import { DockerDirectory } from './directory.ts';
+import { type DockerDirectory, createDirectory } from './directory.ts';
 import { DockerHost, SSH_FLAGS, engineHost } from './host.ts';
 import { ProcessOwner } from './process-owner.ts';
 import { engineEndpoints, publishedPorts } from './published-ports.ts';
@@ -291,11 +291,16 @@ export class DockerTestbed {
     return (await untilAborted(this.#engine(), signal)).client;
   }
 
-  /** A fixture directory on the engine's host. The reaper of its run removes it if this process dies first. */
+  /** A fixture directory on the engine's host. When this process ends first, the reaper of its owner removes it. */
   async directory(): Promise<DockerDirectory> {
     const engine = await this.#engine();
-    await this.#reaper(engine);
-    return DockerDirectory.create(engine.host, runId);
+    return createDirectory(engine.host, (path) =>
+      pullingMissingImages(
+        engine.client,
+        () => engine.owner.current.folder(path),
+        {},
+      ),
+    );
   }
 
   /** Creates a named volume. The reaper of its run removes it if this process dies first. */

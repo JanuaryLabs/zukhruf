@@ -33,11 +33,9 @@ export class DedicatedServer implements ServiceContainer, AsyncDisposable {
 
 // @public
 export class DockerDirectory implements AsyncDisposable {
-    // (undocumented)
     [Symbol.asyncDispose](): Promise<void>;
     // (undocumented)
     chmod(name: string, mode: number): Promise<void>;
-    static create(host: DockerHost, runId: string): Promise<DockerDirectory>;
     // Warning: (ae-forgotten-export) The symbol "DockerHost" needs to be exported by the entry point index.d.ts
     //
     // (undocumented)

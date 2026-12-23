@@ -206,11 +206,12 @@ test(
     // Arrange
     await using host = await sshEngineHost();
 
-    // Act
+    // Act: each directory goes with its disposal, before the program is killed,
+    // so that no reaper deletes a folder on the engine of this machine.
     await using _program = await nodeProgram(
       `
         await Promise.all([1, 2, 3].map(async () => {
-          const directory = await new DockerTestbed({ environment: process.env }).directory();
+          await using directory = await new DockerTestbed({ environment: process.env }).directory();
           await directory.writeFile('file.txt', 'written');
         }));
       `,

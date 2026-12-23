@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type TestContext, describe } from 'node:test';
 
+import { untilAborted } from '@zukhruf/async';
 import { ContainerNotRunningError } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -11,7 +13,9 @@ import { Command, type Completed } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
 import { childEnvironment } from '../testing/child-process.ts';
+import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
+import { EngineProxy } from '../testing/engine-proxy.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import type { Database } from './database.ts';
 import { Mariadb } from './mariadb.ts';
@@ -19,27 +23,11 @@ import { Mysql } from './mysql.ts';
 import { Postgres } from './postgres.ts';
 import { SqlServer } from './sqlserver.ts';
 
-const DATABASE_LABEL = 'dev.zukhruf.testing.database';
-
-const LOGIN_LABEL = 'dev.zukhruf.testing.login';
-
-const LOGIN_DATABASE_LABEL = 'dev.zukhruf.testing.login.database';
-
-/** The records of the database `database` on the engine. */
-const recordsOf = async (database: string): Promise<string[]> =>
-  (
-    await docker.volumes.list({
-      filters: { label: [`${DATABASE_LABEL}=${database}`] },
-    })
-  ).map(({ Name }) => Name);
-
-/** The records of the login `user` on the engine. */
-const loginRecordsOf = async (user: string): Promise<string[]> =>
-  (
-    await docker.volumes.list({
-      filters: { label: [`${LOGIN_LABEL}=${user}`] },
-    })
-  ).map(({ Name }) => Name);
+/** The labels of each record on the engine that names `name`, a database, a login or the id of a server. */
+const recordsOf = async (name: string): Promise<string[]> =>
+  (await docker.volumes.list())
+    .map(({ Labels }) => JSON.stringify(Labels))
+    .filter((labels) => labels.includes(name));
 
 /** The logins on the server of `handle` whose name is LIKE `like`. */
 async function loginsOn(handle: Database, like: string): Promise<number> {
@@ -175,9 +163,12 @@ const workerSource = (
 `;
 
 /** Runs `file` with `node --test`, and gives its end and output. */
-function runFile(file: string): Promise<Completed> {
+function runFile(
+  file: string,
+  environment: Record<string, string | undefined> = {},
+): Promise<Completed> {
   return new Command(process.execPath, ['--test', file], {
-    env: childEnvironment(),
+    env: { ...childEnvironment(), ...environment },
     clock: globalThis,
   }).run();
 }
@@ -239,14 +230,80 @@ describe('the databases of a run', () => {
 
   void test.each(kinds, (kind) =>
     test(
-      `a disposal drops its database and removes its record (${kind.name})`,
+      `a process killed after the record of its database and before the create leaves neither (${kind.name})`,
+      { skip: proxyless, timeout: 600_000 },
+      async (t) => {
+        await using directory = await new TemporaryFiles().directory(
+          'zukhruf-testing-database-cleanup-',
+        );
+        const scope = randomUUID();
+        try {
+          await using own = await kind.create(process.env, scope);
+          await using proxy = await EngineProxy.start(engine);
+          const recorded = Promise.withResolvers<string>();
+          // The engine makes the record, and its process never gets the answer, so it cannot create the database.
+          proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
+            if (!body.includes('DROP DATABASE')) return;
+            const record = await docker.volumes.create(JSON.parse(body));
+            recorded.resolve(record.name);
+            if (!left.aborted) await once(left, 'abort');
+            throw new Error('The process that asked for the record is gone.');
+          });
+          const pidPath = join(directory.path, 'pid');
+          const file = join(directory.path, 'worker.test.ts');
+          await writeFile(
+            file,
+            `import { writeFileSync } from 'node:fs';
+  writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));
+  ${workerSource(kind, scope, join(directory.path, 'state.json'), '')}`,
+          );
+          const run = runFile(file, {
+            DOCKER_CONTEXT: undefined,
+            DOCKER_HOST: proxy.host,
+          });
+          const record = await untilAborted(
+            Promise.race([
+              recorded.promise,
+              run.then(({ output }) => {
+                throw new Error(`The process ended first:\n${output}`);
+              }),
+            ]),
+            t.signal,
+          );
+          const [labels = ''] = (await docker.volumes.list())
+            .filter(({ Name }) => Name === record)
+            .map(({ Labels }) => JSON.stringify(Labels));
+          const [database] = /test_[0-9a-f]+/.exec(labels) ?? [];
+          assert.ok(database, labels);
+          assert.ok(labels.includes(own.containerId), labels);
+
+          process.kill(Number(await readFile(pidPath, 'utf8')), 'SIGKILL');
+
+          const { output } = await run;
+          await waitFor(
+            async () => assert.deepEqual(await recordsOf(database), [], output),
+            { signal: t.signal, interval: 200 },
+          );
+          assert.equal(await kind.exists(own, database), false);
+        } finally {
+          await removeScope(scope);
+        }
+      },
+    ),
+  );
+
+  void test.each(kinds, (kind) =>
+    test(
+      `a disposal drops its database and removes its record, which holds no password (${kind.name})`,
       { timeout: 300_000 },
       async () => {
         const scope = randomUUID();
         try {
           await using own = await kind.create(process.env, scope);
           const handle = await kind.create(process.env, scope);
-          assert.equal((await recordsOf(handle.database)).length, 1);
+          const records = await recordsOf(handle.database);
+          assert.equal(records.length, 1);
+          assert.ok(!records.join('').includes(handle.password));
 
           await handle[Symbol.asyncDispose]();
 
@@ -289,7 +346,7 @@ describe('the databases of a run', () => {
         assert.notEqual(run.exitCode, 0, run.output);
         const { database } = await readState(t, statePath);
         const user = await readFile(loginPath, 'utf8');
-        // The reaper drops the run's logins before its databases, so a dropped database says that its pass is over.
+        // The reaper drops the login before its database, so a dropped database says that the login is gone.
         await waitFor(
           async () =>
             assert.equal(
@@ -300,7 +357,10 @@ describe('the databases of a run', () => {
           { signal: t.signal, interval: 200 },
         );
         assert.equal(await loginsOn(own, user), 0, run.output);
-        assert.deepEqual(await loginRecordsOf(user), [], run.output);
+        await waitFor(
+          async () => assert.deepEqual(await recordsOf(user), [], run.output),
+          { signal: t.signal, interval: 200 },
+        );
       } finally {
         await removeScope(scope);
       }
@@ -308,7 +368,7 @@ describe('the databases of a run', () => {
   );
 
   test(
-    'a disposal of a SQL Server login drops it and removes its record',
+    'a disposal of a SQL Server login drops it and removes its record, which holds no password',
     { timeout: 300_000 },
     async () => {
       const scope = randomUUID();
@@ -319,11 +379,14 @@ describe('the databases of a run', () => {
           labels: labels(scope),
         }).database();
         const login = await handle.login();
-        assert.equal((await loginRecordsOf(login.user)).length, 1);
+        const records = await recordsOf(login.user);
+        assert.equal(records.length, 1);
+        assert.ok(!records.join('').includes(login.password));
+        assert.ok(!records.join('').includes(handle.password));
 
         await login[Symbol.asyncDispose]();
 
-        assert.deepEqual(await loginRecordsOf(login.user), []);
+        assert.deepEqual(await recordsOf(login.user), []);
         assert.equal(await loginsOn(own, login.user), 0);
       } finally {
         await removeScope(scope);
@@ -347,11 +410,31 @@ describe('the databases of a run', () => {
 
         await assert.rejects(handle.login(), /Database .* does not exist/);
 
-        const records = await docker.volumes.list({
-          filters: { label: [`${LOGIN_DATABASE_LABEL}=${handle.database}`] },
-        });
-        assert.deepEqual(records, []);
+        assert.deepEqual(await recordsOf(handle.database), []);
         assert.equal(await loginsOn(own, 'zukhruf[_]login[_]%'), 0);
+      } finally {
+        await removeScope(scope);
+      }
+    },
+  );
+
+  test(
+    'a disposal drops a Postgres database whose server has a user of its own',
+    { timeout: 300_000 },
+    async () => {
+      const scope = randomUUID();
+      const server = new Postgres({
+        environment: process.env,
+        user: 'owner',
+        labels: labels(scope),
+      });
+      try {
+        await using own = await server.database();
+        const handle = await server.database();
+
+        await handle[Symbol.asyncDispose]();
+
+        assert.equal(await postgres.exists(own, handle.database), false);
       } finally {
         await removeScope(scope);
       }

@@ -12,7 +12,7 @@ import {
  * is the error.
  */
 export async function pullingMissingImages<T>(
-  { images }: Docker,
+  { images }: Pick<Docker, 'images'>,
   create: () => Promise<T>,
   cancel: CancelOptions,
 ): Promise<T> {

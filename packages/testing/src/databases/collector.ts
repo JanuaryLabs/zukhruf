@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import {
   type Container,
@@ -13,27 +13,34 @@ export const KIND_LABEL = 'dev.zukhruf.testing.kind';
 
 export type Kind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
 
-const hex = (runId: string): string => runId.replaceAll('-', '');
+/** The name of a database that `database()` creates. */
+export const databaseName = (): string =>
+  `test_${randomUUID().replaceAll('-', '')}`;
 
-/**
- * The name of a database that `database()` creates. The name holds the run's
- * id, its owner reference (ADR 0011).
- */
-export const databaseName = (id: string): string =>
-  `test_${hex(id)}_${randomBytes(8).toHex()}`;
+/** The command that runs `script` with `sh` in the server's container, where `$1` is the SQL. */
+export const inServer =
+  (script: string) =>
+  (sql: string): string[] => ['sh', '-c', script, 'sh', sql];
 
 /**
  * The databases of one server kind, through the client in the server's
- * image. Disposal and the reaper (ADR 0020) both run its command and SQL.
+ * image.
  */
 export interface Collector {
   readonly kind: Kind;
-  /** The variable of the server's `Config.Env` that holds the client's credential, and the credential without it. */
-  readonly credential: { variable: string; fallback?: string };
-  /** The command in the server's container that runs `sql` with `credential`, and prints one value of each row a line. */
-  command(credential: string, sql: string): string[];
+  /**
+   * The command in the server's container that runs `sql`, and fails when the
+   * SQL does. It reads the credential from the environment of the container,
+   * so an undo step, which everybody who can use the engine can read, holds
+   * none.
+   */
+  execute(sql: string): string[];
   /** The SQL that drops the database `name` if it exists. */
   drop(name: string): string;
+  /** For the records of older versions, which the reaper in reaper.ts still drops: the variable of the server's `Config.Env` that holds the client's credential, and the credential without it. */
+  readonly credential: { variable: string; fallback?: string };
+  /** For the same records: the command that runs `sql` with `credential`. */
+  command(credential: string, sql: string): string[];
 }
 
 /** The states of a server that took its databases with it: a shared server runs with AutoRemove. */
@@ -51,14 +58,10 @@ export const ENDED: ReadonlySet<string> = new Set([
 export async function dropDatabase(
   collector: Collector,
   container: Container,
-  credential: string,
   name: string,
 ): Promise<void> {
   try {
-    await succeeded(
-      container,
-      collector.command(credential, collector.drop(name)),
-    );
+    await succeeded(container, collector.execute(collector.drop(name)));
   } catch (error) {
     if (error instanceof ContainerNotFoundError) return;
     if (error instanceof ContainerNotRunningError && ENDED.has(error.state))

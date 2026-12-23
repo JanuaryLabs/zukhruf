@@ -11,11 +11,7 @@ import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { untilAborted } from '@zukhruf/async';
-import {
-  BindSourceNotFoundError,
-  type Container,
-  Docker,
-} from '@zukhruf/docker';
+import { type Container, Docker } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -52,7 +48,6 @@ const client = JSON.stringify(import.meta.resolve('@zukhruf/docker'));
 interface State {
   id: string;
   general: string;
-  path: string;
   volume: string;
   /** Of the server, which runs with --rm. */
   anonymousVolumes: string[];
@@ -78,13 +73,11 @@ const workerSource = (statePath: string, ending: string, timeout: number) => `
     const docker = new DockerTestbed({ environment: process.env });
     const { container } = await docker.serve({ Image: 'postgres:18-alpine', Env: ['POSTGRES_PASSWORD=test'] }, { internalPort: 5432 });
     const general = await docker.start({ Image: 'postgres:18-alpine', Cmd: ['sleep', '600'] });
-    const fixture = await docker.directory();
-    await fixture.writeFile('sentinel.txt', 'owned');
     const volume = await docker.volume();
     const anonymous = async (handle) => (await handle.inspect()).Mounts.filter(mount => mount.Type === 'volume').map(mount => mount.Name);
     const anonymousVolumes = await anonymous(container);
     const generalVolumes = await anonymous(general);
-    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, general: general.id, path: fixture.path, volume: volume.name, anonymousVolumes, generalVolumes, run: runId, pid: process.pid }));
+    await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, general: general.id, volume: volume.name, anonymousVolumes, generalVolumes, run: runId, pid: process.pid }));
     ${ending}
   });
 `;
@@ -665,7 +658,7 @@ async function killedSweep(
   return lease;
 }
 
-test('a test file whose tests use several testbeds, a host directory and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {
+test('a test file whose tests use several testbeds and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {
   // Arrange: each testbed and fixture connects its own Docker client, and on
   // an ssh:// engine each of them and the testbed's host share one SSH
   // connection of the process (@zukhruf/ssh share()).
@@ -685,11 +678,10 @@ test('a test file whose tests use several testbeds, a host directory and a datab
     test('several testbeds', { timeout: 280000 }, async () => {
       const first = new DockerTestbed({ environment: process.env });
       const second = new DockerTestbed({ environment: process.env });
-      const fixture = await first.directory();
-      await fixture.writeFile('note.txt', 'owned');
+      await first.volume();
       const container = await second.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
       await using database = await new Postgres({ environment: process.env }).database();
-      await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, container: container.id, path: fixture.path, database: database.database }));
+      await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, container: container.id, database: database.database }));
     });
   `,
   );
@@ -844,20 +836,6 @@ describe('the run of a test process', () => {
                 false,
                 `the run left volume ${name}: ${run.output()}`,
               );
-            // The reaper removes the directory after its first pass. Docker
-            // validates the remote path. This probe never creates the source.
-            await assert.rejects(
-              docker.containers.run({
-                Image: 'alpine:latest',
-                Cmd: ['true'],
-                HostConfig: {
-                  Mounts: [
-                    { Type: 'bind', Source: ended.path, Target: '/fixture' },
-                  ],
-                },
-              }),
-              BindSourceNotFoundError,
-            );
           });
           assert.equal(await running(sentinel.id), true);
           assert.equal(await volumeExists(sentinelVolume.name), true);

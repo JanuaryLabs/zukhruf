@@ -9,9 +9,7 @@ import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/wait-for.ts';
 import { DockerTestbed } from '../docker/index.ts';
-import { TEST_RUN_LABEL, runId } from '../docker/run-records.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
-import { DATABASE_LABEL, DATABASE_SERVER_LABEL } from './database-record.ts';
 import {
   Postgres,
   type PostgresDatabase,
@@ -519,28 +517,18 @@ test('another key runs another build, and the same key on a new Postgres instanc
   assert.equal(builds, 2);
 });
 
-test('a clone has a database record of the run, which the reaper reads after a crash, and neither its build nor its first clone leaves a record', async () => {
-  // Arrange: on a server of its own, the records of the run there are this test's.
-  const run = runId;
+test('a clone has a record, by which it goes when its process is killed, and neither its build nor its first clone leaves a record', async () => {
+  // Arrange: on a server of its own, the records that name the server are this test's.
   const records = async (server: string) =>
-    (
-      await (
-        await docker.client()
-      ).volumes.list({
-        filters: {
-          label: [
-            `${DATABASE_SERVER_LABEL}=${server}`,
-            `${TEST_RUN_LABEL}=${run}`,
-          ],
-        },
-      })
-    ).map(({ Labels }) => Labels?.[DATABASE_LABEL]);
+    (await (await docker.client()).volumes.list())
+      .map(({ Labels }) => JSON.stringify(Labels))
+      .filter((labels) => labels.includes(server));
   const scope = randomUUID();
   const server = scoped(scope);
   try {
     let name: string;
     let containerId: string;
-    let held: (string | undefined)[];
+    let held: string[];
     {
       // Act: the first clone fails, the template is built, and the next clone is recorded; the end of the scope disposes it.
       await using clone = await server
@@ -556,7 +544,8 @@ test('a clone has a database record of the run, which the reaper reads after a c
     }
 
     // Assert
-    assert.deepEqual(held, [name]);
+    assert.equal(held.length, 1);
+    assert.ok(held[0]?.includes(name), held[0]);
     assert.deepEqual(await records(containerId), []);
   } finally {
     await removeScope(scope);

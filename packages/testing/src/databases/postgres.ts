@@ -6,7 +6,6 @@ import pg from 'pg';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
-import { runId } from '../docker/run-records.ts';
 import {
   type ServiceContainer,
   type SharedServer,
@@ -15,7 +14,6 @@ import {
 import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL, dropDatabase } from './collector.ts';
-import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
 import { dataMebibytes, engineShare } from './engine-share.ts';
 import { type OwnedPool, OwnedPools, disposablePool } from './owned-pools.ts';
@@ -29,6 +27,7 @@ import {
   publishTemplate,
   templateName,
 } from './postgres-template.ts';
+import { createSharedDatabase } from './shared-database.ts';
 import { succeeded } from './succeeded.ts';
 
 export type { Database, DatabaseOptions } from './database.ts';
@@ -272,11 +271,9 @@ export class Postgres {
     );
     const database = await createSharedDatabase(
       this.#docker,
-      runId,
       postgres,
       container.container,
-      (name) =>
-        dropDatabase(postgres, container.container, this.#options.user, name),
+      (name) => dropDatabase(postgres, container.container, name),
       (name) => this.#sql(container, `CREATE DATABASE ${name}`, cancel),
       cancel,
     );
@@ -323,11 +320,9 @@ export class Postgres {
   ): Promise<PostgresDatabase> {
     const database = await createSharedDatabase(
       this.#docker,
-      runId,
       postgres,
       container.container,
-      (name) =>
-        dropDatabase(postgres, container.container, this.#options.user, name),
+      (name) => dropDatabase(postgres, container.container, name),
       (name) =>
         this.#session(
           container,
@@ -353,16 +348,9 @@ export class Postgres {
         if (await databaseExists(session, template)) return;
         const database = await createSharedDatabase(
           this.#docker,
-          runId,
           postgres,
           container.container,
-          (name) =>
-            dropDatabase(
-              postgres,
-              container.container,
-              this.#options.user,
-              name,
-            ),
+          (name) => dropDatabase(postgres, container.container, name),
           (name) => session.query(`CREATE DATABASE "${name}"`),
           cancel,
         );

@@ -14,7 +14,6 @@ import {
 } from '@zukhruf/docker';
 
 import { retryUntilReady } from '../async/retry-until-ready.ts';
-import { runId } from '../docker/run-records.ts';
 import type { ServiceContainer } from '../docker/service-container.ts';
 import {
   DockerTestbed,
@@ -23,12 +22,12 @@ import {
 } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { ENDED, KIND_LABEL } from './collector.ts';
+import type { Database, DatabaseOptions } from './database.ts';
+import { dataMebibytes, engineShare } from './engine-share.ts';
 import {
   createRecordedLogin,
   createSharedDatabase,
-} from './database-record.ts';
-import type { Database, DatabaseOptions } from './database.ts';
-import { dataMebibytes, engineShare } from './engine-share.ts';
+} from './shared-database.ts';
 import {
   type SqlServerServer,
   connectionString,
@@ -243,9 +242,9 @@ const LOGIN_PREFIX = 'zukhruf_login_';
 
 /**
  * Creates the login `user` with `create`, and gives its disposal, which
- * drops it with `drop`: a login of a shared server records itself first,
- * so the reaper of the run drops it when the process dies before the
- * disposal (ADR 0032); a login of a dedicated server goes with its server.
+ * drops it with `drop`: a login of a shared server records its undo step
+ * first, which drops it when the process dies before the disposal; a login of
+ * a dedicated server goes with its server.
  */
 type LoginOwner = (
   user: string,
@@ -254,7 +253,7 @@ type LoginOwner = (
   cancel: CancelOptions,
 ) => Promise<AsyncDisposable>;
 
-/** The owner of a login of a dedicated server: the reaper of the run removes the server, and the login with it. */
+/** The owner of a login of a dedicated server, which takes the login with it. */
 const dedicatedLogin: LoginOwner = async (_user, drop, create) => {
   await create();
   return { [Symbol.asyncDispose]: drop };
@@ -332,7 +331,7 @@ function firstError(error: unknown): unknown {
  * SQL Server test configuration: one image on every engine, SQL Server 2025
  * CU11 by digest with Full-Text Search, run as Express (ADR 0051). It is
  * emulated on arm64: Microsoft builds it only for amd64. It holds the
- * `sqlcmd` that the reaper's exec needs.
+ * `sqlcmd` that the undo steps need.
  */
 export class SqlServer {
   readonly #docker: DockerTestbed;
@@ -389,7 +388,6 @@ export class SqlServer {
     try {
       database = await createSharedDatabase(
         this.#docker,
-        runId,
         sqlserver,
         container.container,
         (name) => this.#dispose(container, sqlserver.drop(name)),
@@ -739,8 +737,8 @@ SELECT @made AS made;`,
    * a database, which ends the sessions in it first, or of a login. A server
    * that is gone or stopped took its databases and its logins with it, so
    * that disposal resolves; a paused server still holds them, so that
-   * disposal rejects (ADR 0032). Only the reaper of a dead process drops with
-   * `sqlcmd` in the server (ADR 0020 item 8).
+   * disposal rejects (ADR 0032). Only the undo step of a dead process drops
+   * with `sqlcmd` in the server (ADR 0020 item 8).
    */
   async #dispose(
     container: ServiceContainer,

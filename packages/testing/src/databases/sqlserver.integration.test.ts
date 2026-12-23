@@ -221,11 +221,9 @@ test('the disposal of a SQL Server database whose shared server the engine remov
 
     // Assert
     assert.deepEqual(
-      await client.volumes.list({
-        filters: {
-          label: [`dev.zukhruf.testing.database=${database.database}`],
-        },
-      }),
+      (await client.volumes.list()).filter(({ Labels }) =>
+        JSON.stringify(Labels).includes(database.database),
+      ),
       [],
     );
   } finally {

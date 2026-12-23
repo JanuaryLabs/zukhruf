@@ -1,4 +1,4 @@
-import type { Collector, Kind } from './collector.ts';
+import { type Collector, type Kind, inServer } from './collector.ts';
 
 /** The image creates only root, from the root password in its environment. */
 export const user = 'root';
@@ -17,6 +17,9 @@ function mysqlFamily(
   return {
     kind,
     client,
+    execute: inServer(
+      `exec ${client} -u${user} -p"$${passwordVariable}" --batch --skip-column-names --execute "$1"`,
+    ),
     credential: { variable: passwordVariable },
     command: (password, sql) => [
       client,

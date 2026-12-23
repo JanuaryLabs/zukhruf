@@ -1,4 +1,4 @@
-import type { Collector } from './collector.ts';
+import { type Collector, inServer } from './collector.ts';
 
 export interface SqlServerServer {
   host: string;
@@ -15,6 +15,9 @@ export const connectionString = (
 /** Runs `sqlcmd` of the `mssql/server` image in the server's container (ADR 0020, item 8). */
 export const sqlserver: Collector = {
   kind: 'sqlserver',
+  execute: inServer(
+    'exec /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -b -h -1 -W -Q "SET NOCOUNT ON; $1"',
+  ),
   credential: { variable: 'MSSQL_SA_PASSWORD' },
   command: (password, sql) => [
     '/opt/mssql-tools18/bin/sqlcmd',
@@ -44,7 +47,7 @@ export const sqlserver: Collector = {
  * ended before its KILL fails the KILL with 6106. A database that was
  * dropped first took the user with it. A login that is gone needs no drop,
  * so a second disposal does nothing (ADR 0054). The disposal of a login and
- * the reaper of its run (ADR 0032) both run it.
+ * its undo step both run it.
  */
 export const dropLogin = (user: string, database: string): string =>
   `IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'${user}') RETURN;

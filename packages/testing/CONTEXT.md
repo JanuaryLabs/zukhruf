@@ -32,7 +32,7 @@ The Docker daemon that the environment selects as the Docker CLI selects it, loc
 _Avoid_: Host, daemon (for the selection)
 
 **Testbed**:
-The engine that the environment selects, as one test process uses it. A `DockerTestbed` acquires containers, volumes and directories on it. It marks a container with the owner of the process, and a volume or a directory with the run.
+The engine that the environment selects, as one test process uses it. A `DockerTestbed` acquires containers, volumes and directories on it. It marks a container with the owner of the process, and a volume with the run.
 _Avoid_: Fixtures (a fixture is what the testbed acquires)
 
 **Container**:
@@ -58,16 +58,16 @@ _Avoid_: Key, ID (for the hash)
 The empty databases that a shared SQL Server makes ahead, one after another under its create lock, named `zukhruf_stock_<uuid>`. `database()` takes the oldest by a rename to the test's name; a process that loses the race gets 911, 1205 or 5030 (another session is in the database) and tries the next, and an empty stock falls back to CREATE (ADR 0052).
 _Avoid_: Pool (a pool here is a client's connections), cache
 
-**Database record**:
-A volume of a run, `zukhruf-testing-database-<name>`, that names one database of a shared server: its name, the id of its server and its kind, in labels. `database()` writes it before it creates the database (on SQL Server, at the take of a stock database, under its final name), and the disposal removes it after the drop. The reaper of the run drops each recorded database that a test process left, and visits no other shared server; any reaper's expiry pass removes a record, of any run, whose server the engine no longer has (ADR 0032, #7801). A login of a database of `database()` has a record of its own, `zukhruf-testing-login-<name>`, with its own labels: the name of the login, the id of its server and the database of its user; the reaper of the run drops the login before the run's databases (ADR 0054, #7869).
-_Avoid_: Database lease, marker
+**Database step**:
+The undo step that drops one database, or one login, of a shared server when the process that created it ended first (ADR 0060). `database()` and `login()` record it on the engine before they create, and the disposal ends it after its own drop. The reaper of the process runs it in the container of the server.
+_Avoid_: Database record, database lease, marker
 
 **Template database**:
 A database of a shared Postgres server that `template({ key, build })` builds once for each server and key, and that each `database()` of the template copies with `CREATE DATABASE … TEMPLATE`, as [Postgres names it](https://www.postgresql.org/docs/18/manage-ag-templatedbs.html). Its name is `zukhruf_template_` and a hash of the key, the image and the user. It is marked `IS_TEMPLATE` and takes no connection (ADR 0038).
 _Avoid_: Snapshot (the word of Testcontainers for a copy that replaces one database), golden database, seed database
 
 **Clone**:
-A database that `database()` of a template creates as a copy of the template database, with `STRATEGY FILE_COPY`. It is a database of the run like the others: a database record names it, and the disposal drops it (ADR 0038).
+A database that `database()` of a template creates as a copy of the template database, with `STRATEGY FILE_COPY`. It has an owner like the others: a database step names it, and the disposal drops it (ADR 0038, ADR 0060).
 _Avoid_: Copy, instance (the word of pgtestdb)
 
 **Login**:
@@ -111,11 +111,11 @@ An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image 
 _Avoid_: ARM mode, slow mode
 
 **Run**:
-The owner of what a test process creates on an engine, but for the containers of `start()`, `serve()` and `run()`, which belong to its `DockerOwner` (ADR 0060): it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
+The owner of what a test process creates on an engine, but for its containers, folders, databases and logins, which belong to its `DockerOwner` (ADR 0060): it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
 _Avoid_: Session, scope
 
 **Reaper**:
-A container of one run on one engine (ADR 0020). The `DockerOwner` of a process has another one, of `@zukhruf/docker-reaper` (ADR 0060). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the run's containers, drops the logins and then the databases that the run recorded (database records), removes the run's other volumes and its host directories, checks again a few times, removes the expired shared servers, then each database or login record, of any run, whose server the engine no longer has, then the expired stopped reapers, and exits.
+A container of one run on one engine (ADR 0020). The `DockerOwner` of a process has another one, of `@zukhruf/docker-reaper` (ADR 0060). It mounts a socket of the engine's host, and lets a holder in only after it finds itself through that socket. Each test process of the run holds it with one `cat` exec, and takes the hold again at once when it ends while the process lives. About 2 s after the last holder ended, it closes, so a later holder holds the next reaper of the run, and it removes the containers and volumes with the run's label, checks again a few times, removes the expired shared servers, then the expired stopped reapers, and exits. It also removes the databases, logins and folders that older versions of this package recorded.
 _Avoid_: Ryuk, janitor
 
 **Kept reaper**:

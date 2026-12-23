@@ -15,7 +15,6 @@ import { createClock } from '@sinonjs/fake-timers';
 
 import { untilAborted } from '@zukhruf/async';
 import {
-  BindSourceNotFoundError,
   type Container,
   ContainerNotFoundError,
   Docker,
@@ -34,7 +33,6 @@ import {
 import { retryUntilReady } from '../async/retry-until-ready.ts';
 import { waitFor } from '../async/wait-for.ts';
 import type { Database } from '../databases/database.ts';
-import { Postgres } from '../databases/postgres.ts';
 import { childEnvironment } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
@@ -562,43 +560,6 @@ async function staleReaper(run: string): Promise<string> {
   return stale.id;
 }
 
-/**
- * A test process that, after go(), makes a directory with
- * `DockerTestbed.directory()` and writes a file in it, runs `fill` with
- * `testbed` and `directory` in scope, prints the directory's path, and lives
- * until it is killed.
- */
-function directoryMaker(fill: string): Promise<TestProcess> {
-  return testProcess(
-    `
-      const testbed = new DockerTestbed({ environment: process.env });
-      const directory = await testbed.directory();
-      await directory.writeFile('file.txt', 'owned');
-      ${fill}
-      console.log(directory.path);
-      setInterval(() => {}, 60_000);
-    `,
-    {},
-  );
-}
-
-/** Whether the engine's host has `path`: the engine refuses a bind mount whose source its host does not have. */
-async function onEngineHost(path: string): Promise<boolean> {
-  try {
-    await docker.containers.run({
-      Image: 'alpine:latest',
-      Cmd: ['true'],
-      HostConfig: {
-        Mounts: [{ Type: 'bind', Source: path, Target: '/probe' }],
-      },
-    });
-    return true;
-  } catch (error) {
-    if (error instanceof BindSourceNotFoundError) return false;
-    throw error;
-  }
-}
-
 /** Marks a reaper with the source of its socket on the engine's host (ADR 0020, item 14). */
 const SOCKET_LABEL = 'dev.zukhruf.testing.reaper.socket';
 
@@ -942,33 +903,6 @@ const proxied = (proxy: EngineProxy): NodeJS.ProcessEnv => ({
   DOCKER_HOST: proxy.host,
 });
 
-/**
- * A test process with `environment` over this process's that, after go(),
- * takes a database of `fixture`, exported from `module`, on the server of
- * `labels`, prints its name and its server as JSON, then awaits `then` with
- * the database as `handle` and prints `then`, and lives until it is killed.
- */
-function taker(
-  environment: NodeJS.ProcessEnv,
-  labels: Record<string, string>,
-  then = '',
-  { fixture, module } = {
-    fixture: 'Postgres',
-    module: '../databases/postgres.ts',
-  },
-): Promise<TestProcess> {
-  return testProcess(
-    `
-      const { ${fixture} } = await import(${JSON.stringify(new URL(module, import.meta.url).href)});
-      const handle = await new ${fixture}({ environment: process.env, labels: ${JSON.stringify(labels)} }).database();
-      console.log(JSON.stringify({ database: handle.database, server: handle.containerId }));
-      ${then === '' ? '' : `await ${then}; console.log('then');`}
-      setInterval(() => {}, 60_000);
-    `,
-    environment,
-  );
-}
-
 /** The records of the database `database` on the engine. */
 const recordsOfDatabase = async (database: string): Promise<string[]> =>
   (
@@ -977,11 +911,11 @@ const recordsOfDatabase = async (database: string): Promise<string[]> =>
     })
   ).map(({ Name }) => Name);
 
-/** The databases of the run `run` on the Postgres server of `handle`. */
-async function databasesOf(
+/** Whether the Postgres server of `handle` has the database `name`. */
+async function hasDatabase(
   handle: Pick<Database, 'containerId' | 'user'>,
-  run: string,
-): Promise<string[]> {
+  name: string,
+): Promise<boolean> {
   const server = await docker.containers.find(handle.containerId);
   assert.ok(server);
   const { exitCode, stdout, output } = await server.exec({
@@ -992,11 +926,11 @@ async function databasesOf(
       '-d',
       'postgres',
       '-Atc',
-      `SELECT datname FROM pg_database WHERE starts_with(datname, 'test_${run.replaceAll('-', '')}_')`,
+      `SELECT count(*) FROM pg_database WHERE datname = '${name}'`,
     ],
   });
   assert.equal(exitCode, 0, output);
-  return stdout.split('\n').filter((name) => name !== '');
+  return stdout.trim() === '1';
 }
 
 // Each test scopes its objects by its own run id, so these run four at a time.
@@ -2284,277 +2218,6 @@ exec sleep 3600`,
     assert.equal((await holdersOf(reaper)).length, 1);
   });
 
-  test('the reaper of a run removes the directory of its killed test process, with no later run', async (t) => {
-    await present('alpine:latest');
-    const maker = await directoryMaker('');
-    const { run } = maker;
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(async () => {
-      await killed(maker.child);
-      await removeRun(run);
-    });
-
-    maker.go();
-    const path = await maker.line();
-    const made = await onEngineHost(path);
-    await killed(maker.child);
-
-    assert.equal(made, true);
-    await gone(t, async () => assert.equal(await onEngineHost(path), false));
-  });
-
-  test('the reaper of a run removes a directory of its killed test process that holds a folder a container made chmod 000', async (t) => {
-    await present('alpine:latest');
-    const maker = await directoryMaker(
-      `const locked = await testbed.run({
-      Image: 'alpine:latest',
-      Cmd: ['sh', '-c', 'mkdir -p /fixture/locked/inner && echo owned > /fixture/locked/inner/file.txt && chmod 000 /fixture/locked && stat -c %a /fixture/locked'],
-      HostConfig: { Mounts: [{ Type: 'bind', Source: directory.path, Target: '/fixture' }] },
-    });
-    if (locked.exitCode !== 0 || locked.stdout.trim() !== '0') throw new Error(\`The container did not lock the folder: \${locked.output}\`);`,
-    );
-    const { run } = maker;
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(async () => {
-      await killed(maker.child);
-      await removeRun(run);
-    });
-
-    maker.go();
-    const path = await maker.line();
-    const made = await onEngineHost(path);
-    await killed(maker.child);
-
-    assert.equal(made, true);
-    await gone(t, async () => assert.equal(await onEngineHost(path), false));
-  });
-
-  test('the reaper of a run keeps the directory of its killed test process while another holder of the run lives, and removes it after that holder ended', async (t) => {
-    await present('alpine:latest');
-    const maker = await directoryMaker('');
-    const { run } = maker;
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(async () => {
-      await killed(maker.child);
-      await removeRun(run);
-    });
-    maker.go();
-    const path = await maker.line();
-    // Another holder of the run, as a test process holds its run's reaper.
-    const other = await holder(run, REAPER_DEFAULTS);
-    cleanup.defer(() => killed(other));
-
-    await killed(maker.child);
-    // A fixed window, longer than the grace and each pass of the reaper of a
-    // testbed: the test proves that the reaper removed nothing while the
-    // other holder lives.
-    const { grace, interval, passes } = REAPER_DEFAULTS;
-    await delay(grace + interval * passes + 2_000);
-    const keptWhileOneLives = await onEngineHost(path);
-    await killed(other);
-
-    assert.equal(keptWhileOneLives, true);
-    await gone(t, async () => assert.equal(await onEngineHost(path), false));
-  });
-
-  test(
-    'a process killed while database() writes the record of its database leaves no database of its run on the server',
-    { skip: proxyless },
-    async (t) => {
-      const scope = { [SCOPE_LABEL]: randomUUID() };
-      await using stack = new AsyncDisposableStack();
-      const others: string[] = [];
-      await using cleanup = new AsyncDisposableStack();
-      // The server of the test, through a database of this process's run.
-      await using own = await new Postgres({
-        environment: process.env,
-        labels: scope,
-      }).database();
-      others.push(own.containerId);
-      const proxy = stack.use(await EngineProxy.start(engine));
-      // The create of the record waits until the process that asked for it
-      // is gone, and then never reaches the engine.
-      const recording = Promise.withResolvers<'recording'>();
-      proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
-        const { Labels = {} }: { Labels?: Record<string, string> } =
-          JSON.parse(body);
-        if (!(DATABASE_LABEL in Labels)) return;
-        recording.resolve('recording');
-        if (!left.aborted) await once(left, 'abort');
-        throw new Error('The process that asked for the record is gone.');
-      });
-      const worker = await taker(proxied(proxy), scope);
-      cleanup.defer(() => killed(worker.child));
-      const { run } = worker;
-      cleanup.defer(() => removeRun(run, others));
-      const first = await holder(run, quick);
-      cleanup.defer(() => killed(first));
-
-      worker.go();
-      const created = worker.line();
-      created.catch(() => {});
-      assert.equal(
-        await within(
-          Promise.race([recording.promise, created]),
-          t.signal,
-          'the record or the database',
-        ),
-        'recording',
-        'the database exists only after its record',
-      );
-      await killed(worker.child);
-
-      assert.deepEqual(await databasesOf(own, run), []);
-    },
-  );
-
-  test(
-    'a reaper drops the database that its run recorded and makes no exec in any other shared server',
-    { skip: proxyless },
-    async (t) => {
-      const scope = { [SCOPE_LABEL]: randomUUID() };
-      await present('alpine:latest');
-      await using stack = new AsyncDisposableStack();
-      const others: string[] = [];
-      await using cleanup = new AsyncDisposableStack();
-      await using own = await new Postgres({
-        environment: process.env,
-        labels: scope,
-      }).database();
-      others.push(own.containerId);
-      // A shared MySQL server of another process, which the run never used.
-      const starting = await docker.containers.create({
-        Image: 'alpine:latest',
-        Cmd: ['sleep', '3600'],
-        Labels: {
-          [SERVER_LABEL]: randomUUID(),
-          [KIND_LABEL]: 'mysql',
-          ...scope,
-        },
-        Env: ['MYSQL_ROOT_PASSWORD=testpassword'],
-      });
-      others.push(starting.id);
-      await starting.start();
-      const proxy = stack.use(await EngineProxy.start(engine));
-      // The reaper's first list is the check of its socket (ADR 0020, item
-      // 14). It waits for no first holder, so the worker's hold comes first.
-      const check = proxy.hold('GET', '/containers/json', 1);
-      stack.defer(() => check.release());
-      const worker = await taker({}, scope);
-      cleanup.defer(() => killed(worker.child));
-      const { run } = worker;
-      cleanup.defer(() => removeRun(run, others));
-      const since = Math.floor(Date.now() / 1000) - 1;
-      const { id: reaper, finished } = await proxiedReaper(
-        stack,
-        proxy,
-        run,
-        quick,
-      );
-      await within(check.reached, t.signal, 'the check of the socket');
-      const watch = new AbortController();
-      const holding = execEvent(reaper, since, 'exec_start', watch.signal);
-      holding.catch(() => {});
-      worker.go();
-      await within(holding, t.signal, 'the hold of the worker');
-      watch.abort();
-      check.release();
-      const { database } = JSON.parse(
-        await within(worker.line(), t.signal, 'the database of the worker'),
-      );
-
-      await killed(worker.child);
-
-      assert.equal(
-        await within(finished, t.signal, 'the end of the reaper'),
-        'removed',
-      );
-      assert.deepEqual(await databasesOf(own, run), []);
-      const servers = proxy.requests.flatMap(({ method, path }) => {
-        const exec = /^\/containers\/([^/]+)\/exec$/.exec(path);
-        return method === 'POST' && exec !== null ? [exec[1]] : [];
-      });
-      assert.ok(
-        servers.length > 0,
-        `the reaper dropped ${database} through the proxy`,
-      );
-      assert.deepEqual(new Set(servers), new Set([own.containerId]));
-    },
-  );
-
-  test('a reaper keeps the record of a database whose drop fails, and the next reaper of its run drops that database', async (t) => {
-    const scope = { [SCOPE_LABEL]: randomUUID() };
-    const others: string[] = [];
-    await using cleanup = new AsyncDisposableStack();
-    await using own = await new Postgres({
-      environment: process.env,
-      labels: scope,
-    }).database();
-    others.push(own.containerId);
-    const worker = await taker({}, scope);
-    const { run } = worker;
-    cleanup.defer(() => removeRun(run, others));
-    cleanup.defer(() => killed(worker.child));
-    const first = await holder(run, quick);
-    cleanup.defer(() => killed(first));
-    worker.go();
-    const { database } = JSON.parse(
-      await within(worker.line(), t.signal, 'the database of the worker'),
-    );
-    await killed(worker.child);
-    const server = await docker.containers.find(own.containerId);
-    assert.ok(server);
-
-    // A paused server refuses each exec, so the drop fails.
-    await server.pause();
-    try {
-      await killed(first);
-      await reaperRemoved(t, run, async () => {});
-    } finally {
-      await server.unpause();
-    }
-
-    assert.equal((await recordsOfDatabase(database)).length, 1);
-    assert.deepEqual(await databasesOf(own, run), [database]);
-    const next = await holder(run, quick);
-    cleanup.defer(() => killed(next));
-    await killed(next);
-    await reaperRemoved(t, run, async () =>
-      assert.deepEqual(await databasesOf(own, run), []),
-    );
-    assert.deepEqual(await recordsOfDatabase(database), []);
-  });
-
-  test('a reaper removes the record of a database whose server is gone', async (t) => {
-    const scope = { [SCOPE_LABEL]: randomUUID() };
-    const others: string[] = [];
-    await using cleanup = new AsyncDisposableStack();
-    const worker = await taker({}, scope);
-    const { run } = worker;
-    cleanup.defer(() => removeRun(run, others));
-    cleanup.defer(() => killed(worker.child));
-    const first = await holder(run, quick);
-    cleanup.defer(() => killed(first));
-    worker.go();
-    const { database, server } = JSON.parse(
-      await within(worker.line(), t.signal, 'the database of the worker'),
-    );
-    others.push(server);
-    assert.equal((await recordsOfDatabase(database)).length, 1);
-    await killed(worker.child);
-
-    await (
-      await docker.containers.find(server)
-    )?.remove({
-      force: true,
-      v: true,
-    });
-    await killed(first);
-
-    await reaperRemoved(t, run, async () => {});
-    assert.deepEqual(await recordsOfDatabase(database), []);
-  });
-
   test('a reaper removes each database record, of any run, whose server is gone, and keeps each record of a server that exists, of its own run and of another run', async (t) => {
     const run = randomUUID();
     const other = randomUUID();
@@ -2679,143 +2342,6 @@ exec sleep 3600`,
       { abandoned: false, swept: false, young: true },
     );
   });
-
-  // Each kind drops with its own client and SQL. The disposal of a SQL Server
-  // database drops it through mssql, over a connection of its own to master
-  // (ADR 0052): no exec of the engine carries that drop.
-  void test.each(
-    [
-      {
-        name: 'postgres',
-        fixture: 'Postgres',
-        module: '../databases/postgres.ts',
-        drops: 'by an exec',
-      },
-      {
-        name: 'mysql',
-        fixture: 'Mysql',
-        module: '../databases/mysql.ts',
-        drops: 'by an exec',
-      },
-      {
-        name: 'mariadb',
-        fixture: 'Mariadb',
-        module: '../databases/mariadb.ts',
-        drops: 'by an exec',
-      },
-      {
-        name: 'sqlserver',
-        fixture: 'SqlServer',
-        module: '../databases/sqlserver.ts',
-        drops: 'over a connection',
-      },
-    ] as const,
-    (fixture) =>
-      test(
-        `a reaper removes the record of a database that its process dropped and was killed before it removed the record (${fixture.name})`,
-        { skip: proxyless },
-        async (t) => {
-          const scope = { [SCOPE_LABEL]: randomUUID() };
-          await using stack = new AsyncDisposableStack();
-          const others: string[] = [];
-          await using cleanup = new AsyncDisposableStack();
-          const proxy = stack.use(await EngineProxy.start(engine));
-          // The removal of the record waits until its process is gone, and
-          // then never reaches the engine.
-          const removing = Promise.withResolvers<'removing'>();
-          proxy.intercept('DELETE', /^\/volumes\//, async (_request, left) => {
-            removing.resolve('removing');
-            if (!left.aborted) await once(left, 'abort');
-            throw new Error('The process that removes the record is gone.');
-          });
-          const worker = await taker(
-            proxied(proxy),
-            scope,
-            'handle[Symbol.asyncDispose]()',
-            fixture,
-          );
-          cleanup.defer(() => killed(worker.child));
-          const { run } = worker;
-          cleanup.defer(() => removeRun(run, others));
-          const first = await holder(run, quick);
-          cleanup.defer(() => killed(first));
-          worker.go();
-          const { database, server } = JSON.parse(
-            await within(worker.line(), t.signal, 'the database of the worker'),
-          );
-          others.push(server);
-          const disposed = worker.line();
-          disposed.catch(() => {});
-          assert.equal(
-            await within(
-              Promise.race([removing.promise, disposed]),
-              t.signal,
-              'the removal of the record',
-            ),
-            'removing',
-            'the disposal removes the record',
-          );
-          if (fixture.drops === 'over a connection') {
-            // The proxy holds the removal of the record: the server has no
-            // database of that name at this moment.
-            const container = await docker.containers.find(server);
-            assert.ok(container);
-            const password = (await container.inspect()).Config?.Env?.find(
-              (variable) => variable.startsWith('MSSQL_SA_PASSWORD='),
-            )?.slice('MSSQL_SA_PASSWORD='.length);
-            assert.ok(password !== undefined, 'the server has its password');
-            const { exitCode, stdout, output } = await container.exec({
-              Cmd: [
-                '/opt/mssql-tools18/bin/sqlcmd',
-                '-C',
-                '-S',
-                'localhost',
-                '-U',
-                'sa',
-                '-P',
-                password,
-                '-b',
-                '-h',
-                '-1',
-                '-W',
-                '-Q',
-                `SET NOCOUNT ON; SELECT DB_ID('${database}')`,
-              ],
-            });
-            assert.equal(exitCode, 0, output);
-            assert.equal(
-              stdout.trim(),
-              'NULL',
-              `the disposal dropped ${database} before it removed the record`,
-            );
-          }
-          await killed(worker.child);
-          assert.equal((await recordsOfDatabase(database)).length, 1);
-          if (fixture.drops === 'by an exec') {
-            const removal = proxy.requests.findIndex(
-              ({ method, path }) =>
-                method === 'DELETE' && path.startsWith('/volumes/'),
-            );
-            assert.ok(
-              proxy.requests
-                .slice(0, removal)
-                .some(
-                  ({ method, path, body }) =>
-                    method === 'POST' &&
-                    path === `/containers/${server}/exec` &&
-                    body.includes('DROP DATABASE'),
-                ),
-              `the disposal dropped ${database} before it removed the record`,
-            );
-          }
-
-          await killed(first);
-
-          await reaperRemoved(t, run, async () => {});
-          assert.deepEqual(await recordsOfDatabase(database), []);
-        },
-      ),
-  );
 
   // A first-holder time of an hour: a reaper that waits it fails the limit of
   // the test target, and one that waits for its creator ends in seconds.
@@ -3834,7 +3360,6 @@ interface Made {
   database: string;
   user: string;
   volume: string;
-  directory: string;
 }
 
 group('a test process is a run of its own', () => {
@@ -3845,9 +3370,8 @@ group('a test process is a run of its own', () => {
       'ends without their disposal',
     ] as const,
     (end) =>
-      test(`a test process that made a dedicated server, a database of a shared server, a volume and a host directory, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
+      test(`a test process that made a dedicated server, a database of a shared server and a volume, and then ${end}, leaves none of them and no reaper on the engine`, async (t) => {
         const scope = { [SCOPE_LABEL]: randomUUID() };
-        await present('alpine:latest');
         const maker = await program(
           `
           import { createInterface } from 'node:readline';
@@ -3858,10 +3382,8 @@ group('a test process is a run of its own', () => {
           const shared = made.use(await postgres.database());
           const testbed = new DockerTestbed({ environment: process.env });
           const volume = made.use(await testbed.volume());
-          const directory = made.use(await testbed.directory());
-          await directory.writeFile('file.txt', 'owned');
           const { Labels } = await testbed.defaults();
-          console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], dedicated: dedicated.containerId, server: shared.containerId, database: shared.database, user: shared.user, volume: volume.name, directory: directory.path }));
+          console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], dedicated: dedicated.containerId, server: shared.containerId, database: shared.database, user: shared.user, volume: volume.name }));
           for await (const line of createInterface({ input: process.stdin }));
           ${end === 'disposes them and ends' ? 'await made.disposeAsync();' : ''}
         `,
@@ -3883,12 +3405,8 @@ group('a test process is a run of its own', () => {
           await docker.volumes.list({ filters: ofRun })
         ).map(({ Name }) => Name);
         const reapersWhileItLives = await reapers(made.run);
-        const madeOnHost = await onEngineHost(made.directory);
-        const recordsWhileItLives = await recordsOfDatabase(made.database);
-        const databasesWhileItLives = await databasesOf(
-          { containerId: made.server, user: made.user },
-          made.run,
-        );
+        const server = { containerId: made.server, user: made.user };
+        const hadDatabase = await hasDatabase(server, made.database);
         if (end === 'is killed') await killed(maker.child);
         else {
           maker.child.stdin.end();
@@ -3898,22 +3416,12 @@ group('a test process is a run of its own', () => {
         assert.equal(servedWhileItLives, true);
         assert.ok(volumesOfRun.includes(made.volume));
         assert.equal(reapersWhileItLives.length, 1);
-        assert.equal(madeOnHost, true);
-        assert.equal(recordsWhileItLives.length, 1);
-        assert.deepEqual(databasesWhileItLives, [made.database]);
+        assert.equal(hadDatabase, true);
         await reaperRemoved(t, made.run, async () => {
           assert.equal(await exists(made.dedicated), false);
           assert.equal(await volumeExists(made.volume), false);
-          assert.deepEqual(await recordsOfDatabase(made.database), []);
-          assert.equal(await onEngineHost(made.directory), false);
+          assert.equal(await hasDatabase(server, made.database), false);
         });
-        assert.deepEqual(
-          await databasesOf(
-            { containerId: made.server, user: made.user },
-            made.run,
-          ),
-          [],
-        );
       }),
   );
 

@@ -3,7 +3,6 @@ import pMemoize from 'p-memoize';
 import { untilAborted } from '@zukhruf/async';
 import type { CancelOptions, EngineApi } from '@zukhruf/docker';
 
-import { runId } from '../docker/run-records.ts';
 import {
   type ServiceContainer,
   type SharedServer,
@@ -12,11 +11,11 @@ import {
 import { DockerTestbed, type ServiceOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 import { KIND_LABEL, dropDatabase } from './collector.ts';
-import { createSharedDatabase } from './database-record.ts';
 import type { Database, DatabaseOptions } from './database.ts';
 import { dataMebibytes, engineShare } from './engine-share.ts';
 import { type MysqlFamilyCollector, user } from './mysql-family-collector.ts';
 import { type OwnedPool, OwnedPools } from './owned-pools.ts';
+import { createSharedDatabase } from './shared-database.ts';
 import { succeeded } from './succeeded.ts';
 
 /** The server's tmpfs mount, the data directory with its InnoDB files and binary logs. */
@@ -144,16 +143,9 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
     );
     const database = await createSharedDatabase(
       this.#docker,
-      runId,
       this.collector,
       container.container,
-      (name) =>
-        dropDatabase(
-          this.collector,
-          container.container,
-          this.#options.password,
-          name,
-        ),
+      (name) => dropDatabase(this.collector, container.container, name),
       (name) => this.#sql(container, `CREATE DATABASE \`${name}\``, cancel),
       cancel,
     );

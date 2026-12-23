@@ -79,8 +79,8 @@ export async function databaseExists(
  * Makes the built database `built` the template `template`. No session can
  * stay on a template, since a clone fails while one does (55006): new sessions
  * are refused first, then the left ones end. The rename is the commit: a
- * process that dies before it leaves a database under the run's record, which
- * the reaper drops; after it, the template is whole.
+ * process that dies before it leaves a database whose undo step drops it;
+ * after it, the template is whole.
  */
 export async function publishTemplate(
   session: pg.ClientBase,
