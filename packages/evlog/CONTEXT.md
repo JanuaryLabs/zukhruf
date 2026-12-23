@@ -63,7 +63,7 @@ The dotted keys of a wide event that may leave the machine through one remote si
 _Avoid_: Allow-list, keep keys (the collector's word for the same list)
 
 **Issue**:
-An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol error tracker as one Sentry error event, which the tracker groups with the same errors. `createSentryIssuesDrain()` sends issues and nothing else. Sentry's term. ADR 0011.
+An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol error tracker as one Sentry error event, which the tracker groups with the same errors. evlog's `sendBatchToSentry` sends it, with its log. Sentry's term. ADR 0012.
 _Avoid_: Error log (the event is not a log line), exception (Sentry's word for the error inside the event)
 
 **Dropped batch**:
