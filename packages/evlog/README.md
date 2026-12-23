@@ -13,7 +13,7 @@ npm install @zukhruf/evlog evlog hono
 ```
 
 ```ts title="src/logging.ts"
-import { defineEvlog, initLogger, toLoggerConfig } from 'evlog';
+import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
 
 import { FileSink, serverPreset } from '@zukhruf/evlog';
 
@@ -29,12 +29,16 @@ export const config = defineEvlog({
   env: {
     environment: process.env.DEPLOYMENT_ENVIRONMENT,
     commitHash: process.env.BUILD_SHA,
+    version: process.env.BUILD_SHA,
   },
   plugins: [file.plugin()],
   exclude: ['/api/healthz', '/assets/**'],
 });
 
 initLogger(toLoggerConfig(config));
+process.on('warning', (warning) => {
+  log.warn({ event: 'process.warning', error: warning });
+});
 export { file };
 export { log } from 'evlog';
 ```
