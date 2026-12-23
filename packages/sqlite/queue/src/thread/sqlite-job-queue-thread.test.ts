@@ -766,7 +766,7 @@ describe('SqliteJobQueueThread', () => {
       await using dir = await new TemporaryFiles().directory('sqlite-queue-');
       const armed = new Set<unknown>();
       const clock: Clock = {
-        now: () => Date.now(),
+        now: () => Date.UTC(2026, 0, 1) + performance.now(),
         setTimeout: (callback, ms) => {
           const timer = setTimeout(() => {
             armed.delete(timer);

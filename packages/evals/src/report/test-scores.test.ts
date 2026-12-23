@@ -88,7 +88,7 @@ test('a test whose epochs give no ratio of the score has an empty cell, not 0', 
         {
           id: 'eval-1',
           label: 'haiku',
-          createdAt: new Date(),
+          createdAt: new Date(Date.UTC(2026, 0, 1)),
         },
         [
           sample('a', { 'nDCG@10': new Ratio(1, 2) }),
@@ -221,7 +221,7 @@ void test.each(
           {
             id: 'eval-1',
             label: 'haiku',
-            createdAt: new Date(),
+            createdAt: new Date(Date.UTC(2026, 0, 1)),
           },
           [sample('a', { 'R@10': new Ratio(1, 2) })],
         ),

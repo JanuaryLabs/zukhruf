@@ -26,7 +26,7 @@ describe('the API', () => {
       new KeywordScorer({ vectors, descriptionVector: [1, 0], keywords: [] }),
       new DecisionScorer({ model, description: 'Chips.' }).score(
         // @ts-expect-error a stream is a map by id, so no id repeats (#3383).
-        [{ id: 'a', publishedAt: new Date(), text: 'A' }],
+        [{ id: 'a', publishedAt: new Date(Date.UTC(2026, 0, 1)), text: 'A' }],
         { signal: new AbortController().signal },
       ),
       // @ts-expect-error a score takes a signal, so a host can stop it (#3430).
