@@ -1,5 +1,7 @@
 # A Docker engine store marks its claims and rungs with the labels of the caller
 
+Amended on 2026-12-23 (#5785): `defaults()` of `@zukhruf/testing` gives the labels of the `DockerOwner` of the test process, `dev.zukhruf.docker-reaper.owner.v1`, in place of the run's label, and the reaper of that owner removes what has them ([ADR 0060 of `@zukhruf/testing`](../../../testing/docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)). Where this record says the run's reaper, read the reaper of the process.
+
 `DockerEngineStore` creates two kinds of Docker resources: a claim for each held key ([ADR 0026](./0026-a-docker-engine-key-is-a-named-container-that-lives-while-its-holder-attaches.md)), and the rungs of the ladder of each key ([ADR 0027](./0027-docker-engine-tokens-come-from-a-ladder-of-named-volumes.md)). Today, each claim and each rung has only the fixed labels of the store: `zukhruf.mutex.namespace`, `zukhruf.mutex.key` and `zukhruf.mutex.token`.
 
 A cleanup finds Docker resources by their labels, never by their names. The run cleanup of `@zukhruf/testing` removes only the resources with the label `dev.zukhruf.testing.run=<id>` (`packages/testing/src/scripts/run-cleanup.ts`). It never accepts a name as proof that a resource belongs to the run. Thus, when a test process is killed, its claims and rungs stay on the engine:

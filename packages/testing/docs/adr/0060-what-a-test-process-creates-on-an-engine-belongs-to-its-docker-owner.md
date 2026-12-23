@@ -1,6 +1,6 @@
 # What a test process creates on an engine belongs to its DockerOwner
 
-Status: Accepted 2026-12-23 (backlog #5785). Built for the containers of `start()`, `serve()` and `run()`, the folders of `directory()`, and the databases and logins of shared servers. The volumes and `defaults()` follow, and then the shared servers, which stay on the reaper of the run until then.
+Status: Accepted 2026-12-23 (backlog #5785). Built for all but the shared servers, which stay on the reaper of the run.
 
 Decision-makers: Ezz approved `@zukhruf/docker-reaper` on 2026-12-22, and decided on 2026-12-23 that all steps but the one of the shared servers go ahead, because he wants to see the test times before that one.
 
@@ -15,8 +15,10 @@ The reaper of this package ([ADR 0020](./0020-a-reaper-container-removes-a-runs-
 5. `directory()` records its folder with `DockerOwner.folder()` before it makes it. Its disposal removes the folder itself and then ends the step, because the disposal of the step starts a container (213 ms) to do the same. This replaces the pass of [ADR 0023](./0023-the-reaper-removes-the-runs-host-directories.md).
 6. `database()` and `login()` record an undo step with `DockerOwner.undoIn()` in the container of the server, before they create. The command runs the client of the server's image, reads the password from the environment of the container, and succeeds when there is nothing to drop. The disposal drops as before and then ends the step; it never disposes the step, because SQL Server drops through mssql, since sqlcmd crashes at times (#6803, #7475). The login goes before its database, because the last step of a container runs first. This replaces the record volumes of [ADR 0032](./0032-a-database-records-itself-before-it-is-created-and-the-reaper-drops-only-the-databases-that-its-run-recorded.md) and the login record of [ADR 0054](./0054-a-sql-server-database-creates-a-login-with-no-permission-and-the-logins-disposal-ends-its-sessions-before-it-drops-it.md).
 7. The name of a database is `test_` and 32 random hex characters. It holds no run id, because nothing reads an owner from it.
+8. `volume()` and `defaults()` give the labels of the owner. `defaults()` resolves when the reaper of the owner answered. What has these labels goes with the process: containers, volumes, networks and images, where the reaper of the run removed only containers and volumes.
 
 ## Consequences
 
-- Until the last step, a process can have two reapers: that of its owner, and that of its run for volumes, what `defaults()` labels, and shared servers.
+- Until the last step, a process can have two reapers: that of its owner, and that of its run, when it uses a shared server.
+- A list by the labels of `defaults()` also returns the leases of the process.
 - A database driver that is connected to a lost server sees only the end of its connection, not the reason.

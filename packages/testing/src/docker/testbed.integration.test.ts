@@ -9,7 +9,7 @@ import { untilAborted } from '@zukhruf/async';
 import { ConnectionFailedError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { retryUntilReady } from '../async/index.ts';
+import { retryUntilReady, waitFor } from '../async/index.ts';
 import { library } from '../testing/child-process.ts';
 import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
@@ -401,6 +401,72 @@ test('two processes that reuse one configuration get one server, which runs on a
     );
   } finally {
     await removeLabelled(client, label);
+  }
+});
+
+test('a killed process leaves no volume of volume(), and no volume, network or container that another client created with the labels of defaults()', async (t) => {
+  // Arrange: the process creates its objects through a client of its own, as a
+  // launcher does, so only the labels tie them to the process.
+  const testbed = new DockerTestbed({ environment: process.env });
+  const client = await testbed.client();
+  await testbed.image(image, (docker) => docker.images.pull(image));
+  const name = `zukhruf-testing-verification-${randomUUID()}`;
+  await using child = await new Command(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+        import { Docker } from ${JSON.stringify(import.meta.resolve('@zukhruf/docker'))};
+        import { DockerTestbed } from ${library};
+        const testbed = new DockerTestbed({ environment: process.env });
+        const volume = await testbed.volume();
+        const { Labels } = await testbed.defaults();
+        const launcher = await Docker.connect({ clock: globalThis, environment: process.env });
+        const other = await launcher.volumes.create({ Labels });
+        const network = await launcher.networks.create({ Name: ${JSON.stringify(name)}, Labels });
+        const container = await launcher.containers.create({ Image: ${JSON.stringify(image)}, Cmd: ['sleep', '600'], Labels });
+        await container.start();
+        console.log(JSON.stringify({ volumes: [volume.name, other.name], network: network.id, container: container.id }));
+        setInterval(() => {}, 60_000);
+      `,
+    ],
+    { name: 'test process', env: process.env, clock: globalThis },
+  ).start({ stdin: 'ignore', stderr: 'inherit' });
+  const { value: line } = await untilAborted(
+    child.lines()[Symbol.asyncIterator]().next(),
+    t.signal,
+  );
+  const made: { volumes: string[]; network: string; container: string } =
+    JSON.parse(String(line));
+  const left = async () =>
+    (
+      await Promise.all([
+        ...made.volumes.map((volume) => client.volumes.find(volume)),
+        client.networks.find(made.network),
+        client.containers.find(made.container),
+      ])
+    ).filter((found) => found !== undefined).length;
+  try {
+    const whileItLives = await left();
+
+    // Act
+    child.signal('SIGKILL');
+    await child.ended;
+
+    // Assert
+    assert.equal(whileItLives, 4);
+    await waitFor(async () => assert.equal(await left(), 0), {
+      signal: t.signal,
+      interval: 200,
+    });
+  } finally {
+    await (
+      await client.containers.find(made.container)
+    )?.remove({ force: true });
+    await (await client.networks.find(made.network))?.remove();
+    for (const volume of made.volumes)
+      await (await client.volumes.find(volume))?.remove({ force: true });
   }
 });
 

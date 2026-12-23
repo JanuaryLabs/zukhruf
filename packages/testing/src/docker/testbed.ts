@@ -147,7 +147,7 @@ const processEngine = pMemoize(connect, {
   cacheKey: ([, selected]) => selected?.host,
 });
 
-/** The run's labels, in the shape of a body. */
+/** The labels of the owner of this process, in the shape of a body. */
 interface Defaults {
   Labels: Record<string, string>;
 }
@@ -161,11 +161,11 @@ interface Defaults {
 const processLeases = new Map<string, Promise<DockerLease>>();
 
 /**
- * The hold of this process on the reaper of its run, by the engine's host
- * (ADR 0020). A hold that ends while this process lives takes itself again at
- * once, and each create waits for it. A first hold that failed, and a hold
- * that the disposal of its testbed's client ended, are taken again by the next
- * create.
+ * The hold of this process on the reaper of its run, which a process that
+ * reuses servers needs, by the engine's host (ADR 0020). A hold that ends
+ * while this process lives takes itself again at once, and each create waits
+ * for it. A first hold that failed, and a hold that the disposal of its
+ * testbed's client ended, are taken again by the next create.
  */
 const reapers = new Map<string, Promise<ReaperHold>>();
 
@@ -272,14 +272,21 @@ export class DockerTestbed {
   }
 
   /**
-   * The run's labels for disposable test containers, including external
-   * launchers. This process holds the run's reaper on the testbed's engine
-   * before the labels exist, as a create does (ADR 0020, item 11). A launcher
-   * that creates with these labels thus leaves nothing behind.
+   * The labels that give a container, volume, network or image to this
+   * process, also when an external launcher creates it. They resolve when the
+   * reaper of the process answered on the testbed's engine, so what is created
+   * with them goes when this process ends. A list by these labels also returns
+   * the leases of the process.
    */
   async defaults({ signal }: CancelOptions = {}): Promise<Defaults> {
-    await this.#reaper(await untilAborted(this.#engine(), signal), signal);
-    return this.#defaults();
+    const cancel: CancelOptions = signal === undefined ? {} : { signal };
+    const engine = await untilAborted(this.#engine(), signal);
+    const labels = await pullingMissingImages(
+      engine.client,
+      () => engine.owner.current.labels(cancel),
+      cancel,
+    );
+    return { Labels: { ...labels } };
   }
 
   /**
@@ -303,15 +310,13 @@ export class DockerTestbed {
     );
   }
 
-  /** Creates a named volume. The reaper of its run removes it if this process dies first. */
+  /** Creates a named volume. When this process ends first, the reaper of its owner removes it. */
   async volume(): Promise<OwnedVolume> {
-    const engine = await this.#engine();
-    return this.#creating(engine, () =>
-      engine.client.volumes.create({
-        Name: `zukhruf-testing-${randomUUID()}`,
-        Labels: this.#defaults().Labels,
-      }),
-    );
+    const { client } = await this.#engine();
+    return client.volumes.create({
+      Name: `zukhruf-testing-${randomUUID()}`,
+      ...(await this.defaults()),
+    });
   }
 
   /**
@@ -461,7 +466,7 @@ export class DockerTestbed {
       docker: engine.client,
       image: LEASE_IMAGE,
       labels: {
-        ...this.#defaults().Labels,
+        [TEST_RUN_LABEL]: runId,
         [LEASE_LABEL]: 'process',
         [LEASED_SERVER_LABEL]: fingerprint,
       },
@@ -554,16 +559,14 @@ export class DockerTestbed {
     const isMissing = async () =>
       (await engine.client.images.inspect(tag, cancel)) === undefined;
     if (!(await isMissing())) return;
+    const { Labels: labels } = await this.defaults(cancel);
     const leases = new DockerLeases({
       docker: engine.client,
       image: LEASE_IMAGE,
-      labels: { ...this.#defaults().Labels, [LEASE_LABEL]: 'build' },
+      labels: { ...labels, [LEASE_LABEL]: 'build' },
     });
-    const lease = await this.#creating(
-      engine,
-      () => leases.acquire(buildLeaseName(tag), cancel),
-      cancel,
-    );
+    // The lease of the owner runs with the same image, so no pull is needed.
+    const lease = await leases.acquire(buildLeaseName(tag), cancel);
     try {
       if (await isMissing()) await build(engine.client, cancel);
     } finally {
@@ -591,8 +594,8 @@ export class DockerTestbed {
   }
 
   /**
-   * Runs `create` after this process holds the reaper of its run, and pulls
-   * what is missing.
+   * Runs `create` for a shared server after this process holds the reaper of
+   * its run, and pulls what is missing.
    */
   async #creating<T>(
     engine: Engine,
@@ -605,8 +608,8 @@ export class DockerTestbed {
 
   /**
    * Holds the reaper of this process's run on the engine, before this process
-   * creates anything there. The hold is the process's, so the signal ends only
-   * this wait for it.
+   * creates a shared server or its lease there. The hold is the process's, so
+   * the signal ends only this wait for it.
    */
   async #reaper(engine: Engine, signal?: AbortSignal): Promise<void> {
     const key = `${engine.client.host} ${runId}`;
@@ -706,11 +709,6 @@ export class DockerTestbed {
     if (wait) await waitUntilReady(container, service, wait, signal, exited);
     signal.throwIfAborted();
     return service;
-  }
-
-  /** The run's labels. */
-  #defaults(): Defaults {
-    return { Labels: { [TEST_RUN_LABEL]: runId } };
   }
 
   /** Publishes `internalPort` on `address` of the engine's host only (ADR 0049). */

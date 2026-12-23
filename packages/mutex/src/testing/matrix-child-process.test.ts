@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { chmod } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { get } from 'node:https';
-import { type Socket, createServer } from 'node:net';
+import { type Socket, connect, createServer } from 'node:net';
 import { type TestContext, test } from 'node:test';
 import { connect as connectTls } from 'node:tls';
 
@@ -16,6 +16,7 @@ import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 import { mutexUrl } from './module-urls.ts';
 import {
   dockerImage,
+  dockerNamespaceLabel,
   subject as dockerSubject,
 } from './subjects/docker-engine.ts';
 
@@ -196,10 +197,16 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
   );
   const tls = await dindClient(service.container);
   const connections = new Set<Socket>();
-  const server = createServer((client) => {
+  // Half-open: a client ends its input of an attach before the engine sent the
+  // output, which a relay that closes both ways at that end loses.
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    // A TLS socket takes the half-open of the socket that it wraps.
     const upstream = connectTls({
-      port: service.port,
-      host: service.host,
+      socket: connect({
+        port: service.port,
+        host: service.host,
+        allowHalfOpen: true,
+      }),
       ...tls,
     });
     for (const socket of [client, upstream]) {
@@ -233,7 +240,7 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
   // each image that the store and the run's reaper use there, or pulls it
   // once, and loads it into the second engine. docker:28.5.2-cli is the
   // REAPER_IMAGE of @zukhruf/testing and busybox:1.37.0 the LEASE_IMAGE of the
-  // creator lease of its reaper (ADR 0033); the package exports neither. The
+  // lease of its owner; the package exports neither. The
   // docker CLI copies the images on the engine's host, in a container in the
   // network of the second engine, so the images do not go to this machine and
   // back: from a remote engine, that took about 24 s of each test over the
@@ -275,19 +282,14 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
 /** A path of a unix socket that fits the 104 bytes of macOS. */
 const shortSocket = () => `/tmp/zt-${randomUUID().slice(0, 8)}.sock`;
 
-/** The ids of the containers on the engine of `client` with the label `label`. */
-const labelled = async (client: Docker, label: string) =>
-  (
-    await client.containers.list({ all: true, filters: { label: [label] } })
-  ).map(({ Id }) => Id);
-
 /**
  * Runs `source` in a matrix child with a fixture on a second engine, whose
- * location is `location` in its scope. The child is a run of its own. Each
- * claim of the store and the reaper of the child's run must be on that
- * engine, not on the engine that this process's environment selects. The
- * child inherits the environment of this process, and the location's
- * DOCKER_HOST wins over it.
+ * location is `location` in its scope. The claims of the store must be on that
+ * engine, not on the engine that this process's environment selects, and what
+ * has the labels of a claim there must go once the child is killed. A claim
+ * ends with its process by itself, so a volume with these labels tells that
+ * the reaper of the child is on that engine too. The child inherits the
+ * environment of this process, and the location's DOCKER_HOST wins over it.
  */
 async function onSecondEngine(
   t: TestContext,
@@ -304,33 +306,37 @@ async function onSecondEngine(
   });
 
   // The matrix child must acquire a key.
-  await using _child = await new NodeCommand(source(fixture.location), {
+  await using child = await new NodeCommand(source(fixture.location), {
     name: 'child',
     env: process.env,
     clock: globalThis,
   }).start({ ready: { message: 'acquired' }, signal: t.signal });
 
-  // The second engine is this test's alone: each run label on it is the
-  // child's.
-  const runs = new Set(
-    (
-      await second.client.containers.list({
-        all: true,
-        filters: { label: ['dev.zukhruf.testing.run'] },
-      })
-    ).map(({ Labels }) => Labels?.['dev.zukhruf.testing.run']),
+  // The second engine is this test's alone: each claim on it is the child's.
+  const [claim] = await second.client.containers.list({
+    filters: { label: [dockerNamespaceLabel] },
+  });
+  assert.ok(claim, 'the claim is on the second engine');
+  const claims = `${dockerNamespaceLabel}=${claim.Labels?.[dockerNamespaceLabel]}`;
+  assert.deepEqual(
+    await ambient.containers.list({ all: true, filters: { label: [claims] } }),
+    [],
   );
-  assert.equal(runs.size, 1, 'the claims carry the run of the child');
-  const [run] = runs;
-  const claims = `dev.zukhruf.testing.run=${run}`;
-  const reapers = `dev.zukhruf.testing.reaper=${run}`;
-  assert.notDeepEqual(await labelled(second.client, claims), []);
-  assert.equal((await labelled(second.client, reapers)).length, 1);
-  assert.deepEqual(await labelled(ambient, claims), []);
-  assert.deepEqual(await labelled(ambient, reapers), []);
+  const { name: volume } = await second.client.volumes.create({
+    Labels: claim.Labels ?? {},
+  });
+
+  child.process.signal('SIGKILL');
+  await child.process.ended;
+
+  await waitFor(
+    async () =>
+      assert.equal(await second.client.volumes.find(volume), undefined),
+    { signal: t.signal, interval: 200 },
+  );
 }
 
-test('a matrix child that opens the DockerEngineStore of a fixture on a second engine creates its claims and holds the run’s reaper on that engine', async (t) => {
+test('a matrix child that opens the DockerEngineStore of a fixture on a second engine creates its claims on that engine, where what has their labels goes once the child is killed', async (t) => {
   await onSecondEngine(
     t,
     (location) => `
@@ -344,7 +350,7 @@ test('a matrix child that opens the DockerEngineStore of a fixture on a second e
   );
 });
 
-test('a matrix child that opens the partitionable DockerEngineStore of a fixture on a second engine creates its claims and holds the run’s reaper on that engine', async (t) => {
+test('a matrix child that opens the partitionable DockerEngineStore of a fixture on a second engine creates its claims on that engine, where what has their labels goes once the child is killed', async (t) => {
   await onSecondEngine(
     t,
     (location) => `

@@ -222,18 +222,21 @@ function creator(run: string, settings: ReaperSettings): Promise<Program> {
 
 /**
  * A test process with `environment` over this process's: after go(), it
- * holds its run's reaper through `DockerTestbed.defaults()` once, prints the
- * labels as JSON, and then, for each line `create`, creates a container with
- * those labels through a client of its own, as a sandbox launcher does, and
- * prints its id.
+ * holds its run's reaper through `DockerTestbed.reuse()` once, prints the id
+ * of the shared server, and then, for each line `create`, creates a container
+ * with the label of its run through a client of its own, and prints its id.
  */
 function launcher(environment: NodeJS.ProcessEnv): Promise<TestProcess> {
   return testProcess(
     `
       const testbed = new DockerTestbed({ environment: process.env });
-      const { Labels } = await testbed.defaults();
+      const Labels = { ${JSON.stringify(RUN_LABEL)}: runId };
+      const server = await testbed.reuse(
+        { Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels: { ${JSON.stringify(SCOPE_LABEL)}: runId } },
+        { internalPort: 80 },
+      );
       const docker = await Docker.connect({ clock: globalThis, environment: process.env });
-      console.log(JSON.stringify(Labels));
+      console.log(server.container.id);
       for (let command = await input.next(); !command.done; command = await input.next()) {
         if (command.value !== 'create') continue;
         const container = await docker.containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels });
@@ -1241,7 +1244,7 @@ exec sleep 3600`,
     });
 
     launched.go();
-    await launched.line();
+    ids.push(await launched.line());
     const [reaper] = await reapers(run);
     assert.ok(reaper);
     const [cat] = await holdersOf(reaper);
@@ -1259,11 +1262,12 @@ exec sleep 3600`,
       );
     });
     launched.send('create');
-    ids.push(await launched.line());
+    const created = await launched.line();
+    ids.push(created);
     await killed(launched.child);
 
     await reaperRemoved(t, run, async () =>
-      assert.equal(await exists(ids[0]!), false),
+      assert.equal(await exists(created), false),
     );
   });
 
@@ -1279,7 +1283,7 @@ exec sleep 3600`,
     });
 
     launched.go();
-    await launched.line();
+    ids.push(await launched.line());
     const [first] = await reapers(run);
     assert.ok(first);
 
@@ -1290,11 +1294,12 @@ exec sleep 3600`,
       assert.equal((await holdersOf(now)).length, 1);
     });
     launched.send('create');
-    ids.push(await launched.line());
+    const created = await launched.line();
+    ids.push(created);
     await killed(launched.child);
 
     await reaperRemoved(t, run, async () =>
-      assert.equal(await exists(ids[0]!), false),
+      assert.equal(await exists(created), false),
     );
   });
 
@@ -2199,25 +2204,6 @@ exec sleep 3600`,
     );
   });
 
-  test('defaults() in a run holds the run’s reaper and gives the run’s labels', async (t) => {
-    const launched = await launcher({});
-    const { run } = launched;
-    await using cleanup = new AsyncDisposableStack();
-    cleanup.defer(async () => {
-      await killed(launched.child);
-      await removeRun(run);
-      await gone(t, async () => assert.deepEqual(await reapers(run), []));
-    });
-
-    launched.go();
-    const labels: unknown = JSON.parse(await launched.line());
-
-    assert.deepEqual(labels, { [RUN_LABEL]: run });
-    const [reaper] = await reapers(run);
-    assert.ok(reaper, 'defaults() holds a reaper');
-    assert.equal((await holdersOf(reaper)).length, 1);
-  });
-
   test('a reaper removes each database record, of any run, whose server is gone, and keeps each record of a server that exists, of its own run and of another run', async (t) => {
     const run = randomUUID();
     const other = randomUUID();
@@ -2686,7 +2672,7 @@ group('the reaper on a second engine of its own', () => {
     }
   });
 
-  test('defaults() rejects with each socket that it tried and why, when no socket reaches the engine, and leaves no reaper and no directory at the missing path', async () => {
+  test('reuse() rejects with each socket that it tried and why, when no socket reaches the engine, and leaves no reaper and no directory at the missing path', async () => {
     const relay = shortSocket();
     // It has no file at the path of the relay, and its /var/run/docker.sock is
     // the socket of the engine of this process.
@@ -2700,9 +2686,15 @@ group('the reaper on a second engine of its own', () => {
     const testbed = new DockerTestbed({
       environment: { DOCKER_HOST: second.host },
     });
-    await assert.rejects(testbed.defaults(), {
-      message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket reaches an engine that does not run this reaper; ${relay}: the engine’s host has no file at this path`,
-    });
+    await assert.rejects(
+      testbed.reuse(
+        { Image: 'alpine:latest', Cmd: ['sleep', '3600'] },
+        { internalPort: 80 },
+      ),
+      {
+        message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket reaches an engine that does not run this reaper; ${relay}: the engine’s host has no file at this path`,
+      },
+    );
 
     assert.deepEqual(await reaperSockets(second.client, run), []);
     const { exitCode } = await second.container.exec({
@@ -2731,7 +2723,7 @@ group('the reaper on a second engine of its own', () => {
     }
   });
 
-  test('defaults() names /var/run/docker.sock as a socket that does not answer, when the engine’s host has a file there that no engine listens on', async () => {
+  test('reuse() names /var/run/docker.sock as a socket that does not answer, when the engine’s host has a file there that no engine listens on', async () => {
     const relay = shortSocket();
     // It has no file at the path of the relay, and its dockerd listens on
     // another path only.
@@ -2750,9 +2742,15 @@ group('the reaper on a second engine of its own', () => {
     const testbed = new DockerTestbed({
       environment: { DOCKER_HOST: second.host },
     });
-    await assert.rejects(testbed.defaults(), {
-      message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket does not answer: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?; ${relay}: the engine’s host has no file at this path`,
-    });
+    await assert.rejects(
+      testbed.reuse(
+        { Image: 'alpine:latest', Cmd: ['sleep', '3600'] },
+        { internalPort: 80 },
+      ),
+      {
+        message: `The reaper ${reaperName(run)} found no socket of the engine ${second.host} that reaches that engine: /var/run/docker.sock: the socket does not answer: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?; ${relay}: the engine’s host has no file at this path`,
+      },
+    );
 
     assert.deepEqual(await reaperSockets(second.client, run), []);
   });
@@ -2807,6 +2805,22 @@ group('the reaper on a second engine of its own', () => {
     } finally {
       await killed(launched.child);
     }
+  });
+
+  test('volume() on an engine that has neither the image of a lease nor that of a reaper gives the volume', async () => {
+    await using second = await secondEngine({
+      sockets: ['/var/run/docker.sock'],
+      relay: shortSocket(),
+    });
+    const testbed = new DockerTestbed({
+      environment: { DOCKER_HOST: second.host },
+    });
+    for (const image of [LEASE_IMAGE, REAPER_IMAGE])
+      await second.client.images.remove(image);
+
+    const { name } = await testbed.volume();
+
+    assert.ok(await second.client.volumes.find(name));
   });
 
   test('a holder holds the reaper of its run again after a restart of the engine, and that reaper keeps the run’s objects', async (t) => {
@@ -3382,8 +3396,8 @@ group('a test process is a run of its own', () => {
           const shared = made.use(await postgres.database());
           const testbed = new DockerTestbed({ environment: process.env });
           const volume = made.use(await testbed.volume());
-          const { Labels } = await testbed.defaults();
-          console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], dedicated: dedicated.containerId, server: shared.containerId, database: shared.database, user: shared.user, volume: volume.name }));
+          const { runId } = await import(${JSON.stringify(new URL('./run-records.ts', import.meta.url).href)});
+          console.log(JSON.stringify({ run: runId, dedicated: dedicated.containerId, server: shared.containerId, database: shared.database, user: shared.user, volume: volume.name }));
           for await (const line of createInterface({ input: process.stdin }));
           ${end === 'disposes them and ends' ? 'await made.disposeAsync();' : ''}
         `,
@@ -3399,11 +3413,8 @@ group('a test process is a run of its own', () => {
             await docker.volumes.find(made.volume)
           )?.remove({ force: true });
         });
-        const ofRun = { label: [`${RUN_LABEL}=${made.run}`] };
         const servedWhileItLives = await exists(made.dedicated);
-        const volumesOfRun = (
-          await docker.volumes.list({ filters: ofRun })
-        ).map(({ Name }) => Name);
+        const volumeWhileItLives = await volumeExists(made.volume);
         const reapersWhileItLives = await reapers(made.run);
         const server = { containerId: made.server, user: made.user };
         const hadDatabase = await hasDatabase(server, made.database);
@@ -3414,7 +3425,7 @@ group('a test process is a run of its own', () => {
         }
 
         assert.equal(servedWhileItLives, true);
-        assert.ok(volumesOfRun.includes(made.volume));
+        assert.equal(volumeWhileItLives, true);
         assert.equal(reapersWhileItLives.length, 1);
         assert.equal(hadDatabase, true);
         await reaperRemoved(t, made.run, async () => {
@@ -3425,16 +3436,20 @@ group('a test process is a run of its own', () => {
       }),
   );
 
-  test('a test process holds the reaper of its run once for all its testbeds, and the reaper removes what a later testbed made once the process is killed', async (t) => {
-    await present('alpine:latest');
+  test('a test process holds the reaper of its run once for all its testbeds, and the reaper removes the run’s objects once the process is killed', async (t) => {
+    const scope = randomUUID();
     const maker = await program(
       `
-        const first = new DockerTestbed({ environment: process.env });
-        await first.volume();
-        const second = new DockerTestbed({ environment: process.env });
-        const container = await second.start({ Image: 'alpine:latest', Cmd: ['sleep', '3600'] });
-        const { Labels } = await second.defaults();
-        console.log(JSON.stringify({ run: Labels[${JSON.stringify(RUN_LABEL)}], container: container.id }));
+        const { runId } = await import(${JSON.stringify(new URL('./run-records.ts', import.meta.url).href)});
+        const servers = [];
+        for (const testbed of [new DockerTestbed({ environment: process.env }), new DockerTestbed({ environment: process.env })]) {
+          const server = await testbed.reuse(
+            { Image: 'alpine:latest', Cmd: ['sleep', '3600'], Labels: { ${JSON.stringify(SCOPE_LABEL)}: ${JSON.stringify(scope)} + servers.length } },
+            { internalPort: 80 },
+          );
+          servers.push(server.container.id);
+        }
+        console.log(JSON.stringify({ run: runId, servers }));
         setInterval(() => {}, 60_000);
       `,
       childEnvironment(),
@@ -3442,10 +3457,11 @@ group('a test process is a run of its own', () => {
     await using cleanup = new AsyncDisposableStack();
     cleanup.defer(() => killed(maker.child));
 
-    const made: { run: string; container: string } = JSON.parse(
+    const made: { run: string; servers: string[] } = JSON.parse(
       await maker.line(),
     );
-    cleanup.defer(() => removeRun(made.run, [made.container]));
+    cleanup.defer(() => removeRun(made.run, made.servers));
+    const container = await object(made.run);
     const [reaper] = await reapers(made.run);
     const holdersWhileItLives =
       reaper === undefined ? [] : await holdersOf(reaper);
@@ -3453,7 +3469,7 @@ group('a test process is a run of its own', () => {
 
     assert.equal(holdersWhileItLives.length, 1);
     await reaperRemoved(t, made.run, async () =>
-      assert.equal(await exists(made.container), false),
+      assert.equal(await exists(container), false),
     );
   });
 });

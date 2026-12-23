@@ -32,7 +32,7 @@ The Docker daemon that the environment selects as the Docker CLI selects it, loc
 _Avoid_: Host, daemon (for the selection)
 
 **Testbed**:
-The engine that the environment selects, as one test process uses it. A `DockerTestbed` acquires containers, volumes and directories on it. It marks a container with the owner of the process, and a volume with the run.
+The engine that the environment selects, as one test process uses it. A `DockerTestbed` acquires containers, volumes and directories on it. It marks what it creates with the owner of the process.
 _Avoid_: Fixtures (a fixture is what the testbed acquires)
 
 **Container**:
@@ -111,7 +111,7 @@ An engine whose architecture is not amd64 runs SQL Server's `linux/amd64` image 
 _Avoid_: ARM mode, slow mode
 
 **Run**:
-The owner of what a test process creates on an engine, but for its containers, folders, databases and logins, which belong to its `DockerOwner` (ADR 0060): it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
+The owner of what a test process creates on an engine, which is now only the hold of a process that uses shared servers. All else belongs to its `DockerOwner` (ADR 0060): it carries the run's label, and the run's reaper removes it. Each test process is a run of its own (ADR 0048).
 _Avoid_: Session, scope
 
 **Reaper**:
@@ -123,7 +123,7 @@ A reaper that stopped and did not remove itself, because a call of it hit its re
 _Avoid_: Dead reaper, stale reaper
 
 **Hold**:
-The one `cat` exec of a test process on the reaper of its run, that a `ReaperHold` takes before the process creates an object of its run on the engine (ADR 0020). It ends when the process exits, for any reason, and it does not keep the process running. When it ends while the process lives, the process takes it again at once, on the same reaper or on the next reaper of the run.
+The one `cat` exec of a test process on the reaper of its run, that a `ReaperHold` takes before the process uses a shared server on the engine (ADR 0020). It ends when the process exits, for any reason, and it does not keep the process running. When it ends while the process lives, the process takes it again at once, on the same reaper or on the next reaper of the run.
 _Avoid_: Lease (a lease is a container), session
 
 **Keep-alive byte**:

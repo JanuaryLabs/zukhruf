@@ -36,13 +36,23 @@ import {
   reaperName,
   reaperRequest,
 } from './reaper.ts';
-import { directoryParent } from './run-records.ts';
+import { TEST_RUN_LABEL, directoryParent } from './run-records.ts';
 
 const signals =
   process.platform === 'win32'
     ? 'On Windows, process.kill() ends a process at once for each signal (Node, Signal events)'
     : false;
 const client = JSON.stringify(import.meta.resolve('@zukhruf/docker'));
+
+/**
+ * Code of a test process that holds the reaper of its run, with `testbed` and
+ * `runId` in scope: of the calls of a testbed, only reuse() holds it.
+ */
+const holdRun = `
+  const { REAPER_DEFAULTS, ReaperHold } = await import(${JSON.stringify(new URL('./reaper.ts', import.meta.url).href)});
+  const engine = await testbed.client();
+  await ReaperHold.take(engine, engine.host, runId, REAPER_DEFAULTS, globalThis);
+`;
 
 /** What a worker of a run created, written where the test can read it. */
 interface State {
@@ -98,9 +108,9 @@ const smallWorkerSource = (statePath: string, ending: string) => `
   import { DockerTestbed } from ${library};
   import { runId } from ${runModule};
   test('one container', { timeout: 150000 }, async () => {
-    const docker = new DockerTestbed({ environment: process.env });
-    await docker.defaults();
-    const container = await docker.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
+    const testbed = new DockerTestbed({ environment: process.env });
+    ${holdRun}
+    const container = await testbed.start({ Image: 'alpine:latest', Cmd: ['sleep', '600'] });
     await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ id: container.id, run: runId, pid: process.pid }));
     ${ending}
   });
@@ -876,8 +886,9 @@ describe('the run of a test process', () => {
       import { runId } from ${runModule};
       test('a slow create', { timeout: 150000 }, async () => {
         const testbed = new DockerTestbed({ environment: process.env });
-        const { Labels } = await testbed.defaults();
-        const { containers } = await testbed.client();
+        ${holdRun}
+        const Labels = { ${JSON.stringify(TEST_RUN_LABEL)}: runId };
+        const { containers } = engine;
         const early = await containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels });
         await early.start();
         await writeFile(${JSON.stringify(statePath)}, JSON.stringify({ run: runId, pid: process.pid, early: early.id }));
@@ -1080,7 +1091,7 @@ describe('the run of a test process', () => {
     const scope = randomUUID();
     const verification = `dev.zukhruf.testing.verification=${scope}`;
     // Another Docker client, such as a sandbox launcher, creates the container
-    // and the volume: only the labels of docker.defaults() tie them to the run.
+    // and the volume: only the label of the run ties them to it.
     await writeFile(
       file,
       `
@@ -1088,9 +1099,10 @@ describe('the run of a test process', () => {
       import { writeFile } from 'node:fs/promises';
       import { Docker } from ${client};
       import { DockerTestbed } from ${library};
+      import { runId } from ${runModule};
       test('resources that the run owns through its labels', { timeout: 150000 }, async () => {
         const docker = new DockerTestbed({ environment: process.env });
-        const { Labels: labels } = await docker.defaults();
+        const labels = { ${JSON.stringify(TEST_RUN_LABEL)}: runId };
         const shared = await docker.reuse({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: { ...labels, 'dev.zukhruf.testing.verification': ${JSON.stringify(scope)} } }, { internalPort: 80 });
         await using other = await Docker.connect({ clock: globalThis, environment: process.env });
         const created = await other.containers.create({ Image: 'alpine:latest', Cmd: ['sleep', '600'], Labels: labels });
