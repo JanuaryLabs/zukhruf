@@ -1413,7 +1413,7 @@ A root file holds no wiring of one kind of app. A pattern that matches no file i
 
 | Wiring                                                                                                                                                                                | Generator                    |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `@nx/node` and `@nx/esbuild`; the `@nx/esbuild:esbuild` target default; `generators["@nx/node"]`                                                                                      | `node-app` (#3338)           |
+| `@nx/node` and `@nx/esbuild`; the `@nx/esbuild:esbuild` target default; `generators["@nx/node"]`; `@nx/js/node` in `plugins`, which infers `serve` (#9834)                            | `node-app` (#3338)           |
 | `!{projectRoot}/sdk-it.config.*` and `!{projectRoot}/openapi.ts` in `production`; the rule of `init` in the `@nx/esbuild:esbuild` default (ADR 0019)                                  | `node-app` (#3338)           |
 | the `hono` config of `@zukhruf/eslint` and the `env` settings, in the project's own `eslint.config.mjs`                                                                               | `node-app` (#3338)           |
 | `Dockerfile`, `.dockerignore`, `esbuild: true` in `allowScripts`                                                                                                                      | `node-app` (#3338)           |
