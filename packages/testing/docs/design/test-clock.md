@@ -242,7 +242,7 @@ async function runFor(clock, ms) {
 After: the store's threads attach as they do today. The test attaches one more target for the work of its own child processes, which it starts and knows: a warm-up, and each line in flight. Thus `drive()` needs no check of `starting`, no grid and no sentinel.
 
 ```ts
-await using clock = new TestClock(t, Date.now());
+await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
 const created: EchoWorker[] = [];
 // The children are processes of the test: their work holds the clock.
 await using _children = await clock.attach({ idle: () => quiet(created) });
@@ -277,6 +277,8 @@ async function workersIdle(workers: readonly EchoWorker[]): Promise<boolean> {
 `runFor(clock, ms)` becomes `await clock.tick(ms)`, and `driveUntil(clock, promise, limit)` becomes `await clock.until(promise)`. `attachable()`, `step()`, `OPEN`, `runFor()`, `driveUntil()` and the `owners` argument of `drive()` are deleted. `drive()` goes too, as Ezz's `until()` decision implies (d477a83b): each predicate (`ended === 1500`, `load.drained`) becomes a promise of `Conditions.when(...)`, which the code that changes the value re-checks with `check()`, so every wait is `clock.until(promise)`. `EchoWorker` gets `idle()`, which waits for its warm-up, its lines in flight and its exit, and the test attaches `workersIdle(workers)` as a target. Its 360,000 steps of "an owner with no eviction keeps its idle workers" become one step for each timer.
 
 ## elt's crawler counts its requests
+
+Amended on 2026-12-23 (elt f7113d5a, #7981): the crawler shipped an `Activity` class, a copy of `@zukhruf/sqlite-queue`'s, in place of the `Visits` sketch below. The crawls of one read share it. It counts each page request, each `read` of a reader and each `robots.txt` request on its own, and `aside()` takes out the wait of a redirect of `robots.txt` for the delay of its origin. Each crawl run attaches it, as below.
 
 A pass of `@eltjs/sdk-web-crawler` waits on the clock between two requests to one origin, 1 s by default (`origin-records.ts` `defaultDelay`). A step inside the pass must wait for the visit in flight. Thus the crawler counts each visit, from the start of its request to the end of the handling of its response, as pg-boss counts its statements (`activity.js:78`). When its clock is an `AttachableClock`, it attaches its `idle()` for each crawl run, as pg-boss attaches at `start()`. With `globalThis` as its clock it attaches nothing. A sketch of the product code:
 
@@ -340,7 +342,7 @@ await ran(running, time);
 After: the copies and the file's `clock()` helper are deleted. The crawler's visits are an attached target, so each step waits for the visit in flight.
 
 ```ts
-await using clock = new TestClock(t, Date.now());
+await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
 // … the pipeline takes `clock` …
 await clock.until(running);
 ```
@@ -381,7 +383,7 @@ assert.equal(early, 'no pass');
 After: the clock moves from timer to timer until the pass ends, and each step waits for the crawler's visit in flight. The check for "no pass before 2 s" reads the clock, not a real race.
 
 ```ts
-await using clock = new TestClock(t, Date.now());
+await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
 // … the server records feedAsked.push(clock.Date.now()) …
 const watch = ingestion.watch({ signal: controller.signal });
 const failed = await clock.until(watch.next());
@@ -398,7 +400,7 @@ const due = await clock.until(next);
 A watch whose pass needs no move of the clock steps after the pass, with no attached target. This is elt's google-health watch test (#7120), which today runs a clock a thousand times as fast as real time:
 
 ```ts
-await using clock = new TestClock(t, Date.now());
+await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
 const watch = pipeline.watch({
   signal: AbortSignal.any([controller.signal, t.signal]),
 });

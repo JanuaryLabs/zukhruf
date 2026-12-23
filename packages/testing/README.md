@@ -494,7 +494,7 @@ A wait for an event in a test is `untilAborted(promise, t.signal)` of `@zukhruf/
 import { TestClock } from '@zukhruf/testing/clock';
 
 test('a watch reads the feed again once its failed read is due', async (t) => {
-  await using clock = new TestClock(t, Date.now());
+  await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
   const feedAsked: number[] = [];
   // … the feed's handler records feedAsked.push(clock.Date.now()) …
   // The crawler attaches its visits in flight: each step waits for them.

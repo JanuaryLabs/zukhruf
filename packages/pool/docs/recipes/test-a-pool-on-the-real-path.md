@@ -8,7 +8,7 @@
 
 ## The steps
 
-1. Build a real `PoolWorkers` with real workers, and a `Pool`, on a store of the test's own. Give both one `TestClock` that starts at the time of day: `new TestClock(t, Date.now())`. The store keeps the dates of its jobs on it, and its threads attach to the clock.
+1. Build a real `PoolWorkers` with real workers, and a `Pool`, on a store of the test's own. Give both one `TestClock` that starts at a constant date: `new TestClock(t, Date.UTC(2026, 0, 1))`, so each run of the test is the same (`zukhruf/no-current-date`). The store keeps the dates of its jobs on it, and its threads attach to the clock.
 2. Make the worker's `run` wait the job's time on the clock: `await delay(ms, { clock, signal: undefined })`. A job on the clock takes the same time in each run, so the sizing measures exact windows. The wakes of the store travel in real time, so a job needs no move of the clock to reach the owner or its caller.
 3. Make the work decide the size. The jobs share an engine of a few units, as helpers share a chip. Compute the time of a job with the jobs that do their own part while others use the engine: with `c` workers, a job takes `max(own + engine, c × engine / units)`.
 4. Attach the real work of the helpers to the clock: `await clock.attach({ idle })`, with an `idle()` that waits for each start and each close of a helper in flight. Each step of the clock first waits for it, as it waits for the threads of the store. A warm-up then takes no time on the clock, as the owner measures no job until its workers are ready. Step the clock only after `await workers.ready()`: the threads of the store attach when the owner starts, and a step that finds no timer armed and no target busy rejects with `DeadlockError`.
@@ -142,8 +142,9 @@ if (role === 'helper') {
 } else {
   void describe('an owner that learns', { concurrency: true }, () => {
     void test('a HillClimbing owner settles where one more worker stops paying', async (t) => {
-      // The clock starts at the time of day: the store keeps real dates.
-      await using clock = new TestClock(t, Date.now());
+      // The owner, the Pool and the store share this clock, so its start can be
+      // any date.
+      await using clock = new TestClock(t, Date.UTC(2026, 0, 1));
       const work = new HelperWork();
       await using _helpers = await clock.attach({ idle: () => work.idle() });
       await using folder = await mkdtempDisposable(join(tmpdir(), 'pool-'));

@@ -537,7 +537,7 @@ A check is a rule under its own key ([ADR 0001](./docs/adr/0001-one-key-per-chec
 - `importBanRule()` bans packages and their subpaths. It reports static imports, re-exports and literal dynamic imports, type-only ones included.
 - `selectorRule()` reports each node that one of its esquery selectors matches. Its `message` is plain text: a `{{ … }}` in it, such as a JSX object literal, is not an ESLint placeholder. The substring operator `*=` never matches a Literal's `value`, so write a regex selector (`[value=/…/]`). A `:has(> A > B)` with more than one level never matches, so nest it: `:has(> A:has(> B))`.
 - `scopedRule()` turns a rule on only for the files that its function accepts. Build that function from `isTestFile()` and `matchesAnyGlob()` in `path-scope.ts`. A rule finds its scope from the linted file, not from a config glob ([ADR 0002](./docs/adr/0002-scope-from-the-linted-file.md)).
-- `ast.ts` has the type guards for a visitor: `isAstNode()`, `isType()` and `identifierName()`.
+- `ast.ts` has the type guards for a visitor: `isAstNode()`, `isType()` and `identifierName()`. It also reads what is around a node: `parentOf()`, `isMemberOf()`, `isAssignedTo()`, `propertyName()` and `argumentsOf()`, and `globalReferences()` gives the reads of a global that no local binding shadows.
 
 A repo gives no rule options ([ADR 0021](./docs/adr/0021-a-host-config-cannot-weaken-a-preset-rule.md)). A fact that a tool holds is read from the tool's file, a fact that only adds to a check is a setting, and a config that applies by place is scoped by the block that extends it. A third-party rule that `base` gives options gets an option factory that returns them whole ([ADR 0004](./docs/adr/0004-option-factories.md)).
 
