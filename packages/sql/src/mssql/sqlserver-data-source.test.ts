@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, createServer } from 'node:net';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import mssql from 'mssql';
 import { Connection, Request, RequestError } from 'tedious';
@@ -1075,30 +1075,54 @@ test(
 );
 
 test(
-  'a data source of a connection string keeps an idle connection for the idleTimeoutMillis of its pool',
+  'a data source of a connection string ends an idle connection after the idleTimeoutMillis of its pool',
   { skip: emulation },
   async (t) => {
-    // Arrange: mssql's pool closes a connection that waited 30 s, and its
-    // parser reads no idle time from a string.
+    // Arrange: mssql's parser reads no idle time from a string, and its pool
+    // ends a connection that waited 30 s when no other time reaches it. So a
+    // connection that may wait 20 s, idle since before, tells the two apart.
     await using database = await new SqlServer({
       environment: process.env,
     }).database();
-    await using source = new MssqlDataSource({
-      connectionString: database.connectionString,
-      pool: { idleTimeoutMillis: 40_000 },
+    const { config, connectionString } = database;
+    await using longer = new MssqlDataSource({
+      ...config,
+      pool: { idleTimeoutMillis: 20_000 },
     });
+    await using source = new MssqlDataSource({
+      connectionString,
+      pool: { idleTimeoutMillis: 1 },
+    });
+    await using observer = new MssqlDataSource(config);
     // A new session can take the session_id of one that ended; the
     // connection_id of a connection is its own.
-    const session =
-      'SELECT session_id AS spid, connection_id AS connection FROM sys.dm_exec_connections WHERE session_id = @@SPID';
-    const [first] = await source.query(session, {});
+    const connection =
+      'SELECT connection_id AS id FROM sys.dm_exec_connections';
+    const [kept] = await longer.query(
+      `${connection} WHERE session_id = @@SPID`,
+      {},
+    );
 
     // Act
-    await setTimeout(35_000, undefined, { signal: t.signal });
-    const [next] = await source.query(session, {});
+    const [idle] = await source.query(
+      `${connection} WHERE session_id = @@SPID`,
+      {},
+    );
+    assert.ok(kept && idle);
+    const open = await waitFor(
+      async () => {
+        const rows = await observer.query(
+          `${connection} WHERE connection_id IN (@kept, @idle)`,
+          { kept: String(kept['id']), idle: String(idle['id']) },
+        );
+        assert.ok(!rows.some(({ id }) => id === idle['id']));
+        return rows;
+      },
+      { signal: t.signal },
+    );
 
-    // Assert
-    assert.deepEqual(next, first);
+    // Assert: an order, not a duration.
+    assert.deepEqual(open, [kept]);
   },
 );
 
