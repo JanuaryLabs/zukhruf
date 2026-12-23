@@ -26,8 +26,8 @@ Decision-makers: Ezz accepted on 2026-11-26 the paper of a reaper with no limit 
 ## Considered Options
 
 - **One reaper for the whole engine.** Its death or a difference between two versions touches every owner.
-- **`unless-stopped`, as today.** 12 reapers whose socket was gone restarted about 8,040 times each in 21 hours (#9624).
-- **A limit per call, as today and in Ryuk.** The result then depends on how fast the engine answers.
+- **`unless-stopped`, as the reaper of `@zukhruf/testing` had it.** 12 reapers whose socket was gone restarted about 8,040 times each in 21 hours (#9624).
+- **A limit per call, as in the reaper of `@zukhruf/testing` before, and in Ryuk.** The result then depends on how fast the engine answers.
 - **Each reaper tries the objects of an orphan once.** Built first, and replaced on 2026-12-23. Nobody owned the work, so a step that hangs ran once for each reaper, and an object that a container still used for a moment stayed until another reaper came.
 
 ## Consequences

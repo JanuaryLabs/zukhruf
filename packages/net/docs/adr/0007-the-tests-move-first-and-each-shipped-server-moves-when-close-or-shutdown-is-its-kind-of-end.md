@@ -28,7 +28,7 @@ Decision-makers: Ezz, on 2026-11-28. The record says: "the 5 shipped servers mov
 **Never**:
 
 - nx `src/generators/pair/generator.ts:23` `portOf`: it reads the port of an Nx tree, which is another concept.
-- `sshdScript` and `dropWhenQuiet` of testing `reaper.integration.test.ts:2888,2911` and mutex `docker-engine-store.test.ts:126,149`: a shell script in a container, not a server of Node.js.
+- `sshdScript` and `dropWhenQuiet` of mutex `docker-engine-store.test.ts`: a shell script in a container, not a server of Node.js.
 - The protocol fakes `sshd.ts` and `ssh-client.ts` of ssh, docker and testing: only their `portOf` moves.
 
 The copies that inject faults (mutex `proxyTo`, testing `slowProxy`, mutex `vanishingHop`, elt's relays) move to `@zukhruf/chaos`, which has its own map.

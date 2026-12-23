@@ -1,5 +1,7 @@
 # The plugin gives the test target to each project root that owns node:test files
 
+Amended on 2026-12-23 (#5785) for the reason of the default `timeout` of 300 s. A test process holds no reaper of a run any more ([ADR 0060 of `@zukhruf/testing`](../../../testing/docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md)), so that step of 60 s left the sum. The limit stays: 180 s for the start of the slowest server, and 120 s for the test and the steps that have no bound of their own.
+
 Superseded in part on 2026-11-30 (#6677) for the cache. The test target is cached, keyed by the Node version, the platform, the CPU type and the Docker engine ([ADR 0023](./0023-the-test-target-is-cached-keyed-by-node-platform-cpu-and-docker-engine.md)).
 
 Superseded in part on 2026-11-26 (user, #5743) for the order of the words. `run.js` puts the files, the named ones or else the selection, after all the other words, which keep their order. Before, it passed the forwarded words in their order, so `nx run <project>:test -- src/x.test.ts --test-name-pattern=a` ran every test in `src/x.test.ts` with exit code 0: Node reads a flag after a file as one more file pattern, and ignores it when another pattern matches a file. Node stops with `Could not find …` and exit code 1 only when no pattern matches a file. Nx 24.0.6 also hashes the forwarded words without their order (`hashCommand` in `nx/dist/src/hasher/task-hasher.js` removes `__overrides_unparsed__`), so a cached run replayed the output of the other order.

@@ -1406,7 +1406,7 @@ The package leads. Each repository below changes to fit it, with no adapter. Eac
 
 | Repository                               | Change                                                                                                                                                                        | Backlog      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `@zukhruf/testing/docker`                | Done: rebuilt on the package. `reuse()` uses `createOrGet()` and compares its fingerprint label. Handles are owned or found.                                                  | #2752        |
+| `@zukhruf/testing/docker`                | Done: rebuilt on the package. `reuse()` is `DockerOwner.reuse()` of `@zukhruf/docker-reaper`, which uses `createOrGet()`. Handles are owned or found.                         | #2752        |
 | text2sql finders                         | Done: `Docker.contexts()`, `containers.list()` and `find()`, `ConnectionFailedError` in place of the fixed sockets                                                            | #2754        |
 | text2sql daemon tests                    | Done: `@zukhruf/testing/docker` in place of the CLI by hand                                                                                                                   | #2755        |
 | text2sql desktop tests                   | Done: `images.inspect()`, `pull()`, `save()`                                                                                                                                  | #2756        |

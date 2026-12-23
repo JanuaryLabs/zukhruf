@@ -4,7 +4,7 @@ Status: Accepted 2026-12-22 (backlog #5785, #6796, #7394). Built.
 
 Decision-makers: Ezz. He decided on 2026-12-22 that this paper also covers a shared server that nobody uses, and then on its end: "we need to support both ttl and ttidle but for file them for later. no timer for now".
 
-A shared server goes today when it is older than one day, nobody uses it, and the reaper of a later run looks. With no later run it stays. [Testing ADR 0019](../../../testing/docs/adr/0019-a-shared-servers-name-comes-from-its-request-and-the-global-teardown-removes-it-after-a-ttl.md) rejected on 2026-11-09 an idle time (Docker keeps no time of the last use), an end with the last user (each run starts cold) and a server that ends itself (it needs a helper container). On 2026-12-06 about 128 such containers held about 52 GiB on devbox, and the machine froze for 3 hours.
+Before this record, a shared server of `@zukhruf/testing` went when it was older than one day, nobody used it, and the reaper of a later run looked. With no later run it stayed. [Testing ADR 0019](../../../testing/docs/adr/0019-a-shared-servers-name-comes-from-its-request-and-the-global-teardown-removes-it-after-a-ttl.md) rejected on 2026-11-09 an idle time (Docker keeps no time of the last use), an end with the last user (each run starts cold) and a server that ends itself (it needs a helper container). On 2026-12-06 about 128 such containers held about 52 GiB on devbox, and the machine froze for 3 hours.
 
 ## Decision
 
