@@ -1,5 +1,5 @@
 import { hash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import {
   cp,
   mkdir,
@@ -12,8 +12,8 @@ import {
 } from 'node:fs/promises';
 import { basename, isAbsolute, join, normalize, sep } from 'node:path';
 
-import type { Clock } from '@zukhruf/async';
-import { Presence, isErrno } from '@zukhruf/fs';
+import type { Clock, WallClock } from '@zukhruf/async';
+import { Presence, PresenceGroup, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { Lockfile } from '../npm/lockfile.ts';
@@ -25,19 +25,18 @@ import { workspaceFolders } from './workspaces.ts';
 const kept = 2;
 // Written last, so a folder without it is an install that did not end.
 const marker = 'installed';
-// One presence in it for each snapshot that links to the install.
+// The presence group of an install, with a member for each snapshot that links
+// to it.
 const leases = 'leases';
 
-// Marks the install at `folder` as in use until the lease is disposed. The
-// lease is a presence of @zukhruf/fs, so a hook that dies lets it go, and its
-// disposal deletes the file in the order of each system. Take it under the
-// lock of the installs, so no prune runs between the install and the lease.
-export function leaseInstall(folder: string, clock: Clock): AsyncDisposable {
-  mkdirSync(join(folder, leases), { recursive: true });
-  const path = join(folder, leases, `${randomUUID()}.lock`);
-  const presence = Presence.tryOpen(path);
-  if (!presence) throw new Error(`another process holds the new lease ${path}`);
-  return { [Symbol.asyncDispose]: () => presence.remove({ clock }) };
+// Marks the install at `folder` as in use until the lease is disposed. A hook
+// that dies lets its lease go. Take it under the lock of the installs, so no
+// prune runs between the install and the lease.
+export function leaseInstall(
+  folder: string,
+  clock: Clock,
+): Promise<AsyncDisposable> {
+  return new PresenceGroup(join(folder, leases)).join(randomUUID(), { clock });
 }
 
 // An install of the lockfile of `snapshot`, the folder of `project` in the
@@ -55,7 +54,7 @@ export async function installFor(
   snapshot: string,
   environment: NodeJS.ProcessEnv,
   installing: () => void,
-  clock: { readonly Date: { now(): number } },
+  clock: WallClock,
 ): Promise<string> {
   const installs = join(state, 'installs');
   const name = (await installKey(snapshot)).slice(0, 16);
@@ -72,7 +71,7 @@ export async function installFor(
     await rm(folder, { recursive: true, force: true });
     await install(snapshot, folder, environment);
   }
-  await prune(installs);
+  await prune(installs, clock);
   return folder;
 }
 
@@ -194,9 +193,10 @@ async function npm(
 }
 
 // Keeps the `kept` installs of each lockfile that the hook used last, and the
-// leased ones. The part of a name before `-` names the lockfile, and a name
+// leased ones, and sweeps the leases of dead hooks from the installs that it
+// keeps. The part of a name before `-` names the lockfile, and a name
 // without `-` is the root's.
-async function prune(installs: string): Promise<void> {
+async function prune(installs: string, clock: Clock): Promise<void> {
   const used = await Promise.all(
     // Only folders are installs: a stray file such as the .DS_Store of
     // macOS stays where it is.
@@ -218,14 +218,24 @@ async function prune(installs: string): Promise<void> {
     name.includes('-') ? name.slice(0, name.indexOf('-')) : '',
   );
   for (const group of lockfiles.values())
-    for (const [index, { name, at }] of group.entries())
-      if ((index >= kept || at < 0) && !(await isLeased(join(installs, name))))
-        await rm(join(installs, name), { recursive: true, force: true });
+    for (const [index, { name, at }] of group.entries()) {
+      const folder = join(installs, name);
+      if ((index >= kept || at < 0) && !(await isLeased(folder)))
+        await rm(folder, { recursive: true, force: true });
+      else await new PresenceGroup(join(folder, leases)).sweep({ clock });
+    }
 }
 
-// Whether a live snapshot links to the install. A check of a lease that this
-// process holds answers present and keeps the lock (Presence).
+// Whether a live snapshot links to the install.
 async function isLeased(folder: string): Promise<boolean> {
+  const snapshots = await new PresenceGroup(join(folder, leases)).members();
+  return snapshots.length > 0 || (await isLeasedByOlderRelease(folder));
+}
+
+// The release before the presence group named its leases `<id>.lock`. Its hook
+// can still run when a hook of this release prunes: an npm install during a
+// push changes the release. Delete this function one release later (#9684).
+async function isLeasedByOlderRelease(folder: string): Promise<boolean> {
   let names: string[];
   try {
     names = await readdir(join(folder, leases));
@@ -234,6 +244,8 @@ async function isLeased(folder: string): Promise<boolean> {
     throw error;
   }
   return names.some(
-    (name) => Presence.check(join(folder, leases, name)) === 'present',
+    (name) =>
+      name.endsWith('.lock') &&
+      Presence.check(join(folder, leases, name)) === 'present',
   );
 }

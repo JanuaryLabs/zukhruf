@@ -298,7 +298,7 @@ export class Snapshots implements AsyncDisposable {
           ),
         this.#clock,
       );
-      resources.use(leaseInstall(installed, this.#clock));
+      resources.use(await leaseInstall(installed, this.#clock));
     }
     await linkPackages(installed, snapshot);
   }
