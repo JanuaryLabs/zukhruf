@@ -57,7 +57,7 @@ function warningsAsErrors(config: Config): Config {
 // parser services that zukhruf/base/typed gives to TYPESCRIPT only, and they
 // throw on any other file, for example a package.json under
 // jsonc-eslint-parser.
-const react: Config[] = defineConfig(
+export default defineConfig(
   {
     name: 'zukhruf/react/recommended',
     files: TYPESCRIPT,
@@ -67,7 +67,7 @@ const react: Config[] = defineConfig(
       eslintReact.configs['recommended-type-checked'],
       eslintReact.configs['disable-conflict-eslint-plugin-react-hooks'],
       youMightNotNeedAnEffect.configs.strict,
-    ],
+    ].map(warningsAsErrors),
   },
   {
     name: 'zukhruf/react/recommended-changes',
@@ -82,6 +82,4 @@ const react: Config[] = defineConfig(
       ],
     },
   },
-).map(warningsAsErrors);
-
-export default react;
+);
