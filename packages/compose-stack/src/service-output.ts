@@ -41,8 +41,8 @@ export async function writeOutput(
 async function* output(
   containers: readonly Container[],
 ): AsyncGenerator<Uint8Array> {
-  // followLogs() is what gives the bytes as a stream, and it ends only when the container has.
+  // The engine holds an unfinished line until the container ends.
   await Promise.all(containers.map((container) => container.stop({ t: 0 })));
   for (const container of containers)
-    for await (const { data } of container.followLogs()) yield data;
+    for await (const { data } of container.readLogs()) yield data;
 }
