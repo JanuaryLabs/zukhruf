@@ -1883,7 +1883,7 @@ export class AssertionModule<Name extends string> {
   constructor(url: string, assertions: Readonly<Record<Name, ModuleAssertion>>);
   /** The default export of the module: the grade of each name, under the scorer's metric or the name. */
   readonly functions: Readonly<
-    Record<string, (output: unknown, context: VarsContext) => GradingResult>
+    Record<Name, (output: unknown, context: VarsContext) => GradingResult>
   >;
   assert(...names: Name[]): FileAssertion[];
 }
