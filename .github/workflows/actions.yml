@@ -16,6 +16,7 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/setup-workspace/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
@@ -27,6 +28,7 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/setup-workspace/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
@@ -344,6 +346,25 @@ jobs:
         env:
           REFUSED: ${{ steps.refused.outcome }}
         run: '[ "$REFUSED" = failure ] || { echo "a refused tag passed" >&2; exit 1; }'
+
+  setup-workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_ENV: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up this workspace
+        uses: $/.github/actions/setup-workspace
+
+      - name: The devDependencies are installed under NODE_ENV=production, and Nx may use each processor
+        run: |
+          [ -x node_modules/.bin/nx ] || { echo "nx, a devDependency, is not installed" >&2; exit 1; }
+          [ "$NX_PARALLEL" = '100%' ] || { echo "NX_PARALLEL is '$NX_PARALLEL'" >&2; exit 1; }
 
   affected-range:
     runs-on: ubuntu-latest

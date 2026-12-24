@@ -15,12 +15,6 @@ on:
 permissions:
   contents: read
 
-# Nx runs as many tasks at once as the runner has processors (#6729): every nx
-# call here, also in the generated workspaces, reads NX_PARALLEL, which wins
-# over nx.json.
-env:
-  NX_PARALLEL: 100%
-
 jobs:
   smoke:
     runs-on: ubuntu-latest

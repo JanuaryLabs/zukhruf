@@ -31,9 +31,16 @@ runs:
     # No audit report: npm sends one to the registry with each install (npm
     # docs, `audit`), and in zukhruf's CI npm ci is about 74 s of every test
     # machine's setup (#9585). The report only printed and never failed a job.
+    # The devDependencies hold Nx and the build tools, and npm leaves them out
+    # when the job sets NODE_ENV=production.
     - name: Install dependencies
       shell: bash
-      run: npm ci --no-audit
+      run: npm ci --no-audit --include=dev
+
+    # Without it, Nx runs 3 tasks at once on any machine.
+    - name: Let Nx run a task per processor
+      shell: bash
+      run: echo 'NX_PARALLEL=100%' >> "$GITHUB_ENV"
 
     # Nx fails the run when a read from its remote cache fails, where it
     # should only miss (nx 24.0.6: cache.js getBatch, http_remote_cache.rs). So

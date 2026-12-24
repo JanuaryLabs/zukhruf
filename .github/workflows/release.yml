@@ -23,11 +23,6 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-# Nx runs as many tasks at once as the runner has processors (#6729):
-# NX_PARALLEL wins over nx.json.
-env:
-  NX_PARALLEL: 100%
-
 jobs:
   release:
     runs-on: ubuntu-latest
