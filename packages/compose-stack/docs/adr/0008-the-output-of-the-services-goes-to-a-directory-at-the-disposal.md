@@ -1,8 +1,8 @@
 # The output of the services goes to a directory at the disposal
 
-Status: Proposed 2026-12-24 (backlog #6585).
+Status: Accepted 2026-12-24 (backlog #6585).
 
-Decision-makers: open. Ezz ruled on 2026-12-24 that the stack has no `logs()`. This record is about the person who looks for the cause of a failed test.
+Decision-makers: Ezz, on 2026-12-24, who ruled that the stack has no `logs()` and then chose that the stack always writes the output to a directory. The rest is the zukhruf session of that day. This record is about the person who looks for the cause of a failed test.
 
 A test fails with "expected 200, got 500". The cause is in the log of the app. The disposal removes the container, and its log goes with it. Without `logs()` nobody can read it any more.
 
