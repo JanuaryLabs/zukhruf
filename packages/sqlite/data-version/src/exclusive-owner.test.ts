@@ -47,8 +47,8 @@ async function startOwner(path: string) {
   return {
     async run(sql: string) {
       owner.stdin.write(`${sql}\n`);
-      const { value } = await lines.next();
-      if (value !== 'done') throw new Error('The owner ended');
+      const line: IteratorResult<string, unknown> = await lines.next();
+      if (line.value !== 'done') throw new Error('The owner ended');
     },
     [Symbol.asyncDispose]: () => owner[Symbol.asyncDispose](),
   };
@@ -119,11 +119,11 @@ test('a database that moves away, or that the process may no longer see, is no c
   const before = version.current;
 
   await rename(path, aside);
-  const away = version.current;
+  const unseen = [version.current];
   if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     await chmod(folder, 0o000);
     try {
-      assert.equal(version.current, before);
+      unseen.push(version.current);
     } finally {
       await chmod(folder, 0o700);
     }
@@ -131,7 +131,10 @@ test('a database that moves away, or that the process may no longer see, is no c
   await rename(aside, path);
   await owner.run("INSERT INTO notes (title) VALUES ('back')");
 
-  assert.equal(away, before);
+  assert.deepEqual(
+    unseen,
+    unseen.map(() => before),
+  );
   assert.ok(version.current > before);
 });
 

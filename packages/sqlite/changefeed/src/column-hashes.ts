@@ -12,14 +12,13 @@ const width = 8;
  */
 export function columnHashes(after: Row, columns: readonly string[]): string {
   const hashes = Buffer.allocUnsafe(width * columns.length);
-  columns.forEach((column, at) =>
+  for (const [at, column] of columns.entries())
     hash('sha256', canonical(after[column]), 'buffer').copy(
       hashes,
       at * width,
       0,
       width,
-    ),
-  );
+    );
   return hashes.toString('base64url');
 }
 

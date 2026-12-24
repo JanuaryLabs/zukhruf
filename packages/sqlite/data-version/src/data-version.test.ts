@@ -169,7 +169,8 @@ test('a missing file is the UnavailableError of @zukhruf/sqlite-open', async () 
       assert.equal(UnavailableError, sqliteOpen.UnavailableError);
       assert.ok(error instanceof sqliteOpen.UnavailableError);
       assert.equal(error.path, missing);
-      assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+      assert.ok(Error.isError(error.cause));
+      assert.ok('errcode' in error.cause);
       assert.equal(error.cause.errcode, 14);
       return true;
     },
@@ -195,7 +196,8 @@ test(
         (error: unknown) => {
           assert.ok(error instanceof UnavailableError);
           assert.equal(error.path, path);
-          assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+          assert.ok(Error.isError(error.cause));
+          assert.ok('errcode' in error.cause);
           assert.equal(error.cause.errcode, 14);
           return true;
         },
@@ -253,7 +255,8 @@ test(
       (error: unknown) => {
         assert.ok(error instanceof UnavailableError);
         assert.equal(error.path, path);
-        assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+        assert.ok(Error.isError(error.cause));
+        assert.ok('errcode' in error.cause);
         assert.equal(error.cause.errcode, 14);
         return true;
       },

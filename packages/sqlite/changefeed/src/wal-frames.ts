@@ -55,11 +55,7 @@ export function walFrames(
       if (frame.readUInt32BE(4) > 0) committed = at + 1;
     }
     const progress = { salt: header.salt, frames: committed };
-    if (
-      saved === null ||
-      saved.salt !== header.salt ||
-      saved.frames > committed
-    )
+    if (saved?.salt !== header.salt || saved.frames > committed)
       return { progress, changed: null };
     const newest = new Map<number, number>();
     for (const [at, page] of pages.slice(0, committed).entries())

@@ -87,10 +87,10 @@ const isCopy = (name: string) => name.startsWith('zukhruf-snapshot-');
 // and TMP and TEMP on Windows. Only the copies of the test land there.
 // `work` is the body of an async function; it may call copies() and
 // failure(error), and returns what the test reads, as JSON.
-async function readIn<T>(
+async function readIn(
   temporary: string,
   work: string,
-): Promise<{ read: T; copies: string[] }> {
+): Promise<{ read: unknown; copies: string[] }> {
   await mkdir(temporary);
   const source = `
     import { readdirSync } from 'node:fs';
@@ -119,10 +119,8 @@ async function readIn<T>(
     nodeOptions: ['--conditions=@zukhruf/source'],
   }).run();
   assert.equal(exitCode, 0, stderr);
-  return {
-    read: JSON.parse(stdout),
-    copies: (await readdir(temporary)).filter(isCopy),
-  };
+  const read: unknown = JSON.parse(stdout);
+  return { read, copies: (await readdir(temporary)).filter(isCopy) };
 }
 
 const urls = (snapshot: Snapshot) =>
@@ -200,7 +198,8 @@ test('while the owner commits now and then, each snapshot holds whole commits', 
     }, 3);`,
   );
 
-  let read = 0;
+  const visits: unknown[] = [];
+  const pages: unknown[] = [];
   for (let snapshots = 0; snapshots < 50; snapshots++) {
     let snapshot: Snapshot;
     try {
@@ -213,11 +212,12 @@ test('while the owner commits now and then, each snapshot holds whole commits', 
     const [counts] = snapshot.all(
       'SELECT (SELECT count(*) FROM visits) AS visits, (SELECT count(*) FROM pages) AS pages',
     );
-    assert.equal(counts?.visits, counts?.pages);
-    read++;
+    visits.push(counts?.visits);
+    pages.push(counts?.pages);
   }
 
-  assert.ok(read > 0, 'No snapshot was read');
+  assert.ok(visits.length > 0, 'No snapshot was read');
+  assert.deepEqual(visits, pages);
 });
 
 // The owner never stops on its own, but the system still pauses it now and
@@ -245,9 +245,7 @@ test('while the owner commits without end, each snapshot reads one commit or fai
     }`,
   );
 
-  const { read, copies } = await readIn<
-    ({ url: string; n: number } | { failed: string; path: string })[]
-  >(
+  const { read, copies } = await readIn(
     join(dir.path, 'temporary'),
     `const reads = [];
     for (let snapshots = 0; snapshots < 30; snapshots++) {
@@ -266,12 +264,17 @@ test('while the owner commits without end, each snapshot reads one commit or fai
     return reads;`,
   );
 
-  assert.equal(read.length, 30);
-  for (const outcome of read) {
-    if ('failed' in outcome)
-      assert.deepEqual(outcome, { failed: 'DatabaseChangingError', path });
-    else assert.equal(outcome.url, String(outcome.n));
-  }
+  assert.ok(Array.isArray(read));
+  const outcomes: unknown[] = read;
+  assert.equal(outcomes.length, 30);
+  assert.deepEqual(
+    outcomes,
+    outcomes.map((outcome) =>
+      typeof outcome === 'object' && outcome !== null && 'n' in outcome
+        ? { url: String(outcome.n), n: outcome.n }
+        : { failed: 'DatabaseChangingError', path },
+    ),
+  );
   assert.deepEqual(copies, []);
 });
 

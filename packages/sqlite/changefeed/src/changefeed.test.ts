@@ -1290,10 +1290,9 @@ test('a commit keeps the WAL progress of its last pass as the position of the ch
 
   const position = kept.checkpoint?.position;
   assert.equal(typeof position?.salt, 'string');
-  assert.ok(
-    typeof position?.frames === 'number' && position.frames > 0,
-    `the position is ${JSON.stringify(position)}`,
-  );
+  const seen = `the position is ${JSON.stringify(position)}`;
+  assert.equal(typeof position?.frames, 'number', seen);
+  assert.ok(Number(position?.frames) > 0, seen);
 });
 
 void test.each(
