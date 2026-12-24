@@ -58,6 +58,24 @@ test('no-fabricated-fallback', async () => {
         code: 'const sessionId = context.session.id ?? `session:${context.subject.id}`;',
         filename: workspace.path('apps/backend/src/core/session-context.ts'),
       },
+      {
+        // Whitespace alone is formatting: no reader takes it for an answer.
+        code: String.raw`function indentLines(indent = '\t') { return indent; }`,
+        filename: workspace.path('packages/typescript/src/snippet.ts'),
+      },
+      {
+        code: "const separator = options.separator ?? ' ';",
+        filename: workspace.path('packages/typescript/src/snippet.ts'),
+      },
+      {
+        code: String.raw`const lineStart = options.lineStart ?? '\n\t';`,
+        filename: workspace.path('packages/typescript/src/snippet.ts'),
+      },
+      {
+        // A template that only joins real values with a space adds no words.
+        code: 'const name = user.displayName ?? `${user.first} ${user.last}`;',
+        filename: workspace.path('apps/backend/src/report.ts'),
+      },
     ],
     invalid: [
       {
