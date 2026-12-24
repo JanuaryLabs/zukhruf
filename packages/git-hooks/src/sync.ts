@@ -29,7 +29,12 @@ export class Sync extends Step<Commit> {
     try {
       generated = await commit.generate(this.#globs, async (snapshot) => {
         for (const target of this.#before) {
-          const ran = await snapshot.bin('nx', ['run', target]);
+          // Without a style, nx prints no task output when an AI agent runs it.
+          const ran = await snapshot.bin('nx', [
+            'run',
+            target,
+            '--output-style=static-failures-only',
+          ]);
           if (ran.status !== 0)
             throw new Error(
               `nx run ${target} exited with ${String(ran.status)}:\n${`${ran.stdout}${ran.stderr}`.trimEnd()}`,

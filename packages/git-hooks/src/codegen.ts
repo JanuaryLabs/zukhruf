@@ -39,9 +39,11 @@ export class Codegen extends Step<Commit> {
     try {
       generated = await commit.generate(this.#stage, async (snapshot) => {
         for (const target of this.#run) {
+          // Without a style, nx prints no task output when an AI agent runs it.
           const { status, stdout, stderr } = await snapshot.bin('nx', [
             'run',
             target,
+            '--output-style=static-failures-only',
           ]);
           if (status !== 0)
             throw new Error(
