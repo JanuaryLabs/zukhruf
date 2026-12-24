@@ -36,6 +36,7 @@ import {
   quoteIdentifier,
 } from '../sqlserver/index.ts';
 import { MssqlDataSource } from './index.ts';
+import { endTlsWithConnection } from './mssql-tls.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
 // engine emulates amd64 (#5469), so a test that runs it runs only where the
@@ -1197,6 +1198,39 @@ async function tediousConnection(
     },
   });
 }
+
+test('the TLS socket of a connection is destroyed when the connection ends, which tedious leaves open and Bun then never frees', async (t) => {
+  await using database = await new SqlServer({
+    environment: process.env,
+  }).database();
+  const connection = new Connection({
+    server: database.host,
+    authentication: {
+      type: 'default',
+      options: { userName: database.user, password: database.password },
+    },
+    options: {
+      port: database.port,
+      database: database.database,
+      encrypt: true,
+      trustServerCertificate: true,
+    },
+  });
+  endTlsWithConnection(connection);
+  const secure = once(connection, 'secure', { signal: t.signal });
+  const connected = once(connection, 'connect', { signal: t.signal });
+  const ended = once(connection, 'end', { signal: t.signal });
+
+  connection.connect();
+  const [tls] = await secure;
+  await connected;
+  const open = !tls.destroyed;
+  connection.close();
+  await ended;
+
+  assert.equal(open, true);
+  assert.equal(tls.destroyed, true);
+});
 
 /** The error that tedious rejects one statement with. */
 const tediousRejection = (connection: Connection, sql: string) =>
