@@ -17,7 +17,7 @@ import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
-import { harnessEnvMarker } from '../node-app/files.ts';
+import { harnessEnvMarker } from '../node-app/source/harness.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
 import { portOf } from '../pair/generator.ts';
 import {

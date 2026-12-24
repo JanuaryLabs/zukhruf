@@ -1,0 +1,27 @@
+/**
+ * The lines of .env.example that set the environment on each log event. The
+ * generator ends the file with them, and a migration adds them to a file
+ * that has no DEPLOYMENT_ENVIRONMENT.
+ */
+export const deploymentEnvironmentEntry = `# The environment on each log event: local, test or production.
+DEPLOYMENT_ENVIRONMENT=local
+`;
+
+export function envExample(port: number, name: string): string {
+  return `# Copy to \`.env\` (gitignored). Nx loads this project's \`.env\`, \`.env.<target>\`
+# and \`.env.<target>.<configuration>\` into every task it runs here, so
+# \`nx run <project>:serve\` needs no dotenv.
+# Every setup runs under production; no code reads NODE_ENV (ADR 0016).
+NODE_ENV=production
+PORT=${port}
+# Bind address, required. 127.0.0.1, so portless and the web dev proxy always
+# reach the server; the image binds 0.0.0.0.
+HOST=127.0.0.1
+# Comma-separated browser origins allowed to call the API (CORS).
+ALLOWED_ORIGINS=
+# The folder of the log files. Unset writes no log file.
+LOG_DIR=.evlog/logs/${name}
+# true prints readable logs; unset prints JSON lines.
+LOG_PRETTY=true
+${deploymentEnvironmentEntry}`;
+}

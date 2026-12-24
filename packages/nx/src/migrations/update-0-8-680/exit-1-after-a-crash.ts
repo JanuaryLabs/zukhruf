@@ -11,7 +11,7 @@ import * as ts from 'typescript';
 import {
   crashRecord,
   onShutdownOption,
-} from '../../generators/node-app/files.ts';
+} from '../../generators/node-app/source/server.ts';
 import { projectRootsWith } from '../workspace.ts';
 
 const name = 'exit-1-after-a-crash';

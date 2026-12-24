@@ -17,12 +17,12 @@ import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
 import { pluginName, unique, updateTargetDefault } from '../init/nx-json.ts';
+import { dockerignore } from '../node-app/files.ts';
 import {
-  dockerignore,
   harnessEnvMarker,
   harnessServerMarker,
-  startupTs,
-} from '../node-app/files.ts';
+} from '../node-app/source/harness.ts';
+import { startupTs } from '../node-app/source/startup.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,

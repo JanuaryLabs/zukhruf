@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import authGenerator from '../../generators/auth/generator.ts';
-import { deploymentEnvironmentEntry } from '../../generators/node-app/files.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env-example.ts';
 import pairGenerator from '../../generators/pair/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';

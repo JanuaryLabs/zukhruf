@@ -11,10 +11,8 @@ import {
   writeJson,
 } from '@nx/devkit';
 
-import {
-  buildDepsTarget,
-  clientManifest,
-} from '../../generators/node-app/files.ts';
+import { clientManifest } from '../../generators/node-app/client/package.ts';
+import { buildDepsTarget } from '../../generators/node-app/client/sdk-it.ts';
 import { type ProjectManifest, projectRootsWith } from '../workspace.ts';
 
 /** The client stub as node-app writes it today. */

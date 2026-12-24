@@ -1,9 +1,7 @@
 import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
 
-import {
-  deploymentEnvironmentEntry,
-  loggingTs,
-} from '../../generators/node-app/files.ts';
+import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env-example.ts';
+import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { uiRouteTs } from '../../generators/pair/files.ts';
 import { zukhrufVersion } from '../../generators/versions.ts';
 import {
