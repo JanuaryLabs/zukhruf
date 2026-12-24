@@ -296,8 +296,10 @@ test('the client that a testbed lends has no disposal, so no borrower ends the c
     async (testbed: DockerTestbed) => {
       const client = await testbed.client();
       // @ts-expect-error The process's client of the engine has no Symbol.asyncDispose.
-      const dispose: keyof typeof client = Symbol.asyncDispose;
-      return dispose;
+      const asyncDispose: keyof typeof client = Symbol.asyncDispose;
+      // @ts-expect-error Nor has it Symbol.dispose, which await using also takes.
+      const dispose: keyof typeof client = Symbol.dispose;
+      return [asyncDispose, dispose];
     },
   ];
 

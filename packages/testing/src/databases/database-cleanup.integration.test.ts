@@ -247,8 +247,10 @@ describe('the databases of a test process', () => {
           // The engine makes the undo step, and its process never gets the answer, so it cannot create the database.
           proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
             if (!body.includes('DROP DATABASE')) return;
+            const step = JsonObject.parse(body);
             const record = await docker.volumes.create({
-              Labels: JsonObject.parse(body).object('Labels').record(),
+              Name: step.text('Name'),
+              Labels: step.object('Labels').record(),
             });
             recorded.resolve(record.name);
             if (!left.aborted) await once(left, 'abort');

@@ -330,12 +330,14 @@ test("mariadbPool's disposal ends a connection that is still checked out, and re
 function checkTypes(database: MariadbDatabase) {
   const pool = database.pool();
   // @ts-expect-error The disposal of the handle ends the pool, not `await using`.
-  const dispose: keyof typeof pool = Symbol.asyncDispose;
+  const asyncDispose: keyof typeof pool = Symbol.asyncDispose;
+  // @ts-expect-error Nor does Symbol.dispose, which `await using` also takes.
+  const dispose: keyof typeof pool = Symbol.dispose;
   // @ts-expect-error The disposal of the handle ends the pool, not the test.
   const end: keyof typeof pool = 'end';
   // @ts-expect-error The handle names the user of its pools.
   database.pool({ user: 'other' });
-  return [dispose, end];
+  return [asyncDispose, dispose, end];
 }
 
 test('the types give the pool of a MariaDB handle no end of its own, and no user', () => {

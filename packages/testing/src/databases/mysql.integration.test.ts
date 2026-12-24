@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { test } from 'node:test';
 
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 
-import { Latch } from '@zukhruf/async';
 import { Latency, Proxy } from '@zukhruf/chaos';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 
@@ -243,29 +243,30 @@ test("mysqlPool's disposal destroys a connection that is still checked out, and 
   await using database = await mysqlServer.database();
   const helper = mysqlPool({ uri: database.connectionString });
   const leaked = await helper.pool.getConnection();
-  const ended = new Latch();
-  leaked.connection.once('end', () => ended.open());
+  const ended: Promise<unknown> = once(leaked.connection, 'end');
 
   // Act & Assert
   await assert.rejects(async () => helper[Symbol.asyncDispose](), {
     message:
       'The disposal destroyed 1 connection of a pool that was still checked out.',
   });
-  await ended.wait();
+  await ended;
 });
 
 // Compile-only assertions: deliberately invalid calls must never execute.
 function checkTypes(database: MysqlDatabase) {
   const pool = database.pool();
   // @ts-expect-error The disposal of the handle ends the pool, not `await using`.
-  const dispose: keyof typeof pool = Symbol.asyncDispose;
+  const asyncDispose: keyof typeof pool = Symbol.asyncDispose;
+  // @ts-expect-error Nor does Symbol.dispose, which `await using` also takes.
+  const dispose: keyof typeof pool = Symbol.dispose;
   // @ts-expect-error The disposal of the handle ends the pool, not the test.
   const end: keyof typeof pool = 'end';
   // @ts-expect-error The callback pool would end it too.
   const callbackEnd: keyof typeof pool.pool = 'end';
   // @ts-expect-error The handle names the database of its pools.
   database.pool({ database: 'other' });
-  return [dispose, end, callbackEnd];
+  return [asyncDispose, dispose, end, callbackEnd];
 }
 
 test('the types give the pool of a MySQL handle no end of its own, and no database', () => {

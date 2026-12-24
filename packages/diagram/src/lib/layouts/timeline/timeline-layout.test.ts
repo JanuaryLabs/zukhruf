@@ -59,6 +59,7 @@ const MULTI_LANE_WITH_FRAME: TimelineLayoutSpec = {
         label: ['Re-run validation'],
         accent: true,
       },
+      { from: 'chrome', to: 'codex', label: ['Report'], dim: true },
     ],
   },
 };
@@ -133,7 +134,7 @@ test('frame signals stack inside the frame frame and after the last main message
 
   const lastMainMsg = itemAt(layout.signals, -1);
   const { y, height, signals } = layout.frame;
-  assert.equal(signals.length, 1);
+  assert.equal(signals.length, 2);
   assert.deepEqual(
     signals.filter((signal) => !(signal.rowY > lastMainMsg.rowY)),
     [],
@@ -144,10 +145,9 @@ test('frame signals stack inside the frame frame and after the last main message
     [],
     'each frame message is within the bounds of the frame',
   );
-  const deltas = steps(signals.map((signal) => signal.rowY));
   assert.deepEqual(
-    deltas,
-    deltas.map(() => ROW_H),
+    steps(signals.map((signal) => signal.rowY)),
+    [ROW_H],
     'frame signals have ROW_H spacing',
   );
 });
