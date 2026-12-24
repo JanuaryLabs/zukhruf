@@ -11,6 +11,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { lintBlackBoxTests } from '../../testing/lint-black-box-tests.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
@@ -76,6 +77,7 @@ test('a second run adds nothing twice and keeps the secret of .env', async () =>
     'apps/backend/src/env.ts',
     'apps/backend/src/startup.ts',
     'apps/backend/src/session.ts',
+    'apps/backend/src/testing/server.ts',
     'apps/backend/.env',
     'apps/backend/.env.example',
     'apps/backend/package.json',
@@ -240,6 +242,45 @@ test('env.ts declares the secret and the URL, and .env gets a random secret of i
       other.read('apps/backend/.env', 'utf-8') ?? '',
     )?.[1],
   );
+});
+
+test('the test harness of the backend gives the server a secret and a URL of its own', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  await authGenerator(tree, options);
+
+  const harness =
+    tree.read('apps/backend/src/testing/server.ts', 'utf-8') ?? '';
+  assert.match(harness, /^ {8}BETTER_AUTH_SECRET: '.{32,}',$/m);
+  assert.match(harness, /^ {8}BETTER_AUTH_URL: 'http:\/\/localhost',$/m);
+  assert.match(harness, /^ {8}CONNECTION_STRING: /m);
+});
+
+test('the tests of a backend with a database, sign-in and a paired web import no code of the app and no backing service', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+  // A control: the two rules reach the tests of this backend.
+  tree.write(
+    'apps/backend/src/control.test.ts',
+    "import './app.ts';\nimport 'pg';\n",
+  );
+
+  assert.deepEqual(await lintBlackBoxTests(tree), [
+    'apps/backend/src/control.test.ts:1 tests/no-app-code-import',
+    'apps/backend/src/control.test.ts:2 tests/no-backing-service-import',
+  ]);
 });
 
 test('better-auth and its CLI have one exact version', async () => {

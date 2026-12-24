@@ -1,5 +1,7 @@
 # The auth generator adds better-auth to a backend and its db package
 
+Superseded in part on 2026-12-24 for the reason of decisions 4 and 13. `app.test.ts` no longer imports `app.ts`: it starts `src/server.ts` through the harness `src/testing/server.ts` and calls it over HTTP, because `tests/no-app-code-import` reports an import of app code ([ADR 0033 of @zukhruf/eslint](../../../eslint/docs/adr/0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)). The server needs the database and the auth variables before it listens, so the harness gives them: the prisma generator adds the database, and this generator adds `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`. The handler and `signedIn` still load `startup.ts` on the first request, so `app.ts` itself opens no connection.
+
 Status: Proposed 2026-11-19 (backlog #4719, parts A, B and C). Part B, the Dokploy environment, is decision 18 (backlog #4733).
 
 Superseded in part by [ADR 0016](./0016-the-generated-code-reads-explicit-settings-and-never-nodeenv.md): decision 7 (the targets set `NODE_ENV=production`, and `auth.cli.ts` passes its own secret) and decision 17 (the dynamic `baseURL` in every setup).

@@ -17,7 +17,12 @@ import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
 import { pluginName, unique, updateTargetDefault } from '../init/nx-json.ts';
-import { dockerignore, startupTs } from '../node-app/files.ts';
+import {
+  dockerignore,
+  harnessEnvMarker,
+  harnessServerMarker,
+  startupTs,
+} from '../node-app/files.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,
@@ -30,6 +35,8 @@ import {
   databaseTestTs,
   envExample,
   eslintConfig,
+  harnessConnectionTs,
+  harnessDatabaseTs,
   indexTs,
   localConnectionString,
   migrationDockerfile,
@@ -397,6 +404,32 @@ function wireBackend(
       startup === startupTs
         ? `import './env.ts';\n\n${startupClientTs(packageName)}`
         : `${startup}\n${startupClientTs(packageName)}`,
+    );
+  }
+
+  // The server queries the database before it listens, so the harness of its
+  // tests starts it on one. A backend that an older node-app wrote has none.
+  const harnessPath = `${backendRoot}/src/testing/server.ts`;
+  const harness = tree.read(harnessPath, 'utf-8');
+  if (harness !== null && !harness.includes('CONNECTION_STRING:')) {
+    const processImport = "import { NodeCommand } from '@zukhruf/process';";
+    insert(
+      tree,
+      harnessPath,
+      processImport,
+      `import { migrated } from '${packageName}/testing';\n${processImport}`,
+    );
+    insert(
+      tree,
+      harnessPath,
+      harnessServerMarker,
+      `${harnessDatabaseTs}${harnessServerMarker}`,
+    );
+    insert(
+      tree,
+      harnessPath,
+      harnessEnvMarker,
+      `${harnessEnvMarker}${harnessConnectionTs}`,
     );
   }
 

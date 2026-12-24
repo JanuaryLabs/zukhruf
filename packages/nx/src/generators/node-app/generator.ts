@@ -50,6 +50,7 @@ import {
   sdkItConfig,
   serverTs,
   startupTs,
+  testingServerTs,
 } from './files.ts';
 
 export interface NodeAppOptions {
@@ -156,6 +157,7 @@ export default async function nodeAppGenerator(
   tree.write(`${projectRoot}/eslint.config.mjs`, eslintConfig(rootOffset));
   tree.write(`${projectRoot}/src/app.ts`, appTs);
   tree.write(`${projectRoot}/src/app.test.ts`, appTestTs);
+  tree.write(`${projectRoot}/src/testing/server.ts`, testingServerTs);
   tree.write(`${projectRoot}/src/env.ts`, envTs(port));
   tree.write(`${projectRoot}/src/logging.ts`, loggingTs(name));
   tree.write(`${projectRoot}/src/routes/healthz.route.ts`, healthzRouteTs);
@@ -244,7 +246,7 @@ function writeTsconfigs(
       types: ['node'],
     },
     include: ['src/**/*.ts'],
-    exclude: ['src/**/*.test.ts'],
+    exclude: ['src/**/*.test.ts', 'src/testing/**'],
   });
   writeJson(tree, `${projectRoot}/tsconfig.test.json`, {
     extends: base,
@@ -254,7 +256,7 @@ function writeTsconfigs(
       tsBuildInfoFile: 'out-tsc/tsconfig.test.tsbuildinfo',
       types: ['node'],
     },
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'src/testing/**/*.ts'],
     references: [{ path: './tsconfig.app.json' }],
   });
   writeJson(
@@ -338,6 +340,12 @@ function writeProjectPackageJson(
         evlog: versions.evlog,
         hono: versions.hono,
         zod: versions.zod,
+      };
+      // The harness of the tests starts the server with it. The image installs
+      // no devDependencies.
+      packageJson.devDependencies = {
+        ...packageJson.devDependencies,
+        '@zukhruf/process': zukhrufVersion,
       };
       packageJson.nx = {
         ...packageJson.nx,

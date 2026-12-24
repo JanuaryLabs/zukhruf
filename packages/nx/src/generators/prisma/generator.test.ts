@@ -375,6 +375,42 @@ test('a backend connects to the database before it serves and disconnects on SIG
   );
 });
 
+test('the test harness of the backend starts the server on a database of its own, which goes after the server', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  const harness =
+    tree.read('apps/backend/src/testing/server.ts', 'utf-8') ?? '';
+  assert.match(harness, /^import \{ migrated \} from '@acme\/db\/testing';$/m);
+  // The stack disposes the last resource first.
+  assert.match(
+    harness,
+    /resources\.use\(await migrated\.database\(\)\);\n\s+const server = resources\.use\(/,
+  );
+  assert.match(
+    harness,
+    /^ {8}CONNECTION_STRING: database\.connectionString,$/m,
+  );
+});
+
+test('a backend with no test harness, as an older node-app wrote it, gets none', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  tree.delete('apps/backend/src/testing/server.ts');
+
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  assert.ok(!tree.exists('apps/backend/src/testing/server.ts'));
+});
+
 test("the backend's serve runs the up target of the db package it imports first", async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -402,6 +438,7 @@ test('a second run with the backend adds nothing twice', async () => {
     'apps/backend/src/env.ts',
     'apps/backend/src/startup.ts',
     'apps/backend/src/server.ts',
+    'apps/backend/src/testing/server.ts',
     'apps/backend/.env.example',
     'apps/backend/package.json',
     '.gitignore',

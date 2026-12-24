@@ -45,10 +45,8 @@ async function migratedWorkspace(): Promise<Tree> {
     delete manifest.dependencies['@zukhruf/evlog'];
     manifest.dependencies['@zukhruf/async'] = '0.8.74';
     manifest.dependencies['@zukhruf/authentication'] = '^0.8.61';
-    manifest.devDependencies = {
-      ...manifest.devDependencies,
-      '@zukhruf/testing': '0.8.96',
-    };
+    // It had no other @zukhruf package either: node-app now pins @zukhruf/process.
+    manifest.devDependencies = { '@zukhruf/testing': '0.8.96' };
     return manifest;
   });
   return tree;

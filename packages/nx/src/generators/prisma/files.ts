@@ -254,6 +254,14 @@ CMD ["npx", "prisma", "migrate", "deploy"]
 `;
 }
 
+/** The line of the backend's test harness that takes a database of its own, above the start of the server. */
+export const harnessDatabaseTs = `  const database = resources.use(await migrated.database());
+`;
+
+/** The line of the harness that gives the server its database. */
+export const harnessConnectionTs = `        CONNECTION_STRING: database.connectionString,
+`;
+
 /** The lines that a backend's startup.ts gets: the client, connected before the app serves. */
 export function startupClientTs(packageName: string): string {
   return `import { createPrisma } from '${packageName}';

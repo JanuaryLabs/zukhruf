@@ -69,9 +69,8 @@ export const auth = createAuth({
 export const authRouteTs = `import type { Hono } from 'hono';
 
 // better-auth answers each request under /api/auth. The handler loads
-// startup.ts at the first request, not at import: server.ts has loaded it
-// already, and a test that imports app.ts needs no database and no auth
-// environment.
+// startup.ts at the first request, not at import, so app.ts itself needs no
+// database and no auth environment: server.ts has loaded startup.ts already.
 export default function (app: Hono): void {
   app.on(['POST', 'GET'], '/api/auth/*', async (c) => {
     const { auth } = await import('../startup.ts');
@@ -88,6 +87,11 @@ export const authEnvTs = `  // better-auth signs the session cookies with the se
   // links on the URL of this server.
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.url(),
+`;
+
+/** The lines of the backend's test harness that give the server the environment of better-auth. */
+export const harnessAuthTs = `        BETTER_AUTH_SECRET: 'a-secret-that-signs-only-the-cookies-of-a-test',
+        BETTER_AUTH_URL: 'http://localhost',
 `;
 
 /** The lines that startup.ts gets: the auth, on the app's client and validated environment. */
@@ -139,7 +143,7 @@ export const authClient = createAuthClient();
 /**
  * The middleware that a route module of the backend lists to require a
  * session. Its session source loads startup.ts on the first request, as
- * auth.route.ts does, so app.test.ts still needs no database, and it takes its
+ * auth.route.ts does, so app.ts still opens no database, and it takes its
  * type from the app's auth, so `c.var.session.user` has the app's own fields.
  */
 export const backendSessionTs = `import { requireSession } from '@zukhruf/authentication/hono';
@@ -147,8 +151,8 @@ export const backendSessionTs = `import { requireSession } from '@zukhruf/authen
 import type { auth } from './startup.ts';
 
 // The session source of requireSession. It loads startup.ts on the first
-// request, not at import, as routes/auth.route.ts does: a test that imports
-// app.ts needs no database and no auth environment.
+// request, not at import, as routes/auth.route.ts does, so app.ts itself needs
+// no database and no auth environment.
 const sessions = {
   api: {
     async getSession(context: {

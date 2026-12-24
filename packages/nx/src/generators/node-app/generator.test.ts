@@ -167,9 +167,10 @@ test('the tsconfigs keep type-check output out of dist', async () => {
     tsBuildInfoFile: 'out-tsc/tsconfig.app.tsbuildinfo',
     types: ['node'],
   });
-  assert.deepEqual(app.exclude, ['src/**/*.test.ts']);
+  assert.deepEqual(app.exclude, ['src/**/*.test.ts', 'src/testing/**']);
   assert.deepEqual(readJson(tree, 'apps/backend/tsconfig.test.json').include, [
     'src/**/*.test.ts',
+    'src/testing/**/*.ts',
   ]);
   assert.deepEqual(readJson(tree, 'apps/backend/tsconfig.json').references, [
     { path: './tsconfig.app.json' },
@@ -225,6 +226,9 @@ test('the manifest and the portless domain come from the app and the workspace s
     evlog: appPackageVersions.evlog,
     hono: appPackageVersions.hono,
     zod: appPackageVersions.zod,
+  });
+  assert.deepEqual(packageJson.devDependencies, {
+    '@zukhruf/process': zukhrufVersion,
   });
   assert.equal(
     packageJson.nx.targets.portless.command,
@@ -924,6 +928,52 @@ await flushLogs();
     dockerfile.slice(dockerfile.indexOf('AS runtime')),
     /^ENV NODE_NO_WARNINGS=1$/m,
   );
+});
+
+// The tests that node-app writes, run on disk against the server that it writes.
+// zukhruf does not install @godaddy/terminus, so a stand-in with no health
+// check and no drain takes its place: a SIGTERM then ends the server at once.
+test('the tests of a new app pass against its server on a free port, and the server gets no variable of the test process', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const files: Record<string, string> = {
+    'node_modules/@godaddy/terminus/package.json':
+      '{ "name": "@godaddy/terminus", "type": "module", "exports": "./index.js" }',
+    'node_modules/@godaddy/terminus/index.js':
+      'export function createTerminus() {}\n',
+  };
+  for (const { type, path, content } of tree.listChanges()) {
+    if (type !== 'DELETE' && path.startsWith('apps/backend/')) {
+      files[path] = content?.toString() ?? '';
+    }
+  }
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files,
+  });
+  await linkPackages(folder.path, [
+    '@hono/node-server',
+    '@sdk-it/hono',
+    '@zukhruf/evlog',
+    '@zukhruf/process',
+    'evlog',
+    'hono',
+    'zod',
+  ]);
+
+  const run = await new Command(
+    process.execPath,
+    ['--test', '--test-reporter=tap', 'src/app.test.ts'],
+    {
+      // Nx loads the .env of the project into its test target. The build sha
+      // would fail the health check, and the host would stop the server.
+      env: { BUILD_SHA: 'c0ffee', HOST: 'not-a-host', PORT: '3000' },
+      clock: globalThis,
+      cwd: join(folder.path, 'apps/backend'),
+    },
+  ).run();
+
+  assert.equal(run.exitCode, 0, `${run.stdout}\n${run.stderr}`);
+  assert.match(run.stdout, /^# pass 2$/m);
 });
 
 // The modules that node-app writes type-check against @zukhruf/evlog's

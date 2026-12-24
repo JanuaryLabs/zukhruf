@@ -1,5 +1,7 @@
 # The prisma generator writes a Postgres db package and wires a backend
 
+Status, 2026-12-24: the decision holds, and the generator also wires the test harness of the backend. `app.test.ts` starts the real server ([ADR 0033 of @zukhruf/eslint](../../../eslint/docs/adr/0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)), which queries the database before it listens, so `src/testing/server.ts` takes a clone of `migrated` for each server.
+
 Superseded in part on 2026-12-06 (#7229) for items 7 and 8: the db package and the backend get no tag `test:docker`. A Docker test needs no tag, because the test target of `@zukhruf/nx/test` is the same for every project (ADR 0005).
 
 Superseded in part on 2026-11-25 (#5649) for decision 14. `prisma` writes `tsconfig.scripts.json` for `prisma.config.ts`, and no `allowDefaultProject` ([ADR 0022](./0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md)).

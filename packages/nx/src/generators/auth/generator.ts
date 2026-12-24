@@ -17,6 +17,7 @@ import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
+import { harnessEnvMarker } from '../node-app/files.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
 import { portOf } from '../pair/generator.ts';
 import {
@@ -36,6 +37,7 @@ import {
   authTf,
   authTs,
   backendSessionTs,
+  harnessAuthTs,
   startupAuthTs,
   webSessionTs,
 } from './files.ts';
@@ -222,6 +224,17 @@ function wireEnvironment(tree: Tree, backendRoot: string): void {
       envPath,
       'const env = z.object({\n',
       `const env = z.object({\n${authEnvTs}`,
+    );
+  }
+  // A backend that an older node-app wrote has no harness.
+  const harnessPath = `${backendRoot}/src/testing/server.ts`;
+  const harness = tree.read(harnessPath, 'utf-8');
+  if (harness !== null && !harness.includes('BETTER_AUTH_SECRET:')) {
+    insert(
+      tree,
+      harnessPath,
+      harnessEnvMarker,
+      `${harnessEnvMarker}${harnessAuthTs}`,
     );
   }
   const url = `http://localhost:${portOf(tree, backendRoot)}`;
