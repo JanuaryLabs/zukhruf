@@ -83,7 +83,8 @@ When a `before` target fails, the commit stops, and the hook names the target an
 - an `.nvmrc` such as `22`, and a `node-version: '22.x'` of a workflow; write `lts/*`;
 - an image such as `FROM node:22-alpine`; write `node:lts-alpine`;
 - `npm@11` in a workflow or a Dockerfile, a `packageManager` such as `npm@11.0.0`, and an `allowScripts` key such as `esbuild@0.25.0`; write `npm@latest`, and name the package without a version;
-- `engines.node` and `engines.npm` in a `package.json`; drop them.
+- `engines.node` and `engines.npm` in a `package.json`; drop them;
+- a `version` with a number, such as `>=12`, for `node` or `npm` in `devEngines`, in one object or in an array of them; drop the `version`.
 
 Other files that hold versions stay out: `package-lock.json` keeps the engines of its dependencies, EAS requires an exact build Node in `eas.json`, an `@types/node` range is a dependency, `engines.vscode` names the editor, and dated docs record what ran.
 

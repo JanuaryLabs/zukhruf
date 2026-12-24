@@ -45,7 +45,7 @@ function matchingLines(
 }
 
 // A package.json names no Node or npm version: no engines range, no
-// packageManager number, no allowScripts key pinned to a version.
+// devEngines or packageManager number, no allowScripts key pinned to a version.
 function manifestPins(path: string, source: string): string[] {
   const manifest: unknown = JSON.parse(source);
   if (!isObject(manifest)) return [];
@@ -53,6 +53,22 @@ function manifestPins(path: string, source: string): string[] {
   if ('engines' in manifest && isObject(manifest.engines))
     for (const engine of ['node', 'npm'])
       if (engine in manifest.engines) pins.push(`${path}  engines.${engine}`);
+  if ('devEngines' in manifest && isObject(manifest.devEngines))
+    for (const [field, value] of Object.entries(manifest.devEngines)) {
+      const engines: unknown[] = [value].flat();
+      for (const engine of engines)
+        if (
+          isObject(engine) &&
+          'name' in engine &&
+          (engine.name === 'node' || engine.name === 'npm') &&
+          'version' in engine &&
+          typeof engine.version === 'string' &&
+          /\d/.test(engine.version)
+        )
+          pins.push(
+            `${path}  devEngines.${field} ${engine.name} ${engine.version}`,
+          );
+    }
   if (
     'packageManager' in manifest &&
     typeof manifest.packageManager === 'string' &&
@@ -95,7 +111,7 @@ export class NoNumericPins extends Step<Commit> {
       [
         'Node and npm stay on the current LTS and the latest npm, never a number:',
         ...pins.map((pin) => `  ${pin}`),
-        'Use lts/* (.nvmrc, setup-node), node:lts-* (images) and npm@latest, and drop engines.',
+        'Use lts/* (.nvmrc, setup-node), node:lts-* (images) and npm@latest, and drop engines and each devEngines version.',
       ].join('\n'),
     );
   }
