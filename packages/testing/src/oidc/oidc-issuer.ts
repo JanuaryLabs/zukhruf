@@ -1,4 +1,4 @@
-import { hash, randomBytes } from 'node:crypto';
+import { hash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import fetchCookie from 'fetch-cookie';
@@ -156,7 +156,8 @@ async function selfSigned(
   clock: { readonly Date: { now(): number } },
 ): Promise<{ certificate: string; key: string }> {
   const { cert, private: key } = await generate(
-    [{ name: 'commonName', value: name }],
+    // Not the name: Node finds a trusted certificate by its subject, so two of one subject hide each other.
+    [{ name: 'commonName', value: randomUUID() }],
     {
       keyType: 'ec',
       algorithm: 'sha256',

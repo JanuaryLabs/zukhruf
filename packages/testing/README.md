@@ -814,7 +814,7 @@ const compose = {
 };
 ```
 
-- **Node.js and Bun read `NODE_EXTRA_CA_CERTS` only as a process starts.** A test process that already runs gives `secure.certificate` to its client in place of it, such as the `ca` of an undici `Agent`, or `requestTls.ca` of a `ProxyAgent`.
+- **Node.js and Bun read `NODE_EXTRA_CA_CERTS` only as a process starts.** A test process that already runs trusts it with `tls.setDefaultCACertificates([...tls.getCACertificates('default'), secure.certificate])` of `node:tls`, which both have, and its `fetch` then reaches the issuer. One process can trust the certificates of several secure services.
 - **The certificate is self-signed, for `name` and localhost.** Each call makes a new one, valid for 365 days from one hour in the past. A client that reaches the issuer by another name refuses it.
 - **Only https faces the network.** Port 8080 listens on the container's loopback, for the healthcheck, so another container cannot connect to it.
 - **The private key is in `environment`**, as `OIDC_ISSUER_TLS`, beside the settings. The key protects a test issuer only.

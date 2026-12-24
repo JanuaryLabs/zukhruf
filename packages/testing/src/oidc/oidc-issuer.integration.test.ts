@@ -708,6 +708,36 @@ test('a client that does not trust the certificate of a secure service is refuse
   assert.equal(trusted.status, 200);
 });
 
+test('one client trusts the certificates of two secure services of the same name, as a test process with two stacks does', async (t) => {
+  // Arrange
+  const issuer = new OidcIssuer({ environment: process.env });
+  const first = await issuer.secureService('issuer', SETTINGS, {
+    signal: t.signal,
+  });
+  const second = await issuer.secureService('issuer', SETTINGS, {
+    signal: t.signal,
+  });
+  await using firstServer = await serveSecure(first, t.signal);
+  await using secondServer = await serveSecure(second, t.signal);
+  const both = [first.certificate, second.certificate];
+  await using toFirst = trusting(firstServer, both);
+  await using toSecond = trusting(secondServer, both);
+  const discovery = new URL('.well-known/openid-configuration', first.url);
+
+  // Act
+  const answers = await Promise.all(
+    [toFirst, toSecond].map((client) =>
+      client.fetch(discovery, { signal: t.signal }).then(
+        ({ status }) => status,
+        (error: unknown) => (Error.isError(error) ? error.cause : error),
+      ),
+    ),
+  );
+
+  // Assert
+  assert.deepEqual(answers, [200, 200]);
+});
+
 /** A network of its own, as each compose stack has one. */
 async function createNetwork(
   testbed: DockerTestbed,
