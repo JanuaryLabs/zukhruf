@@ -135,7 +135,7 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 
 ## Run the stages
 
-`run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an object-mode `Readable` of events:
+`run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an `AsyncIterable<RunEvent>`. A `for await` reads the events, and `event.type` narrows each one. For the stream operators of Node, such as `filter` and `take`, wrap it as `Readable.from(pipeline.run(), { highWaterMark: 0 })`. Without `highWaterMark: 0`, the wrap reads a second event ahead, so a host that stops at a `done` has already started the next stage.
 
 | Event    | Meaning                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------ |
@@ -457,7 +457,9 @@ class Pipeline {
 
   graph(): StageGraph; // no I/O
   plan(selection?: Selection): Promise<Plan>; // reads, never writes
-  run(selection?: Selection & { readonly signal?: AbortSignal }): Readable; // object mode, RunEvent
+  run(
+    selection?: Selection & { readonly signal?: AbortSignal },
+  ): AsyncIterable<RunEvent>;
 }
 
 class InvalidPipelineError extends Error {

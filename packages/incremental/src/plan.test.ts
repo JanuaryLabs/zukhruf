@@ -229,9 +229,9 @@ function pipeline(root: string, stages: readonly Stage[]): Pipeline {
 // Runs the stage once with work that writes nothing: its output is in the
 // files already. The lock then holds the entry of that run.
 async function runOnce(root: string): Promise<void> {
-  await pipeline(root, [{ ...stage(root, 'rank'), run: async () => {} }])
-    .run()
-    .toArray();
+  await Array.fromAsync(
+    pipeline(root, [{ ...stage(root, 'rank'), run: async () => {} }]).run(),
+  );
 }
 
 test('a run records each package by the sha256 of its installed bytes, in lock format 2', async () => {
@@ -754,20 +754,20 @@ void test.each(
       await using root = await new TemporaryFiles().directory('incremental-', {
         files,
       });
-      await pipeline(root.path, [
-        {
-          ...stage(root.path, 'rank', {
-            definition: {
-              model: 'bm25',
-              node: process.versions.node.replace(/\..*$/, ''),
-              platform: process.platform,
-            },
-          }),
-          run: async () => {},
-        },
-      ])
-        .run()
-        .toArray();
+      await Array.fromAsync(
+        pipeline(root.path, [
+          {
+            ...stage(root.path, 'rank', {
+              definition: {
+                model: 'bm25',
+                node: process.versions.node.replace(/\..*$/, ''),
+                platform: process.platform,
+              },
+            }),
+            run: async () => {},
+          },
+        ]).run(),
+      );
 
       // Act
       const completed = await planIn(
@@ -1247,7 +1247,7 @@ function runIn(root: string, nodeOptions: readonly string[]): NodeCommand {
   return new NodeCommand(
     `
     import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
-    await new Pipeline({
+    await Array.fromAsync(new Pipeline({
       root: ${JSON.stringify(root)},
       lock: 'incremental.lock.json',
       stages: [{
@@ -1259,7 +1259,7 @@ function runIn(root: string, nodeOptions: readonly string[]): NodeCommand {
         code: [new URL(${JSON.stringify(pathToFileURL(join(root, 'code/stage.ts')).href)})],
         run: async () => {},
       }],
-    }).run().toArray();
+    }).run());
   `,
     { name: 'conditions', nodeOptions, env: process.env, clock: globalThis },
   );

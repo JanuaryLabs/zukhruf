@@ -22,12 +22,7 @@ The program takes a command and the systems to declare. When you leave a system 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import {
-  Pipeline,
-  type PruneEvent,
-  type RunEvent,
-  type Stage,
-} from '@zukhruf/incremental';
+import { Pipeline, type Stage } from '@zukhruf/incremental';
 
 const root = import.meta.dirname;
 
@@ -80,14 +75,14 @@ const pipeline = new Pipeline({
 
 switch (command) {
   case 'run':
-    for await (const event of pipeline.run() as AsyncIterable<RunEvent>)
+    for await (const event of pipeline.run())
       console.log(event.type, event.stage);
     break;
   case 'plan-prune':
     console.log(String(await pipeline.planPrune()));
     break;
   case 'prune':
-    for await (const event of pipeline.prune() as AsyncIterable<PruneEvent>)
+    for await (const event of pipeline.prune())
       if (event.type === 'file')
         console.log(event.file.action, event.file.path);
       else console.log(event.type, event.stage);
@@ -130,7 +125,7 @@ This is what the design says, not the output of a run.
   ];
   ```
 
-- **`prune`** gives a `Readable` of `PruneEvent`: `retain` for `rank:dense`, then `file` for `scores/dense.txt`. `score` is still declared, so its entry stays and there is no `forget` event.
+- **`prune`** gives an `AsyncIterable<PruneEvent>`: `retain` for `rank:dense`, then `file` for `scores/dense.txt`. `score` is still declared, so its entry stays and there is no `forget` event.
 
 ## Things to know
 

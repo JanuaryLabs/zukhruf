@@ -4,8 +4,6 @@
 
 ```ts
 
-import { Readable } from 'node:stream';
-
 // Warning: (ae-forgotten-export) The symbol "StageFields" needs to be exported by the entry point index.d.ts
 //
 // @public
@@ -87,7 +85,7 @@ export class Pipeline {
     plan(selection?: Selection): Promise<Plan>;
     run(selection?: Selection & {
         readonly signal?: AbortSignal;
-    }): Readable;
+    }): AsyncIterable<RunEvent>;
 }
 
 // @public (undocumented)

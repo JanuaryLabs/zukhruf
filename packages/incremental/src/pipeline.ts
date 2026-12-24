@@ -179,7 +179,10 @@ export class Pipeline {
    * its events. The status of each stage is computed again just before it,
    * so an upstream that wrote the same bytes cuts the run off there.
    */
-  run(selection: Selection & { readonly signal?: AbortSignal } = {}): Readable {
+  run(
+    selection: Selection & { readonly signal?: AbortSignal } = {},
+  ): AsyncIterable<RunEvent> {
+    // Reads one event ahead, so a stage runs while the host handles its start.
     return Readable.from(this.#events(selection));
   }
 

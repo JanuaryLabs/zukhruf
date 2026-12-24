@@ -121,7 +121,7 @@ class Pipeline {
   planPrune(selection?: PruneSelection): Promise<PrunePlan>; // reads, never writes
   prune(
     selection?: PruneSelection & { readonly signal?: AbortSignal },
-  ): Readable; // object mode, PruneEvent
+  ): AsyncIterable<PruneEvent>;
 }
 ```
 
