@@ -1,0 +1,78 @@
+name: Docker builder probe
+
+# Temporary (#9906): can the engine's own builder read and write the GitHub
+# Actions cache, and is it faster than Buildx's container? Deleted after its run.
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/docker-builder-probe.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  IMAGE: packages/testing/src/databases/sqlserver-full-text-search.image
+
+jobs:
+  cold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: When did this job start?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "event file: $(date -u -r "$GITHUB_EVENT_PATH" +%T), now: $(date -u +%T)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]|.name+" started "+(.started_at//"-")'
+      - name: The engine
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker info --format '{{json .DriverStatus}}'
+          docker buildx ls
+          df -h /
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: Build with the engine's builder and write the cache
+        run: |
+          time docker buildx build --builder default --platform linux/amd64 --provenance=false --tag probe:fts \
+            --cache-from type=gha,scope=engine-builder-probe --cache-to type=gha,scope=engine-builder-probe,mode=max "$IMAGE"
+          docker image inspect probe:fts --format '{{.Id}} {{.Size}}'
+  warm:
+    needs: cold
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: Build with the engine's builder from the cache
+        run: |
+          time docker buildx build --builder default --platform linux/amd64 --provenance=false --tag probe:fts \
+            --cache-from type=gha,scope=engine-builder-probe "$IMAGE"
+          docker run --rm --entrypoint /opt/mssql-tools18/bin/sqlcmd probe:fts -? | head -2
+          df -h /
+  today:
+    needs: cold
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: Build as ci.yml does today, from ci.yml's cache
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: ${{ env.IMAGE }}
+          platforms: linux/amd64
+          load: true
+          tags: probe:fts
+          cache-from: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile') }}
