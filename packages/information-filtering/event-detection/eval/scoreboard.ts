@@ -1,50 +1,57 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+import { z } from 'zod';
 
 import type { Design } from '../src/index.ts';
 import type { Interval } from './bootstrap.ts';
+import { design } from './design.ts';
 import { METRICS_VERSION } from './metrics/metrics.ts';
-import type { Role } from './roles.ts';
 
-type Rounded = {
-  readonly precision: number;
-  readonly recall: number;
-  readonly f1: number;
-  readonly f05: number;
-};
+// Each object of the scoreboard is strict, because the runner writes the file
+// again with a new entry: a field that is not here would be lost.
+const rounded = z.strictObject({
+  precision: z.number(),
+  recall: z.number(),
+  f1: z.number(),
+  f05: z.number(),
+});
 
 // The scores of one accepted design on one set, rounded to 3 decimals.
-export type SetEntry = {
-  readonly role: Role;
-  readonly labelsSha256: string;
-  readonly reports: number;
-  readonly muc: Rounded;
-  readonly bCubed: Rounded;
-  readonly ceafE: Rounded;
-  readonly blanc: Rounded;
-  readonly pair: Rounded;
+const setEntry = z.strictObject({
+  role: z.enum(['training', 'regression', 'exam']),
+  labelsSha256: z.string(),
+  reports: z.number(),
+  muc: rounded,
+  bCubed: rounded,
+  ceafE: rounded,
+  blanc: rounded,
+  pair: rounded,
   // conll.f05 is the main score.
-  readonly conll: { readonly f1: number; readonly f05: number };
-};
+  conll: z.strictObject({ f1: z.number(), f05: z.number() }),
+});
+export type SetEntry = z.infer<typeof setEntry>;
 
 // What a design name stands for (#3183): the commit that holds the detector,
 // and the design that the detector ran.
-export type Pin = {
-  readonly commit: string;
-  readonly design: Design;
-};
+const pin = z.strictObject({ commit: z.string(), design });
+export type Pin = z.infer<typeof pin>;
 
-export type Entry = {
+const entry = z.strictObject({
   // The name of the design, for example the research round that froze it.
-  readonly design: string;
-  readonly acceptedAt: string;
+  design: z.string(),
+  acceptedAt: z.string(),
   // The METRICS_VERSION that the scores were made with.
-  readonly metricsVersion: number;
-  readonly pin: Pin;
+  metricsVersion: z.number(),
+  pin,
   // How the scores were made, when not by `--accept` of the runner.
-  readonly note?: string;
-  readonly sets: Readonly<Record<string, SetEntry>>;
-};
+  note: z.string().exactOptional(),
+  sets: z.record(z.string(), setEntry),
+});
+export type Entry = z.infer<typeof entry>;
+
+const scoreboardFile = z.strictObject({ entries: z.array(entry) });
 
 // The accepted designs, the oldest first. A new design becomes an entry
 // only when the runner is asked to accept it.
@@ -61,12 +68,13 @@ export class Scoreboard {
     set: string,
   ): { readonly entry: Entry; readonly score: SetEntry } | null {
     const entry = this.entries.findLast((candidate) => set in candidate.sets);
-    if (entry === undefined) return null;
+    const score = entry?.sets[set];
+    if (entry === undefined || score === undefined) return null;
     if (entry.metricsVersion !== METRICS_VERSION)
       throw new Error(
         `Design ${entry.design} has scores of metric version ${entry.metricsVersion}, and this runner computes version ${METRICS_VERSION}. Score design ${entry.design} again with these metrics first.`,
       );
-    return { entry, score: entry.sets[set]! };
+    return { entry, score };
   }
 
   // Why the set must not be accepted, or null. On a regression set, a design
@@ -77,8 +85,7 @@ export class Scoreboard {
     const latest = this.latest(set);
     if (
       score.role !== 'regression' ||
-      latest === null ||
-      latest.score.labelsSha256 !== score.labelsSha256 ||
+      latest?.score.labelsSha256 !== score.labelsSha256 ||
       change.high >= 0
     )
       return null;
@@ -114,8 +121,8 @@ export class ScoreboardFile {
   readonly #path = join(import.meta.dirname, 'scoreboard.json');
 
   read(): Scoreboard {
-    const { entries }: { entries: Entry[] } = JSON.parse(
-      readFileSync(this.#path, 'utf8'),
+    const { entries } = scoreboardFile.parse(
+      JSON.parse(readFileSync(this.#path, 'utf8')),
     );
     return new Scoreboard(entries);
   }
@@ -129,5 +136,5 @@ export class ScoreboardFile {
 }
 
 function sameDesign(a: Design, b: Design): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return isDeepStrictEqual(a, b);
 }

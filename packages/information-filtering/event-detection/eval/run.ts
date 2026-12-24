@@ -159,18 +159,18 @@ for (const name of positionals.length > 0 ? positionals : setNames()) {
     vanished: texts.vanished,
     changed: texts.changed,
     change:
-      change === null
+      change === null || against === null
         ? null
-        : Object.assign({ against: against!.design }, change),
+        : Object.assign({ against: against.design }, change),
     ...result,
     eventOf: Object.fromEntries(fed.eventOf),
     adds: fed.adds,
     // The events of the accepted design when it ran in this run.
     accepted:
-      live === null
+      live === null || against === null
         ? null
         : {
-            design: against!.design,
+            design: against.design,
             conllF05: againstF05,
             eventOf: Object.fromEntries(live),
           },
@@ -256,7 +256,7 @@ for (const exam of exams) {
     JSON.stringify({ ...exam.payload, verdict: result }, null, 1),
   );
   console.log(
-    `\nExam verdict of design ${DESIGN.name}: ${result.result} (interval ${signed(result.exam.low)} to ${signed(result.exam.high)}; beats both baselines: ${result.beatsBaselines}; no regression set worse: ${result.noRegression}).`,
+    `\nExam verdict of design ${DESIGN.name}: ${result.result} (interval ${signed(result.exam.low)} to ${signed(result.exam.high)}; beats both baselines: ${String(result.beatsBaselines)}; no regression set worse: ${String(result.noRegression)}).`,
   );
 }
 

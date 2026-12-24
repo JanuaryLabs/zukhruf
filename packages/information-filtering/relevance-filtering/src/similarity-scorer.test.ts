@@ -155,8 +155,13 @@ describe('SimilarityScorer', () => {
       ['s35', 0.0014838514131620961],
       ['s37', 0.8979714182377918],
     ]);
-    for (const [id, probability] of expected)
-      assert.ok(Math.abs(scores.probability(id) - probability) < 1e-12, id);
+    const far = [...expected]
+      .map(([id, probability]) => ({
+        id,
+        distance: Math.abs(scores.probability(id) - probability),
+      }))
+      .filter(({ distance }) => !(distance < 1e-12));
+    assert.deepEqual(far, []);
     assert.deepEqual(scores.accepted(expectedF05), [
       's30',
       's0',
@@ -204,7 +209,8 @@ describe('SimilarityScorer', () => {
     const best = expectedF.indexOf(Math.max(...expectedF)) + 1;
     const accepted = scores.accepted(expectedF05);
     assert.equal(accepted.length, best);
-    assert.ok(best > 0 && best < articles.size);
+    assert.ok(best > 0);
+    assert.ok(best < articles.size);
     assert.deepEqual(
       accepted.map((id) => scores.probability(id)),
       probabilities.slice(0, best),
@@ -347,17 +353,19 @@ describe('SimilarityScorer', () => {
     // platt_apply) on the float32 similarities gives a = -3.751, b = 2.658
     // and p = 0.6435 before the evidence. Backwards answers: each article
     // gets the mean smoothed target, 0.5.
-    for (const id of articles.keys()) {
-      assert.ok(
-        Math.abs(platt.probability(id) - 0.6285610115091318) < 1e-9,
-        id,
-      );
-      assert.ok(
-        Math.abs(reversed.probability(id) - 0.9375 / 1.9375) < 1e-12,
-        id,
-      );
-      assert.equal(onlyYes.probability(id), 1);
-    }
+    const ids = [...articles.keys()];
+    const farFromPlatt = ids.filter(
+      (id) => !(Math.abs(platt.probability(id) - 0.6285610115091318) < 1e-9),
+    );
+    const farFromReversed = ids.filter(
+      (id) => !(Math.abs(reversed.probability(id) - 0.9375 / 1.9375) < 1e-12),
+    );
+    assert.deepEqual(farFromPlatt, []);
+    assert.deepEqual(farFromReversed, []);
+    assert.deepEqual(
+      ids.map((id) => onlyYes.probability(id)),
+      ids.map(() => 1),
+    );
     assert.deepEqual(onlyYes.accepted(expectedF05), ['c', 'b', 'a']);
   });
 
@@ -412,8 +420,11 @@ describe('SimilarityScorer', () => {
     const unit = await scored([1, 0]);
     const long = await scored([2, 0]);
 
-    for (const id of articles.keys())
-      assert.equal(long.probability(id), unit.probability(id), id);
+    const ids = [...articles.keys()];
+    assert.deepEqual(
+      ids.map((id) => long.probability(id)),
+      ids.map((id) => unit.probability(id)),
+    );
     assert.ok(unit.probability('a') > 0.5);
   });
 

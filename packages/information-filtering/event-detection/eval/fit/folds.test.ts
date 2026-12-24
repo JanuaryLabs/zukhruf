@@ -93,7 +93,7 @@ test('a fold of no split holds every report of its sets, with the texts of each 
     fold?.rows.map((r) => r.id),
     ['f1', 's1'],
   );
-  assert.deepEqual([...(fold?.texts.keys() ?? [])], ['f1', 's1']);
+  assert.deepEqual([...fold.texts.keys()], ['f1', 's1']);
 });
 
 test('a set that the fit did not load, a time fold row with no date and an id with no ECB+ topic are refused', () => {

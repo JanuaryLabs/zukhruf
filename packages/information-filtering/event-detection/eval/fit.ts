@@ -11,10 +11,11 @@ import { Corpus } from './feed.ts';
 import { analysedAsFed } from './fit/analysed.ts';
 import { type Evaluation, evaluate } from './fit/candidate.ts';
 import { LoadedSets } from './fit/folds.ts';
-import type { SelectionRule } from './fit/rule.ts';
+import { selectionRule } from './fit/rule.ts';
 import { crossValidatedChange } from './fit/selection.ts';
 import { type FilledStream, Stream } from './fit/stream.ts';
 import { mainScore } from './metrics/metrics.ts';
+import { lookUp } from './present.ts';
 import { type Role, decide } from './roles.ts';
 import { partitions, score } from './score.ts';
 import { ScoreboardFile } from './scoreboard.ts';
@@ -45,7 +46,7 @@ const started = performance.now();
 const sources = textSources(process.env);
 const folder = join(import.meta.dirname, 'rounds', round);
 const ruleBytes = readFileSync(join(folder, 'selection-rule.json'));
-const rule: SelectionRule = JSON.parse(ruleBytes.toString('utf8'));
+const rule = selectionRule.parse(JSON.parse(ruleBytes.toString('utf8')));
 const entry = new ScoreboardFile()
   .read()
   .entries.find((candidate) => candidate.design === rule.reference.design);
@@ -105,16 +106,16 @@ const { family } = rule.e2;
 const e2Score =
   rule.e2.against === 'reference'
     ? await referenceScore(family)
-    : byName(rule.e2.against.candidate).families[family]!.conll.f05;
+    : familyF05(byName(rule.e2.against.candidate));
 for (const evaluation of evaluations) {
   const events = await regressionEvents(evaluation.design);
   const checks = Object.fromEntries(
     [...regression.values()].map((set) => {
-      const eventOf = events.get(set.name)!;
+      const eventOf = lookUp(events, set.name);
       const interval = changeOfMainScore(
         set.rows,
         eventOf,
-        referenceEvents.get(set.name)!,
+        lookUp(referenceEvents, set.name),
       );
       return [
         set.name,
@@ -131,7 +132,7 @@ for (const evaluation of evaluations) {
       scores.conll.f05 >
       Math.max(scores.baselines.allSingletons, scores.baselines.allInOne),
   );
-  const E2 = evaluation.families[family]!.conll.f05 > e2Score;
+  const E2 = familyF05(evaluation) > e2Score;
   const E3 = Object.values(checks).every((check) => check.notEntirelyBelow0);
   eligible.set(evaluation.candidate.name, E1 && E2 && E3);
   records[evaluation.candidate.name] = {
@@ -209,6 +210,14 @@ function choose(): {
       interval,
     },
   };
+}
+
+// The nested-CV main score of a candidate on the family of E2.
+function familyF05(evaluation: Evaluation): number {
+  const scores = evaluation.families[family];
+  if (scores === undefined)
+    throw new Error(`The rule has no fold of the family ${family}.`);
+  return scores.conll.f05;
 }
 
 function byName(name: string): Evaluation {

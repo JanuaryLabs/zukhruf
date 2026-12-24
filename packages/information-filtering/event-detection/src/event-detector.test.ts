@@ -426,8 +426,10 @@ describe('EventDetector', () => {
     }
 
     assert.equal(orders.length, 6);
-    for (const result of results)
-      assert.deepEqual(result, [['a'], ['b', 'c'], ['d']]);
+    assert.deepEqual(
+      results,
+      orders.map(() => [['a'], ['b', 'c'], ['d']]),
+    );
   });
 
   test('an event keeps its id through the clustering of a new day, by its largest overlap', async () => {
@@ -834,7 +836,7 @@ function aDetectorTakesNoTransaction(
 ): void {
   database.transaction((transaction) => {
     // @ts-expect-error -- its statements would commit or roll back with the host's transaction
-    void new EventDetector(transaction, options);
+    new EventDetector(transaction, options);
   });
 }
 

@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import {
   type AnswerRow,
   type EvalSet,
@@ -11,13 +13,16 @@ import {
 export const CACHE_FOLDER = join(import.meta.dirname, '../cache');
 
 // A text in the local cache, with the hash of its content.
-export type CachedText = Text & {
-  readonly sha256: string;
+const cachedText = z.object({
+  title: z.string(),
+  body: z.string(),
+  sha256: z.string(),
   // How the text came into the cache: the URL it was fetched or rebuilt
   // from, or the file it was seeded from.
-  readonly from: string;
-  readonly at: string;
-};
+  from: z.string(),
+  at: z.string(),
+});
+const textsFile = z.record(z.string(), cachedText);
 
 // A row whose text the source did not give.
 export type Missing = { readonly missing: string };
@@ -44,8 +49,8 @@ export type TextReport = {
 export abstract class TextSource {
   async texts(set: EvalSet, refresh: boolean): Promise<TextReport> {
     const file = join(CACHE_FOLDER, 'texts', `${set.name}.json`);
-    const cache: Record<string, CachedText> = existsSync(file)
-      ? JSON.parse(readFileSync(file, 'utf8'))
+    const cache: z.infer<typeof textsFile> = existsSync(file)
+      ? textsFile.parse(JSON.parse(readFileSync(file, 'utf8')))
       : {};
     const wanted = refresh
       ? set.rows

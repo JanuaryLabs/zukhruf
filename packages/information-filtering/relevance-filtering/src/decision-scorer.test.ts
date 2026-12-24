@@ -8,7 +8,7 @@ import {
   Experimental_DecisionRefusalError,
 } from 'ai';
 
-import { SemaphoreSlim } from '@zukhruf/async';
+import { Latch, SemaphoreSlim } from '@zukhruf/async';
 import {
   decisionBatchingMiddleware,
   decisionRateLimitMiddleware,
@@ -383,8 +383,8 @@ describe('DecisionScorer', () => {
       'A chip plant opens in Arizona',
       'A chip of paint falls off a bridge',
     ];
-    const turns = order.map(() => Promise.withResolvers<void>());
-    turns[0]?.resolve();
+    const turns = order.map(() => new Latch());
+    turns[0]?.open();
     const answered: string[] = [];
     const late: Experimental_DecisionModel = {
       specificationVersion: 'v4',
@@ -395,9 +395,9 @@ describe('DecisionScorer', () => {
         const [part] = state;
         const text = part?.type === 'text' ? part.text : '';
         const turn = order.indexOf(text);
-        await turns[turn]?.promise;
+        await turns[turn]?.wait();
         answered.push(text);
-        turns[turn + 1]?.resolve();
+        turns[turn + 1]?.open();
         return {
           answers: Object.fromEntries(
             Object.keys(questions).map((id) => [

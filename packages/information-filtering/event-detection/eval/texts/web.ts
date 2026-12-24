@@ -1,7 +1,7 @@
 import { setTimeout } from 'node:timers/promises';
 
 import { Readability } from '@mozilla/readability';
-import { parseHTML } from 'linkedom';
+import { DOMParser } from 'linkedom';
 
 import type { AnswerRow, Text } from '../answer-key.ts';
 import { USER_AGENT } from './pinned-file.ts';
@@ -64,10 +64,14 @@ async function reportText(
     if (response.status === 429 || response.status === 403)
       return { stop: `HTTP ${response.status}: the host is no longer asked` };
     if (!response.ok) return { missing: `HTTP ${response.status}` };
-    const { document } = parseHTML(await response.text());
+    const document = new DOMParser().parseFromString(
+      await response.text(),
+      'text/html',
+    );
     const parsed = new Readability(document).parse();
     const body = parsed?.textContent?.trim();
-    if (!body) return { missing: 'No report text on the page' };
+    if (body === undefined || body === '')
+      return { missing: 'No report text on the page' };
     return { text: { title: parsed?.title ?? '', body }, from: response.url };
   } catch (error) {
     return { missing: String(error) };

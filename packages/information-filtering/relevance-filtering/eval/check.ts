@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { ExpectedFThreshold } from '../src/index.ts';
 import { EVAL_FOLDER } from './answer-key.ts';
 import { DescriptionVectors } from './cache.ts';
@@ -12,14 +14,14 @@ import { teach } from './teaching.ts';
 // The record that the package must reproduce (freeze/plan.json,
 // implementationCheck): profile security, slice fresh, product teaching with
 // N = 10.
-export type CheckRecord = {
-  readonly shownIds: readonly string[];
-  readonly taughtRelevant: readonly string[];
-  readonly taughtNotRelevant: readonly string[];
-  readonly threshold: number;
-  readonly accepted: number;
-  readonly articles: Readonly<Record<string, readonly [number, boolean]>>;
-};
+const checkRecord = z.object({
+  shownIds: z.array(z.string()),
+  taughtRelevant: z.array(z.string()),
+  taughtNotRelevant: z.array(z.string()),
+  threshold: z.number(),
+  accepted: z.number(),
+  articles: z.record(z.string(), z.tuple([z.number(), z.boolean()])),
+});
 
 export type CheckResult = {
   readonly file: string;
@@ -64,8 +66,8 @@ export async function implementationCheck(): Promise<CheckResult[]> {
   const threshold = new ExpectedFThreshold({ beta: 0.5 });
   const accepted = new Set(scores.accepted(threshold));
   return ['implementation-check.json', 'float32-reference.json'].map((file) => {
-    const record: CheckRecord = JSON.parse(
-      readFileSync(join(FOLDER, file), 'utf8'),
+    const record = checkRecord.parse(
+      JSON.parse(readFileSync(join(FOLDER, file), 'utf8')),
     );
     const entries = Object.entries(record.articles);
     return {

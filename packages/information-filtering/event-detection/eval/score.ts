@@ -6,6 +6,7 @@ import type { Score } from './metrics/f-measure.ts';
 import { coreferenceLinks } from './metrics/links.ts';
 import { type Metrics, metrics } from './metrics/metrics.ts';
 import { linkScore } from './metrics/pair.ts';
+import { lookUp } from './present.ts';
 
 type Member = {
   readonly id: string;
@@ -63,7 +64,7 @@ export function partitions(
   const scored = rows.filter((row) => eventOf.has(row.id));
   return {
     gold: new Map(scored.map((row) => [row.id, row.event])),
-    predicted: new Map(scored.map((row) => [row.id, eventOf.get(row.id)!])),
+    predicted: new Map(scored.map((row) => [row.id, lookUp(eventOf, row.id)])),
   };
 }
 
@@ -176,7 +177,7 @@ function restrict(
   groups: Partition,
   rows: readonly AnswerRow[],
 ): Map<string, string> {
-  return new Map(rows.map((row) => [row.id, groups.get(row.id)!]));
+  return new Map(rows.map((row) => [row.id, lookUp(groups, row.id)]));
 }
 
 function pairs<T>(

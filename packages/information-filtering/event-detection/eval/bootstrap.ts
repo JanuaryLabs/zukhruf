@@ -7,6 +7,7 @@ import {
 import type { AnswerRow } from './answer-key.ts';
 import type { Partition } from './metrics/contingency.ts';
 import { mainScore } from './metrics/metrics.ts';
+import { at, lookUp } from './present.ts';
 import { partitions } from './score.ts';
 
 // The 2.5th and 97.5th percentiles of the resampled differences, with the
@@ -116,14 +117,19 @@ class Blocks {
     const parent = new Map([...gold.keys()].map((id) => [id, id]));
     const root = (id: string): string => {
       let top = id;
-      while (parent.get(top) !== top) top = parent.get(top)!;
+      for (
+        let next = lookUp(parent, top);
+        next !== top;
+        next = lookUp(parent, top)
+      )
+        top = next;
       parent.set(id, top);
       return top;
     };
     for (const partition of [gold, ...others]) {
       const first = new Map<string, string>();
       for (const id of gold.keys()) {
-        const group = partition.get(id)!;
+        const group = lookUp(partition, id);
         const seen = first.get(group);
         if (seen === undefined) first.set(group, id);
         else parent.set(root(id), root(seen));
@@ -140,17 +146,17 @@ class Blocks {
   // copies a partition onto the drawn blocks: each copy of a report is a
   // mention of its own, and each copy of a group an entity of its own.
   draw(random: () => number): (partition: Partition) => Partition {
-    const draws = new Array<number>(this.count).fill(0);
+    const blocks = this.#reports.map((reports) => ({ reports, copies: 0 }));
     for (let draw = 0; draw < this.count; draw++)
-      draws[Math.floor(random() * this.count)]!++;
+      at(blocks, Math.floor(random() * this.count)).copies++;
     return (partition) => {
       const copied = new Map<string, string>();
-      for (const [index, reports] of this.#reports.entries())
-        for (let copy = 1; copy <= draws[index]!; copy++)
+      for (const { reports, copies } of blocks)
+        for (let copy = 1; copy <= copies; copy++)
           for (const id of reports)
             copied.set(
               `${id}\u0000${copy}`,
-              `${partition.get(id)}\u0000${copy}`,
+              `${lookUp(partition, id)}\u0000${copy}`,
             );
       return copied;
     };

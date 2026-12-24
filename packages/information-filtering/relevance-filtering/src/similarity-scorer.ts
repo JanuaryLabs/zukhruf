@@ -94,7 +94,7 @@ export class SimilarityScorer implements Scorer {
       [...relevant, ...notRelevant].map(({ id }) => id),
     );
     const score = ({ id }: { readonly id: string }) =>
-      dot(Vector.from(stored.get(id) ?? []), description);
+      dot<Vector>(Vector.from(stored.get(id) ?? []), description);
     return {
       relevant: relevant.map(score),
       notRelevant: notRelevant.map(score),
