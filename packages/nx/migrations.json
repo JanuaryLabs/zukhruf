@@ -72,7 +72,7 @@
     },
     "add-playwright-mcp-gitignore": {
       "version": "0.8.342",
-      "description": "A repo whose nx.json init wrote ignores .playwright-mcp/, where Playwright MCP writes its snapshots, screenshots and console logs, as the .gitignore of init does now: the line is added when it is missing, and a second run writes nothing (#4767).",
+      "description": "A repo whose nx.json init wrote ignores .playwright-mcp/, where Playwright MCP writes its snapshots, screenshots and console logs, as the .gitignore of init does now: the line is added when the file has neither .playwright-mcp/ nor .playwright-mcp, and a second run writes nothing (#4767, #7720).",
       "implementation": "./dist/migrations/update-0-8-342/add-playwright-mcp-gitignore.js"
     },
     "keep-side-effect-imports-in-place": {
