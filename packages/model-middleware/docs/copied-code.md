@@ -76,6 +76,16 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the prefix table and its matching, so an image span names the provider as the AI SDK's text spans do.
 - Rule: when `@ai-sdk/otel` maps a new provider or changes a name, update the copy. The copy goes when `@ai-sdk/otel` exports the map or traces `generateImage` itself (vercel/ai #4704).
 
+## Key shapes copied from LiteLLM
+
+**`KEYS`: the shapes of a key that the message of a `ModelCallError` masks.**
+
+- Source: `_build_secret_patterns` of LiteLLM, `litellm/litellm_core_utils/secret_redaction.py:23-94`, read on 2026-12-24 at commit 554af959. ADR 0030 names no version. It is Python, so there is nothing to import.
+- Copy: `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
+- Same: the shapes, not the text of the patterns: a value after an `api key` label, a key in a URL query, a `Bearer` token, the prefixes `sk-`, `AIza` and `dapi`, a Google `ya29.` token, an AWS access key id (`AKIA`, `ASIA`) and a JWT.
+- Differs: the copy leaves out the labels for passwords, databases and private keys. It adds the prefixes of other providers, with 16 or more characters after each prefix, and a run of 32 or more letters and digits that holds a digit, except a request id. It keeps the label before a value, where LiteLLM replaces both, and it writes `[redacted]`, not `REDACTED`.
+- Rule: a new shape or a fix in LiteLLM for a key that a provider's message can hold goes into the copy.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                    | Source                                              | What changed                                                                                                                                                                                       |
