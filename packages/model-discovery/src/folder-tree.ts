@@ -29,7 +29,7 @@ export interface Group {
   readonly parts: readonly [Part, ...Part[]];
 }
 
-/** Extensions that make a file a candidate at any size (today's `formats/*.ts`). */
+/** Extensions that make a file a candidate at any size. */
 export const modelExtensions: ReadonlySet<string> = new Set([
   '.gguf',
   '.ggml',
@@ -42,6 +42,7 @@ export const modelExtensions: ReadonlySet<string> = new Set([
   '.pth',
   '.ckpt',
   '.tflite',
+  '.litertlm',
   '.h5',
   '.hdf5',
   '.keras',

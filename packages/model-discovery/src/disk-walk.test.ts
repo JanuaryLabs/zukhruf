@@ -238,6 +238,12 @@ void test.each(
       id: 'Xenova/whisper-tiny',
       parts: ['Xenova/whisper-tiny/onnx/model.onnx'],
     },
+    {
+      name: 'a .litertlm file with no config.json beside it as one model named after the file',
+      files: { 'models/gemma.litertlm': 'x' },
+      id: 'gemma',
+      parts: ['models/gemma.litertlm'],
+    },
   ],
   ({ name, files, id, parts }) =>
     test(`a walk groups ${name}`, async (t) => {

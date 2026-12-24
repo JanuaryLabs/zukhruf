@@ -914,6 +914,14 @@ void test.each(
       format: 'tflite',
     },
     {
+      name: 'model.litertlm',
+      bytes: Buffer.from(
+        'LITERTLM\u0001\u0000\u0000\u0000\u0009\u0000\u0000\u0000',
+        'latin1',
+      ),
+      format: 'litertlm',
+    },
+    {
       name: 'model.h5',
       bytes: Buffer.from('\u0089HDF\r\n\u001a\n', 'latin1'),
       format: 'keras',
