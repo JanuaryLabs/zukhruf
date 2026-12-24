@@ -78,7 +78,7 @@ class NotifyThread implements ThreadMethods {
       host.notify('error', [errors.encode(error, structuredClone)]),
     );
     notifications.on('warning', (warning) =>
-      host.notify('warning', [errors.encode(warning)]),
+      host.notify('warning', [errors.encode(warning, structuredClone)]),
     );
     this.#engine = { kind: 'open', notifications, connection };
   }
