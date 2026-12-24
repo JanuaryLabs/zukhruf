@@ -17,10 +17,15 @@ export interface App {
   port: number;
 }
 
+/** Whether node-app wrote the project in the folder. */
+export function isNodeApp(tree: Tree, projectRoot: string): boolean {
+  return tree.exists(`${projectRoot}/sdk-it.config.ts`);
+}
+
 /** Reads an option that names a node-app, or stops when the folder is not one. */
 export function nodeAppDirectory(tree: Tree, directory: string): AppDirectory {
   const app = appDirectory(directory);
-  if (!tree.exists(`${app.projectRoot}/sdk-it.config.ts`)) {
+  if (!isNodeApp(tree, app.projectRoot)) {
     throw new Error(
       `${app.projectRoot} has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app ${app.projectRoot} first.`,
     );
@@ -29,8 +34,15 @@ export function nodeAppDirectory(tree: Tree, directory: string): AppDirectory {
 }
 
 /** PORT is the generator's line in .env.example, so it is the one line worth reading. */
-export function portOf(tree: Tree, projectRoot: string): number {
+export function declaredPort(
+  tree: Tree,
+  projectRoot: string,
+): number | undefined {
   const example = tree.read(`${projectRoot}/.env.example`, 'utf-8') ?? '';
   const match = /^PORT=(\d+)$/m.exec(example);
-  return match ? Number(match[1]) : 3000;
+  return match ? Number(match[1]) : undefined;
+}
+
+export function portOf(tree: Tree, projectRoot: string): number {
+  return declaredPort(tree, projectRoot) ?? 3000;
 }

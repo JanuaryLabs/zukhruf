@@ -149,7 +149,7 @@ The package `@<scope>/<app>-client` in `<app>/.sdk-it`, which `sdk-it generate` 
 _Avoid_: SDK (the CLI is sdk-it), API client package
 
 **Server build**:
-How the image of a backend gets the server's code: the `build` target of the backend, its default in `nx.json`, the root packages it needs, what the backend's manifest declares for a workspace package, and the Dockerfile. The one server build of today is the esbuild bundle. `pair` and `prisma` read which one a backend has from the executor of its `build` target, and stop on an executor that no server build has.
+How the image of a backend gets the server's code: the `build` target of the backend, its default in `nx.json`, the root packages it needs, what the backend's manifest declares for a workspace package, and the Dockerfile. The one server build of today is the esbuild bundle. `pair`, `prisma` and a second run of `node-app` read which one a backend has from the executor of its `build` target, and stop on an executor that no server build has.
 _Avoid_: Bundler (a server build need not bundle), build target (that is one part of it), deploy mode
 
 **Build sha**:

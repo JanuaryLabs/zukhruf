@@ -1,17 +1,28 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
+
 import {
+  type GeneratedManifest,
   readKeys,
   readManifest,
   readNxJson,
 } from '../../testing/generated-json.ts';
 import {
+  fileContents,
+  generatedFile,
   generatorTree,
   rootPackageNames,
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
+import { captureLogs } from '../../testing/logger.ts';
+import authGenerator from '../auth/generator.ts';
+import pairGenerator from '../pair/generator.ts';
+import prismaGenerator from '../prisma/generator.ts';
+import reactAppGenerator from '../react-app/generator.ts';
 import { appPackageVersions, nxVersion } from '../versions.ts';
 import nodeAppGenerator from './generator.ts';
 
@@ -151,4 +162,250 @@ test('the code that node-app writes reads no NODE_ENV', async () => {
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.deepEqual(await lintNodeEnv(tree), []);
+});
+
+/** A backend with its paired web app. */
+async function pairedTree(): Promise<Tree> {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  return tree;
+}
+
+test('node-app run again on a paired backend changes no file', async () => {
+  const tree = await pairedTree();
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('node-app run again on a backend with a web app, a database and sign-in changes no file', async () => {
+  const tree = await pairedTree();
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, {
+    backend: 'apps/backend',
+    db: 'packages/db',
+    web: 'apps/web',
+  });
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('node-app run again keeps each file that a person changed or added', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  for (const path of [
+    'src/app.ts',
+    'src/main.ts',
+    'openapi.ts',
+    'sdk-it.config.ts',
+    'eslint.config.mjs',
+  ]) {
+    const file = `apps/backend/${path}`;
+    tree.write(file, `${tree.read(file, 'utf-8') ?? ''}// Mine.\n`);
+  }
+  // nx sync adds a reference for each library that the backend imports.
+  updateJson(
+    tree,
+    'apps/backend/tsconfig.app.json',
+    (tsconfig: Record<string, unknown>) => ({
+      ...tsconfig,
+      references: [{ path: '../../packages/counts/tsconfig.lib.json' }],
+    }),
+  );
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('node-app run again writes a file that a person deleted', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const before = fileContents(tree);
+  tree.write('apps/backend/src/app.ts', '// Mine.\n');
+  tree.delete('apps/backend/src/routes/healthz.route.ts');
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(
+    fileContents(tree),
+    before.set('apps/backend/src/app.ts', '// Mine.\n'),
+  );
+});
+
+test('node-app run again keeps the values of package.json and adds the target that is missing', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const path = 'apps/backend/package.json';
+  const { portless } = readManifest(tree, path).nx.targets;
+  updateJson(tree, path, (manifest: GeneratedManifest) => {
+    manifest.name = '@acme/api';
+    manifest.dependencies.hono = '5.0.0';
+    manifest.nx.targets.build.options.external = ['sharp'];
+    manifest.nx.targets.seed = { command: 'node seed.ts' };
+    Reflect.deleteProperty(manifest.nx.targets, 'portless');
+    return manifest;
+  });
+  const mine = readManifest(tree, path);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  mine.nx.targets.portless = {
+    ...portless,
+    command: portless.command.replace('@acme/backend:serve', '@acme/api:serve'),
+  };
+  assert.deepEqual(readManifest(tree, path), mine);
+  assert.match(
+    generatedFile(tree, 'apps/backend/Dockerfile'),
+    /--projects @acme\/api \\\n/,
+  );
+});
+
+test('node-app run again keeps the values of .env.example and adds the line that is missing', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const path = 'apps/backend/.env.example';
+  const mine = `${generatedFile(tree, path)
+    .replace('LOG_PRETTY=true', 'LOG_PRETTY=false')
+    .replace('HOST=127.0.0.1\n', '')}API_KEY=\n`;
+  tree.write(path, mine);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.equal(generatedFile(tree, path), `${mine}HOST=127.0.0.1\n`);
+});
+
+test('the Dockerfile is the generator’s: node-app run again writes it again, with the web app', async () => {
+  const tree = await pairedTree();
+  const before = generatedFile(tree, 'apps/backend/Dockerfile');
+  tree.write('apps/backend/Dockerfile', before.replace('USER node\n', ''));
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.equal(generatedFile(tree, 'apps/backend/Dockerfile'), before);
+});
+
+test('with two web apps, the image keeps the one that pair ran on last', async () => {
+  const tree = await pairedTree();
+  await reactAppGenerator(tree, { directory: 'apps/admin' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/admin' });
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.match(
+    generatedFile(tree, 'apps/backend/Dockerfile'),
+    /--projects @acme\/backend,@acme\/admin \\\n/,
+  );
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('a web app that uses the client with no pair stays out of the image', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  updateJson(tree, 'apps/web/package.json', (manifest: GeneratedManifest) => {
+    manifest.dependencies['@acme/backend-client'] = '*';
+    return manifest;
+  });
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('a paired web app that has another name now stops node-app, which names both ways out', async () => {
+  const tree = await pairedTree();
+  updateJson(tree, 'apps/web/package.json', (manifest: GeneratedManifest) => ({
+    ...manifest,
+    name: '@acme/site',
+  }));
+
+  await assert.rejects(nodeAppGenerator(tree, { directory: 'apps/backend' }), {
+    message:
+      'apps/backend/Dockerfile builds @acme/web, which is no project of the workspace, so the generator does not know which web app the image serves. Run @zukhruf/nx:pair with the web app first, or take @acme/web out of --projects in that file.',
+  });
+});
+
+test('a build with an executor of no server build stops node-app run again', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.build.executor = '@nx/webpack:webpack';
+      return manifest;
+    },
+  );
+
+  await assert.rejects(
+    nodeAppGenerator(tree, { directory: 'apps/backend' }),
+    /The build target of apps\/backend has the executor @nx\/webpack:webpack/,
+  );
+});
+
+test('node-app run again with no --port keeps the port of the app', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('node-app run again with another --port keeps the port of the app, and says where to change it', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const before = fileContents(tree);
+
+  const { warn } = await captureLogs(() =>
+    nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 }),
+  );
+
+  assert.deepEqual(fileContents(tree), before);
+  assert.deepEqual(warn, [
+    [
+      'apps/backend keeps its port 3000, because a second run changes no value that is there. For 8080, change PORT in .env.example, .env and src/env.ts, and the port in the portless and docker:run targets of package.json. Then run node-app again: it writes the Dockerfile with the port of .env.example.',
+    ],
+  ]);
+});
+
+test('node-app run again writes the Dockerfile with the port that .env.example has now', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const example = generatedFile(tree, 'apps/backend/.env.example');
+  tree.write(
+    'apps/backend/.env.example',
+    example.replace('PORT=3000', 'PORT=8080'),
+  );
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
+  assert.match(dockerfile, /^EXPOSE 8080$/m);
+  assert.match(dockerfile, / PORT=8080 /);
+});
+
+// nx g gives a generator each default of its schema, so a default port would
+// reach a second run as if the person had asked for it.
+test('the schema gives no port of its own', () => {
+  const schema = readJsonFile<{ properties: { port: { default?: number } } }>(
+    join(import.meta.dirname, 'schema.json'),
+  );
+
+  assert.equal(schema.properties.port.default, undefined);
 });

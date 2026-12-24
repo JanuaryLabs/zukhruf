@@ -10,8 +10,8 @@ export interface Image extends Pick<
 > {
   /** The `workspaces` of the root package.json: npm ci reads the manifest of each. */
   workspaces: string[];
-  /** The paired web app, whose build the image serves. */
-  spa?: { projectName: string; projectRoot: string };
+  /** The paired web app, whose build the image serves. A backend with no pair has none. */
+  spa: { projectName: string; projectRoot: string } | undefined;
 }
 
 /** How the image gets the server's code. */
@@ -28,6 +28,6 @@ export interface ServerBuild {
   dependenciesOn(library: {
     dependencies: Record<string, string>;
   }): Record<string, string>;
-  /** The Dockerfile of the app. The dokploy generator reads the projects that it builds from its `--projects` list. */
+  /** The Dockerfile of the app. node-app and the dokploy generator read the projects that it builds, the app first, from its `--projects` list. */
   dockerfile(image: Image): string;
 }

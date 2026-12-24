@@ -22,7 +22,6 @@ export interface ProjectPackageJson {
 /** The targets of a project, with the fields of `serve` that node-app reads. */
 type ProjectTargets = Record<string, unknown> & {
   serve?: {
-    executor?: string;
     dependsOn?: string[];
     options?: { env?: Record<string, string> };
   };
@@ -44,12 +43,10 @@ function imageTagFor(projectName: string): string {
  * loads the project's .env into it. @nx/node writes serve as continuous,
  * which a project value overrides over the discrete target default. NODE_ENV
  * is production, as in every setup (ADR 0016), and NODE_NO_WARNINGS is 1, as
- * logging.ts logs each warning. A serve that node-app wrote before has no
- * executor, and keeps what other generators added to it, such as the `^up`
- * of prisma (#4868). The serve of @nx/node, with its executor, is replaced.
+ * logging.ts logs each warning. The serve that an app has keeps what other
+ * generators added to it, such as the `^up` of prisma (#4868).
  */
-function serveTarget(previous: ProjectTargets['serve']) {
-  const own = previous?.executor === undefined ? previous : undefined;
+function serveTarget(own: ProjectTargets['serve']) {
   return {
     ...own,
     dependsOn: unique([...(own?.dependsOn ?? []), '^build']),
@@ -68,11 +65,7 @@ function serveTarget(previous: ProjectTargets['serve']) {
  * dependencies into dist/package.json, and @nx/dependency-checks keeps them
  * right, because the bundle leaves each npm package external.
  */
-export function writeProjectPackageJson(
-  tree: Tree,
-  app: App,
-  previousServe: ProjectTargets['serve'],
-): void {
+export function writeProjectPackageJson(tree: Tree, app: App): void {
   const imageTag = imageTagFor(app.projectName);
   updateJson(
     tree,
@@ -105,7 +98,7 @@ export function writeProjectPackageJson(
         targets: {
           ...packageJson.nx?.targets,
           'build-deps': buildDepsTarget,
-          serve: serveTarget(previousServe),
+          serve: serveTarget(undefined),
           portless: {
             command: `portless --name ${app.name}.${app.scope} --app-port ${app.port} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
           },
@@ -120,5 +113,39 @@ export function writeProjectPackageJson(
       };
       return packageJson;
     },
+  );
+}
+
+/**
+ * Adds what the manifest of a new app has and the manifest of the app lacks.
+ * A target that is there stays as a whole, except that serve gets each
+ * variable and dependency that it lacks.
+ */
+export function completeProjectPackageJson(
+  tree: Tree,
+  projectRoot: string,
+  newApp: ProjectPackageJson,
+): void {
+  updateJson(
+    tree,
+    `${projectRoot}/package.json`,
+    (own: ProjectPackageJson) => ({
+      ...addMissingKeys<unknown>({ ...own }, { ...newApp }),
+      dependencies: addMissingKeys(own.dependencies, {
+        ...newApp.dependencies,
+      }),
+      devDependencies: addMissingKeys(own.devDependencies, {
+        ...newApp.devDependencies,
+      }),
+      nx: {
+        ...addMissingKeys<unknown>({ ...own.nx }, { ...newApp.nx }),
+        targets: {
+          ...addMissingKeys<unknown>(own.nx?.targets, {
+            ...newApp.nx?.targets,
+          }),
+          serve: serveTarget(own.nx?.targets?.serve),
+        },
+      },
+    }),
   );
 }

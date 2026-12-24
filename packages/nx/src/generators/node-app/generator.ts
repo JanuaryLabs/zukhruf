@@ -3,8 +3,10 @@ import {
   type Tree,
   formatFiles,
   installPackagesTask,
+  logger,
   readJson,
   runTasksInSerial,
+  visitNotIgnoredFiles,
 } from '@nx/devkit';
 
 import { hasPlugin } from '../../migrations/workspace.ts';
@@ -20,29 +22,45 @@ import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import { wireSdk } from './client/sdk-it.ts';
 import { dockerignore } from './image/dockerignore.ts';
-import { writeDockerfile } from './image/image.ts';
-import type { App } from './node-app.ts';
+import { pairedWeb, writeDockerfile } from './image/image.ts';
+import { type App, declaredPort, isNodeApp } from './node-app.ts';
 import { eslintConfig } from './project/eslint-config.ts';
 import { mergeNodeNxJson, tsxPlugin } from './project/nx-json.ts';
 import {
   type ProjectPackageJson,
+  completeProjectPackageJson,
   writeProjectPackageJson,
 } from './project/package-json.ts';
 import { writeTsconfigs } from './project/tsconfigs.ts';
 import { esbuild } from './server-build/esbuild/esbuild.ts';
+import { serverBuildOf } from './server-build/server-builds.ts';
+import { completeEnvExample } from './source/env-example.ts';
 import { writeSource } from './source/source.ts';
 
 export interface NodeAppOptions {
   /** The project root, for example `apps/backend`. */
   directory: string;
-  /** The port of the server in development, in `.env.example`, portless and `EXPOSE`. */
+  /** The port of the server of a new app, 3000 when unset: in `.env.example`, portless and `EXPOSE`. An app that is there keeps its port. */
   port?: number;
+}
+
+/** The files of the app before @nx/node writes its own over them. A folder that is no node-app has none. */
+function ownFiles(tree: Tree, projectRoot: string): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  if (!isNodeApp(tree, projectRoot)) return files;
+  visitNotIgnoredFiles(tree, projectRoot, (path) => {
+    const content = tree.read(path);
+    if (content !== null) files.set(path, content);
+  });
+  return files;
 }
 
 /**
  * A Hono backend on @hono/node-server: evlog, terminus, a zod env, a
  * Dockerfile whose image reports its commit at /api/healthz, and a generated
- * sdk-it client. It runs `init` first.
+ * sdk-it client. It runs `init` first. A second run adds what is missing and
+ * keeps what is there (ADR 0017, decision 4); only the Dockerfile is written
+ * again, with the web app that pair put in it.
  */
 export default async function nodeAppGenerator(
   tree: Tree,
@@ -51,18 +69,24 @@ export default async function nodeAppGenerator(
   const initTask = await initGenerator(tree);
   const scope = workspaceScope(tree);
   const { projectRoot, name, rootOffset } = appDirectory(options.directory);
-  const port = options.port ?? 3000;
+  const packageJsonPath = `${projectRoot}/package.json`;
+  const own = ownFiles(tree, projectRoot);
+  const ownName = own.has(packageJsonPath)
+    ? projectNameOf(tree, projectRoot)
+    : undefined;
+  const ownPort = own.size === 0 ? undefined : declaredPort(tree, projectRoot);
+  const port = ownPort ?? options.port ?? 3000;
+  if (options.port !== undefined && options.port !== port) {
+    logger.warn(
+      `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, change PORT in .env.example, .env and src/env.ts, and the port in the portless and docker:run targets of package.json. Then run node-app again: it writes the Dockerfile with the port of .env.example.`,
+    );
+  }
   const serverBuild = esbuild;
   const before = rootDependencyNames(tree);
 
   const { applicationGenerator } = nxPlugin('@nx/node');
   // @nx/node adds a VS Code launch configuration; the one that was there stays.
   const launchJson = tree.read('.vscode/launch.json');
-  // @nx/node writes its own serve over the one that is there (#4868).
-  const previousServe = tree.exists(`${projectRoot}/package.json`)
-    ? readJson<ProjectPackageJson>(tree, `${projectRoot}/package.json`).nx
-        ?.targets?.serve
-    : undefined;
   // @nx/node registers @nx/js/tsx for an esbuild app; one that was there stays.
   const hadTsxPlugin = hasPlugin(tree, tsxPlugin);
   const appTask = await applicationGenerator(tree, {
@@ -82,21 +106,32 @@ export default async function nodeAppGenerator(
   } else {
     tree.write('.vscode/launch.json', launchJson);
   }
-  const projectName = projectNameOf(tree, projectRoot);
+  const projectName = ownName ?? projectNameOf(tree, projectRoot);
   const app: App = { projectRoot, name, projectName, rootOffset, scope, port };
 
   writeTsconfigs(tree, app);
-  writeProjectPackageJson(tree, app, previousServe);
+  writeProjectPackageJson(tree, app);
   tree.write(`${projectRoot}/eslint.config.mjs`, eslintConfig(rootOffset));
   writeSource(tree, app);
   wireSdk(tree, app);
-  writeDockerfile(tree, serverBuild, { projectRoot, projectName, port });
   if (!tree.exists('.dockerignore')) {
     tree.write('.dockerignore', dockerignore);
   }
   serverBuild.configure(tree, projectRoot);
   // After configure: it adds the generated-source rule to the default that configure writes (ADR 0019).
   mergeNodeNxJson(tree, hadTsxPlugin, serverBuild.nxBundler);
+
+  // The project is now a new app. Each file that the app had goes back over it.
+  const newPackageJson = readJson<ProjectPackageJson>(tree, packageJsonPath);
+  for (const [path, content] of own) tree.write(path, content);
+  completeProjectPackageJson(tree, projectRoot, newPackageJson);
+  completeEnvExample(tree, app);
+  writeDockerfile(tree, serverBuildOf(tree, projectRoot), {
+    projectRoot,
+    projectName,
+    port,
+    spa: pairedWeb(tree, projectRoot, projectName),
+  });
 
   settleRootDependencies(tree, before, {
     devDependencies: {

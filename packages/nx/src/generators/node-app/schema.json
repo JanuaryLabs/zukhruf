@@ -13,8 +13,7 @@
     },
     "port": {
       "type": "number",
-      "description": "The port of the server in development: PORT in .env.example, portless --app-port and EXPOSE.",
-      "default": 3000
+      "description": "The port of the server in development: PORT in .env.example, portless --app-port and EXPOSE. A new app gets 3000 when it is unset, and an app that is there keeps its port."
     }
   },
   "required": ["directory"],

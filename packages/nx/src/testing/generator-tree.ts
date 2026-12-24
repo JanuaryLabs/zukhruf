@@ -1,4 +1,4 @@
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, parseJson, readJson, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import initGenerator from '../generators/init/generator.ts';
@@ -47,6 +47,22 @@ export function changes(tree: Tree): Map<string, string | undefined> {
     tree
       .listChanges()
       .map((change) => [change.path, change.content?.toString()]),
+  );
+}
+
+/**
+ * Each file of the Tree by path, a JSON file with no layout. After react-app,
+ * .prettierrc names prettier-plugin-tailwindcss, which this repo does not
+ * install, so formatFiles leaves the JSON that a generator writes unformatted.
+ */
+export function fileContents(tree: Tree): Map<string, string | undefined> {
+  return new Map(
+    [...changes(tree)].map(([path, content]) => [
+      path,
+      content !== undefined && path.endsWith('.json')
+        ? JSON.stringify(parseJson(content))
+        : content,
+    ]),
   );
 }
 
