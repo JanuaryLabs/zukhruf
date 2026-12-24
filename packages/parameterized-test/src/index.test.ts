@@ -4,7 +4,7 @@ import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as nodeTest } from 'node:test';
-import type { TestContext } from 'node:test';
+import type { SuiteContext, TestContext } from 'node:test';
 
 import { describe, it, suite, test } from './index.ts';
 
@@ -511,7 +511,8 @@ function checkTypes() {
   );
   void suite.each([1], (n) =>
     suite(String(n), (s) => {
-      void s.filePath;
+      const context: SuiteContext = s;
+      void test(context.name, () => {});
     }),
   );
   void test.each([1], (n) =>
@@ -521,7 +522,7 @@ function checkTypes() {
   );
 
   // @ts-expect-error The native import must not advertise an extension it never loaded.
-  void nodeTest.each([1], (n) => nodeTest(String(n), () => {}));
+  const each: keyof typeof nodeTest = 'each';
   // @ts-expect-error A numeric row cannot be handled by a string callback.
   void test.each([1, 2], (row: string) => test(row, () => {}));
   // @ts-expect-error The callback must return the declaration promise.
@@ -539,11 +540,17 @@ function checkTypes() {
   void suite.each([1], (n) =>
     suite(String(n), (s) => {
       // @ts-expect-error The suite context is not a TestContext.
-      s.assert.equal(1, 1);
+      const key: keyof typeof s = 'assert';
+      void test(key, () => {});
     }),
   );
+  return each;
 }
-void checkTypes;
+
+test('the types take each form of a row and refuse the forms of the comments above', (t) => {
+  // The claims are the lines of checkTypes, which the typecheck target proves.
+  t.assert.equal(typeof checkTypes, 'function');
+});
 
 test('the source condition exposes the same Node extension', () => {
   const result = spawnSync(

@@ -7,11 +7,6 @@ import type { PostgresDatabase } from './postgres.ts';
 import type { SqliteDatabase } from './sqlite.ts';
 import type { SqlServerDatabase } from './sqlserver.ts';
 
-const notes = {
-  name: 'test/notes',
-  statements: ['CREATE TABLE notes (id INTEGER PRIMARY KEY) STRICT'],
-};
-
 // `nx run database:typecheck` proves each line under `@ts-expect-error`: it
 // fails when such a line compiles. The functions never run.
 function aTransactionIsNoDatabase(
@@ -23,35 +18,35 @@ function aTransactionIsNoDatabase(
     // @ts-expect-error -- a transaction's database is no database: no store takes it
     const database: Database = transaction;
     // @ts-expect-error -- a transaction's database has no transaction: a nested unit joins with queryable.transaction
-    await transaction.transaction(async () => {});
+    const transact: keyof typeof transaction = 'transaction';
     // @ts-expect-error -- a transaction's database has no provision
-    await transaction.provision(notes, { rows: 'keep' });
+    const provision: keyof typeof transaction = 'provision';
     // @ts-expect-error -- a transaction's database lends no connection
-    await transaction.reserve();
+    const reserve: keyof typeof transaction = 'reserve';
     const joined: DatabaseTransaction = transaction;
-    return [database, joined];
+    return [database, joined, transact, provision, reserve];
   });
   void sqlServer.transaction(async (transaction) => {
     // @ts-expect-error -- a transaction's database is no database: no store takes it
     const database: Database = transaction;
     // @ts-expect-error -- a transaction's database has no transaction: a nested unit joins with queryable.transaction
-    await transaction.transaction(async () => {});
+    const transact: keyof typeof transaction = 'transaction';
     // @ts-expect-error -- a transaction's database has no provision
-    await transaction.provision(notes, { rows: 'keep' });
+    const provision: keyof typeof transaction = 'provision';
     // @ts-expect-error -- a transaction's database lends no connection
-    await transaction.reserve();
+    const reserve: keyof typeof transaction = 'reserve';
     const joined: DatabaseTransaction = transaction;
-    return [database, joined];
+    return [database, joined, transact, provision, reserve];
   });
   sqlite.transaction((transaction) => {
     // @ts-expect-error -- a transaction's database is no database: no store takes it
     const database: Database = transaction;
     // @ts-expect-error -- a transaction's database has no transaction
-    transaction.transaction(() => {});
+    const transact: keyof typeof transaction = 'transaction';
     // @ts-expect-error -- a transaction's database has no provision
-    transaction.provision(notes, { rows: 'keep' });
+    const provision: keyof typeof transaction = 'provision';
     const joined: DatabaseTransaction = transaction;
-    return [database, joined];
+    return [database, joined, transact, provision];
   });
 }
 

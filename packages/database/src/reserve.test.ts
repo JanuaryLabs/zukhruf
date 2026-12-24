@@ -46,11 +46,10 @@ test('postgres: reserve with an aborted signal rejects with the reason of the si
 
   await assert.rejects(
     async () => {
-      const lent = await database.reserve({
+      // A connection lent in spite of the signal goes back to the pool.
+      await using _lent = await database.reserve({
         signal: AbortSignal.abort(reason),
       });
-      // A connection lent in spite of the signal goes back to the pool.
-      await lent[Symbol.asyncDispose]();
     },
     (error) => error === reason,
   );
@@ -89,11 +88,10 @@ test('sqlserver: reserve with an aborted signal rejects with the reason of the s
 
   await assert.rejects(
     async () => {
-      const lent = await database.reserve({
+      // A connection lent in spite of the signal goes back to the pool.
+      await using _lent = await database.reserve({
         signal: AbortSignal.abort(reason),
       });
-      // A connection lent in spite of the signal goes back to the pool.
-      await lent[Symbol.asyncDispose]();
     },
     (error) => error === reason,
   );
@@ -107,7 +105,7 @@ function reserveNeedsADataSource(
   overASource: SqlServerDatabase<MssqlDataSource>,
   overASqlServerQueryable: SqlServerDatabase,
   sqlite: SqliteDatabase,
-): void {
+): string {
   void overAPool.reserve();
   void overASource.reserve();
   // @ts-expect-error -- a queryable that is no data source has no connection to lend
@@ -115,7 +113,8 @@ function reserveNeedsADataSource(
   // @ts-expect-error -- a queryable that is no data source has no connection to lend
   void overASqlServerQueryable.reserve();
   // @ts-expect-error -- one SQLite connection is one session
-  void sqlite.reserve();
+  const reserve: keyof typeof sqlite = 'reserve';
+  return reserve;
 }
 
 test('the types give reserve only to a database over a data source: not over a plain queryable, and not on SQLite', () => {

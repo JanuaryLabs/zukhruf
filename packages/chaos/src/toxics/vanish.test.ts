@@ -46,7 +46,7 @@ void test.each(
       );
       hop.proxy.add({
         stream: 'upstream',
-        pipe: (_chunks, { write }) => write(Buffer.from('first')),
+        pipe: (_chunks, stub) => stub.write(Buffer.from('first')),
       });
       await eventually(
         () => atServer.ended || atServer.closed,

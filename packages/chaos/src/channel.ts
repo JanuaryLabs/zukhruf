@@ -1,3 +1,5 @@
+import { Latch } from '@zukhruf/async';
+
 /**
  * What a channel carries: a chunk, or how its stream ended. An `end` ends
  * this stream only; a `close` ends it and then the connection (Toxiproxy's
@@ -32,9 +34,9 @@ export class Channel {
   send(chunk: Buffer): Promise<void> {
     if (this.#ended)
       return Promise.reject(new Error('the stream has ended or closed'));
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.#put({ kind: 'chunk', chunk, taken: resolve });
-    return promise;
+    const taken = new Latch();
+    this.#put({ kind: 'chunk', chunk, taken: () => taken.open() });
+    return taken.wait();
   }
 
   /** `end`, `close` and `fail` end the stream once; a later one does nothing, as Toxiproxy's `stub.Close()` checks `Closed()`. */
@@ -65,8 +67,8 @@ export class Channel {
   take(signal: AbortSignal): Promise<Item | undefined>;
   take(signal?: AbortSignal): Promise<Item | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined);
-    const item = this.#items[0];
-    if (item !== undefined) return Promise.resolve(this.#taken(item));
+    const item = this.#next();
+    if (item !== undefined) return Promise.resolve(item);
     const { promise, resolve } = Promise.withResolvers<Item | undefined>();
     const onAbort = () => {
       this.#readers.splice(this.#readers.indexOf(reader), 1);
@@ -88,13 +90,13 @@ export class Channel {
 
   #put(item: Item): void {
     this.#items.push(item);
-    const reader = this.#readers.shift();
-    if (reader !== undefined) reader(this.#taken(this.#items[0]!));
+    this.#readers.shift()?.(this.#next());
   }
 
-  /** Takes a chunk off the queue; leaves the end, the close and the error. */
-  #taken(item: Item): Item {
-    if (item.kind === 'chunk') {
+  /** The first item, when there is one. Takes a chunk off the queue; leaves the end, the close and the error. */
+  #next(): Item | undefined {
+    const [item] = this.#items;
+    if (item?.kind === 'chunk') {
       this.#items.shift();
       item.taken();
     }

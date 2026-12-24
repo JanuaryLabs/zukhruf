@@ -20,17 +20,14 @@ export class LimitData implements Toxic {
     this.#bytes = bytes;
   }
 
-  async pipe(
-    chunks: AsyncIterable<Buffer>,
-    { write, close }: ToxicStub,
-  ): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, input: ToxicStub): Promise<void> {
     let left = Math.max(this.#bytes, 0);
     for await (const chunk of chunks) {
       const passed = chunk.subarray(0, left);
-      if (passed.length > 0) await write(passed);
+      if (passed.length > 0) await input.write(passed);
       left -= passed.length;
       if (left === 0) {
-        close();
+        input.close();
         return;
       }
     }

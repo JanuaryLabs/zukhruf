@@ -107,8 +107,9 @@ export class ToxicLink {
     const stage = new Stage(key, this.#tail, this.#disposal);
     (this.#stages.at(-1) ?? this.#head).output = stage.input;
     this.#stages.push(stage);
-    const { clock, reset } = this.#sockets;
+    const { clock } = this.#sockets;
     const write = (chunk: Buffer) => stage.output.send(chunk);
+    const reset = () => this.#sockets.reset();
     const close = () => stage.output.close();
     void stage
       .run(toxic, { clock, signal: stage.signal, write, reset, close })

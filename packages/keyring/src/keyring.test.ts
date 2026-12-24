@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { test } from '@zukhruf/parameterized-test';
 import { Command, NodeCommand } from '@zukhruf/process';
 
+import manifest from '../package.json' with { type: 'json' };
 import { Entry, KeyringUnavailableError } from './index.ts';
 
 const indexUrl = new URL('./index.ts', import.meta.url);
 const packageUrl = new URL('../', import.meta.url);
-const manifest: { bin: { keyring: string } } = JSON.parse(
-  await readFile(new URL('package.json', packageUrl), 'utf8'),
-);
 const bin = fileURLToPath(new URL(manifest.bin.keyring, packageUrl));
 
 /** A session bus address with nothing behind it: the Secret Service cannot be reached. */

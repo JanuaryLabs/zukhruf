@@ -13,22 +13,25 @@ import {
 } from './testing/docker-errors.ts';
 
 type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+  (<T>(value: T) => T extends A ? 1 : 2) extends <T>(
+    value: T,
+  ) => T extends B ? 1 : 2
     ? true
     : false;
-const holds = <T extends true>(): T | undefined => undefined;
+/** Takes only the proof of a claim: `true satisfies Equal<…>` compiles only when the types are equal. */
+const holds = (_proof: true): void => {};
 
 void test('instanceof narrows to the exact class, a leaf and a family alike', () => {
   const caught: unknown = new ContainerNotFoundError();
 
   if (caught instanceof ContainerNotFoundError) {
-    holds<Equal<typeof caught, ContainerNotFoundError>>();
+    holds(true satisfies Equal<typeof caught, ContainerNotFoundError>);
   }
   if (caught instanceof DockerEngineError) {
-    holds<Equal<typeof caught, DockerEngineError>>();
+    holds(true satisfies Equal<typeof caught, DockerEngineError>);
   }
   if (caught instanceof DockerError) {
-    holds<Equal<typeof caught, DockerError>>();
+    holds(true satisfies Equal<typeof caught, DockerError>);
   }
   assert.ok(caught instanceof DockerError);
 });

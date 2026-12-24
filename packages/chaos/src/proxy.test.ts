@@ -18,9 +18,9 @@ class Mark implements Toxic {
   constructor(mark: string) {
     this.#mark = mark;
   }
-  async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
     for await (const chunk of chunks)
-      await write(Buffer.concat([chunk, Buffer.from(this.#mark)]));
+      await stub.write(Buffer.concat([chunk, Buffer.from(this.#mark)]));
   }
 }
 
@@ -90,9 +90,14 @@ test('with no toxic, an error of the client destroys the socket to the upstream'
 
 test('the disposal of the proxy destroys each socket to the upstream', async () => {
   const accepted: Socket[] = [];
-  await using upstream = await new Server((socket) => accepted.push(socket), {
-    allowHalfOpen: true,
-  }).serve(new TcpEndpoint());
+  await using upstream = await new Server(
+    (socket) => {
+      accepted.push(socket);
+    },
+    {
+      allowHalfOpen: true,
+    },
+  ).serve(new TcpEndpoint());
   await using proxy = new Proxy(
     { host: upstream.address.address, port: upstream.address.port },
     { clock: globalThis },
@@ -179,9 +184,9 @@ test('a toxic on one stream leaves the other stream as it is', async () => {
 test('the return of pipe sends the end on, and a pipe that never returns holds it', async () => {
   class HoldEnd implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: ToxicStub) {
-      for await (const chunk of chunks) await write(chunk);
-      await once(signal, 'abort');
+    async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
+      for await (const chunk of chunks) await stub.write(chunk);
+      await once(stub.signal, 'abort');
     }
   }
   await using hop = await proxied();
@@ -209,9 +214,9 @@ test('an error of the socket that sends is a throw of chunks, and a pipe that do
   const thrown: unknown[] = [];
   class Watch implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
+    async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
       try {
-        for await (const chunk of chunks) await write(chunk);
+        for await (const chunk of chunks) await stub.write(chunk);
       } catch (error) {
         thrown.push(error);
         throw error;
@@ -274,10 +279,10 @@ void test.each(
     test(`stub.close() after a write, with ${after} after it, delivers the bytes written and then ends both sockets`, async () => {
       class WriteThenClose implements Toxic {
         readonly stream = 'upstream';
-        async pipe(chunks: AsyncIterable<Buffer>, { write, close }: ToxicStub) {
+        async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
           for await (const chunk of chunks) {
-            await write(chunk);
-            close();
+            await stub.write(chunk);
+            stub.close();
             return;
           }
         }
@@ -307,14 +312,14 @@ test('at the removal, the signal aborts and chunks ends: what pipe gives then go
   /** Takes one chunk, holds it, and takes no more until its removal. */
   class TakeOne implements Toxic {
     readonly stream = 'upstream';
-    async pipe(chunks: AsyncIterable<Buffer>, { signal, write }: ToxicStub) {
+    async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
       const iterator = chunks[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (first.done) return;
-      await once(signal, 'abort');
-      seen.push(`aborted:${signal.aborted}`);
+      await once(stub.signal, 'abort');
+      seen.push(`aborted:${String(stub.signal.aborted)}`);
       seen.push(`then:${JSON.stringify(await iterator.next())}`);
-      await write(Buffer.concat([first.value, Buffer.from('(held)')]));
+      await stub.write(Buffer.concat([first.value, Buffer.from('(held)')]));
     }
   }
   await using hop = await proxied();
