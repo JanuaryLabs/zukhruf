@@ -4,12 +4,14 @@ import { describe } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { type Job, PgBoss, type TestClock, fromPglite } from 'pg-boss';
 
+import { Latch } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import type { JobQueue } from '../index.ts';
 import { SqliteJobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { keyed } from '../testing/keyed.ts';
@@ -45,11 +47,11 @@ async function read(queue: JobQueue, name: string, n: number) {
 function holding(clock: TestClock) {
   const batches: { at: number; ids: string[] }[] = [];
   const aborts: { id: string; at: number; reason: string }[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   return {
     batches,
     aborts,
-    release: () => release.resolve(),
+    release: () => release.open(),
     handler: async (jobs: Job<unknown>[]) => {
       batches.push({
         at: clock.now() - origin,
@@ -65,7 +67,7 @@ function holding(clock: TestClock) {
           });
         });
       }
-      await release.promise;
+      await release.wait();
     },
   };
 }
@@ -409,7 +411,14 @@ describe('supervisor', () => {
           const list = async (name: string) =>
             (await queue.findJobs(name)).map((job) => {
               const observed = Observe.job(job);
-              return `${observed.id}:${observed.state}:${observed.completedOn}:${observed.keepUntil}`;
+              return [
+                observed.id,
+                observed.state,
+                observed.completedOn,
+                observed.keepUntil,
+              ]
+                .map(String)
+                .join(':');
             });
           const seen = [];
           for (let second = 0; second < 4; second++) {
@@ -526,10 +535,9 @@ describe('supervisor', () => {
             await queue.createQueue('quiet');
             // A null keeps the stored size (plans.js:1597); the contract types
             // no null.
-            await queue.updateQueue(
-              'zeta',
-              JSON.parse('{"warningQueueSize":null}'),
-            );
+            await callUntyped(queue, 'updateQueue', 'zeta', {
+              warningQueueSize: null,
+            });
             for (const n of [1, 2]) {
               await queue.send('zeta', null, { id: id(n) });
             }

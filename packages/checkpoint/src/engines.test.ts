@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 
-import type { PostgresDatabase } from '@zukhruf/database/postgres';
-import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import type {
+  PostgresDatabase,
+  PostgresDatabaseTransaction,
+} from '@zukhruf/database/postgres';
+import {
+  SqliteDatabase,
+  type SqliteDatabaseTransaction,
+} from '@zukhruf/database/sqlite';
+import type {
+  SqlServerDatabase,
+  SqlServerDatabaseTransaction,
+} from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import type { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
@@ -53,30 +62,27 @@ test('the write of each engine has the nature of its engine: an async SQLite wri
   assert.deepEqual([postgres, any, group.name], [sqlite, sqlite, 'copy']);
 });
 
-// `nx run checkpoint:typecheck` proves each line under `@ts-expect-error`: it
-// fails when such a line compiles. The function never runs.
-function aStoreTakesNoTransaction(
-  postgres: PostgresDatabase,
-  overAPool: PostgresDatabase<NodePostgresQueryable>,
-  sqlServer: SqlServerDatabase,
-  sqlite: SqliteDatabase,
-): void {
-  void new CheckpointStore(overAPool);
-  void postgres.transaction(async (transaction) => {
-    // @ts-expect-error -- its statements would run in the host's transaction
-    void new CheckpointStore(transaction);
-  });
-  void sqlServer.transaction(async (transaction) => {
-    // @ts-expect-error -- its statements would run in the host's transaction
-    void new CheckpointStore(transaction);
-  });
-  sqlite.transaction((transaction) => {
-    // @ts-expect-error -- its statements would run in the host's transaction
-    void new CheckpointStore(transaction);
-  });
-}
+/** Whether a store of the engine `E` takes `Given` as its database. */
+type StoreTakes<
+  E extends 'sqlite' | 'postgres' | 'sqlserver',
+  Given,
+> = Given extends ConstructorParameters<typeof CheckpointStore<E>>[0]
+  ? true
+  : false;
 
 test('a store takes a database over any queryable of its engine, and not the database of a transaction on any engine', () => {
-  // Assert: the claims are the @ts-expect-error lines above, which the typecheck target proves.
-  assert.equal(typeof aStoreTakesNoTransaction, 'function');
+  // Assert: `nx run checkpoint:typecheck` proves each value of these types. The
+  // statements of a store over a transaction would run in the host's transaction.
+  const taken: {
+    overAPool: StoreTakes<'postgres', PostgresDatabase<NodePostgresQueryable>>;
+    sqlite: StoreTakes<'sqlite', SqliteDatabase>;
+    sqlserver: StoreTakes<'sqlserver', SqlServerDatabase>;
+  } = { overAPool: true, sqlite: true, sqlserver: true };
+  const refused: {
+    postgres: StoreTakes<'postgres', PostgresDatabaseTransaction>;
+    sqlite: StoreTakes<'sqlite', SqliteDatabaseTransaction>;
+    sqlserver: StoreTakes<'sqlserver', SqlServerDatabaseTransaction>;
+  } = { postgres: false, sqlite: false, sqlserver: false };
+  assert.deepEqual(Object.values(taken), [true, true, true]);
+  assert.deepEqual(Object.values(refused), [false, false, false]);
 });

@@ -111,7 +111,8 @@ export function checkpointStoreContract<E extends Engine>(
         owners.push(owner);
       }
       const [inboxOwner, archiveOwner] = owners;
-      assert.ok(inboxOwner !== undefined && archiveOwner !== undefined);
+      assert.ok(inboxOwner);
+      assert.ok(archiveOwner);
 
       await group.reset({ stream: 'messages' });
 
@@ -436,7 +437,11 @@ export function checkpointStoreContract<E extends Engine>(
       const textPosition: Format<string> = {
         version: 1,
         encode: (value) => value,
-        decode: (_, json) => String(json),
+        decode: (_, json) => {
+          if (typeof json !== 'string')
+            throw new TypeError('The position is no text');
+          return json;
+        },
       };
       const writer = await group.claim(inbox, textPosition);
       writer.state('seen', text).set(odd, odd);

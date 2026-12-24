@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 
 import { type TestClock, policies } from 'pg-boss';
 
+import { Latch } from '@zukhruf/async';
+
 import { id } from '../testing/job-id.ts';
 import { jobStates } from '../testing/job-states.ts';
 import { keyed } from '../testing/keyed.ts';
@@ -21,7 +23,9 @@ async function outcome(call: () => Promise<unknown>) {
       return String(error);
     }
     const code =
-      error.name === 'error' && 'code' in error ? ` (${error.code})` : '';
+      error.name === 'error' && 'code' in error
+        ? ` (${String(error.code)})`
+        : '';
     return `${error.name}: ${error.message}${code}`;
   }
 }
@@ -190,16 +194,16 @@ describe('queue policies and throttling', () => {
         for (const policy of singletonFetchPolicies) {
           await queue.createQueue(policy, { policy });
           await queue.send(policy, null, { id: id(++n), singletonKey: 'k' });
-          const release = Promise.withResolvers<void>();
+          const release = new Latch();
           const started: string[] = [];
-          const firstStarted = Promise.withResolvers<void>();
+          const firstStarted = new Latch();
           await queue.work(policy, { localConcurrency: 2 }, async ([job]) => {
             started.push(job?.id ?? '');
-            firstStarted.resolve();
-            await release.promise;
+            firstStarted.open();
+            await release.wait();
           });
           try {
-            await firstStarted.promise;
+            await firstStarted.wait();
             const queued = await queue.send(policy, null, {
               id: id(++n),
               singletonKey: 'k',
@@ -207,11 +211,11 @@ describe('queue policies and throttling', () => {
             // The idle slot tries to claim the queued job while the key runs.
             await poll(clock);
             const whileHeld = await jobStates(queue, policy);
-            release.resolve();
+            release.open();
             await pollUntil(clock, () => started.length >= 2);
             results[policy] = { queued, whileHeld, started };
           } finally {
-            release.resolve();
+            release.open();
           }
         }
         return { ...results, errors: errors.map((error) => error.message) };
@@ -260,11 +264,11 @@ describe('queue policies and throttling', () => {
           await queue.send(policy, null, keyed({ id: id(++n) }, singletonKey));
         }
         await queue.send(policy, null, { id: id(++n), singletonKey: 'b' });
-        const release = Promise.withResolvers<void>();
+        const release = new Latch();
         let batchSize: number | null = null;
         await queue.work(policy, { batchSize: 10 }, async (jobs) => {
           batchSize = jobs.length;
-          await release.promise;
+          await release.wait();
         });
         try {
           await pollUntil(clock, () => batchSize !== null);
@@ -273,10 +277,10 @@ describe('queue policies and throttling', () => {
           const running = (await queue.findJobs(policy))
             .filter((job) => job.state === 'active')
             .map((job) => job.singletonKey)
-            .sort();
+            .sort((a, b) => (String(a) < String(b) ? -1 : 1));
           results[policy] = { batchSize, running };
         } finally {
-          release.resolve();
+          release.open();
         }
       }
 
@@ -374,13 +378,13 @@ describe('queue policies and throttling', () => {
       await queue.send(name, null, { id: h2, singletonKey: 'h' });
 
       const batches: string[][] = [];
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       await queue.work(
         name,
         { batchSize: 10, localConcurrency: 2 },
         async (jobs) => {
           batches.push(jobs.map((job) => job.id).sort());
-          await release.promise;
+          await release.wait();
         },
       );
       try {
@@ -391,7 +395,7 @@ describe('queue policies and throttling', () => {
         // the held ones.
         await queue.send(name, null, { id: e1, singletonKey: 'e' });
         await until(2);
-        release.resolve();
+        release.open();
         await until(3);
         await poll(clock);
         const waiting = (await jobStates(queue, name)).filter((job) =>
@@ -399,7 +403,7 @@ describe('queue policies and throttling', () => {
         );
         return { batches, waiting };
       } finally {
-        release.resolve();
+        release.open();
       }
     });
 

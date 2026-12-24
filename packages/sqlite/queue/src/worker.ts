@@ -178,7 +178,7 @@ export class Worker<TJob> {
       this.#observed = { ...this.#observed, lastJobDuration: duration };
       const remaining = this.#resolveInterval(fetchedCount) - duration;
       if (
-        !this.stopping &&
+        this.#state !== 'stopping' &&
         this.#notifications === notifications &&
         remaining > 100
       ) {

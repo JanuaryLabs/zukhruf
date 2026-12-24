@@ -1,5 +1,6 @@
 import type { GroupConcurrencyConfig } from 'pg-boss';
 
+import { isGiven } from './is-given.ts';
 import type { JobRow } from './job-rows.ts';
 
 // pg-boss's localGroupConcurrency (node_modules/pg-boss/dist/manager.js:
@@ -49,11 +50,11 @@ export class LocalGroups {
     const excess: JobRow[] = [];
     const grouped: JobRow[] = [];
     for (const job of jobs) {
-      if (!job.group_id) {
+      if (!isGiven(job.group_id)) {
         allowed.push(job);
         continue;
       }
-      const count = this.#active.get(name)?.get(job.group_id) || 0;
+      const count = this.#active.get(name)?.get(job.group_id) ?? 0;
       if (count < this.#limit(name, job.group_tier)) {
         this.#increment(name, job.group_id);
         allowed.push(job);
@@ -68,7 +69,7 @@ export class LocalGroups {
   // manager.js:576-582
   end(name: string, grouped: JobRow[]): void {
     for (const job of grouped) {
-      if (job.group_id) {
+      if (isGiven(job.group_id)) {
         this.#decrement(name, job.group_id);
       }
     }
@@ -97,7 +98,7 @@ export class LocalGroups {
     if (!config) {
       return Infinity;
     }
-    if (groupTier && config.tiers && groupTier in config.tiers) {
+    if (isGiven(groupTier) && config.tiers && groupTier in config.tiers) {
       const limit = config.tiers[groupTier];
       // Never undefined: an own tier is an integer (Attorney's
       // groupConcurrency check) and an inherited one is a function.
@@ -114,7 +115,7 @@ export class LocalGroups {
       counts = new Map();
       this.#active.set(name, counts);
     }
-    counts.set(groupId, (counts.get(groupId) || 0) + 1);
+    counts.set(groupId, (counts.get(groupId) ?? 0) + 1);
   }
 
   #decrement(name: string, groupId: string): void {
@@ -122,7 +123,7 @@ export class LocalGroups {
     if (!counts) {
       return;
     }
-    const count = counts.get(groupId) || 0;
+    const count = counts.get(groupId) ?? 0;
     // manager.js:334-347: at zero a count drops itself, and the queue's map
     // with its last group.
     if (count <= 1) {

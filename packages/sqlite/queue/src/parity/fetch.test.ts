@@ -105,7 +105,7 @@ describe('fetch', () => {
         ] as const
       ).entries()) {
         await clock.setTime(Date.parse(ParityRun.start) + index);
-        await queue.send('jobs', null, { id: id(n ?? 0), priority });
+        await queue.send('jobs', null, { id: id(n), priority });
       }
       const batches: string[][] = [];
       await queue.work('jobs', { batchSize: 10 }, async (jobs) => {

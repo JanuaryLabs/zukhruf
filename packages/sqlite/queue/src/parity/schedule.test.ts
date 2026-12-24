@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { callUntyped } from '../testing/call-untyped.ts';
 import { ParityRun } from './backends.ts';
 import * as Parity from './parity.ts';
 
@@ -31,7 +32,7 @@ async function schedules({ backend, rows }: ParityRun) {
     backend === 'pg-boss'
       ? 'SELECT name, key, kind, cron, timezone, data, options, created_on, updated_on FROM pgboss.schedule'
       : 'SELECT queue_name AS name, key, kind, cron, timezone, data, options, created_on, updated_on FROM pgboss_schedule';
-  const json = (value: unknown) =>
+  const json = (value: unknown): unknown =>
     backend !== 'pg-boss' && typeof value === 'string'
       ? JSON.parse(value)
       : value;
@@ -55,7 +56,7 @@ async function schedules({ backend, rows }: ParityRun) {
 
 // Arguments the declared types refuse arrive as parsed JSON, the way an
 // untyped caller sends them.
-const untyped = (json: string) => JSON.parse(json);
+const untyped = (json: string): unknown => JSON.parse(json);
 
 describe('schedule', () => {
   it('validates its arguments the way pg-boss does, in pg-boss order', async () => {
@@ -65,13 +66,16 @@ describe('schedule', () => {
       let n = 0;
       // Each accepted case files its own key, so none overwrites another.
       const schedule = (
-        cron: string,
+        cron: unknown,
         options: Record<string, unknown> = {},
-        name = 'jobs',
-        data: object | null = null,
+        name: unknown = 'jobs',
+        data: unknown = null,
       ) =>
         outcome(() =>
-          queue.schedule(name, cron, data, { key: `k${n++}`, ...options }),
+          callUntyped(queue, 'schedule', name, cron, data, {
+            key: `k${n++}`,
+            ...options,
+          }),
         );
       return {
         cron: {
@@ -156,7 +160,7 @@ describe('schedule', () => {
             priority: undefined,
           }),
           nullOptions: await outcome(() =>
-            queue.schedule('jobs', '* * * * *', null, untyped('null')),
+            callUntyped(queue, 'schedule', 'jobs', '* * * * *', null, null),
           ),
         },
         data: {
@@ -236,7 +240,7 @@ describe('schedule', () => {
           number: await schedule('* * * * *', {}, untyped('5')),
           null: await schedule('* * * * *', {}, untyped('null')),
           undefinedCron: await outcome(() =>
-            queue.schedule('jobs', untyped('{}').cron),
+            callUntyped(queue, 'schedule', 'jobs', undefined),
           ),
         },
         order: {
@@ -558,13 +562,17 @@ describe('schedule', () => {
           startAfter: new Date(Date.parse(ParityRun.start) + 5000),
         },
       );
-      await queue.schedule(
+      await callUntyped(
+        queue,
+        'schedule',
         'jobs',
         '0 * * * *',
         untyped('5'),
         untyped('{"key":0,"missed":null}'),
       );
-      await queue.schedule(
+      await callUntyped(
+        queue,
+        'schedule',
         'jobs',
         '0 * * * *',
         untyped('"{\\"x\\":1}"'),
@@ -581,7 +589,9 @@ describe('schedule', () => {
       );
       const stored = await schedules(run);
       await clock.tick(1500);
-      await queue.schedule(
+      await callUntyped(
+        queue,
+        'schedule',
         'jobs',
         'FREQ=DAILY;BYHOUR=9',
         undefined,
@@ -663,7 +673,7 @@ describe('schedule', () => {
       const { queue } = run;
       await queue.start();
       await queue.createQueue('jobs');
-      const cases: Array<[string, object | null, Record<string, unknown>]> = [
+      const cases: Array<[string, unknown, Record<string, unknown>]> = [
         ['bigint', { a: 1n, b: [2n] }, { custom: 3n }],
         ['date', new Date(0), {}],
         ['buffer', Buffer.from('ab'), {}],
@@ -686,7 +696,7 @@ describe('schedule', () => {
         ['a__b', null, {}],
       ];
       for (const [key, data, options] of cases) {
-        await queue.schedule('jobs', '* * * * *', data, {
+        await callUntyped(queue, 'schedule', 'jobs', '* * * * *', data, {
           key,
           ...options,
         });
@@ -695,7 +705,9 @@ describe('schedule', () => {
         key: key.length > 100 ? `k x ${key.length}` : key,
         data,
         options:
-          key.length > 100 ? { ...options, key: `k x ${key.length}` } : options,
+          key.length > 100 && typeof options === 'object'
+            ? { ...options, key: `k x ${key.length}` }
+            : options,
       }));
     });
 
@@ -817,22 +829,28 @@ describe('schedule', () => {
       for (const name of ['jobs', 'other']) {
         await queue.createQueue(name);
       }
-      for (const key of ['', 'a', 'b', untyped('0'), untyped('false')]) {
-        await queue.schedule('jobs', '* * * * *', null, { key });
+      for (const key of ['', 'a', 'b', 0, false]) {
+        await callUntyped(queue, 'schedule', 'jobs', '* * * * *', null, {
+          key,
+        });
       }
       await queue.schedule('other', '* * * * *');
       const keys = async () =>
         (await schedules(run)).map((row) => `${row.name}/${row.key}`);
       const results = {
         defaultKey: await outcome(() => queue.unschedule('jobs')),
-        nullKey: await outcome(() => queue.unschedule('jobs', untyped('null'))),
+        nullKey: await outcome(() =>
+          callUntyped(queue, 'unschedule', 'jobs', null),
+        ),
         missingQueue: await outcome(() => queue.unschedule('missing', 'x')),
         invalidName: await outcome(() => queue.unschedule('bad name!', 'a')),
-        nullName: await outcome(() => queue.unschedule(untyped('null'))),
+        nullName: await outcome(() => callUntyped(queue, 'unschedule', null)),
         named: await outcome(() => queue.unschedule('jobs', 'b')),
-        numberKey: await outcome(() => queue.unschedule('jobs', untyped('0'))),
+        numberKey: await outcome(() =>
+          callUntyped(queue, 'unschedule', 'jobs', 0),
+        ),
         booleanKey: await outcome(() =>
-          queue.unschedule('jobs', untyped('false')),
+          callUntyped(queue, 'unschedule', 'jobs', false),
         ),
       };
       const afterUnschedule = await keys();

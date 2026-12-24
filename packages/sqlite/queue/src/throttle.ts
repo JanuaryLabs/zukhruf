@@ -13,7 +13,7 @@ import * as NaiveTimestamp from './naive-timestamp.ts';
 // The offset is 0, or singletonSeconds when a refused send retries into the
 // next slot (manager.js:1742-1745).
 export function slot(
-  singletonSeconds: SendOptions['singletonSeconds'],
+  singletonSeconds: unknown,
   offset: SendOptions['singletonSeconds'],
   now: Date,
 ): string | null {

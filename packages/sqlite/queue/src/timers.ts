@@ -1,7 +1,7 @@
 import type { Clock } from 'pg-boss';
 
 // A wait that an abort ends early, resolving rather than rejecting.
-export type ClockDelay = Promise<void> & { abort(): void };
+export type ClockDelay = Promise<undefined> & { abort(): void };
 
 // pg-boss's waits, scheduled on the configured clock so a test clock fires
 // them (node_modules/pg-boss/dist/tools.js:35-80).
@@ -14,18 +14,18 @@ export function delay(
   abortController?: AbortController,
 ): ClockDelay {
   const controller = abortController ?? new AbortController();
-  const promise = new Promise<void>((resolve, reject) => {
+  const promise = new Promise<undefined>((resolve, reject) => {
     const handle = clock.setTimeout(() => {
       controller.signal.removeEventListener('abort', onAbort);
-      if (error) {
-        reject(new Error(error));
+      if (error === undefined) {
+        resolve(undefined);
       } else {
-        resolve();
+        reject(new Error(error));
       }
     }, ms);
     const onAbort = () => {
       clock.clearTimeout(handle);
-      resolve();
+      resolve(undefined);
     };
     if (controller.signal.aborted) {
       onAbort();
@@ -51,7 +51,7 @@ export async function resolveWithinSeconds<T>(
   seconds: number,
   message: string,
   abortController: AbortController,
-): Promise<T | void> {
+): Promise<T | undefined> {
   const timeout = Math.max(1, seconds) * 1000;
   const deadline = delay(clock, timeout, message, abortController);
   try {

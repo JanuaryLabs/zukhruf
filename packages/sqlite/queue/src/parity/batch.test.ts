@@ -119,7 +119,8 @@ describe('batches', () => {
           .work('jobs', {}, async () => {})
           .then(
             () => 'resolved',
-            (error: Error) => error.message,
+            (error: unknown) =>
+              Error.isError(error) ? error.message : String(error),
           ),
       };
     });
@@ -210,7 +211,8 @@ describe('batches', () => {
         .work('jobs', {}, async () => {})
         .then(
           () => 'resolved',
-          (error: Error) => error.message,
+          (error: unknown) =>
+            Error.isError(error) ? error.message : String(error),
         );
       // Started afterwards so the harness can stop it: PGlite never closes
       // under a pg-boss that took work() and never started.

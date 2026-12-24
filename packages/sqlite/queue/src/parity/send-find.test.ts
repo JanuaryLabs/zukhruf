@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
+import { callUntyped } from '../testing/call-untyped.ts';
 import { outcome } from '../testing/outcome.ts';
 import * as Observe from './observe.ts';
 import * as Parity from './parity.ts';
@@ -29,7 +32,7 @@ describe('send and findJobs', () => {
       };
       for (const [label, options] of Object.entries(invalid)) {
         results[label] = await outcome(() =>
-          queue.send('jobs', { n: 1 }, JSON.parse(options)),
+          callUntyped(queue, 'send', 'jobs', { n: 1 }, JSON.parse(options)),
         );
       }
       // Valid options the new checks must not refuse.
@@ -43,7 +46,7 @@ describe('send and findJobs', () => {
         queue.send('jobs', { n: 1 }, { priority: 0 }),
       );
       results.nullOptions = await outcome(() =>
-        queue.send('jobs', { n: 1 }, JSON.parse('null')),
+        callUntyped(queue, 'send', 'jobs', { n: 1 }, null),
       );
       return results;
     });
@@ -88,21 +91,21 @@ describe('send and findJobs', () => {
       await queue.send('jobs', { tags: ['b'], n: 2 }, { id: ids[1] });
       await queue.send('jobs', { tags: [], n: 3 }, { id: ids[2] });
       await queue.send('jobs', { n: 4 }, { id: ids[3] });
-      await queue.cancel('jobs', ids[3] ?? '');
+      await queue.cancel('jobs', ids[3]);
       // An active job is not queued.
       await queue.createQueue('running');
       await queue.send('running', { n: 5 }, { id: ids[0] });
-      const claimed = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const claimed = new Latch();
+      const release = new Latch();
       await queue.work('running', {}, async () => {
-        claimed.resolve();
-        await release.promise;
+        claimed.open();
+        await release.wait();
       });
-      await claimed.promise;
+      await claimed.wait();
       const runningQueued = (
         await queue.findJobs('running', { queued: true })
       ).map(({ id }) => id);
-      release.resolve();
+      release.open();
 
       const find = async (options: object) =>
         (await queue.findJobs('jobs', options)).map(({ id }) => id).sort();
@@ -197,19 +200,19 @@ describe('send and findJobs', () => {
       await queue.createQueue('running');
       await queue.send('jobs', { n: 1 });
       await queue.send('running', { n: 2 });
-      const claimed = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const claimed = new Latch();
+      const release = new Latch();
       await queue.work('running', {}, async () => {
-        claimed.resolve();
-        await release.promise;
+        claimed.open();
+        await release.wait();
       });
-      await claimed.promise;
+      await claimed.wait();
       const keys = async (name: string) =>
         (await queue.findJobs(name)).map((job) => Object.keys(job).sort());
       try {
         return { created: await keys('jobs'), active: await keys('running') };
       } finally {
-        release.resolve();
+        release.open();
       }
     });
 
@@ -251,7 +254,8 @@ describe('send and findJobs', () => {
       await queue.send('jobs', { n: 2 }, { id: deferred, startAfter: 600 });
       const [found] = await queue.findJobs('jobs', { id: job });
       const [later] = await queue.findJobs('jobs', { id: deferred });
-      assert.ok(found && later, 'the sent jobs were not stored');
+      assert.ok(found, 'the first job was not stored');
+      assert.ok(later, 'the deferred job was not stored');
       const row: Record<string, unknown> = {
         ...Observe.job(found),
         deferredKeepUntil: Observe.job(later).keepUntil,
@@ -261,7 +265,6 @@ describe('send and findJobs', () => {
 
     // Facts the queue defaults and the shared clock fix, so a backend pair that
     // both drop a field cannot pass on agreement alone.
-    assert.ok(observed);
     assert.deepStrictEqual(
       {
         id: observed.id,

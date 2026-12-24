@@ -223,7 +223,9 @@ export class PgBossBackend {
       useListenNotify: true,
       ...options,
     });
-    boss.on('error', (error) => errors.push(error));
+    boss.on('error', (error) => {
+      errors.push(error);
+    });
     boss.on('wip', events.onWip);
     boss.on('warning', events.onWarning);
     boss.on('stopped', events.onStopped);
@@ -260,7 +262,9 @@ export class SqliteBackend {
       useListenNotify: true,
       ...options,
     });
-    queue.on('error', (error) => errors.push(error));
+    queue.on('error', (error) => {
+      errors.push(error);
+    });
     queue.on('wip', events.onWip);
     queue.on('warning', events.onWarning);
     queue.on('stopped', events.onStopped);
@@ -299,7 +303,9 @@ export class SqliteThreadBackend {
       useListenNotify: true,
       ...options,
     });
-    queue.on('error', (error) => errors.push(error));
+    queue.on('error', (error) => {
+      errors.push(error);
+    });
     queue.on('wip', events.onWip);
     queue.on('warning', events.onWarning);
     queue.on('stopped', events.onStopped);

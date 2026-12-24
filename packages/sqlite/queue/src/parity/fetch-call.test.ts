@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { policies } from 'pg-boss';
 
 import type { JobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
@@ -30,7 +31,7 @@ async function attempt(queue: JobQueue, name: string, n: number) {
 
 // What a fetch with options that the types refuse did.
 const refused = (queue: JobQueue, name: unknown, options?: unknown) =>
-  outcome(() => Reflect.apply(queue.fetch, queue, [name, options]));
+  outcome(() => callUntyped(queue, 'fetch', name, options));
 
 describe('fetch()', () => {
   it('gives no job from an empty queue, then one job for each call, with the minimal fields and no signal', async () => {
@@ -136,7 +137,7 @@ describe('fetch()', () => {
       let n = 1;
       const heads: Record<string, string[]> = {};
       for (const ignoreStartAfter of [false, true]) {
-        const name = `fifo-${ignoreStartAfter}`;
+        const name = `fifo-${String(ignoreStartAfter)}`;
         await queue.createQueue(name, { policy: policies.key_strict_fifo });
         await clock.setTime(origin + n);
         await queue.send(name, null, {
@@ -312,7 +313,7 @@ describe('fetch()', () => {
           states: (await queue.findJobs(policy))
             .map(
               (job) =>
-                `${job.singletonKey} ${job.state === 'active' ? 'active' : 'queued'}`,
+                `${String(job.singletonKey)} ${job.state === 'active' ? 'active' : 'queued'}`,
             )
             .sort(),
         };

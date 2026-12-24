@@ -75,11 +75,11 @@ export type DeclaredStatement =
   DeclaredObject | DeclaredTrigger | DeclaredComment;
 
 const OPERATOR = /[+\-*/<>=~!@#%^&|`?]/;
-const WORD_START = /[A-Za-z_\u0080-￿]/;
-const WORD = /[A-Za-z0-9_$\u0080-￿]/;
+const WORD_START = /[a-z_\u0080-\uffff]/i;
+const WORD = /[\w$\u0080-\uffff]/;
 const NUMBER =
-  /0[xXoObB][0-9a-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?/y;
-const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
+  /0[xob][\da-f_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?\d+)?/iy;
+const DOLLAR_TAG = /\$(?:[a-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/iy;
 
 // The tokens of a statement by the lexical rules of Postgres (ADR 0010): a
 // string, an escape string, a quoted name and a dollar-quoted body are each one

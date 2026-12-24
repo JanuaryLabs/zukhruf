@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
 import * as Parity from './parity.ts';
 
 describe('exclusive policy', () => {
@@ -23,14 +25,14 @@ describe('exclusive policy', () => {
         { id: duplicate, singletonKey: 'chat-1' },
       );
 
-      const started = Promise.withResolvers<void>();
-      const finish = Promise.withResolvers<void>();
+      const started = new Latch();
+      const finish = new Latch();
       await queue.work('chat-run', {}, async () => {
-        started.resolve();
-        await finish.promise;
+        started.open();
+        await finish.wait();
       });
       try {
-        await started.promise;
+        await started.wait();
         const whileRunning = await queue.send(
           'chat-run',
           { chatId: 'chat-1' },
@@ -48,7 +50,7 @@ describe('exclusive policy', () => {
 
         // The cancelled job's handler now returns: settling it must not
         // resurrect the job. Graceful stop waits for that settle.
-        finish.resolve();
+        finish.open();
         await queue.stop({ graceful: true, close: false });
         const [cancelled] = await queue.findJobs('chat-run', { id: first });
         return {
@@ -60,7 +62,7 @@ describe('exclusive policy', () => {
           afterHandler: cancelled?.state,
         };
       } finally {
-        finish.resolve();
+        finish.open();
       }
     });
 

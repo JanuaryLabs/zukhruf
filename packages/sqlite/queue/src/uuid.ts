@@ -39,5 +39,6 @@ export function fromPayload(value: unknown): string {
 // findJobs()'s id, bound as a parameter (plans.js:4779): null is SQL NULL,
 // which matches no job.
 export function parameter(value: unknown): string | null {
-  return value === null ? null : canonical(String(value));
+  const text = String(value);
+  return value === null ? null : canonical(text);
 }

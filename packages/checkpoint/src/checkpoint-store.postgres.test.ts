@@ -108,7 +108,7 @@ const outputSubject = {
       states: async () =>
         Number(
           (
-            await pool.query(
+            await pool.query<{ rows: unknown }>(
               'SELECT count(*) AS rows FROM public.zukhruf_checkpoint_states',
             )
           ).rows[0]?.rows,
@@ -153,7 +153,7 @@ test('a live owner whose commit waits for the lock of a reset is fenced when the
             ran.push('zombie row');
           },
         }),
-      ]).then(([outcome]) => {
+      ]).then(([outcome]): unknown => {
         ended = true;
         return outcome.status === 'rejected' ? outcome.reason : undefined;
       });
@@ -405,7 +405,7 @@ test('a commit of a map state larger than the heap commits in a heap of 24 MB, a
   const body = 'x'.repeat(size);
   const read = new Set<string>();
   for await (const [key, value] of reader.state('seen', text).entries()) {
-    assert.ok(value === body, `the value of ${key} is not the one committed`);
+    assert.equal(value, body, `the value of ${key} is not the one committed`);
     read.add(key);
   }
   assert.deepEqual(

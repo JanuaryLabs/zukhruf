@@ -337,8 +337,9 @@ test('a commit of a map state larger than the heap commits in a heap of 48 MB, a
   assert.deepEqual(reader.checkpoint, { position: 1, checkpointId: 1 });
   const body = 'x'.repeat(size);
   for (let key = 0; key < keys; key++)
-    assert.ok(
-      (await reader.state('seen', text).get(String(key))) === body,
+    assert.equal(
+      await reader.state('seen', text).get(String(key)),
+      body,
       `the value of ${key} is not the one committed`,
     );
 });

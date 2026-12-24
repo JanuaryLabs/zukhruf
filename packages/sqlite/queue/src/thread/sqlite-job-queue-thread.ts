@@ -562,7 +562,8 @@ export class SqliteJobQueueThread
    * meanwhile does not stay.
    */
   async #launch(session: Session): Promise<EngineThread> {
-    if (session.ended.signal.aborted) throw notOpened();
+    const ended = session.ended.signal;
+    if (ended.aborted) throw notOpened();
     const thread = new EngineThread(this.#host, this.#resourceLimits);
     try {
       await thread.call('open', [
@@ -625,15 +626,19 @@ export class SqliteJobQueueThread
         if (!work) {
           throw new Error(`No handler of work ${key} runs on this queue.`);
         }
-        return work.handler(jobs);
+        const result: unknown = await work.handler(jobs);
+        return result;
       },
-      error: (error) =>
+      error: (error) => {
         this.emit(
           'error',
           isErrorEvent(error) ? error : new Error(String(error)),
-        ),
-      warning: (warning) => this.emit('warning', warning),
-      wip: (workers: CrossingWip) =>
+        );
+      },
+      warning: (warning) => {
+        this.emit('warning', warning);
+      },
+      wip: (workers: CrossingWip) => {
         this.emit(
           'wip',
           workers.map((worker): WipData => ({
@@ -646,8 +651,11 @@ export class SqliteJobQueueThread
                 : errors.decode(worker.lastError),
             ),
           })),
-        ),
-      stopped: () => this.emit('stopped'),
+        );
+      },
+      stopped: () => {
+        this.emit('stopped');
+      },
       lost: (thread) => {
         if (this.#phase.kind === 'open') this.#phase.session.lost(thread);
       },

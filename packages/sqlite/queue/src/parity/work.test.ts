@@ -10,6 +10,7 @@ import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { type JobQueue, SqliteJobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
@@ -55,15 +56,21 @@ describe('workers', () => {
       const results: Record<string, string> = {};
       for (const [label, options] of Object.entries(invalid)) {
         results[label] = await outcome(() =>
-          queue.work('jobs', JSON.parse(options), handler),
+          callUntyped(queue, 'work', 'jobs', JSON.parse(options), handler),
         );
       }
       results.noHandler = await outcome(() =>
-        queue.work('jobs', {}, JSON.parse('null')),
+        callUntyped(queue, 'work', 'jobs', {}, null),
       );
       await queue.stop({ graceful: false, close: false });
       results.invalidWhenStopped = await outcome(() =>
-        queue.work('jobs', JSON.parse(invalid.pollingTooFast), handler),
+        callUntyped(
+          queue,
+          'work',
+          'jobs',
+          JSON.parse(invalid.pollingTooFast),
+          handler,
+        ),
       );
       results.validWhenStopped = await outcome(() =>
         queue.work('jobs', {}, handler),
@@ -224,14 +231,14 @@ describe('workers', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1) });
-      const held = Promise.withResolvers<void>();
+      const held = new Latch();
       await queue.work('jobs', async () => {
-        await held.promise;
+        await held.wait();
       });
       try {
         return (await queue.findJobs('jobs')).map((job) => job.state);
       } finally {
-        held.resolve();
+        held.open();
       }
     });
 
@@ -280,17 +287,17 @@ describe('workers', () => {
       await clock.setTime(Date.parse(ParityRun.start) + 1);
       await queue.send('jobs', null, { id: id(2) });
       const ran: string[] = [];
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       await queue.work('jobs', {}, async ([job]) => {
         ran.push(job?.id ?? '');
         if (job?.id === id(1)) {
-          await release.promise;
+          await release.wait();
         }
       });
       await flush(clock);
       // The batch runs 1.5s of the 2s interval.
       await clock.tick(1500);
-      release.resolve();
+      release.open();
       await flush(clock);
       await clock.tick(499);
       await flush(clock);
@@ -346,7 +353,12 @@ describe('workers', () => {
         ...systemClock,
         now: () => systemClock.now() + offset,
       };
-      return { clock, setBack: () => (offset = -86_400_000) };
+      return {
+        clock,
+        setBack: () => {
+          offset = -86_400_000;
+        },
+      };
     };
 
     const pgBossClock = settableClock();
@@ -388,11 +400,11 @@ describe('workers', () => {
         await queue.createQueue('jobs', { expireInSeconds: 1, retryLimit: 1 });
         await queue.send('jobs', null, { id: id(1) });
         const runs: number[] = [];
-        const release = Promise.withResolvers<void>();
+        const release = new Latch();
         await queue.work('jobs', {}, async () => {
           runs.push(clock.now() - Date.parse(ParityRun.start));
           // Ignores job.signal, so it outruns the 1 s expiry.
-          await release.promise;
+          await release.wait();
         });
         try {
           await flush(clock);
@@ -410,7 +422,7 @@ describe('workers', () => {
             })),
           };
         } finally {
-          release.resolve();
+          release.open();
         }
       },
     );
@@ -442,9 +454,9 @@ describe('workers', () => {
       await queue.createQueue('jobs', { expireInSeconds: 1 });
       await queue.send('jobs', null, { id: id(1) });
       let settled = false;
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       const workId = await queue.work('jobs', {}, async () => {
-        await release.promise;
+        await release.wait();
         settled = true;
       });
       try {
@@ -456,7 +468,7 @@ describe('workers', () => {
         await queue.offWork('jobs', { id: workId, wait: true });
         return { handlerSettled: settled };
       } finally {
-        release.resolve();
+        release.open();
       }
     });
 
@@ -468,12 +480,12 @@ describe('workers', () => {
       await queue.start();
       await queue.createQueue('jobs', { expireInSeconds: 1 });
       await queue.send('jobs', null, { id: id(1), group: { id: 'g' } });
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       const first = await queue.work(
         'jobs',
         { localGroupConcurrency: 1 },
         async () => {
-          await release.promise;
+          await release.wait();
         },
       );
       const later: string[][] = [];
@@ -488,12 +500,12 @@ describe('workers', () => {
         await flush(clock);
         await clock.tick(4000);
         const whileRunning = [...later];
-        release.resolve();
+        release.open();
         await flush(clock);
         await clock.tick(2000);
         return { whileRunning, afterSettling: later.length > 0 };
       } finally {
-        release.resolve();
+        release.open();
       }
     });
 
@@ -510,14 +522,14 @@ describe('workers', () => {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', null, { id: id(1) });
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       let finished = false;
       await queue.work('jobs', {}, async () => {
-        await release.promise;
+        await release.wait();
         finished = true;
       });
       await flush(clock);
-      setTimeout(release.resolve, 50);
+      setTimeout(() => release.open(), 50);
       await queue.stop({ graceful: true, close: false });
       return { finished };
     });

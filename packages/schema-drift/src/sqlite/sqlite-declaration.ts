@@ -125,9 +125,11 @@ export class SqliteDeclaration {
   // again (ADR 0007).
   apply(database: DatabaseSync, options: { readonly rows: Rows }): void {
     const { rows } = options;
-    if (rows !== 'replace' && rows !== 'keep')
+    // A JavaScript caller can give any value.
+    const given: unknown = rows;
+    if (given !== 'replace' && given !== 'keep')
       throw new TypeError(
-        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
+        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(given)}.`,
       );
     if (
       this.drift(database).drift === 'fits' &&

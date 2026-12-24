@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { PgBoss, TestClock, fromPglite } from 'pg-boss';
 
+import { Latch } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
@@ -380,12 +381,12 @@ describe('stopped events', () => {
         await queue.createQueue('jobs');
         await queue.send('jobs', null, { id: id(1) });
         let atAbort = -1;
-        const held = Promise.withResolvers<void>();
+        const held = new Latch();
         await queue.work('jobs', async ([job]) => {
           job?.signal.addEventListener('abort', () => {
             atAbort = stopped.length;
           });
-          await held.promise;
+          await held.wait();
         });
         try {
           await clock.tick(0);
@@ -400,7 +401,7 @@ describe('stopped events', () => {
           const states = (await queue.findJobs('jobs')).map((job) => job.state);
           return { atCall, atAbort, atResolve, states, stopped: [...stopped] };
         } finally {
-          held.resolve();
+          held.open();
         }
       },
     );
@@ -469,7 +470,9 @@ describe('stopped events', () => {
     // that refuses, on the database the harness would give it.
     const observe = async (queue: PgBoss | SqliteJobQueue) => {
       const stopped: string[] = [];
-      queue.on('stopped', () => stopped.push('stopped'));
+      queue.on('stopped', () => {
+        stopped.push('stopped');
+      });
       const started = await outcome(() => queue.start());
       const stop = await outcome(() =>
         queue.stop({ graceful: false, close: false }),

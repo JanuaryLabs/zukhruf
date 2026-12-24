@@ -90,7 +90,9 @@ export class Activity {
     for (;;) {
       if (this.#inFlight > 0) {
         waited = true;
-        await new Promise<void>((resolve) => this.#waiters.push(resolve));
+        await new Promise<void>((resolve) => {
+          this.#waiters.push(resolve);
+        });
         continue;
       }
       const seen = this.#started;

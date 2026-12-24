@@ -10,7 +10,9 @@ import * as Parity from './parity.ts';
 // emits ends at the test's limit, when `signal` aborts.
 function nextError(queue: JobQueue, signal: AbortSignal) {
   return untilAborted(
-    new Promise<Error>((resolve) => queue.on('error', resolve)),
+    new Promise<Error>((resolve) => {
+      queue.on('error', resolve);
+    }),
     signal,
   );
 }

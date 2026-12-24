@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type Clock, PgBoss, type UpdateQueueOptions } from 'pg-boss';
+import { PgBoss, type UpdateQueueOptions } from 'pg-boss';
 
+import { Future } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import * as Parity from './parity.ts';
 
 // { retryLimit: undefined }, which pg-boss's types cannot hold under
@@ -29,22 +31,25 @@ async function outcome(call: () => Promise<unknown>) {
       return String(error);
     }
     const code =
-      error.name === 'error' && 'code' in error ? ` (${error.code})` : '';
+      error.name === 'error' && 'code' in error
+        ? ` (${String(error.code)})`
+        : '';
     return `${error.name}: ${error.message}${code}`;
   }
 }
 
 describe('queue lifecycle', () => {
   it('rejects a clock missing any method at construction, as pg-boss does', () => {
-    // Each clock arrives untyped, the way a JavaScript caller passes one.
-    const clocks = {
-      empty: JSON.parse('{}'),
-      nowOnly: Object.assign(JSON.parse('{}'), { now: () => 0 }),
-      noIntervals: Object.assign(JSON.parse('{}'), {
+    // The types refuse each clock, so Reflect.construct passes it, as a
+    // JavaScript caller does.
+    const clocks: Record<string, object> = {
+      empty: {},
+      nowOnly: { now: () => 0 },
+      noIntervals: {
         now: () => 0,
         setTimeout: () => 0,
         clearTimeout: () => {},
-      }),
+      },
     };
     const thrown = (construct: () => unknown) => {
       try {
@@ -56,7 +61,7 @@ describe('queue lifecycle', () => {
           : String(error);
       }
     };
-    const observe = (construct: (clock: Clock) => unknown) =>
+    const observe = (construct: (clock: object) => unknown) =>
       Object.fromEntries(
         Object.entries(clocks).map(([label, clock]) => [
           label,
@@ -66,17 +71,15 @@ describe('queue lifecycle', () => {
 
     // pg-boss checks the clock while reading its configuration, before it
     // touches a database (node_modules/pg-boss/dist/attorney.js:433-442).
-    const pgBoss = observe(
-      (clock) =>
-        new PgBoss({
-          connectionString: 'postgres://unused',
-          clock,
-        }),
+    const pgBoss = observe((clock): unknown =>
+      Reflect.construct(PgBoss, [
+        { connectionString: 'postgres://unused', clock },
+      ]),
     );
     using connection = open(':memory:');
     const database = new SqliteDatabase(connection);
-    const sqlite = observe(
-      (clock) => new SqliteJobQueue(database, { schedule: false, clock }),
+    const sqlite = observe((clock): unknown =>
+      Reflect.construct(SqliteJobQueue, [database, { schedule: false, clock }]),
     );
 
     assert.deepStrictEqual(sqlite, pgBoss);
@@ -160,7 +163,7 @@ describe('queue lifecycle', () => {
     const observed = await Parity.assertSame(async ({ queue }) => {
       // As an untyped caller sends them.
       const start = (attempts: unknown) =>
-        outcome(() => Reflect.apply(queue.start, queue, [{ attempts }]));
+        outcome(() => callUntyped(queue, 'start', { attempts }));
       return {
         zero: await start(0),
         fraction: await start(1.5),
@@ -191,7 +194,9 @@ describe('queue lifecycle', () => {
       { schedule: false },
     );
     const warnings: unknown[] = [];
-    exhausted.on('warning', (warning) => warnings.push(warning));
+    exhausted.on('warning', (warning) => {
+      warnings.push(warning);
+    });
     using stoppedConnection = open(':memory:');
     const stopped = new SqliteJobQueue(
       new SqliteDatabase(stoppedConnection, { migrate: false }),
@@ -206,14 +211,15 @@ describe('queue lifecycle', () => {
       // its wait, and the tables exist after it: a second attempt would find
       // them, so only the stop's cancel keeps the start failed. A stop that
       // came after the tables would race the real 1 s wait (#7349).
-      const stopping = Promise.withResolvers<void>();
+      const stopping = new Future<void>();
       stopped.on('warning', () => {
-        stopped
-          .stop({ graceful: false })
-          .then(stopping.resolve, stopping.reject);
+        stopped.stop({ graceful: false }).then(
+          () => stopping.resolve(),
+          (error: unknown) => stopping.reject(error),
+        );
       });
       const waiting = outcome(() => stopped.start({ attempts: 5 }));
-      await stopping.promise;
+      await stopping.wait();
       await new SqliteJobQueue(new SqliteDatabase(stoppedConnection), {
         schedule: false,
       }).getQueues();
@@ -222,7 +228,9 @@ describe('queue lifecycle', () => {
       assert.notEqual(twice, 'resolved');
       assert.ok(waited >= 900, `waited ${waited} ms between the attempts`);
       assert.deepStrictEqual(
-        warnings.map((warning) => Reflect.get(Object(warning), 'data')),
+        warnings.map((warning): unknown =>
+          Reflect.get(Object(warning), 'data'),
+        ),
         [
           {
             type: 'start_retry',
@@ -311,10 +319,10 @@ describe('queue lifecycle', () => {
       for (const [n, key] of Object.keys(settings).entries()) {
         const name = `q-${key}`;
         await queue.createQueue(name, settings);
-        // The null arrives as an untyped caller sends it: as parsed JSON,
-        // since most option types do not admit null.
+        // The null goes as an untyped caller sends it, since most option
+        // types do not admit null.
         const update = await outcome(() =>
-          queue.updateQueue(name, JSON.parse(`{"${key}":null}`)),
+          callUntyped(queue, 'updateQueue', name, { [key]: null }),
         );
         const id = `00000000-0000-4000-8000-${String(n + 1).padStart(12, '0')}`;
         await queue.send(name, null, { id });
@@ -397,15 +405,19 @@ describe('queue lifecycle', () => {
       const results: Record<string, string> = {};
       for (const [label, config] of Object.entries(invalid)) {
         results[label] = await outcome(() =>
-          queue.createQueue(`q-${label}`, JSON.parse(config)),
+          callUntyped(queue, 'createQueue', `q-${label}`, JSON.parse(config)),
         );
       }
       return results;
     });
 
-    for (const [label, result] of Object.entries(observed)) {
-      assert.match(result, /^AssertionError: /, label);
-    }
+    assert.deepEqual(Object.keys(observed), Object.keys(invalid));
+    assert.deepEqual(
+      Object.entries(observed).filter(
+        ([, result]) => !result.startsWith('AssertionError: '),
+      ),
+      [],
+    );
   });
 
   it('rejects invalid queue names on every method the way pg-boss does', async () => {

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { type CompleteOptions, type JobAttempt, policies } from 'pg-boss';
 
 import type { JobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { keyed } from '../testing/keyed.ts';
 import { outcome } from '../testing/outcome.ts';
@@ -17,7 +18,10 @@ const origin = Date.parse(ParityRun.start);
 
 // A complete with arguments that the types refuse.
 const untyped = (queue: JobQueue, ...args: unknown[]) =>
-  Reflect.apply(queue.complete, queue, args);
+  callUntyped(queue, 'complete', ...args);
+
+const affected = (response: unknown): unknown =>
+  Reflect.get(Object(response), 'affected');
 
 // The fields a settle writes on each job of a queue, in id order.
 async function settles(queue: JobQueue, name: string) {
@@ -221,9 +225,11 @@ describe('complete()', () => {
         noIdsOnMissingQueue: requires,
       },
     );
-    for (const refusal of Object.values(observed.refusals)) {
-      assert.notEqual(refusal, 'resolved');
-    }
+    assert.equal(
+      Object.values(observed.refusals).includes('resolved'),
+      false,
+      'a refused call resolved',
+    );
     assert.deepStrictEqual(observed.afterRefusals, [
       { id: id(1), state: 'active', retryCount: 0, output: null },
     ]);
@@ -433,7 +439,9 @@ describe('complete()', () => {
       const [one, , three, four] = fetched.sort((a, b) =>
         a.id.localeCompare(b.id),
       );
-      assert.ok(one && three && four, 'the batch is short');
+      assert.ok(one, 'the batch is short');
+      assert.ok(three, 'the batch is short');
+      assert.ok(four, 'the batch is short');
       const responses = {
         oneJob: await queue.complete('jobs', one, { by: 'oneJob' }),
         oneId: await queue.complete('jobs', id(2), { by: 'oneId' }),
@@ -527,7 +535,7 @@ describe('complete()', () => {
           ...(data[kind] ?? []),
         );
         const [found] = await queue.findJobs('jobs', { id: id(index + 1) });
-        assert.ok(found, `job ${kind} is missing`);
+        if (found === undefined) throw new Error(`job ${kind} is missing`);
         const { state, output, completedOn, startedOn } = Observe.job(found);
         results[kind] = { response, state, output, completedOn, startedOn };
       }
@@ -572,22 +580,19 @@ describe('complete()', () => {
         const send = async (singletonKey: string | undefined) => {
           await clock.setTime(origin + ++n);
           const options = keyed({ id: id(n) }, singletonKey);
-          let sent: string | null = 'not sent';
+          const sent: (string | null)[] = [];
           const refusal = await outcome(async () => {
-            sent = await queue.send(policy, null, options);
+            sent.push(await queue.send(policy, null, options));
           });
-          return refusal === 'resolved'
-            ? sent === null
-              ? 'refused'
-              : 'sent'
-            : refusal;
+          if (refusal !== 'resolved') return refusal;
+          return sent[0] === null ? 'refused' : 'sent';
         };
         // The key and the state of each job, sorted. Which job of a key a
         // batch takes is not specified: pg-boss ranks them with no ORDER BY
         // (plans.js:2562-2566).
         const held = async () =>
           (await queue.findJobs(policy))
-            .map((job) => `${job.singletonKey} ${job.state}`)
+            .map((job) => `${String(job.singletonKey)} ${job.state}`)
             .sort();
         const sentFirst = await Array.fromAsync(
           ['a', 'a', 'b', undefined, undefined],
@@ -622,12 +627,12 @@ describe('complete()', () => {
     // A completed job is outside the indexes and the ranks that hold a slot
     // (plans.js:2419-2420, 2486-2518, 2562-2566).
     const fetches = Object.fromEntries(
-      Object.entries(observed).map(([policy, result]) => [
+      Object.entries(observed).map(([policy, result]): [string, unknown] => [
         policy,
         {
           first: result['first'],
           whileActive: result['whileActive'],
-          affected: Reflect.get(Object(result['completed']), 'affected'),
+          affected: affected(result['completed']),
           afterComplete: result['afterComplete'],
         },
       ]),

@@ -293,9 +293,11 @@ export class SqlServerDeclaration {
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
-    if (rows !== 'replace' && rows !== 'keep')
+    // A JavaScript caller can give any value.
+    const given: unknown = rows;
+    if (given !== 'replace' && given !== 'keep')
       throw new TypeError(
-        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
+        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(given)}.`,
       );
     // apply gives the transaction no signal: an aborted signal stops apply
     // before it begins one.
@@ -318,7 +320,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
       // A ledger that a version before the owner wrote gets the column; its
       // rows have none until a declaration that names them claims them. The
       // read that names the column compiles after it, in its own batch.
-      if (ledger && found?.owner !== 1)
+      if (ledger && found.owner !== 1)
         await transaction.query(
           `SET XACT_ABORT ON;\nALTER TABLE ${this.#ledger} ADD owner nvarchar(400) NULL;`,
           {},
@@ -363,8 +365,8 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
             object:
               row.schema === null
                 ? null
-                : { schema: String(row.schema), name: String(row.object) },
-            table: row.table === null ? null : String(row.table),
+                : catalogName({ ...row, name: row.object }),
+            table: typeof row.table === 'string' ? row.table : null,
           })),
         );
       // The indexes on the declared tables and the triggers on the declared
@@ -579,18 +581,20 @@ END`,
         `(@i${index}, @k${index}, @s${index}, @n${index}, @t${index}, @q${index}, @y${index})`,
     );
     const parameters = Object.fromEntries(
-      this.#statements.flatMap((statement, index) => {
-        const [schema, name, table] = catalogColumns(statement);
-        return [
-          [`i${index}`, index],
-          [`k${index}`, statement.kind],
-          [`s${index}`, schema],
-          [`n${index}`, name],
-          [`t${index}`, table],
-          [`q${index}`, statement.qualified],
-          [`y${index}`, TYPES[statement.kind]],
-        ];
-      }),
+      this.#statements.flatMap(
+        (statement, index): [string, SqlServerParameters[string]][] => {
+          const [schema, name, table] = catalogColumns(statement);
+          return [
+            [`i${index}`, index],
+            [`k${index}`, statement.kind],
+            [`s${index}`, schema],
+            [`n${index}`, name],
+            [`t${index}`, table],
+            [`q${index}`, statement.qualified],
+            [`y${index}`, TYPES[statement.kind]],
+          ];
+        },
+      ),
     );
     const columns =
       '(position, kind, [schema], name, [table], qualified, types)';

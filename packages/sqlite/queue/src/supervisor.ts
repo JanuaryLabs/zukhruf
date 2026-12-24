@@ -10,6 +10,7 @@ import type { Activity } from './activity.ts';
 import type { SuperviseIntervals } from './attorney.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
+import { isGiven } from './is-given.ts';
 import * as JobSettler from './job-settler.ts';
 import * as LockWait from './lock-wait.ts';
 import type { Plan } from './plan.ts';
@@ -88,7 +89,9 @@ export class Supervisor extends EventEmitter<
     this.#clock = clock;
     this.#activity = activity;
     this.#config = config;
-    this.#largeQueueSize = config.warningQueueSize || LARGE_QUEUE.size;
+    this.#largeQueueSize = isGiven(config.warningQueueSize)
+      ? config.warningQueueSize
+      : LARGE_QUEUE.size;
   }
 
   // boss.js:147-156: started whether or not supervise is set, which only
@@ -120,13 +123,13 @@ export class Supervisor extends EventEmitter<
     await Promise.allSettled([this.#pass.inFlight?.wait()]);
   }
 
-  get #stopped(): boolean {
+  #isStopped(): boolean {
     return this.#phase.kind !== 'supervising';
   }
 
   // boss.js:192-218
   async #onSupervise(): Promise<void> {
-    if (this.#stopped || this.#pass.inFlight) {
+    if (this.#isStopped() || this.#pass.inFlight) {
       return;
     }
     await this.#pass.run(this.#supervise());
@@ -135,7 +138,7 @@ export class Supervisor extends EventEmitter<
   async #supervise(): Promise<void> {
     try {
       const names = await this.#query('getQueues', (db) => queueNames(db));
-      if (!this.#stopped) {
+      if (!this.#isStopped()) {
         await this.#supervisePass(names);
       }
     } catch (error) {
@@ -149,7 +152,7 @@ export class Supervisor extends EventEmitter<
   // boss.js:274-314: the next pass is anchored once every claim is stamped.
   async #supervisePass(names: string[]): Promise<void> {
     for (let start = 0; start < names.length; start += CHUNK) {
-      if (this.#stopped) {
+      if (this.#isStopped()) {
         return;
       }
       const chunk = names.slice(start, start + CHUNK);
@@ -164,7 +167,7 @@ export class Supervisor extends EventEmitter<
   // boss.js:329-423. Nothing here backs off the stats, so every claimed
   // queue's counts are refreshed (refreshStats, plans.js:1391).
   async #monitor(names: string[]): Promise<void> {
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     const claimed = await this.#query('trySetQueueMonitorTime', (db, now) =>
@@ -177,13 +180,13 @@ export class Supervisor extends EventEmitter<
         now,
       ),
     );
-    if (this.#stopped || claimed.length === 0) {
+    if (this.#isStopped() || claimed.length === 0) {
       return;
     }
     const stats = await this.#query('cacheQueueStats', (db, now) =>
       cacheQueueStats(db, claimed, now, this.#clock),
     );
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     // boss.js:388-394
@@ -198,7 +201,7 @@ export class Supervisor extends EventEmitter<
         });
       }
     }
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     const queues = JSON.stringify(claimed);
@@ -217,7 +220,7 @@ export class Supervisor extends EventEmitter<
         now,
       ),
     );
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     // failJobsByHeartbeat (plans.js:3111-3116, 3121-3124)
@@ -240,7 +243,7 @@ export class Supervisor extends EventEmitter<
 
   // boss.js:424-511
   async #maintain(names: string[]): Promise<void> {
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     const claimed = await this.#query('trySetQueueDeletionTime', (db, now) =>
@@ -253,7 +256,7 @@ export class Supervisor extends EventEmitter<
         now,
       ),
     );
-    if (this.#stopped) {
+    if (this.#isStopped()) {
       return;
     }
     if (claimed.length > 0) {

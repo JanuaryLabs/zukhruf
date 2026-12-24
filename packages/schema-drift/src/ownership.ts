@@ -25,15 +25,11 @@ export function refuseOthers(
   }>,
 ): void {
   const others: string[] = [];
-  for (const object of declared)
-    if (
-      object.kind !== 'schema' &&
-      object.owner !== null &&
-      object.owner !== name
-    )
-      others.push(
-        `${object.qualified} (${object.kind}) belongs to '${String(object.owner)}'`,
-      );
+  for (const { qualified, kind, owner } of declared) {
+    const other = `${qualified} (${kind}) belongs to '${String(owner)}'`;
+    if (kind !== 'schema' && owner !== null && owner !== name)
+      others.push(other);
+  }
   if (others.length > 0)
     throw new Error(
       `An object of the declaration belongs to another declaration: ${others.join(', ')}.`,

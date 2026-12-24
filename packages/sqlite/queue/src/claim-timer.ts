@@ -10,7 +10,7 @@ export class ClaimTimer {
   readonly #ms: number;
   readonly #fn: () => Promise<void>;
   readonly #stopped = new AbortController();
-  #handle: ClockTimer | undefined;
+  #handle: ClockTimer;
   #due = 0;
   // pg-boss's #anchored is cleared as each pass starts and set by anchor():
   // a pass was anchored when the last anchor() came after the last pass

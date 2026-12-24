@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import { TestClock } from 'pg-boss';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
@@ -57,11 +57,11 @@ async function startWorker(
     ['--no-warnings', '--input-type=module', '--eval', source],
     { name: 'worker', env: process.env, clock: globalThis },
   ).start({ ready: { line: 'ready' }, stderr: 'inherit', signal });
-  const idle = Promise.withResolvers<void>();
+  const idle = new Latch();
   void (async () => {
     for await (const line of worker.lines()) {
       if (line === 'ready') continue;
-      if (line === 'idle') idle.resolve();
+      if (line === 'idle') idle.open();
       else onJob(line);
     }
   })();
@@ -73,7 +73,7 @@ async function startWorker(
     // jobs, only says that it read all its input.
     async idle() {
       worker.stdin.end();
-      await untilAborted(idle.promise, signal);
+      await untilAborted(idle.wait(), signal);
     },
     // The exit code, once the process ends by itself.
     async exit() {
@@ -104,10 +104,10 @@ describe('several processes on one queue file', () => {
       await queue.stop();
     }
     const runs: string[] = [];
-    const allRan = Promise.withResolvers<void>();
+    const allRan = new Latch();
     const onJob = (jobId: string) => {
       runs.push(jobId);
-      if (new Set(runs).size === ids.length) allRan.resolve();
+      if (new Set(runs).size === ids.length) allRan.open();
     };
     const options = { batchSize: 5, burstWhenBatchFull: true };
     await using first = await startWorker(
@@ -134,7 +134,7 @@ describe('several processes on one queue file', () => {
     const workers = [first, second, third];
 
     for (const worker of workers) worker.work();
-    await untilAborted(allRan.promise, t.signal);
+    await untilAborted(allRan.wait(), t.signal);
     await Promise.all(workers.map((worker) => worker.idle()));
 
     assert.deepEqual(
@@ -180,11 +180,11 @@ describe('several processes on one queue file', () => {
     const running = new Map(
       groups.map((group): [string, string[]] => [group, []]),
     );
-    const allFull = Promise.withResolvers<void>();
+    const allFull = new Latch();
     const onJob = (jobId: string) => {
       running.get(groupOf.get(jobId) ?? '')?.push(jobId);
       if (running.values().every((jobs) => jobs.length >= 2)) {
-        allFull.resolve();
+        allFull.open();
       }
     };
     const options = (priority: number) => ({
@@ -217,7 +217,7 @@ describe('several processes on one queue file', () => {
     const workers = [first, second, third];
 
     for (const worker of workers) worker.work();
-    await untilAborted(allFull.promise, t.signal);
+    await untilAborted(allFull.wait(), t.signal);
     await Promise.all(workers.map((worker) => worker.idle()));
 
     assert.deepEqual(
@@ -241,17 +241,17 @@ describe('several processes on one queue file', () => {
     } finally {
       await queue.stop();
     }
-    const claimed = Promise.withResolvers<void>();
+    const claimed = new Latch();
     {
       await using owner = await startWorker(
         workerQueue,
         {},
         'hold',
-        () => claimed.resolve(),
+        () => claimed.open(),
         t.signal,
       );
       owner.work();
-      await untilAborted(claimed.promise, t.signal);
+      await untilAborted(claimed.wait(), t.signal);
     }
     // The process that stays has a clock of its own, which starts at the
     // real time and which the test moves, so the test does not wait 10 real
@@ -308,13 +308,13 @@ describe('several processes on one queue file', () => {
       await sender.send('second', null, { id: id(2) });
       // The id of each job that a process ran, and the waits for them.
       const ran = new Map(
-        [1, 2, 3, 4].map((index) => [id(index), Promise.withResolvers<void>()]),
+        [1, 2, 3, 4].map((index) => [id(index), new Latch()]),
       );
-      const onJob = (jobId: string) => ran.get(jobId)?.resolve();
+      const onJob = (jobId: string) => ran.get(jobId)?.open();
       const whenRan = (index: number) => {
         const run = ran.get(id(index));
         assert.ok(run);
-        return run.promise;
+        return run.wait();
       };
       await using first = await startWorker(
         { path, name: 'first', useListenNotify: true },
