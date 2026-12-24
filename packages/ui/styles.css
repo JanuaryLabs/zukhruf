@@ -1,1 +1,93 @@
 @source "./dist";
+
+/*
+ * The two colors of StatusIndicator that @zukhruf/shadcn does not set. They are
+ * in @layer base, as the kit's own theme is, so a value of the app wins. Each is
+ * at least 3:1, the WCAG AA limit for graphics, on each surface of the kit's
+ * theme: Tailwind's green-700 and amber-700, and green-400 and amber-400 in the
+ * dark theme. The 600 shades are 2.95:1 and 2.93:1 on --muted.
+ */
+@layer base {
+  :root {
+    --success: oklch(0.527 0.154 150.069);
+    --warning: oklch(0.555 0.163 48.998);
+  }
+
+  .dark {
+    --success: oklch(0.792 0.209 151.711);
+    --warning: oklch(0.828 0.189 84.429);
+  }
+}
+
+/*
+ * The mark is as large as the text, in em, which no Tailwind scale has. A kit
+ * component sizes each svg in it, up to 0,3,1 in AttachmentMedia, so the size is
+ * !important: it does not depend on a count of attributes or on the rule order.
+ *
+ * A line can break beside an svg, also next to a word joiner in WebKit. So the
+ * svg is out of the flow, in the start padding of a box that holds only a word
+ * joiner, U+2060: text, and no line breaks between it and the first word. The
+ * box is one line high, so the mark stays on the first line of a text that
+ * wraps. isolate: without it, WebKit draws a Latin word over the mark in a line
+ * that reads right to left.
+ *
+ * A mark with no text does not shrink: SidebarMenuButton truncates its last span,
+ * so beside a long name the mark was cut.
+ *
+ * Forced colors (Windows high contrast) do not change the fill and the stroke of
+ * an svg, and a color of the theme can be the color of the user's page. The mark
+ * takes the color of the text there, and its shape says the status.
+ */
+@layer utilities {
+  [data-slot='status-indicator'][role='img'] {
+    flex-shrink: 0;
+  }
+
+  @media (forced-colors: active) {
+    :is(
+        [data-status='success'],
+        [data-status='in-progress'],
+        [data-status='off'],
+        [data-status='unknown']
+      )
+      > [data-slot='status-indicator-mark']
+      > svg {
+      stroke: CanvasText;
+    }
+
+    :is([data-status='warning'], [data-status='error'], [data-status='neutral'])
+      > [data-slot='status-indicator-mark']
+      > svg {
+      fill: CanvasText;
+    }
+  }
+
+  [data-slot='status-indicator-mark'] {
+    position: relative;
+    unicode-bidi: isolate;
+    padding-inline-start: 1em;
+  }
+
+  [data-slot='status-indicator']:not([role='img'])
+    > [data-slot='status-indicator-mark'] {
+    padding-inline-start: 1.375em;
+  }
+
+  [data-slot='status-indicator-mark']::after {
+    content: '\2060';
+  }
+
+  [data-slot='status-indicator-mark'] > svg {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    margin-block: auto;
+    width: 1em !important;
+    height: 1em !important;
+  }
+}
+
+@theme inline {
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}

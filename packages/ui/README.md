@@ -1,6 +1,6 @@
 # @zukhruf/ui
 
-React components for apps that use [`@zukhruf/shadcn`](../shadcn). This package is a UI extension: it does not ship its own copy of `@zukhruf/shadcn`. The app installs `@zukhruf/shadcn`, sets its theme, and imports its stylesheet. A component of this package that builds on `@zukhruf/shadcn` (`TheButton`) then uses the same copy and the same theme; `Editable` uses none of its components.
+React components for apps that use [`@zukhruf/shadcn`](../shadcn). This package is a UI extension: it does not ship its own copy of `@zukhruf/shadcn`. The app installs `@zukhruf/shadcn`, sets its theme, and imports its stylesheet. A component of this package that builds on `@zukhruf/shadcn` (`TheButton`) then uses the same copy and the same theme. `Editable` and `StatusIndicator` use none of its components, only its theme.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -229,6 +229,95 @@ The Input is a bare `<input>`, not the `Input` of `@zukhruf/shadcn`. Its fixed h
 
 `@ark-ui/react` is the only maintained package with an editable part. It is not used: it brings a second component system (zag state machines) beside Base UI under `@zukhruf/shadcn`. Dice UI's `Editable` is a registry file to copy, not a package. Atlassian's needs `@atlaskit/*` and Compiled CSS.
 
+## StatusIndicator
+
+`StatusIndicator` is a small mark that says what state one thing is in, for example a deployment or an import. The required `status` picks the shape and the color together, so a red check cannot be written. It is a `<span>` with no interaction. It works in a sentence, a table cell, a sidebar row and a `Badge` with `variant="outline"`. It needs no `ClockProvider`.
+
+| `status`      | Use it when                                                         | Mark                                       | Color                |
+| ------------- | ------------------------------------------------------------------- | ------------------------------------------ | -------------------- |
+| `success`     | It worked, or it is up to date.                                     | A check                                    | `--success`          |
+| `warning`     | It works, but it needs attention.                                   | A filled triangle with an exclamation mark | `--warning`          |
+| `error`       | It failed.                                                          | A filled circle with a cross               | `--destructive`      |
+| `in-progress` | It runs now.                                                        | An open arc that turns                     | `--primary`          |
+| `neutral`     | The state is known, and it is neither good nor bad: idle or paused. | A small solid dot                          | `--muted-foreground` |
+| `off`         | The user switched it off.                                           | A hollow ring                              | `--muted-foreground` |
+| `unknown`     | Nobody has a reading.                                               | A short dash                               | `--muted-foreground` |
+
+It has two forms, and the types refuse each mix of them. One of the two is required:
+
+- **With text.** Give `children`. The text is shown and read, and the mark is hidden from a screen reader. Set `role="status"` when this one text changes while the user watches; do not set it on each row of a list.
+- **Mark only.** Give `aria-label`. The mark is an image with that name.
+
+```tsx
+import { Badge } from '@zukhruf/shadcn';
+import { StatusIndicator } from '@zukhruf/ui';
+
+<StatusIndicator status="success">Connected</StatusIndicator>;
+
+<StatusIndicator status="off" aria-label="Off" />;
+
+// The pill is a Badge around the indicator:
+<Badge variant="outline">
+  <StatusIndicator status="error">Failed</StatusIndicator>
+</Badge>;
+```
+
+- **Only the mark has the color.** The text keeps the color around it. The mark keeps its color also in a focused `DropdownMenuItem` or `SelectItem`, which sets the text color of each element in it.
+- **Do not put it on an inverse surface.** That is a default `Badge`, a default `Button` or a tooltip: dark in the light theme and light in the dark theme. The colors of the marks are for the normal surfaces of the theme. On a default `Badge` the arc of `in-progress` has the color of the surface (1.00:1), so nobody sees it, and in the dark theme each mark is under 3:1. Thus a `Badge` needs `variant="outline"`, which has no fill and shows the surface around it.
+- **The mark stays with the first word.** A line does not break between them, and the rest of the text wraps as usual.
+- **The mark is `1em`.** It follows the text size, also in a kit component that sizes its icons, such as `SidebarMenuButton`, `Button` or `AttachmentMedia`. Set the text size with `className`. A mark with no text does not shrink, so it stays whole beside a long name in a `SidebarMenuButton`.
+- **In forced colors each mark has the color of the text.** That is, for example, the high contrast of Windows. The shape says the status there.
+- **`in-progress` turns with CSS.** It stands still when the user asks for reduced motion.
+- **The package has no English string.** The app keeps one map from its own states to a status and a text, see [the recipe](./docs/recipes/show-the-state-of-a-deployment.md).
+
+```ts
+type Status =
+  | 'success'
+  | 'warning'
+  | 'error'
+  | 'in-progress'
+  | 'neutral'
+  | 'off'
+  | 'unknown';
+
+type StatusIndicatorProps = Omit<
+  ComponentProps<'span'>,
+  'children' | 'role' | 'aria-label' | 'aria-labelledby' | 'aria-hidden'
+> & { status: Status } & (
+    | {
+        children: Exclude<ReactNode, boolean | null | undefined>;
+        role?: 'status';
+        'aria-label'?: never;
+      }
+    | { 'aria-label': string; children?: never; role?: never }
+  );
+
+export function StatusIndicator(props: StatusIndicatorProps): ReactElement;
+```
+
+### The success and warning colors
+
+`@zukhruf/shadcn` does not set `--success` and `--warning`. The stylesheet of this package sets them for the light and the dark theme, in `@layer base`, and maps them to `--color-success` and `--color-warning`. Thus classes such as `text-success` also work in the app. To change a color, set the variable after the import, for each theme:
+
+```css
+:root {
+  --success: oklch(0.5 0.13 160);
+}
+
+.dark {
+  --success: oklch(0.8 0.17 160);
+}
+```
+
+Keep each color at 3:1 or more to the surfaces that hold the mark, the WCAG AA limit for graphics. The defaults on the surfaces of the kit's theme:
+
+| Token       | Theme | Value                        | `--background` | `--sidebar` | `--muted`, `--accent` |
+| ----------- | ----- | ---------------------------- | -------------- | ----------- | --------------------- |
+| `--success` | light | `oklch(0.527 0.154 150.069)` | 4.94:1         | 4.73:1      | 4.53:1                |
+| `--success` | dark  | `oklch(0.792 0.209 151.711)` | 11.15:1        | 10.09:1     | 8.51:1                |
+| `--warning` | light | `oklch(0.555 0.163 48.998)`  | 5.05:1         | 4.84:1      | 4.63:1                |
+| `--warning` | dark  | `oklch(0.828 0.189 84.429)`  | 11.53:1        | 10.43:1     | 8.80:1                |
+
 ## The clock
 
 See [ADR 0001](./docs/adr/0001-a-component-gets-the-clock-from-a-required-provider.md).
@@ -390,3 +479,18 @@ test('while loading, the spinner shows only after the delay, and each new load w
 - `clock.countTimers()` shows that the end of a load stops the delay timer, and that the 300 ms slide-out of a spinner that showed leaves no timer once the test moves the time past it. A test on real time can only sleep and hope.
 - The other three tests of the file render `TheButton` too. Each one puts it in a `ClockProvider` with `createClock()`, and does not move the time.
 - The test of the missing provider gives a function to `assert.rejects`: `assert.rejects(async () => { await act(…); }, /ClockProvider/)`. `act` returns a thenable and not a `Promise`, so `assert.rejects(act(…))` fails with `ERR_INVALID_ARG_TYPE`.
+
+## Documentation
+
+**Recipes**
+
+- [Show the state of a deployment](./docs/recipes/show-the-state-of-a-deployment.md)
+
+**Decisions**
+
+- [ADR 0001](./docs/adr/0001-a-component-gets-the-clock-from-a-required-provider.md): a component gets the clock from a required provider.
+- [ADR 0002](./docs/adr/0002-one-status-picks-the-shape-and-the-color.md): one status picks the shape and the color.
+
+**Copied code**
+
+- [docs/copied-code.md](./docs/copied-code.md): the code that is in two places, and where.
