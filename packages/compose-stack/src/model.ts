@@ -96,6 +96,8 @@ export function stackModel(
         build,
         ports: _ports,
         container_name: _containerName,
+        // It could send the output to a log server of the app, or keep none.
+        logging: _logging,
         ...kept
       } = service;
       const image =

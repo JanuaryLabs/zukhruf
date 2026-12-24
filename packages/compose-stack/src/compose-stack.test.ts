@@ -37,7 +37,10 @@ test('a stack runs each service in a project of its own, with the labels of the 
   });
 
   // Act
-  await using _stack = await stacks.start({}, { signal: t.signal });
+  await using _stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   const ownerLabels = Object.entries(await scene.owner.labels());
@@ -97,8 +100,8 @@ test('two starts at once give two stacks with nothing in common, also when the f
 
   // Act
   const [first, second] = await Promise.all([
-    stacks.start({}, { signal: t.signal }),
-    stacks.start({}, { signal: t.signal }),
+    stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
+    stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
   ]);
   await using _first = first;
   await using _second = second;
@@ -142,7 +145,10 @@ test('the disposal leaves no container, network or volume, and does not wait for
     name: 'shop',
     files: [shop.file],
   });
-  const stack = await stacks.start({}, { signal: t.signal });
+  const stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
   assert.equal(
     (await scene.left()).length,
     4,
@@ -156,11 +162,32 @@ test('the disposal leaves no container, network or volume, and does not wait for
   assert.deepEqual(await scene.left(), []);
 });
 
+test('two disposals at the same time both end when nothing is left', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using shop = await app({ services: { web: SLEEP } });
+  const stack = await new ComposeStack({
+    owner: scene.owner,
+    environment: process.env,
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
+
+  // Act
+  const first = stack[Symbol.asyncDispose]();
+  await stack[Symbol.asyncDispose]();
+
+  // Assert
+  assert.deepEqual(await scene.left(), []);
+  await first;
+});
+
 test('the temporary directory of a stack goes at its disposal', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
   await using shop = await app({ services: { web: SLEEP } });
-  await using process = await stackProcess(shop.file, scene.labels, t.signal);
+  await using process = await stackProcess(shop, scene.labels, t.signal);
   const { temporary } = await process.start();
   assert.equal(temporary.length, 1);
 
@@ -191,7 +218,10 @@ test('an external volume keeps its name, and is still there after the disposal',
   });
 
   // Act
-  const stack = await stacks.start({}, { signal: t.signal });
+  const stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   const [web] = await scene.containers();
@@ -231,7 +261,10 @@ test('a second file changes what it names, adds what is new, and leaves the rest
   });
 
   // Act
-  await using _stack = await stacks.start({}, { signal: t.signal });
+  await using _stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   const containers = await scene.containers();
@@ -266,7 +299,7 @@ test('`start` names what runs: a service it does not name, and that no named one
 
   // Act
   await using _stack = await stacks.start(
-    { start: ['api'] },
+    { logDirectory: shop.logDirectory, start: ['api'] },
     { signal: t.signal },
   );
 
@@ -310,7 +343,7 @@ test('a variable reaches the files character for character, and neither a .env f
 
   // Act
   await using _stack = await stacks.start(
-    { variables: { GREETING: greeting } },
+    { logDirectory: shop.logDirectory, variables: { GREETING: greeting } },
     { signal: t.signal },
   );
 
@@ -347,7 +380,10 @@ test('two variables arrive as given, also when one of them is called VALUE_0', a
 
   // Act
   await using _stack = await stacks.start(
-    { variables: { A: 'first', VALUE_0: 'second' } },
+    {
+      logDirectory: shop.logDirectory,
+      variables: { A: 'first', VALUE_0: 'second' },
+    },
     { signal: t.signal },
   );
 
@@ -385,7 +421,10 @@ void test.each(
 
       // Act
       const starting = stacks.start(
-        { variables: { GOOD: 'one', [name]: 'two' } },
+        {
+          logDirectory: shop.logDirectory,
+          variables: { GOOD: 'one', [name]: 'two' },
+        },
         { signal: t.signal },
       );
 
@@ -426,7 +465,10 @@ test('files that do not resolve reject the start with a ComposeCommandError that
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -461,7 +503,10 @@ test('a create that the engine refuses rejects the start and leaves no container
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -507,7 +552,10 @@ test('an abort while a service gets ready rejects the start with its reason and 
   });
   try {
     const abort = new AbortController();
-    const starting = stacks.start({}, { signal: abort.signal });
+    const starting = stacks.start(
+      { logDirectory: shop.logDirectory },
+      { signal: AbortSignal.any([abort.signal, t.signal]) },
+    );
     await events.find(() => true);
     const reason = new Error('the test aborts the start');
 

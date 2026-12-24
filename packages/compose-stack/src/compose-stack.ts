@@ -1,13 +1,17 @@
 import { randomBytes } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 
-import type { Clock } from '@zukhruf/async';
+import { type Clock, Latch } from '@zukhruf/async';
 import type { CancelOptions, Environment } from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { ComposeCli, VARIABLES_FILE } from './compose-cli.ts';
 import { ComposeCommandError } from './compose-command-error.ts';
-import { ComposeStackStartError } from './compose-stack-start-error.ts';
+import {
+  ComposeStackStartError,
+  startFailure,
+} from './compose-stack-start-error.ts';
 import {
   INGRESS,
   INGRESS_PORT,
@@ -24,10 +28,12 @@ import {
   stackModel,
   withSubnet,
 } from './model.ts';
+import { writeOutput } from './service-output.ts';
 import { failureMessage, readReports } from './service-reports.ts';
 import { SharedBuild } from './shared-build.ts';
 import { stackFetch } from './stack-fetch.ts';
 import { refuseTakenNames } from './stack-names.ts';
+import { stopService } from './stop-service.ts';
 import { firstFreeSubnet } from './subnets.ts';
 import { type ComposeVariables, composeVariables } from './variables.ts';
 
@@ -45,6 +51,8 @@ export interface ComposeStackOptions {
 }
 
 export interface StartSettings {
+  /** Where the disposal writes `<service>.log` of each service. An absolute path, one for each start. */
+  readonly logDirectory: string;
   /** What to start, with what it depends on. Default: each service. */
   readonly start?: readonly [string, ...string[]];
   /** The variables of the Compose files. No `.env` file is read, and no variable of this process but `PATH`. */
@@ -58,7 +66,16 @@ export interface StartedComposeStack extends AsyncDisposable {
   readonly fetch: typeof globalThis.fetch;
   /** For a client that takes an HTTP proxy, such as a browser. It refuses with 403 what the Compose files do not publish. */
   readonly proxy: URL;
-  /** Ends each open response, takes each joined container off the network, and takes the stack down with its volumes. */
+  /**
+   * Sends the stop signal of the service, waits for its end and gives the exit
+   * code. The engine kills a service that does not end in its
+   * `stop_grace_period`, which gives 137. A service with more than one
+   * container gives 0 only when each ended with 0, else the first other code.
+   * A name that the stack did not start rejects with a `TypeError`. An abort
+   * ends the wait, and the engine goes on with the stop.
+   */
+  stop(service: string, cancel?: CancelOptions): Promise<number>;
+  /** Ends each open response, stops each service and writes its output to `logDirectory`, takes each joined container off the network, and takes the stack down with its volumes. Rejects when a log cannot be written, after the stack is down. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -88,9 +105,24 @@ export class ComposeStack {
   }
 
   async start(
-    { start, variables = {}, containers = {} }: StartSettings,
+    settings: StartSettings,
     cancel: CancelOptions = {},
   ): Promise<StartedComposeStack> {
+    try {
+      return await this.#start(settings, cancel);
+    } catch (error) {
+      throw startFailure(error);
+    }
+  }
+
+  async #start(
+    { logDirectory, start, variables = {}, containers = {} }: StartSettings,
+    cancel: CancelOptions,
+  ): Promise<StartedComposeStack> {
+    if (!isAbsolute(logDirectory))
+      throw new TypeError(
+        `\`logDirectory\` is ${JSON.stringify(logDirectory)}, but it must be an absolute path.`,
+      );
     const { signal } = cancel;
     const services = start === undefined ? [] : [...start, INGRESS];
     const given = composeVariables(variables, this.#environment);
@@ -140,12 +172,16 @@ export class ComposeStack {
       await cli.run({ model: onSubnet }, ['create', ...services], signal);
       return onSubnet;
     });
+    const joined = made.use(new AsyncDisposableStack());
+    // While the joined containers are there, or a service could log that one went.
+    made.defer(() => writeOutput(docker, project, logDirectory));
     if (outsiders.length > 0) {
       const name = `${project}_${STACK_NETWORK}`;
       const network = await docker.networks.find(name, cancel);
       if (network === undefined)
         throw new Error(`docker compose create made no network ${name}.`);
-      for (const outsider of outsiders) made.use(await join(network, outsider));
+      for (const outsider of outsiders)
+        joined.use(await join(network, outsider));
     }
     try {
       await cli.run(
@@ -173,12 +209,27 @@ export class ComposeStack {
       signal,
     );
     const proxy = new URL(`http://${address.trim()}`);
-    const { fetch } = made.use(stackFetch(proxy, published));
+    const ended = new AbortController();
+    const { fetch } = made.use(stackFetch(proxy, published, ended.signal));
+    made.defer(() => ended.abort(new TypeError('The stack is down.')));
     const owned = made.move();
+    const gone = new Latch();
     return {
       fetch,
       proxy,
-      [Symbol.asyncDispose]: () => owned.disposeAsync(),
+      stop: (service, { signal: given = ended.signal } = {}) =>
+        stopService(docker, project, service, {
+          signal: AbortSignal.any([ended.signal, given]),
+        }),
+      async [Symbol.asyncDispose]() {
+        // A second call waits too, which an AsyncDisposableStack does not do. The first one has the error.
+        if (owned.disposed) return gone.wait();
+        try {
+          await owned.disposeAsync();
+        } finally {
+          gone.open();
+        }
+      },
     };
   }
 

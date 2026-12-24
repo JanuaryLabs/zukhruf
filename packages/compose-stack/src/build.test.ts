@@ -56,7 +56,10 @@ test('a service with `build` runs the image of its folder under a tag of the sta
   });
 
   // Act
-  const stack = await stacks.start({}, { signal: t.signal });
+  const stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   const [api] = await scene.containers();
@@ -69,7 +72,10 @@ test('a service with `build` runs the image of its folder under a tag of the sta
   assert.deepEqual(await scene.left(), []);
   assert.deepEqual(await scene.images(), [api?.image]);
 
-  const next = await stacks.start({}, { signal: t.signal });
+  const next = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
   const [again] = await scene.containers();
   assert.equal(again?.image, api?.image);
   assert.equal(await readVersion(scene.docker, again?.id), 'one');
@@ -86,8 +92,8 @@ test('two processes with a changed tree between them each run their own image, a
     { services: { api: { build: '.' } } },
     { Dockerfile: DOCKERFILE, version: 'one' },
   );
-  await using first = await stackProcess(shop.file, scene.labels, t.signal);
-  await using second = await stackProcess(shop.file, scene.labels, t.signal);
+  await using first = await stackProcess(shop, scene.labels, t.signal);
+  await using second = await stackProcess(shop, scene.labels, t.signal);
   await first.start();
   await writeFile(join(shop.path, 'version'), 'two');
 
@@ -112,7 +118,7 @@ test('a SIGKILL of the process leaves no container, network, volume or image', a
     },
     { Dockerfile: DOCKERFILE, version: 'one' },
   );
-  await using process = await stackProcess(shop.file, scene.labels, t.signal);
+  await using process = await stackProcess(shop, scene.labels, t.signal);
   await process.start();
   assert.equal(
     (await scene.left()).length,
@@ -140,8 +146,8 @@ test('a killed process leaves no value of a variable on the disk', async (t) => 
       },
     },
   });
-  await using process = await stackProcess(shop.file, scene.labels, t.signal, {
-    TOKEN: 'a-value-to-find',
+  await using process = await stackProcess(shop, scene.labels, t.signal, {
+    variables: { TOKEN: 'a-value-to-find' },
   });
   await process.start();
 
@@ -176,12 +182,9 @@ test(
       },
       { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
     );
-    await using process = await stackProcess(
-      shop.file,
-      scene.labels,
-      t.signal,
-      { TOKEN: 'a-value-to-find' },
-    );
+    await using process = await stackProcess(shop, scene.labels, t.signal, {
+      variables: { TOKEN: 'a-value-to-find' },
+    });
     process.begin();
     await gate.untilAsked(t.signal);
 
@@ -218,8 +221,8 @@ test('a SIGKILL while a service gets ready leaves no container, network, volume 
     },
     { Dockerfile: DOCKERFILE, version: 'one' },
   );
-  await using process = await stackProcess(shop.file, scene.labels, t.signal, {
-    TOKEN: 'a-value-to-find',
+  await using process = await stackProcess(shop, scene.labels, t.signal, {
+    variables: { TOKEN: 'a-value-to-find' },
   });
   const [label] = Object.entries(scene.labels).map((pair) => pair.join('='));
   const events = await scene.docker.watch({
@@ -274,7 +277,10 @@ test('a service runs the image that another service builds, by the name that the
   });
 
   // Act
-  await using _stack = await stacks.start({}, { signal: t.signal });
+  await using _stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   const images = (await scene.containers()).map(({ image }) => image);
@@ -319,7 +325,10 @@ test(
       files: [shop.file],
     });
     const start = (STARTED_BY: string) =>
-      stacks.start({ variables: { STARTED_BY } }, { signal: t.signal });
+      stacks.start(
+        { logDirectory: shop.logDirectory, variables: { STARTED_BY } },
+        { signal: t.signal },
+      );
 
     // Act
     const starting = Promise.all([start('first'), start('second')]);
@@ -357,12 +366,15 @@ test('a build that fails rejects each start that waited for it, and the next sta
 
   // Act
   const failed = await Promise.allSettled([
-    stacks.start({}, { signal: t.signal }),
-    stacks.start({}, { signal: t.signal }),
+    stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
+    stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
   ]);
   const left = await scene.left();
   await writeFile(join(shop.path, 'version'), 'one');
-  await using _stack = await stacks.start({}, { signal: t.signal });
+  await using _stack = await stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   for (const start of failed) {
@@ -394,7 +406,9 @@ test(
       files: [shop.file],
     });
     const aborts = [new AbortController(), new AbortController()] as const;
-    const starts = aborts.map(({ signal }) => stacks.start({}, { signal }));
+    const starts = aborts.map(({ signal }) =>
+      stacks.start({ logDirectory: shop.logDirectory }, { signal }),
+    );
     const outcomes = starts.map((start) =>
       start.then(
         () => 'started',
@@ -439,8 +453,10 @@ test(
     });
     const abort = new AbortController();
     const outcomes = Promise.allSettled([
-      stacks.start({}, { signal: abort.signal }).finally(() => gate.open()),
-      stacks.start({}, { signal: t.signal }),
+      stacks
+        .start({ logDirectory: shop.logDirectory }, { signal: abort.signal })
+        .finally(() => gate.open()),
+      stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
     ]);
     await gate.untilAsked(t.signal);
 
@@ -472,7 +488,7 @@ test(
       { services: { api: { build: '.' } } },
       { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
     );
-    await using process = await stackProcess(shop.file, scene.labels, t.signal);
+    await using process = await stackProcess(shop, scene.labels, t.signal);
     process.begin();
     await gate.untilAsked(t.signal);
     assert.notDeepEqual(await readdir(process.temporary), []);

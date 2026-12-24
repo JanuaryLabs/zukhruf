@@ -4,8 +4,9 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeStack, ComposeStackStartError } from './index.ts';
 import { app } from './testing/app.ts';
-import { IMAGE, engine } from './testing/engine.ts';
+import { IMAGE, engine, gone } from './testing/engine.ts';
 import { outsider } from './testing/outsider.ts';
+import { stackProcess } from './testing/stack-process.ts';
 import { connectThrough, getThrough } from './testing/through-proxy.ts';
 
 const SLEEP = { image: IMAGE, command: ['sleep', '3600'] };
@@ -44,6 +45,7 @@ test('a service reaches a joined container under each of its names from its firs
     files: [shop.file],
   }).start(
     {
+      logDirectory: shop.logDirectory,
       containers: {
         orders: database.id,
         'Users.localhost': database.id,
@@ -97,7 +99,10 @@ test('a start that fails after the join takes the container off the network, and
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({ containers: { orders: database.id } }, { signal: t.signal });
+  }).start(
+    { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -127,7 +132,10 @@ test('an abort between the join and the first service takes the container off th
       clock: globalThis,
       name: 'shop',
       files: [shop.file],
-    }).start({ containers: { orders: database.id } }, { signal: abort.signal });
+    }).start(
+      { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+      { signal: AbortSignal.any([abort.signal, t.signal]) },
+    );
     await events.find(
       ({ Actor }) => Actor?.Attributes?.['container'] === database.id,
     );
@@ -156,7 +164,10 @@ test('the disposal succeeds when the caller removed the joined container before 
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({ containers: { orders: database.id } }, { signal: t.signal });
+  }).start(
+    { logDirectory: shop.logDirectory, containers: { orders: database.id } },
+    { signal: t.signal },
+  );
   await database[Symbol.asyncDispose]();
 
   // Act
@@ -164,6 +175,29 @@ test('the disposal succeeds when the caller removed the joined container before 
 
   // Assert
   assert.deepEqual(await scene.left(), []);
+});
+
+test('a SIGKILL of the process takes its stack and the network, and a joined container of another owner runs on, off the network', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using database = await outsider(scene.owner, t.signal);
+  const before = await database.state();
+  await using shop = await app({ services: { web: SLEEP } });
+  await using process = await stackProcess(shop, scene.labels, t.signal, {
+    containers: { orders: database.id },
+  });
+  await process.start();
+  const [network] = await scene.networks();
+  assert.ok(
+    (await database.state()).networks.includes(network?.name ?? 'none'),
+  );
+
+  // Act
+  await process.kill();
+
+  // Assert
+  await gone(scene, t.signal);
+  assert.deepEqual(await database.state(), before);
 });
 
 test('an id that no container has rejects the start with an error that has the name and the id, and leaves nothing', async (t) => {
@@ -181,7 +215,10 @@ test('an id that no container has rejects the start with an error that has the n
     name: 'shop',
     files: [shop.file],
   }).start(
-    { containers: { users: database.id, orders: 'no-such-container' } },
+    {
+      logDirectory: shop.logDirectory,
+      containers: { users: database.id, orders: 'no-such-container' },
+    },
     { signal: t.signal },
   );
 
@@ -256,6 +293,7 @@ void test.each(
         files: [shop.file],
       }).start(
         {
+          logDirectory: shop.logDirectory,
           containers: Object.fromEntries(
             names.map((name) => [name, 'no-such-container']),
           ),

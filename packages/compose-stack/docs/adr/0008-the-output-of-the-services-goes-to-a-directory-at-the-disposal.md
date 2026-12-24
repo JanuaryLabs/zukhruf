@@ -8,9 +8,11 @@ A test fails with "expected 200, got 500". The cause is in the log of the app. T
 
 ## Decision
 
-1. `logDirectory` is a required setting of `start()`. The disposal writes the output of each service to `<logDirectory>/<service>.log`, before `docker compose down`.
+1. `logDirectory` is a required setting of `start()`. The disposal writes the output of each service, stdout and stderr in the order of the engine, to `<logDirectory>/<service>.log`, before `docker compose down`. The containers of one service follow each other in one file. The ingress is written too, as `ingress.log`, because its access log shows each request that it refused. A URL that `stack.fetch` refuses itself does not come to it. A start that fails after the create writes the same files.
 2. The stack gives neither the path nor the text to the caller.
-3. A log that cannot be written does not stop the `down`. The disposal then rejects with the error.
+3. A log that cannot be written does not stop the other logs or the `down`. The disposal then rejects with the error. A start that failed with a `ComposeStackStartError` still rejects with one: its message has both failures, and its `cause` is the `SuppressedError` of the platform. Any other failed start rejects with that `SuppressedError`, whose `suppressed` is the error of the start.
+4. The disposal stops each service at once, with no grace, before it reads the output. The client gives the output as a stream only until the container ends, and the engine holds an unfinished line until then. The joined containers leave after that, so no service logs that one went.
+5. The bytes go to the file as a stream, because an app can log more than fits in memory.
 
 ## Considered Options
 
@@ -28,4 +30,10 @@ A test fails with "expected 200, got 500". The cause is in the log of the app. T
 
 ## Confirmation
 
-meddit's own stack has the same need: `saveLog(service, path)` of its `tools/test-stack/stack.ts`. Nothing is built or probed yet. The cost of a changed file in the context was measured in semantic-layer on 2026-12-24: a cached build took 0.7 s, and 6.6 s after one changed line in a test report.
+meddit's own stack has the same need: `saveLog(service, path)` of its `tools/test-stack/stack.ts`. `src/service-output.test.ts` proves the items: both streams, a service with no output, two containers, `logging` with the driver `none`, a log of 7 MB, a failed and an aborted start, a log that cannot be written, and a second start with the same directory. Two things have no proof. A test of item 5 would write gigabytes. That the joined containers leave last (item 4) differs from the other order by a few milliseconds, which no probe in a service saw.
+
+The file has what the engine keeps, and that depends on the log driver of the engine. Probed on 2026-12-24 with Engine 29.9.3: the driver `local` keeps each byte. The driver `json-file`, the default of Docker, puts U+FFFD in place of each byte that is not UTF-8, and it breaks a character that crosses the border of a 16 KiB piece of a long line.
+
+The ingress runs squid through the entrypoint of its image for squid. With pebble, the init of that image, the access log did not reach the engine (probed on the same day).
+
+The cost of a changed file in the context was measured in semantic-layer on 2026-12-24: a cached build took 0.7 s, and 6.6 s after one changed line in a test report.

@@ -1,6 +1,6 @@
 # The package runs the Compose CLI through Command of @zukhruf/process
 
-Status: Proposed 2026-12-24 (backlog #6585, #9668). Carried over from the first version.
+Status: Accepted 2026-12-24 (backlog #6585, #9668). Carried over from the first version.
 
 Decision-makers: the semantic-layer session of 2026-12-22, from the source of the npm packages. Ezz ruled out Testcontainers on the same day.
 

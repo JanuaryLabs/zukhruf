@@ -1,6 +1,6 @@
 # One ingress proxy passes only the ports that the Compose files publish
 
-Status: Proposed 2026-12-24 (backlog #6585).
+Status: Accepted 2026-12-24 (backlog #6585).
 
 Decision-makers: the semantic-layer session of 2026-12-23 for the proxy, and the zukhruf session of 2026-12-24 for the ports, from the ruling of Ezz to close the leaks.
 

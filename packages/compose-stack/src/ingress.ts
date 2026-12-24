@@ -30,6 +30,13 @@ export function withIngress(
       ...stack.services,
       [INGRESS]: {
         image: IMAGE,
+        // Not through pebble, the init of the image, which keeps the access log to itself.
+        entrypoint: [
+          '/usr/local/bin/entrypoint.sh',
+          '-f',
+          '/etc/squid/squid.conf',
+          '-NYC',
+        ],
         configs: [{ source: CONFIG, target: '/etc/squid/squid.conf' }],
         networks: { [STACK_NETWORK]: null, outside: null },
         ports: [{ target: INGRESS_PORT, host_ip: '127.0.0.1' }],

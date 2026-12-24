@@ -1,6 +1,6 @@
 # The images of a stack are built once in each process, under a tag of its own
 
-Status: Proposed 2026-12-24 (backlog #6585, #9672).
+Status: Accepted 2026-12-24 (backlog #6585, #9672).
 
 Decision-makers: the semantic-layer session of 2026-12-22 for the build, and the zukhruf session of 2026-12-24 for the tag and for the build with no lease.
 

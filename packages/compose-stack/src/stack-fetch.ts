@@ -7,30 +7,28 @@ export interface StackFetch extends AsyncDisposable {
   readonly fetch: typeof globalThis.fetch;
 }
 
-/** The platform's own `fetch` through the ingress at `proxy`, for the ports that the files publish (ADR 0005). */
-export function stackFetch(proxy: URL, published: PublishedPorts): StackFetch {
+/** The platform's own `fetch` through the ingress at `proxy`, for the ports that the files publish (ADR 0005). It rejects with the reason of `ended` once the stack is down. */
+export function stackFetch(
+  proxy: URL,
+  published: PublishedPorts,
+  ended: AbortSignal,
+): StackFetch {
   const { href } = proxy;
   // undici sends an http:// request in absolute form without proxyTunnel.
   const dispatcher = new ProxyAgent({ uri: href, proxyTunnel: true });
   // Node reads `dispatcher`, and Bun reads `proxy`. An `object`, because the types of Node have the Dispatcher of an older undici.
   const route: object = { dispatcher, proxy: href };
-  const ended = new AbortController();
   return {
     fetch: async (input, init) => {
       // Another stack can have the port of the ingress by then.
-      ended.signal.throwIfAborted();
+      ended.throwIfAborted();
       // An init can be a Request, and a spread copies nothing of one.
       const request = new Request(input, init);
       refuseUnpublished(new URL(request.url), published);
       return fetch(request, route);
     },
     // destroy(), because close() waits for each response that still streams.
-    async [Symbol.asyncDispose]() {
-      ended.abort(
-        new TypeError('The stack is down, so its fetch reaches nothing.'),
-      );
-      await dispatcher.destroy();
-    },
+    [Symbol.asyncDispose]: () => dispatcher.destroy(),
   };
 }
 

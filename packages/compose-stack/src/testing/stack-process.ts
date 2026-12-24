@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
+import type { StartSettings } from '../index.ts';
 import { IMAGES } from './engine.ts';
 
 /** The variables that select the engine of this test run, and the options of its Node.js. */
@@ -29,10 +30,10 @@ interface Reply {
 
 /** A process with an owner and a `ComposeStack` of its own. It starts one more stack at each `start()` and keeps it until `dispose()`. */
 export async function stackProcess(
-  file: string,
+  shop: { readonly file: string; readonly logDirectory: string },
   labels: Record<string, string>,
   signal: AbortSignal,
-  variables: Record<string, string> = {},
+  settings: Omit<StartSettings, 'logDirectory'> = {},
 ) {
   const program = `
     import { readdirSync } from 'node:fs';
@@ -44,12 +45,12 @@ export async function stackProcess(
     const { env: environment } = process;
     const docker = await Docker.connect({ clock: globalThis, environment });
     const owner = new DockerOwner({ docker, images: ${JSON.stringify(IMAGES)}, labels: ${JSON.stringify(labels)}, clock: globalThis });
-    const stacks = new ComposeStack({ owner, environment, clock: globalThis, name: 'process', files: [${JSON.stringify(file)}] });
+    const stacks = new ComposeStack({ owner, environment, clock: globalThis, name: 'process', files: [${JSON.stringify(shop.file)}] });
     const abort = new AbortController();
     const started = [];
     const commands = {
       start: async () => {
-        started.push(await stacks.start({ variables: ${JSON.stringify(variables)} }, { signal: abort.signal }));
+        started.push(await stacks.start(${JSON.stringify({ ...settings, logDirectory: shop.logDirectory })}, { signal: abort.signal }));
         return 'started';
       },
       dispose: async () => {

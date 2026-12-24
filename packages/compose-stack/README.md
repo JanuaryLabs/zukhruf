@@ -1,7 +1,5 @@
 # @zukhruf/compose-stack
 
-> **Design for review (2026-12-24, backlog #6585). No code exists yet.** The first version of this knowledge runs in semantic-layer. This paper is a new design and not a copy of it.
-
 Run an app's own Docker Compose files as a throwaway stack, and reach only what the app publishes.
 
 Each start is a Compose project of its own: its own network, its own volumes and a random name, so many stacks run at the same time on one engine. The stack goes with its disposal, and also when the process is killed. What you get back has no way into a service: no shell, no files, no log lines and no port that the Compose files do not publish. So a test that holds a stack can only test the app as a black box.
@@ -115,13 +113,17 @@ A value that only the code knows, such as the name of a fresh database, comes in
 const code = await stack.stop('api');
 ```
 
-It sends the stop signal of the service, waits for the end and gives the exit code. A service that does not end in its `stop_grace_period` is killed, which gives 137.
+It sends the stop signal of the service, waits for the end and gives the exit code. A service that does not end in its `stop_grace_period` is killed, which gives 137. A service that ended before gives its exit code. A service with more than one container (`deploy.replicas`) gives 0 only when each container ended with 0, else the first other code.
+
+An abort of the `signal` ends the wait and rejects with its reason. The engine goes on with the stop. When the stack goes down, a stop that still waits rejects with a `TypeError`, and so does a stop after it.
 
 ## Find out why it failed
 
 - A start in which a service fails rejects with `ComposeStackStartError`. A service failed when it exited with a code that is not 0, or when it is unhealthy or dead. The message has the last lines of each failed service, for a person to read.
 - A start that fails with no failed service rejects with `ComposeCommandError`, which has the arguments, the exit code and the stderr of the Compose command. Examples: files that do not resolve, a build that fails, a name in `start` that is no service, and a program that the engine cannot start.
-- The disposal writes the full output of each service to `<logDirectory>/<service>.log`. Name the directory after the test, so that the log of a failed test is easy to find. Keep that directory out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
+- The disposal stops each service and writes its whole output, stdout and stderr, to `<logDirectory>/<service>.log`. A service that wrote nothing has an empty file. `ingress.log` shows each request that came to the ingress, also the ones that it refused. A start that fails after the containers exist writes the same files, because its error has only the last lines.
+- A log that cannot be written rejects the disposal, after the stack is down. A start that failed with a `ComposeStackStartError` still rejects with one, and its message has both failures.
+- Name the directory after the test, so that the log of a failed test is easy to find. The disposal makes the directory. Keep it out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
 
 ## API
 
@@ -167,6 +169,7 @@ export interface StartedComposeStack extends AsyncDisposable {
   readonly fetch: typeof globalThis.fetch;
   /** For a client that takes an HTTP proxy, such as a browser. */
   readonly proxy: URL;
+  /** Sends the stop signal, waits for the end and gives the exit code. */
   stop(service: string, cancel?: CancelOptions): Promise<number>;
 }
 
@@ -201,20 +204,20 @@ A name that is used twice rejects the start with a `TypeError` before anything i
 | Call         | Underneath                                                                                                                                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `start()`    | `docker compose config` resolves the files. The model is changed as data. `docker compose build` runs once in each process. `docker compose create`, then each container of `containers` joins the network, then `docker compose up --wait --no-build` |
-| `fetch()`    | A `CONNECT` tunnel through the ingress, the one published port of the stack                                                                                                                                                                            |
+| `fetch()`    | Through the ingress, the one published port of the stack: a `CONNECT` tunnel on Node, and an `http://` request in absolute form on Bun                                                                                                                 |
 | `stop()`     | Stop and wait, through the Engine API                                                                                                                                                                                                                  |
-| the disposal | The output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                                      |
+| the disposal | Each service stops, its output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                  |
 | a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md))                                                                  |
 
 The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 
 ## Now, later, never
 
-| Now                                        | Later                                                                                  | Never                                                                   |
-| ------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `start`, `fetch`, `proxy`, `stop`          | An allow-list for calls to the internet. Until then a service reaches no internet host | A container handle, `exec`, files, log lines or the name of the project |
-| `variables`, `containers`                  | An engine over SSH (#9670). Until then the engine runs on the machine of the process   | A database, a login, a seed, or a service that is not in the files      |
-| Build once in each process, `logDirectory` | A one-off command of a service, when a consumer needs it                               | A default for the environment or the clock                              |
+| Now                                        | Later                                                                                                                                                                  | Never                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `start`, `fetch`, `proxy`, `stop`          | An allow-list for calls to the internet. Until then a service reaches no internet host                                                                                 | A container handle, `exec`, files, log lines or the name of the project |
+| `variables`, `containers`                  | An engine over SSH (#9670). Until then the engine runs on the machine of the process, so the tests of an app fail from a Mac whose `DOCKER_CONTEXT` is another machine | A database, a login, a seed, or a service that is not in the files      |
+| Build once in each process, `logDirectory` | A one-off command of a service, when a consumer needs it                                                                                                               | A default for the environment or the clock                              |
 
 ## The same concepts in other systems
 

@@ -22,7 +22,7 @@ The first version, in semantic-layer, takes shared SQL Servers of `@zukhruf/test
 ## Consequences
 
 - Each database server joins the same way, with no code of its own.
-- Two containers cannot take one name, because the names are the keys of one object. The first version gave each server the alias `sqlserver` (#9679).
+- Two containers cannot take one name. The names are the keys of one object, and `API` and `api`, two keys that are one name for the DNS of the engine, reject the start with a `TypeError` (`src/stack-names.ts`). The first version gave each server the alias `sqlserver` (#9679).
 - A harness writes the variables of its databases itself. When three harnesses hold the same lines, they become a helper of `@zukhruf/testing`.
 - The tests of this package may use `@zukhruf/testing`, as the layer allows.
 

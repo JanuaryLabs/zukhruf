@@ -44,7 +44,10 @@ test('a service that exits with 3 rejects the start with the state of each servi
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -93,7 +96,10 @@ test('a service that ended with 0 is no failed one, so the message has only the 
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -132,7 +138,10 @@ test('a service whose healthcheck fails rejects the start with its health', asyn
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -159,7 +168,10 @@ test('a name in `start` that is no service rejects the start with the ComposeCom
   });
 
   // Act
-  const starting = stacks.start({ start: ['elsewhere'] }, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory, start: ['elsewhere'] },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {
@@ -187,7 +199,10 @@ test('a service whose program the engine cannot start has no output, so the star
   });
 
   // Act
-  const starting = stacks.start({}, { signal: t.signal });
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
 
   // Assert
   await assert.rejects(starting, (error) => {

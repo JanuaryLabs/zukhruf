@@ -64,7 +64,7 @@ test('what a client outside the stack reaches', async (t) => {
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({}, { signal: t.signal });
+  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
 
   await t.test(
     'fetch reaches a published port by the name of the service, also with a dot, with a capital and with no port in the URL',
@@ -376,8 +376,14 @@ test('two stacks at once: each fetch reaches its own service, and a service of o
 
   // Act
   const [first, second] = await Promise.all([
-    stacks.start({ variables: { NAME: 'first' } }, { signal: t.signal }),
-    stacks.start({ variables: { NAME: 'second' } }, { signal: t.signal }),
+    stacks.start(
+      { logDirectory: shop.logDirectory, variables: { NAME: 'first' } },
+      { signal: t.signal },
+    ),
+    stacks.start(
+      { logDirectory: shop.logDirectory, variables: { NAME: 'second' } },
+      { signal: t.signal },
+    ),
   ]);
   await using _first = first;
   await using _second = second;
@@ -422,7 +428,7 @@ test('the disposal ends each response that still streams, and a fetch after it d
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({}, { signal: t.signal });
+  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
   await using _held = stack;
   const url = 'http://echo:8080/stream';
   const { body } = await stack.fetch(url, { signal: t.signal });
@@ -486,7 +492,10 @@ test('`start` names a service: it runs, and fetch reaches it, and nothing runs t
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({ start: ['echo'] }, { signal: t.signal });
+  }).start(
+    { logDirectory: shop.logDirectory, start: ['echo'] },
+    { signal: t.signal },
+  );
 
   // Assert
   assert.equal((await stack.fetch('http://echo:8080/')).status, 200);
@@ -516,7 +525,10 @@ test('the name of a published service that does not run reaches nothing outside 
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({ start: ['echo'] }, { signal: t.signal });
+  }).start(
+    { logDirectory: shop.logDirectory, start: ['echo'] },
+    { signal: t.signal },
+  );
   // It has the name on the network outside, as a host on the internet can have it.
   await using away = await outsider(scene.owner, t.signal);
   const container = await scene.docker.containers.find(away.id);
@@ -552,7 +564,7 @@ test('a stack whose files publish nothing starts, and fetch says so', async (t) 
     clock: globalThis,
     name: 'shop',
     files: [shop.file],
-  }).start({}, { signal: t.signal });
+  }).start({ logDirectory: shop.logDirectory }, { signal: t.signal });
 
   // Assert
   await assert.rejects(stack.fetch('http://echo:8080/'), {

@@ -39,7 +39,9 @@ test(
 
     // Act: the chance that all three draw a free subnet at once is 1 in 4096.
     const started = await Promise.all(
-      Array.from({ length: 3 }, () => stacks.start({}, { signal: t.signal })),
+      Array.from({ length: 3 }, () =>
+        stacks.start({ logDirectory: shop.logDirectory }, { signal: t.signal }),
+      ),
     );
 
     // Assert
