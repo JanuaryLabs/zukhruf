@@ -21,6 +21,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
     container(body: EngineApi.ContainerCreateRequest, input?: CancelOptions & {
         firstProcess?: boolean;
     }): Promise<LeasedContainer>;
+    readonly docker: Docker;
     folder(path: string, input?: CancelOptions): Promise<UndoStep>;
     labels(input?: CancelOptions): Promise<Readonly<Record<string, string>>>;
     reuse(body: EngineApi.ContainerCreateRequest, input?: CancelOptions): Promise<SharedContainer>;

@@ -66,7 +66,8 @@ type Start = { phase: 'none' } | { phase: 'begun'; started: Future<Started> };
 
 /** What this process creates on one engine goes when the process ends or disposes the owner. */
 export class DockerOwner implements Lease, AsyncDisposable {
-  readonly #docker: Docker;
+  /** The client of the engine that this owner is on. The caller of the constructor owns it. */
+  readonly docker: Docker;
   readonly #images: DockerOwnerOptions['images'];
   readonly #labels: Readonly<Record<string, string>>;
   readonly #clock: Clock;
@@ -77,7 +78,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   #steps = 0;
 
   constructor({ docker, images, labels = {}, clock }: DockerOwnerOptions) {
-    this.#docker = docker;
+    this.docker = docker;
     this.#clock = clock;
     this.#images = images;
     this.#labels = labels;
@@ -118,13 +119,13 @@ export class DockerOwner implements Lease, AsyncDisposable {
     };
     if (firstProcess)
       return new FirstProcessContainer(
-        await createContainer(this.#docker, labelled, cancel),
+        await createContainer(this.docker, labelled, cancel),
         ended,
       );
     const lease = await leases.hold({ signal: cancel });
     try {
       const container = await createContainer(
-        this.#docker,
+        this.docker,
         {
           ...labelled,
           HostConfig: {
@@ -172,7 +173,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
     const { labels } = await this.#started(cancel);
     return await recordCommand(
       {
-        docker: this.#docker,
+        docker: this.docker,
         labels: this.#labels,
         owner: labels[OWNER_LABEL],
         number: this.#steps++,
@@ -205,7 +206,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
     const { labels } = await this.#started(cancel);
     return await recordFolder(
       {
-        docker: this.#docker,
+        docker: this.docker,
         image: this.#images.reaper,
         labels: this.#labels,
         owner: labels[OWNER_LABEL],
@@ -233,7 +234,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
     const { labels, source } = await this.#started(cancel);
     return await reuseContainer(
       {
-        docker: this.#docker,
+        docker: this.docker,
         images: this.#images,
         labels: this.#labels,
         owner: labels[OWNER_LABEL],
@@ -278,7 +279,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
       return {
         labels,
         leases: new DockerLeases({
-          docker: this.#docker,
+          docker: this.docker,
           image: this.#images.lease,
           labels,
         }),
@@ -300,7 +301,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   async #hold(): Promise<{ lease: DockerLease; source: string }> {
     const ended = this.#ended.signal;
     const lease = await new DockerLeases({
-      docker: this.#docker,
+      docker: this.docker,
       image: this.#images.lease,
       labels: { ...this.#labels, [OWNER_LEASE_LABEL]: 'true' },
     }).hold({ signal: ended });
@@ -308,14 +309,14 @@ export class DockerOwner implements Lease, AsyncDisposable {
     const abandoning = addAbortListener(ended, () => lease.abandon());
     try {
       const reaper: ReaperOptions = {
-        docker: this.#docker,
+        docker: this.docker,
         image: this.#images.reaper,
         labels: this.#labels,
         owner: lease.id,
       };
       const first = await startReaper(
         reaper,
-        likelySources(this.#docker),
+        likelySources(this.docker),
         ended,
       );
       new ReaperWatch(reaper, ended, this.#clock)

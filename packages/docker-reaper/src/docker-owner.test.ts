@@ -74,6 +74,26 @@ describe('an owner', () => {
     assert.equal(mine.signal.aborted, false);
   });
 
+  test('gives its client, so a package that takes only the owner creates on its engine', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using mine = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    const name = `owner-client-${scene.run}`;
+
+    // Act
+    await mine.docker.volumes.create({
+      Name: name,
+      Labels: await mine.labels(),
+    });
+
+    // Assert
+    assert.deepEqual(await scene.objects(), [name]);
+  });
+
   test('has one lease for calls that come together, also when the first one aborts', async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
