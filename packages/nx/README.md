@@ -1411,7 +1411,7 @@ The `targetDefaults` that `init` writes:
 | `typecheck`, `build`, `lint`                | `inputs` gets `"..."` and `{ "dependentTasksOutputFiles": "**/*.ts" }`: Nx hashes no gitignored file, so the task hashes the generated code as an output of the generator |
 | `test`, `serve`                             | `options.env.NODE_ENV: "production"` (ADR 0016); a `NODE_ENV` that is there stays, and a project target with its own `options.env` replaces it                            |
 
-It writes no `format` or `format:check` default, and no `lint` or `test` default but the entries above. The `format`, `lint` and `test` areas give those targets, and a default with more would replace them (see the sections above). Not `build`: the backend build runs the `@nx/esbuild` executor, whose schema may refuse an `env` option.
+It writes no `format` or `format:check` default, and no `lint` or `test` default but the entries above. The `format`, `lint` and `test` areas give those targets, and a default with more would replace them (see the sections above). Not `build`: the build of a bundled backend runs the `@nx/esbuild` executor, whose schema may refuse an `env` option.
 
 ### What only an app generator writes
 
@@ -1420,7 +1420,7 @@ A root file holds no wiring of one kind of app. A pattern that matches no file i
 | Wiring                                                                                                                                                                                | Generator                    |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | `@nx/node`; with `--bundler=esbuild`, `@nx/esbuild` and the `@nx/esbuild:esbuild` target default; `generators["@nx/node"]`; `@nx/js/node` in `plugins`, which infers `serve` (#9834)  | `node-app` (#3338)           |
-| `!{projectRoot}/sdk-it.config.*` and `!{projectRoot}/openapi.ts` in `production`; the rule of `init` in the `@nx/esbuild:esbuild` default (ADR 0019)                                  | `node-app` (#3338)           |
+| `!{projectRoot}/sdk-it.config.*` and `!{projectRoot}/openapi.ts` in `production`; with `--bundler=esbuild`, the rule of `init` in the `@nx/esbuild:esbuild` default (ADR 0019)        | `node-app` (#3338)           |
 | the `hono` config of `@zukhruf/eslint` and the `env` settings, in the project's own `eslint.config.mjs`                                                                               | `node-app` (#3338)           |
 | `Dockerfile`, `.dockerignore`; with `--bundler=esbuild`, `esbuild: true` in `allowScripts`                                                                                            | `node-app` (#3338)           |
 | `@nx/react`, `@nx/vite`, `@nx/vitest`, Vite, Vitest, Testing Library, happy-dom; `generators["@nx/react"]`                                                                            | `react-app` (#3338)          |

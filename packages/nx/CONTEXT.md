@@ -177,7 +177,7 @@ The `dokploy_registry` that logs the Dokploy server in to GHCR, so a compose dep
 _Avoid_: Image registry (GHCR is the registry), docker login
 
 **Db package**:
-The package that the `prisma` generator writes, `@<scope>/<name>`: the Prisma schema, the migrations, `createPrisma` and the test helper. Its generated client in `src/prisma` is not committed; the `generate` target writes it. A backend bundles it.
+The package that the `prisma` generator writes, `@<scope>/<name>`: the Prisma schema, the migrations, `createPrisma` and the test helper. Its generated client in `src/prisma` is not committed; the `generate` target writes it. A bundled backend inlines it; a backend of `--bundler=none` declares it, and its image holds the `dist` of the package.
 _Avoid_: Prisma project, persistence layer, ORM package
 
 **Prisma migration**:
