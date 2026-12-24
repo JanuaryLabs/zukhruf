@@ -85,7 +85,7 @@ const KINDS = [
       const model = new Experimental_DecisionMockModelV4({
         supportedQuestionTypes: ['boolean'],
         doDecide: async ({ headers }) => {
-          steps.push(`model ${headers?.[TRACE]}`);
+          steps.push(`model ${String(headers?.[TRACE])}`);
           return {
             answers: { relevant: { type: 'boolean', probability: 0.5 } },
             warnings: [],
@@ -99,7 +99,7 @@ const KINDS = [
           return traced(name, params);
         },
         wrapDecide: async ({ doDecide, params }) => {
-          steps.push(`${name} wraps ${params.headers?.[TRACE]}`);
+          steps.push(`${name} wraps ${String(params.headers?.[TRACE])}`);
           const result = await doDecide();
           steps.push(`${name} returns`);
           return result;
@@ -118,7 +118,7 @@ const KINDS = [
       const model = new Experimental_ExtractionMockModelV4({
         supportedFieldTypes: ['text'],
         doExtract: async ({ headers }) => {
-          steps.push(`model ${headers?.[TRACE]}`);
+          steps.push(`model ${String(headers?.[TRACE])}`);
           return {
             answers: { title: { type: 'text', value: 'text' } },
             warnings: [],
@@ -132,7 +132,7 @@ const KINDS = [
           return traced(name, params);
         },
         wrapExtract: async ({ doExtract, params }) => {
-          steps.push(`${name} wraps ${params.headers?.[TRACE]}`);
+          steps.push(`${name} wraps ${String(params.headers?.[TRACE])}`);
           const result = await doExtract();
           steps.push(`${name} returns`);
           return result;
@@ -150,7 +150,7 @@ const KINDS = [
     call: async (steps: Steps, names: readonly string[]) => {
       const model = new MockSpeechModelV4({
         doGenerate: async ({ headers }) => {
-          steps.push(`model ${headers?.[TRACE]}`);
+          steps.push(`model ${String(headers?.[TRACE])}`);
           return { audio: new Uint8Array([1]), warnings: [], response };
         },
       });
@@ -161,7 +161,7 @@ const KINDS = [
           return traced(name, params);
         },
         wrapGenerate: async ({ doGenerate, params }) => {
-          steps.push(`${name} wraps ${params.headers?.[TRACE]}`);
+          steps.push(`${name} wraps ${String(params.headers?.[TRACE])}`);
           const result = await doGenerate();
           steps.push(`${name} returns`);
           return result;
@@ -178,7 +178,7 @@ const KINDS = [
     call: async (steps: Steps, names: readonly string[]) => {
       const model = transcriptionModel({
         doGenerate: async ({ headers }) => {
-          steps.push(`model ${headers?.[TRACE]}`);
+          steps.push(`model ${String(headers?.[TRACE])}`);
           return {
             text: 'text',
             segments: [],
@@ -196,7 +196,7 @@ const KINDS = [
           return traced(name, params);
         },
         wrapGenerate: async ({ doGenerate, params }) => {
-          steps.push(`${name} wraps ${params.headers?.[TRACE]}`);
+          steps.push(`${name} wraps ${String(params.headers?.[TRACE])}`);
           const result = await doGenerate();
           steps.push(`${name} returns`);
           return result;
@@ -213,7 +213,7 @@ const KINDS = [
     call: async (steps: Steps, names: readonly string[]) => {
       const model = new MockRerankingModelV4({
         doRerank: async ({ headers }) => {
-          steps.push(`model ${headers?.[TRACE]}`);
+          steps.push(`model ${String(headers?.[TRACE])}`);
           return { ranking: [{ index: 0, relevanceScore: 0.5 }] };
         },
       });
@@ -224,7 +224,7 @@ const KINDS = [
           return traced(name, params);
         },
         wrapRerank: async ({ doRerank, params }) => {
-          steps.push(`${name} wraps ${params.headers?.[TRACE]}`);
+          steps.push(`${name} wraps ${String(params.headers?.[TRACE])}`);
           const result = await doRerank();
           steps.push(`${name} returns`);
           return result;
@@ -381,7 +381,7 @@ test('a transcription middleware that transforms or wraps the call leaves out th
 
   // Assert
   for (const transcriber of wrapped) {
-    assert.equal(transcriber.doGenerateFromUrl, undefined);
+    assert.equal(typeof transcriber.doGenerateFromUrl, 'undefined');
     assert.throws(
       () =>
         streamTranscription({

@@ -20,7 +20,9 @@ test('owner mode does not close on commit, ignores a commit and an Escape while 
           value: 'Draft',
           editing: true,
           saving,
-          onEditingChange: (editing: boolean) => editingChanges.push(editing),
+          onEditingChange: (editing: boolean) => {
+            editingChanges.push(editing);
+          },
           onValueCommit: (next: string) => {
             commits.push(next);
           },

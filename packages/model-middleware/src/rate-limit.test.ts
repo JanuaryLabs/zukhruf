@@ -30,6 +30,7 @@ import {
 } from 'ai/test';
 
 import {
+  Latch,
   type RateLimiter,
   SemaphoreSlim,
   TokenBucketRateLimiter,
@@ -180,9 +181,7 @@ const KINDS: readonly Kind[] = [
         ...options,
       });
       const { relevant } = answers;
-      return relevant.type === 'boolean'
-        ? Math.round(relevant.probability * 10)
-        : Number.NaN;
+      return Math.round(relevant.probability * 10);
     },
   },
   {
@@ -280,21 +279,21 @@ function gated(): {
     signal: AbortSignal | undefined;
     answer: PromiseWithResolvers<number>;
   }[] = [];
-  const waits: { count: number; resolve: () => void }[] = [];
+  const waits: { count: number; reached: Latch }[] = [];
   return {
     attempts,
     respond: (signal) => {
       const answer = Promise.withResolvers<number>();
       attempts.push({ signal, answer });
       for (const wait of waits)
-        if (attempts.length >= wait.count) wait.resolve();
+        if (attempts.length >= wait.count) wait.reached.open();
       return answer.promise;
     },
     reached: (count) => {
       if (attempts.length >= count) return Promise.resolve();
-      const { promise, resolve } = Promise.withResolvers<void>();
-      waits.push({ count, resolve });
-      return promise;
+      const reached = new Latch();
+      waits.push({ count, reached });
+      return reached.wait();
     },
   };
 }
@@ -306,20 +305,21 @@ function observed(limiter: RateLimiter): {
   readonly acquired: (count: number) => Promise<void>;
 } {
   let acquires = 0;
-  const waits: { count: number; resolve: () => void }[] = [];
+  const waits: { count: number; acquired: Latch }[] = [];
   return {
     limiter: {
       acquire: (options) => {
         acquires++;
-        for (const wait of waits) if (acquires >= wait.count) wait.resolve();
+        for (const wait of waits)
+          if (acquires >= wait.count) wait.acquired.open();
         return limiter.acquire(options);
       },
     },
     acquired: (count) => {
       if (acquires >= count) return Promise.resolve();
-      const { promise, resolve } = Promise.withResolvers<void>();
-      waits.push({ count, resolve });
-      return promise;
+      const acquired = new Latch();
+      waits.push({ count, acquired });
+      return acquired.wait();
     },
   };
 }
@@ -573,7 +573,10 @@ function openStream(): {
             async start(controller) {
               if (start !== undefined) controller.enqueue(start);
               const error = await end.promise;
-              if (error !== undefined) return controller.error(error);
+              if (error !== undefined) {
+                controller.error(error);
+                return;
+              }
               for (const part of after) controller.enqueue(part);
               controller.close();
             },

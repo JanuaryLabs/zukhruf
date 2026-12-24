@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { modelDirectory } from '../index.ts';
+import { rejection } from '../testing/rejection.ts';
 
 function sha256(content: string): string {
   return hash('sha256', content);
@@ -58,17 +59,30 @@ test('a name that leads out of the folder is refused, though its digest matches'
     '..': sha256(''),
   };
 
-  for (const [name, digest] of Object.entries(names)) {
-    await writeFile(join(head, 'manifest.json'), manifest({ [name]: digest }));
-    await assert.rejects(
-      modelDirectory(head),
-      {
-        name: 'InvalidModelArtifactError',
-        message: /is not a file of the model directory/,
-      },
-      name,
-    );
-  }
+  const errors = await Array.fromAsync(
+    Object.entries(names),
+    async ([name, digest]) => {
+      await writeFile(
+        join(head, 'manifest.json'),
+        manifest({ [name]: digest }),
+      );
+      const error = await rejection(modelDirectory(head));
+      return {
+        file: name,
+        name: error.name,
+        refused: /is not a file of the model directory/.test(error.message),
+      };
+    },
+  );
+
+  assert.deepEqual(
+    errors,
+    Object.keys(names).map((file) => ({
+      file,
+      name: 'InvalidModelArtifactError',
+      refused: true,
+    })),
+  );
 });
 
 test('a folder with no manifest.json is refused', async () => {
@@ -114,17 +128,27 @@ test('a manifest that is not JSON or has no SHA-256 map is refused', async () =>
     'null',
   ];
 
-  for (const text of broken) {
+  const errors = await Array.fromAsync(broken, async (text) => {
     await writeFile(join(directory.path, 'manifest.json'), text);
-    await assert.rejects(
-      modelDirectory(directory.path),
-      {
-        name: 'InvalidModelArtifactError',
-        message: /manifest\.json is not \{ sha256: \{ <file>: <digest> \} \}/,
-      },
+    const error = await rejection(modelDirectory(directory.path));
+    return {
       text,
-    );
-  }
+      name: error.name,
+      refused:
+        /manifest\.json is not \{ sha256: \{ <file>: <digest> \} \}/.test(
+          error.message,
+        ),
+    };
+  });
+
+  assert.deepEqual(
+    errors,
+    broken.map((text) => ({
+      text,
+      name: 'InvalidModelArtifactError',
+      refused: true,
+    })),
+  );
 });
 
 test('a folder whose files match gives the folder, links into blobs too', async () => {

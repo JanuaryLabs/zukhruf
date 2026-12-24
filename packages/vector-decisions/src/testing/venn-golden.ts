@@ -56,7 +56,7 @@ export function assertClose(
   tolerance: number,
 ): void {
   if (typeof expected === 'number') {
-    assert.ok(typeof actual === 'number', `${path} is not a number`);
+    if (typeof actual !== 'number') assert.fail(`${path} is not a number`);
     assert.ok(
       Math.abs(actual - expected) <=
         tolerance * Math.max(1, Math.abs(expected)),
@@ -68,7 +68,8 @@ export function assertClose(
     assert.equal(actual, expected, path);
     return;
   }
-  assert.ok(typeof actual === 'object' && actual !== null, path);
+  if (typeof actual !== 'object' || actual === null)
+    assert.fail(`${path} is not an object`);
   assert.deepEqual(Object.keys(actual), Object.keys(expected), path);
   for (const [key, value] of Object.entries(expected))
     assertClose(Reflect.get(actual, key), value, `${path}.${key}`, tolerance);

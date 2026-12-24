@@ -17,7 +17,10 @@ test('inside a Base UI Dialog, Escape and an unchanged Enter leave focus on fina
   // the dialog with focus on the body. happy-dom 21 does not, so removeChild
   // does what Chrome does for the calls of the blurs scope, and stays the
   // real one outside it.
-  const removeChild = Node.prototype.removeChild;
+  const { value: removeChild } = Object.getOwnPropertyDescriptors(
+    Node.prototype,
+  ).removeChild;
+  assert.ok(removeChild, 'Node.prototype has its own removeChild');
   const blurs = new AsyncLocalStorage<true>();
   Object.defineProperty(Node.prototype, 'removeChild', {
     configurable: true,
@@ -41,7 +44,8 @@ test('inside a Base UI Dialog, Escape and an unchanged Enter leave focus on fina
       const active = document.activeElement;
       if (active === finalFocus.current) return 'row';
       if (active === document.body) return 'body';
-      return active?.id || (active?.tagName ?? null);
+      if (active === null) return null;
+      return active.id === '' ? active.tagName : active.id;
     };
     const focusAfter = async (key: string, text?: string) => {
       await act(async () => {
@@ -58,7 +62,7 @@ test('inside a Base UI Dialog, Escape and an unchanged Enter leave focus on fina
                 createElement(Dialog.Title, null, 'Questions'),
                 createElement('a', { ref: finalFocus, href: '#row' }, 'Row'),
                 createElement(Editable, {
-                  key: `${key}-${text}`,
+                  key: `${key}-${text ?? 'unchanged'}`,
                   value: 'Draft',
                   finalFocus,
                   onValueCommit: async () => undefined,

@@ -161,7 +161,8 @@ const untagged = (value: unknown): JsonData => {
   if (
     value.type === 'str' &&
     'code_points' in value &&
-    Array.isArray(value.code_points)
+    Array.isArray(value.code_points) &&
+    value.code_points.every((code): code is number => typeof code === 'number')
   )
     return String.fromCodePoint(...value.code_points);
   if (value.type === 'list' && 'items' in value && Array.isArray(value.items))
@@ -249,10 +250,11 @@ test('PYTHON_SPACE holds exactly the characters of str.isspace() in CPython 3.12
 // Each [first, last] run of code points that generate.py wrote, as a set.
 const codesOf = (runs: readonly (readonly number[])[]): Set<number> => {
   const codes = new Set<number>();
-  for (const [first, last] of runs) {
+  for (const run of runs) {
+    const [first, last] = run;
     if (typeof first !== 'number' || typeof last !== 'number')
       throw new TypeError(
-        `Expected a [first, last] run, got ${first}, ${last}`,
+        `Expected a [first, last] run, got ${JSON.stringify(run)}`,
       );
     for (let code = first; code <= last; code++) codes.add(code);
   }

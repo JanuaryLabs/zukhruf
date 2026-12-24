@@ -57,10 +57,10 @@ type EditableProps = (OwnerSave | PromiseSave) & {
 interface EditableContextValue {
   state: { editing: boolean; saving: boolean; draft: string };
   actions: {
-    open(): void;
-    setDraft(next: string): void;
-    commit(): void;
-    cancel(): void;
+    open: () => void;
+    setDraft: (next: string) => void;
+    commit: () => void;
+    cancel: () => void;
   };
   meta: {
     value: string;

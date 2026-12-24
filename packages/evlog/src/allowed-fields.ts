@@ -2,9 +2,13 @@ import type { WideEvent } from 'evlog';
 
 type FieldTree = Map<string, FieldTree>;
 
-// The tree of each AllowedFields, so the public class shows only its
-// constructor and RemoteSink still reads it.
-const trees = new WeakMap<AllowedFields, FieldTree>();
+// The tree of an AllowedFields, which the class gives in its static block, so
+// the public class shows only its constructor and RemoteSink still reads it.
+const bridge: { tree: (allowed: AllowedFields) => FieldTree } = {
+  tree: () => {
+    throw new Error('evlog: the AllowedFields class has not loaded');
+  },
+};
 
 // The dotted keys of a wide event that may leave the machine through one
 // remote sink: error.name is the name under error. An error keeps only its
@@ -12,16 +16,21 @@ const trees = new WeakMap<AllowedFields, FieldTree>();
 // an object leaves only through its listed leaves, because it would flatten
 // to keys nobody listed. The four fields every record needs always stay.
 export class AllowedFields {
+  readonly #tree: FieldTree = new Map();
+
+  static {
+    bridge.tree = (allowed) => allowed.#tree;
+  }
+
   constructor(keys: readonly string[]) {
-    const tree: FieldTree = new Map();
     for (const key of keys) {
       key.split('.').reduce<FieldTree>((node, segment) => {
-        const child: FieldTree = node.get(segment) ?? new Map();
+        const child: FieldTree =
+          node.get(segment) ?? new Map<string, FieldTree>();
         node.set(segment, child);
         return child;
-      }, tree);
+      }, this.#tree);
     }
-    trees.set(this, tree);
   }
 }
 
@@ -30,7 +39,7 @@ export function projectEvent(
   event: WideEvent,
 ): WideEvent {
   return {
-    ...pick(event, trees.get(allowed) ?? new Map()),
+    ...pick(event, bridge.tree(allowed)),
     timestamp: event.timestamp,
     level: event.level,
     service: event.service,

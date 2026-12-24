@@ -1,26 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
+import golden from './fixtures/lbfgs.json' with { type: 'json' };
 import { LBFGS } from './lbfgs.ts';
 import { Matrix } from './matrix.ts';
 import { Parameter } from './parameter.ts';
 
-// The parameters at each call of the closure, and after the step, of
-// torch.optim.LBFGS with line_search_fn="strong_wolfe" (fixtures/
+// golden holds the parameters at each call of the closure, and after the step,
+// of torch.optim.LBFGS with line_search_fn="strong_wolfe" (fixtures/
 // generate_lbfgs.py). Each value is the flat list of all the parameters.
-const golden: readonly {
-  readonly name: string;
-  readonly function: 'quartic' | 'bump' | 'rosenbrock';
-  readonly coefficients: readonly number[];
-  readonly parameters: readonly number[][][];
-  readonly maxIter: number;
-  readonly calls: readonly number[][];
-  readonly final: readonly number[];
-}[] = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/lbfgs.json'), 'utf8'),
-);
 
 // Relative to each value: the paths reach values near 1e-8, where an
 // absolute bound would let a changed step through. The port is within 5.9e-12
@@ -36,7 +24,7 @@ type Objective = (
 // operations in the same order as there, so that it equals torch's bit for
 // bit; a loss that differed by a rounding could flip a comparison of the line
 // search and send the port down another path.
-const objectives: Record<(typeof golden)[number]['function'], Objective> = {
+const objectives: Readonly<Record<string, Objective>> = {
   quartic: ([value = 0], [s = 0, b = 0, c = 0, e = 0, w = 1]) => {
     const x = value / w;
     return {
@@ -105,11 +93,13 @@ test('LBFGS calls the closure at the parameters at which torch.optim.LBFGS calls
       const flat = (): Float64Array =>
         Float64Array.from(trained.flatMap((p) => [...p.value.values]));
       const recorded: Float64Array[] = [];
+      const evaluate = objectives[objective];
+      assert.ok(evaluate, `No function ${objective}`);
 
       new LBFGS(trained, { maxIter }).step(() => {
         const values = flat();
         recorded.push(values);
-        const { loss, gradient } = objectives[objective](values, coefficients);
+        const { loss, gradient } = evaluate(values, coefficients);
         let offset = 0;
         for (const { gradient: own } of trained) {
           own.values.set(gradient.subarray(offset, offset + own.values.length));

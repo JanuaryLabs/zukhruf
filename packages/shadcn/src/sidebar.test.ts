@@ -63,7 +63,10 @@ test('the open mobile sidebar takes --sidebar-width, and the 3/4 width of the Sh
   const css = await buildAppStylesheet();
   const sheetWidth =
     /([^{};]+)\{\s*width:\s*calc\(3 \/ 4 \* 100%\);?\s*\}/.exec(css);
-  assert.ok(sheetWidth?.[1], 'The Sheet must give a side sheet 3/4 width');
+  const sheetSelector = sheetWidth?.[1]?.trim();
+  if (sheetWidth === null || sheetSelector === undefined) {
+    throw new Error('The Sheet must give a side sheet 3/4 width');
+  }
   const sidebarWidths = [
     ...css.matchAll(/([^{};]+)\{\s*width:\s*var\(--sidebar-width\);?\s*\}/g),
   ];
@@ -102,13 +105,13 @@ test('the open mobile sidebar takes --sidebar-width, and the 3/4 width of the Sh
       const sidebar = document.querySelector('[data-mobile="true"]');
       assert.ok(sidebar, 'The trigger must open the mobile sidebar');
       assert.ok(
-        sidebar.matches(sheetWidth[1].trim()),
+        sidebar.matches(sheetSelector),
         'The 3/4 width of the Sheet must select the mobile sidebar',
       );
       const sheetLayer = layerOrder.indexOf(
         layerAt(css, sheetWidth.index) ?? '',
       );
-      const sheetSpecificity = specificityOf(sheetWidth[1]);
+      const sheetSpecificity = specificityOf(sheetSelector);
       const winner = sidebarWidths.find((rule) => {
         const selector = rule[1]?.trim() ?? '';
         if (!sidebar.matches(selector)) {
@@ -122,7 +125,7 @@ test('the open mobile sidebar takes --sidebar-width, and the 3/4 width of the Sh
       });
       assert.ok(
         winner,
-        `A rule with width: var(--sidebar-width) must select the mobile sidebar and win over ${sheetWidth[1].trim()}`,
+        `A rule with width: var(--sidebar-width) must select the mobile sidebar and win over ${sheetSelector}`,
       );
     } finally {
       await act(async () => root.unmount());

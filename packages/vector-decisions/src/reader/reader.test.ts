@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { embedMany, wrapEmbeddingModel } from 'ai';
@@ -20,6 +19,7 @@ import {
   embeddingGemmaPrompt,
   vennUnitVectors,
 } from '../index.ts';
+import expected from './fixtures/expected.json' with { type: 'json' };
 
 type Embed = MockEmbeddingModelV4['doEmbed'];
 
@@ -43,9 +43,7 @@ const venn: {
   readonly texts: readonly string[];
   readonly raw: readonly number[][];
   readonly vectors: readonly number[][];
-} = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-);
+} = expected;
 
 // Venn divides by the norm that numpy adds up in float32, in the order of its
 // BLAS, and the package adds it up in float64: of the 6,912 values of the
@@ -144,17 +142,23 @@ void test.each(
     }),
 );
 
-test('the model receives each text after the prefix of its EmbeddingGemma prompt', async () => {
-  await using directory = await new TemporaryFiles().directory(
-    'vector-decisions-',
-  );
-  // The prompts of EmbeddingGemma 2 at Venn's pinned revision, from its
-  // config_sentence_transformers.json (fixtures/generate.py).
-  const prefixes = Object.entries(venn.prompts).filter(
-    (_entry): _entry is [ReaderPrompt, string] => true,
-  );
+// The prompts of EmbeddingGemma 2 at Venn's pinned revision, from its
+// config_sentence_transformers.json (fixtures/generate.py).
+const PROMPTS = [
+  'Classification',
+  'SentenceSimilarity',
+  'Clustering',
+] as const satisfies readonly ReaderPrompt[];
 
-  for (const [prompt, prefix] of prefixes) {
+test('the fixture has a prefix for each prompt that these tests name, and no other', () => {
+  assert.deepEqual(Object.keys(venn.prompts), PROMPTS);
+});
+
+void test.each(PROMPTS, (prompt) =>
+  test(`the model receives each text after the prefix of its EmbeddingGemma prompt (${prompt})`, async () => {
+    await using directory = await new TemporaryFiles().directory(
+      'vector-decisions-',
+    );
     const embedding = lengths();
     using stack = reader(
       embedding,
@@ -163,9 +167,11 @@ test('the model receives each text after the prefix of its EmbeddingGemma prompt
     );
     await embedMany({ model: stack.model, values: ['a ticket'] });
 
-    assert.deepEqual(embedding.doEmbedCalls[0]?.values, [`${prefix}a ticket`]);
-  }
-});
+    assert.deepEqual(embedding.doEmbedCalls[0]?.values, [
+      `${venn.prompts[prompt]}a ticket`,
+    ]);
+  }),
+);
 
 test('a text that the cache holds makes no model call and gives its first vector', async () => {
   await using directory = await new TemporaryFiles().directory(

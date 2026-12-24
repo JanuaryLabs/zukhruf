@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import type { Database } from '@zukhruf/database';
 import { PostgresDatabase } from '@zukhruf/database/postgres';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
@@ -336,16 +336,16 @@ type Server = AsyncDisposable & {
 async function locked(
   transaction: (hold: () => Promise<void>) => Promise<void>,
 ): Promise<AsyncDisposable> {
-  const taken = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  const taken = new Latch();
+  const release = new Latch();
   const held = transaction(() => {
-    taken.resolve();
-    return release.promise;
+    taken.open();
+    return release.wait();
   });
-  await Promise.race([taken.promise, held]);
+  await Promise.race([taken.wait(), held]);
   return {
     [Symbol.asyncDispose]: async () => {
-      release.resolve();
+      release.open();
       await held;
     },
   };
@@ -632,13 +632,12 @@ void test.each(engines, ({ engine, connect }) =>
       Error.isError(error) && error instanceof TypeError;
 
     // Act
-    const create = (table: string) => () =>
-      new ModelCacheStore(database, { table });
+    const create = (table: string) => new ModelCacheStore(database, { table });
 
     // Assert
-    assert.throws(create('main.model_cache'), refused);
-    assert.throws(create('1cache'), refused);
-    assert.throws(create('cache; DROP TABLE x'), refused);
+    assert.throws(() => create('main.model_cache'), refused);
+    assert.throws(() => create('1cache'), refused);
+    assert.throws(() => create('cache; DROP TABLE x'), refused);
     assert.deepEqual(await connection.tables(), []);
   }),
 );
@@ -670,15 +669,15 @@ function aStoreTakesNoTransaction(
 ): void {
   void postgres.transaction(async (transaction) => {
     // @ts-expect-error -- its statements would run in the host's transaction
-    void new ModelCacheStore(transaction, { table: 'model_cache' });
+    return new ModelCacheStore(transaction, { table: 'model_cache' });
   });
   void sqlServer.transaction(async (transaction) => {
     // @ts-expect-error -- its statements would run in the host's transaction
-    void new ModelCacheStore(transaction, { table: 'model_cache' });
+    return new ModelCacheStore(transaction, { table: 'model_cache' });
   });
   sqlite.transaction((transaction) => {
     // @ts-expect-error -- its statements would run in the host's transaction
-    void new ModelCacheStore(transaction, { table: 'model_cache' });
+    return new ModelCacheStore(transaction, { table: 'model_cache' });
   });
 }
 

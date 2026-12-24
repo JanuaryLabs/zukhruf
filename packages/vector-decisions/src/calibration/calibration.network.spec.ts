@@ -15,6 +15,7 @@ import {
   type DecisionRequest,
   DecisionService,
 } from '../index.ts';
+import { rejection } from '../testing/rejection.ts';
 import {
   assertClose,
   goldenReader,
@@ -164,12 +165,32 @@ function assertRegistry(actual: string, venns: string): void {
   );
 }
 
-function refused(code: ContractErrorCode) {
+// Each registration that Venn refuses with the code, of which there is at
+// least one, is refused with the same ContractError.
+async function assertRefused(
+  decisions: DecisionService,
+  refusedCode: ContractErrorCode,
+): Promise<void> {
   const registrations = golden.refused.filter(
-    (registration) => registration.code === code,
+    ({ code }) => code === refusedCode,
   );
-  assert.ok(registrations.length > 0, `The fixture has no refusal ${code}`);
-  return registrations;
+  assert.ok(
+    registrations.length > 0,
+    `The fixture has no refusal ${refusedCode}`,
+  );
+  for (const { logits, targets, code, status } of registrations)
+    assert.throws(() => decisions.registerCalibration('f', logits, targets), {
+      name: 'ContractError',
+      code,
+      status,
+    });
+}
+
+// The names of a calibrations.json, in its order.
+function calibrationNames(registry: string): string[] {
+  const calibrations: unknown = JSON.parse(registry);
+  assert.ok(calibrations instanceof Object);
+  return Object.keys(calibrations);
 }
 
 test('calibration_size: fewer than 200 or more than 10,000 rows, or another count of targets than of rows, are refused before the values are read', async () => {
@@ -182,12 +203,7 @@ test('calibration_size: fewer than 200 or more than 10,000 rows, or another coun
     database,
   );
 
-  for (const { logits, targets, code, status } of refused('calibration_size'))
-    assert.throws(() => decisions.registerCalibration('f', logits, targets), {
-      name: 'ContractError',
-      code,
-      status,
-    });
+  await assertRefused(decisions, 'calibration_size');
 });
 
 test('calibration_size: logits whose rows have different lengths are refused', async () => {
@@ -200,7 +216,7 @@ test('calibration_size: logits whose rows have different lengths are refused', a
     database,
   );
   const first = golden.registrations[0];
-  assert.ok(first !== undefined);
+  assert.ok(first);
   const { logits, targets } = first;
   const ragged = logits.map((row, index) => (index === 7 ? row.slice(1) : row));
 
@@ -221,12 +237,7 @@ test('calibration_labels: a logit that is not finite in float32, or a target tha
     database,
   );
 
-  for (const { logits, targets, code, status } of refused('calibration_labels'))
-    assert.throws(() => decisions.registerCalibration('f', logits, targets), {
-      name: 'ContractError',
-      code,
-      status,
-    });
+  await assertRefused(decisions, 'calibration_labels');
 });
 
 // The write of calibrations.json fails because a directory stands where the
@@ -239,7 +250,7 @@ test('a registration whose write fails throws the error of the write, and decide
   const registryPath = join(directory.path, 'calibrations.json');
   const decisions = await service(registryPath, database);
   const first = golden.registrations[0];
-  assert.ok(first !== undefined);
+  assert.ok(first);
   const { answers } = await decisions.decide(
     golden.answered['no family'].request,
   );
@@ -297,7 +308,7 @@ test('a refused registration changes no temperature, in calibrations.json and in
     database,
   );
   const first = golden.registrations[0];
-  assert.ok(first !== undefined);
+  assert.ok(first);
   decisions.registerCalibration(
     first.family,
     first.logits,
@@ -312,17 +323,23 @@ test('a refused registration changes no temperature, in calibrations.json and in
     golden.answered['no family'].request,
   );
 
-  for (const { logits, targets } of golden.refused)
-    assert.throws(
-      () =>
+  const errors = await Array.fromAsync(golden.refused, ({ logits, targets }) =>
+    rejection(
+      Promise.try(() =>
         decisions.registerCalibration(
           first.family,
           logits,
           targets,
           first.kind,
         ),
-      { name: 'ContractError' },
-    );
+      ),
+    ),
+  );
+
+  assert.deepEqual(
+    errors.map(({ name }) => name),
+    golden.refused.map(() => 'ContractError'),
+  );
 
   assert.equal(
     await readFile(join(directory.path, 'calibrations.json'), 'utf8'),
@@ -409,7 +426,7 @@ test('load refuses a calibrations file that is not JSON, not an object, or holds
   using database = open(join(directory.path, 'cache.sqlite'));
   const registryPath = join(directory.path, 'calibrations.json');
 
-  for (const text of [
+  const texts = [
     '{"tickets/Choice": 0.5',
     '[0.5]',
     'null',
@@ -419,18 +436,21 @@ test('load refuses a calibrations file that is not JSON, not an object, or holds
     '{"tickets/Choice": 0}',
     '{"tickets/Choice": -0.5}',
     '{"tickets/Choice": 1e999}',
-  ]) {
+  ];
+
+  const errors = await Array.fromAsync(texts, async (text) => {
     await writeFile(registryPath, text);
-    await assert.rejects(
-      service(registryPath, database),
-      (error: unknown) => {
-        assert.ok(error instanceof TypeError, text);
-        assert.ok(error.message.includes(registryPath), text);
-        return true;
-      },
-      text,
-    );
-  }
+    return rejection(service(registryPath, database));
+  });
+
+  assert.deepEqual(
+    errors.map((error, index) => ({
+      text: texts[index],
+      typeError: error instanceof TypeError,
+      namesTheFile: error.message.includes(registryPath),
+    })),
+    texts.map((text) => ({ text, typeError: true, namesTheFile: true })),
+  );
 });
 
 test("load reads and writes the calibrations at registryPath, a file of any name, as Venn's registry_path", async () => {
@@ -448,10 +468,8 @@ test("load reads and writes the calibrations at registryPath, a file of any name
   for (const [name, { answers: expected }] of Object.entries(golden.answered))
     assertClose(answers[name], expected, name, TOLERANCE);
   assert.deepEqual(
-    Object.keys(JSON.parse(await readFile(registryPath, 'utf8'))),
-    Object.keys(JSON.parse(golden.registry)).filter(
-      (key) => key !== 'orders/Choice',
-    ),
+    calibrationNames(await readFile(registryPath, 'utf8')),
+    calibrationNames(golden.registry).filter((key) => key !== 'orders/Choice'),
   );
   await assert.rejects(readFile(join(directory.path, 'calibrations.json')), {
     code: 'ENOENT',
@@ -590,7 +608,7 @@ test('the type of registerCalibration and deleteCalibration is Choice when none 
   const choice = golden.registrations.find(
     ({ family, kind }) => family === 'orders' && kind === 'Choice',
   );
-  assert.ok(choice !== undefined);
+  assert.ok(choice);
 
   decisions.deleteCalibration('tickets');
   const temperature = decisions.registerCalibration(
@@ -599,16 +617,19 @@ test('the type of registerCalibration and deleteCalibration is Choice when none 
     choice.targets,
   );
 
-  const registry: Record<string, number> = JSON.parse(
-    await readFile(join(directory.path, 'calibrations.json'), 'utf8'),
+  const registry = await readFile(
+    join(directory.path, 'calibrations.json'),
+    'utf8',
   );
-  assert.deepEqual(Object.keys(registry), [
+  assert.deepEqual(calibrationNames(registry), [
     '/Choice',
     'tickets/Score',
     'tickets/Noul',
     'orders/Choice',
   ]);
-  assert.equal(registry['orders/Choice'], temperature);
+  assert.partialDeepStrictEqual(JSON.parse(registry), {
+    'orders/Choice': temperature,
+  });
 });
 
 test('load makes the directory of registryPath when it is not there, as Venn makes its store', async () => {
@@ -619,7 +640,7 @@ test('load makes the directory of registryPath when it is not there, as Venn mak
   const registryPath = join(directory.path, 'state', 'calibrations.json');
   const decisions = await service(registryPath, database);
   const first = golden.registrations[0];
-  assert.ok(first !== undefined);
+  assert.ok(first);
 
   const temperature = decisions.registerCalibration(
     first.family,
@@ -628,8 +649,7 @@ test('load makes the directory of registryPath when it is not there, as Venn mak
     first.kind,
   );
 
-  const written: Record<string, number> = JSON.parse(
-    await readFile(registryPath, 'utf8'),
-  );
-  assert.deepEqual(written, { [`${first.family}/${first.kind}`]: temperature });
+  assert.deepEqual(JSON.parse(await readFile(registryPath, 'utf8')), {
+    [`${first.family}/${first.kind}`]: temperature,
+  });
 });

@@ -66,7 +66,7 @@ describe('FileSink', () => {
       maxBytesPerFile: 2 ** 20,
     });
 
-    assert.ok(file);
+    assert.ok(file instanceof FileSink);
     assert.equal((await stat(directory)).mode & 0o777, 0o755);
   });
 });

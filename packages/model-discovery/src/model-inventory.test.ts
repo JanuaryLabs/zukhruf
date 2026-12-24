@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -118,12 +119,10 @@ test('an abort while a discoverer waits rejects the list with its reason', async
   const waiting: Discoverer = {
     name: 'ollama',
     async *discover(signal) {
-      await new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), {
-          once: true,
-        });
-        controller.abort(reason);
-      });
+      const aborted = once(signal, 'abort');
+      controller.abort(reason);
+      await aborted;
+      signal.throwIfAborted();
       yield* [];
     },
   };
@@ -211,8 +210,8 @@ test('a loose file that an owner names through a symbolic link is one model with
   assert.deepEqual(models[0]?.names, [
     { source: 'Hugging Face', id: 'org/model:Q4_K_M', claim: 'owner' },
   ]);
-  assert.equal(models[0]?.files[0].path, snapshot);
-  assert.equal(models[0]?.files[0].realPath, blob);
+  assert.equal(models[0].files[0].path, snapshot);
+  assert.equal(models[0].files[0].realPath, blob);
 });
 
 test('a loose file that an owner names through a hard link is one model with the owner name only', async () => {
@@ -1091,7 +1090,7 @@ test('an abort while the reads wait settles the list with its reason before they
   );
   const reason = new Error('the caller gave up');
   const controller = new AbortController();
-  const discovered = Promise.withResolvers<void>();
+  const discovered = new Latch();
   const inventory = new ModelInventory([
     {
       name: 'disk-walk',
@@ -1102,14 +1101,14 @@ test('an abort while the reads wait settles the list with its reason before they
           'loose',
           join(folder.path, 'model.gguf'),
         );
-        discovered.resolve();
+        discovered.open();
       },
     },
   ]);
   try {
     // Act
     const listing = inventory.list(controller.signal);
-    await discovered.promise;
+    await discovered.wait();
     await setImmediate();
     controller.abort(reason);
 

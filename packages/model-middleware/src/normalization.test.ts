@@ -48,8 +48,13 @@ test('embeddingNormalizationMiddleware gives the unit vector of a vector whose s
   // Assert: a sum of the squares would be Infinity and give zeros.
   const [vector] = embeddings;
   assert.equal(vector?.length, 2);
-  for (const [index, expected] of [0.6, 0.8].entries())
-    assert.ok(Math.abs((vector[index] ?? 0) - expected) < 1e-15, `${vector}`);
+  const errors = [0.6, 0.8].map((expected, index) =>
+    Math.abs((vector[index] ?? Number.NaN) - expected),
+  );
+  assert.ok(
+    errors.every((error) => error < 1e-15),
+    vector.join(', '),
+  );
 });
 
 test('embeddingNormalizationMiddleware refuses a vector of zeros, which has no direction', async () => {

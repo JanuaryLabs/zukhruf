@@ -56,9 +56,10 @@ describe('the entry of @zukhruf/shadcn', () => {
     const entry = new Map(Object.entries(shadcn));
     const missing = [];
     for (const path of modules) {
-      const module: Record<string, unknown> = await import(
-        pathToFileURL(path).href
-      );
+      const module: unknown = await import(pathToFileURL(path).href);
+      if (typeof module !== 'object' || module === null) {
+        throw new TypeError(`${path} gives no module namespace`);
+      }
       for (const [name, value] of Object.entries(module)) {
         if (entry.get(name) !== value) {
           missing.push(`${name} from ${path.slice(distDirectory.length)}`);
@@ -95,10 +96,10 @@ describe('the entry of @zukhruf/shadcn', () => {
 
     // Assert
     assert.match(markup, /^<button [^>]*data-slot="button"/);
-    const classes = /class="([^"]*)"/.exec(markup)?.[1]?.split(' ');
+    const classes = /class="([^"]*)"/.exec(markup)?.[1]?.split(' ') ?? [];
     assert.ok(
-      classes?.includes('bg-primary'),
-      `The resting background class must be on the button: ${classes?.join(' ')}`,
+      classes.includes('bg-primary'),
+      `The resting background class must be on the button: ${markup}`,
     );
     assert.match(markup, />Save<\/button>$/);
   });

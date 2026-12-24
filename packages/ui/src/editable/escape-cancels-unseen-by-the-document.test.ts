@@ -12,9 +12,9 @@ test('Escape ends the edit with no commit, and a keydown listener on the documen
   const { Editable } = await import('@zukhruf/ui');
   const commits: string[] = [];
   const seenByDocument: string[] = [];
-  document.addEventListener('keydown', (event) =>
-    seenByDocument.push(event.key),
-  );
+  document.addEventListener('keydown', (event) => {
+    seenByDocument.push(event.key);
+  });
   await using root = dom.createRoot();
   await act(async () => {
     root.render(

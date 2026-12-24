@@ -20,16 +20,16 @@ type ErrorTranslationOptions = {
  * throws gives its thrown error in place of its result, as a `catch` block
  * that throws does (ADR 0024).
  */
-export function errorTranslationMiddleware({
-  translate,
-}: ErrorTranslationOptions): LanguageModelV4Middleware {
+export function errorTranslationMiddleware(
+  input: ErrorTranslationOptions,
+): LanguageModelV4Middleware {
   const translated = (
     error: unknown,
     signal: AbortSignal | undefined,
   ): unknown => {
     if (signal?.aborted) return error;
     try {
-      return translate(error);
+      return input.translate(error);
     } catch (thrown) {
       return thrown;
     }

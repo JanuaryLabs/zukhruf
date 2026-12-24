@@ -23,8 +23,9 @@ export function embeddingCacheMiddleware({
     specificationVersion: 'v4',
     async wrapEmbed({ params, model }) {
       const options = storeOptions(params.abortSignal);
-      const keys = params.values.map((text) =>
-        cacheKey(
+      const texts = params.values.map((text) => ({
+        text,
+        key: cacheKey(
           'embedding',
           FORMAT,
           model,
@@ -32,7 +33,8 @@ export function embeddingCacheMiddleware({
           params.dimensions ?? null,
           text,
         ),
-      );
+      }));
+      const keys = texts.map(({ key }) => key);
       const hits = new Map(
         [...(await store.get(keys, options))].map(([key, value]) => [
           key,
@@ -40,12 +42,17 @@ export function embeddingCacheMiddleware({
         ]),
       );
       const misses = new Map(
-        keys.flatMap((key, index) =>
-          hits.has(key) ? [] : [[key, params.values[index]!] as const],
+        texts.flatMap(({ key, text }) =>
+          hits.has(key) ? [] : [[key, text] as const],
         ),
       );
       const inOrder = (vectors: ReadonlyMap<string, readonly number[]>) =>
-        keys.map((key) => [...vectors.get(key)!]);
+        keys.map((key) => {
+          const vector = vectors.get(key);
+          if (vector === undefined)
+            throw new Error(`No vector was read or made for the key ${key}.`);
+          return [...vector];
+        });
 
       if (misses.size === 0)
         return {
@@ -59,14 +66,19 @@ export function embeddingCacheMiddleware({
         values: [...misses.values()],
       });
       const missKeys = [...misses.keys()];
-      if (result.embeddings.length !== missKeys.length)
+      const fresh = new Map<string, readonly number[]>();
+      for (const [index, key] of missKeys.entries()) {
+        const vector = result.embeddings[index];
+        if (vector !== undefined) fresh.set(key, vector);
+      }
+      // Each vector of the model has one key of a miss, and each key a vector.
+      if (
+        result.embeddings.length !== missKeys.length ||
+        fresh.size !== missKeys.length
+      )
         throw new Error(
           `The model gave ${result.embeddings.length} vectors for ${missKeys.length} texts.`,
         );
-      // The check above gives each vector of the model one key of a miss.
-      const fresh = new Map(
-        result.embeddings.map((vector, index) => [missKeys[index]!, vector]),
-      );
       await store.set(
         new Map(
           [...fresh].map(([key, vector]) => [key, encodeFloat64(vector)]),

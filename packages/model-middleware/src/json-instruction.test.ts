@@ -109,7 +109,7 @@ void test.each(
 
       // Assert
       const [prompt] = prompts(plain.calls);
-      assert.ok(prompt !== undefined);
+      assert.ok(prompt);
       assert.deepEqual(prompts(instructed.calls), [
         injectJsonInstructionIntoMessages({
           messages: prompt,
@@ -122,11 +122,11 @@ void test.each(
       );
       const [system] = prompts(instructed.calls)[0] ?? [];
       assert.equal(system?.role, 'system');
-      if (schema !== undefined)
-        assert.ok(
-          typeof system.content === 'string' &&
-            system.content.includes(JSON.stringify(schema)),
-        );
+      assert.ok(
+        system.content.includes(
+          schema === undefined ? '' : JSON.stringify(schema),
+        ),
+      );
     }),
 );
 

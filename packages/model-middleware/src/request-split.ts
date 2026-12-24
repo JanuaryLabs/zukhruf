@@ -91,15 +91,17 @@ export function rerankingRequestSplitMiddleware(
       const parts = split(documents, call.query, limits);
       if (parts.length === 1) return await doRerank();
 
-      const results = await Promise.all(
-        parts.map((part) => model.doRerank({ ...call, documents: part })),
+      const answers = await Promise.all(
+        parts.map(async (part) => ({
+          size: part.values.length,
+          result: await model.doRerank({ ...call, documents: part }),
+        })),
       );
       const ranking: RerankingModelV4Result['ranking'] = [];
       const warnings: NonNullable<RerankingModelV4Result['warnings']> = [];
       let providerMetadata: SharedV4ProviderMetadata | undefined;
       let offset = 0;
-      for (const [index, result] of results.entries()) {
-        const size = parts[index]!.values.length;
+      for (const { size, result } of answers) {
         for (const { index: inPart, relevanceScore } of result.ranking) {
           if (!Number.isInteger(inPart) || inPart < 0 || inPart >= size)
             throw new Error(
@@ -121,7 +123,7 @@ export function rerankingRequestSplitMiddleware(
       ranking.sort(
         (a, b) => b.relevanceScore - a.relevanceScore || a.index - b.index,
       );
-      const [first] = results;
+      const first = answers[0]?.result;
       return {
         ranking: topN === undefined ? ranking : ranking.slice(0, topN),
         warnings,

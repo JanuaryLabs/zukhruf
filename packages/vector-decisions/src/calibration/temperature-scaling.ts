@@ -55,13 +55,9 @@ export class TemperatureScaling {
     new LBFGS([scaling.logTemperature], { maxIter: 100 }).step(() => {
       scaling.logTemperature.gradient.values.fill(0);
       const scaled = scaling.forward(logits);
-      const { output, pullback } = crossEntropy.forward(
-        scaled.output,
-        targets,
-        weights,
-      );
-      scaled.accumulate(pullback(1));
-      return output;
+      const loss = crossEntropy.forward(scaled.output, targets, weights);
+      scaled.accumulate(loss.pullback(1));
+      return loss.output;
     });
     return scaling.temperature;
   }

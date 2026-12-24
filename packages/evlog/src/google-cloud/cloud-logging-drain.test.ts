@@ -34,7 +34,12 @@ function capture() {
         .join('')
         .split('\n')
         .filter((line) => line !== '')
-        .map((line): unknown => JSON.parse(line)),
+        .map((line): object => {
+          const entry: unknown = JSON.parse(line);
+          if (typeof entry !== 'object' || entry === null)
+            throw new TypeError(`An entry is no JSON object: ${line}`);
+          return entry;
+        }),
   };
 }
 
@@ -95,10 +100,13 @@ describe('createCloudLoggingDrain', () => {
           error: { message: 'database is down' },
         },
       ]);
-      const [entry] = entries;
-      assert.ok(typeof entry === 'object' && entry !== null);
-      assert.equal('level' in entry, false);
-      assert.equal('traceId' in entry, false);
+      assert.deepEqual(
+        entries.map((entry) => ({
+          level: 'level' in entry,
+          traceId: 'traceId' in entry,
+        })),
+        [{ level: false, traceId: false }],
+      );
     } finally {
       initLogger();
     }
@@ -152,9 +160,10 @@ describe('createCloudLoggingDrain', () => {
         'logging.googleapis.com/spanId': '00f067aa0ba902b7',
       },
     ]);
-    const [entry] = entries;
-    assert.ok(typeof entry === 'object' && entry !== null);
-    assert.equal('spanId' in entry, false);
+    assert.deepEqual(
+      entries.map((entry) => 'spanId' in entry),
+      [false],
+    );
   });
 
   test("an event's timestamp is Cloud Logging's time of the entry", async () => {
@@ -170,9 +179,10 @@ describe('createCloudLoggingDrain', () => {
     assert.partialDeepStrictEqual(entries, [
       { time: '2026-12-17T10:00:00.000Z' },
     ]);
-    const [entry] = entries;
-    assert.ok(typeof entry === 'object' && entry !== null);
-    assert.equal('timestamp' in entry, false);
+    assert.deepEqual(
+      entries.map((entry) => 'timestamp' in entry),
+      [false],
+    );
   });
 
   test("a bare log event given to the config's drain has its own text as the message", async () => {

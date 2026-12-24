@@ -15,6 +15,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
 import { DecisionServiceModel } from '../index.ts';
+import { rejection } from '../testing/rejection.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 
@@ -218,13 +219,19 @@ test('a question that Venn refuses, for its instructions or its criteria, is ref
     new Set(refusals.map(({ code }) => code)),
     new Set(fields.keys()),
   );
-  for (const { call, code } of refusals) {
-    const [id = ''] = Object.keys(call.questions);
-    await assert.rejects(experimental_decide({ model, ...call }), {
+  const errors = await Array.fromAsync(refusals, ({ call }) =>
+    rejection(experimental_decide({ model, ...call })),
+  );
+  assert.deepEqual(
+    errors.map((error) => ({
+      name: error.name,
+      parameter: 'parameter' in error ? error.parameter : undefined,
+    })),
+    refusals.map(({ call, code }) => ({
       name: 'AI_InvalidArgumentError',
-      parameter: `questions.${id}.${fields.get(code) ?? ''}`,
-    });
-  }
+      parameter: `questions.${Object.keys(call.questions)[0] ?? ''}.${fields.get(code) ?? ''}`,
+    })),
+  );
 });
 
 test('a criterion whose description is "none" is refused with the InvalidArgumentError of the AI SDK, until the options have labels of their own (#4389)', async () => {
@@ -270,12 +277,21 @@ test('a call of more than 32 questions is refused, as Venn refuses one request o
   );
 
   assert.ok(refusals.length > 0);
-  for (const { call, code, status } of refusals)
-    await assert.rejects(experimental_decide({ model, ...call }), {
+  const errors = await Array.fromAsync(refusals, ({ call }) =>
+    rejection(experimental_decide({ model, ...call })),
+  );
+  assert.deepEqual(
+    errors.map((error) => ({
+      name: error.name,
+      code: 'code' in error ? error.code : undefined,
+      status: 'status' in error ? error.status : undefined,
+    })),
+    refusals.map(({ code, status }) => ({
       name: 'ContractError',
       code,
       status,
-    });
+    })),
+  );
 });
 
 test('a choice gives the criterion with the largest probability, and the probability of each criterion without "none", as Venn does in a call of three kinds', async () => {

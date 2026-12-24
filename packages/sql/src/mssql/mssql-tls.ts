@@ -12,6 +12,8 @@ type TediousConnection = Parameters<
  */
 export function endTlsWithConnection(connection: TediousConnection): void {
   connection.on('secure', (tls) => {
-    connection.once('end', () => tls.destroy());
+    connection.once('end', () => {
+      tls.destroy();
+    });
   });
 }

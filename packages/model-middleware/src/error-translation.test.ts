@@ -7,6 +7,7 @@ import type {
 import { generateText, streamText, wrapLanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { errorTranslationMiddleware } from './index.ts';
@@ -276,7 +277,7 @@ test('errorTranslationMiddleware: every part of a stream but an error part passe
 
   // Assert
   assert.equal(text, 'hello');
-  assert.deepEqual(await result.finishReason, 'stop');
+  assert.equal(await result.finishReason, 'stop');
   assert.equal((await result.usage).outputTokens, 1);
   assert.equal(translations, 0);
 });
@@ -284,16 +285,12 @@ test('errorTranslationMiddleware: every part of a stream but an error part passe
 test("errorTranslationMiddleware: a failure after the caller's abort reaches the caller untranslated, as the abort's reason", async () => {
   // Arrange
   let translations = 0;
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({
       doGenerate: ({ abortSignal }) => {
-        started.resolve();
-        return new Promise((_, reject) => {
-          abortSignal?.addEventListener('abort', () =>
-            reject(abortSignal.reason),
-          );
-        });
+        started.open();
+        return untilAborted(new Promise<never>(() => {}), abortSignal);
       },
     }),
     middleware: errorTranslationMiddleware({
@@ -312,7 +309,7 @@ test("errorTranslationMiddleware: a failure after the caller's abort reaches the
     abortSignal: caller.signal,
   });
   call.catch(() => {});
-  await started.promise;
+  await started.wait();
 
   // Act
   caller.abort(reason);

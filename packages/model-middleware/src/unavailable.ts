@@ -24,9 +24,9 @@ type UnavailableModelOptions = {
  * A model method that rejects with a fresh `error()` when it is called, and
  * sends no request. An error that `error()` throws rejects the call too.
  */
-function rejecting({ error }: UnavailableModelOptions): () => Promise<never> {
+function rejecting(options: UnavailableModelOptions): () => Promise<never> {
   return async () => {
-    throw error();
+    throw options.error();
   };
 }
 

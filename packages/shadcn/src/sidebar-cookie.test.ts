@@ -43,8 +43,9 @@ test('SIDEBAR_COOKIE_NAME is the name of the cookie that SidebarProvider writes'
       const names = document.cookie
         .split(';')
         .map((cookie) => cookie.split('=')[0]?.trim());
-      assert.ok(
-        names.length > 0 && names[0] !== '',
+      assert.notEqual(
+        document.cookie,
+        '',
         'The trigger must make SidebarProvider write a cookie',
       );
       assert.ok(

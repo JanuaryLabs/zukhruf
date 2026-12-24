@@ -90,17 +90,24 @@ const send: SendBatch<
   const vectors = requests.map(({ values }) =>
     embeddings.slice(start, (start += values.length)),
   );
-  return (_request, index) => ({
-    embeddings: vectors[index]!,
-    warnings,
-    ...(providerMetadata !== undefined && { providerMetadata }),
-    ...(first?.response !== undefined && { response: first.response }),
-    // The model used these tokens once for all the callers. Only the first
-    // caller reports them, and the others report none, as a cache hit does,
-    // so a sum over the callers equals the real usage. Without a count of
-    // zero, `embed` would report NaN tokens, which a sum cannot add.
-    ...(usage !== undefined && { usage: index === 0 ? usage : { tokens: 0 } }),
-  });
+  return (_request, index) => {
+    const own = vectors[index];
+    if (own === undefined)
+      throw new RangeError(`The merged call has no caller ${index}.`);
+    return {
+      embeddings: own,
+      warnings,
+      ...(providerMetadata !== undefined && { providerMetadata }),
+      ...(first?.response !== undefined && { response: first.response }),
+      // The model used these tokens once for all the callers. Only the first
+      // caller reports them, and the others report none, as a cache hit does,
+      // so a sum over the callers equals the real usage. Without a count of
+      // zero, `embed` would report NaN tokens, which a sum cannot add.
+      ...(usage !== undefined && {
+        usage: index === 0 ? usage : { tokens: 0 },
+      }),
+    };
+  };
 };
 
 // The groups of values in order, as `splitByEmbeddingLimits` of ai 7.1.3

@@ -31,10 +31,10 @@ type CallOptions = {
  * to the signal, so that the retry loop of the AI SDK tries again (ADR 0015).
  * An abort of the caller's signal rejects with the caller's reason.
  */
-async function attempt<Params extends CallOptions, Result>(
+async function attempt<Result>(
   kind: string,
   model: { readonly modelId: string },
-  params: Params,
+  params: CallOptions,
   call: (abortSignal: AbortSignal) => PromiseLike<Result>,
   { milliseconds, clock }: AttemptTimeoutOptions,
 ): Promise<Result> {

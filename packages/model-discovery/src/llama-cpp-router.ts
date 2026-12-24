@@ -77,8 +77,9 @@ function runs({ id, status }: Entry): Runs {
   const flag = args.findIndex((arg) => arg === '--model' || arg === '-m');
   const argument = flag === -1 ? undefined : args[flag + 1];
   if (argument !== undefined) return { kind: 'file', path: argument };
-  const preset = /^\s*model\s*=\s*(?<path>.+?)\s*$/m.exec(status?.preset ?? '')
-    ?.groups?.['path'];
+  const preset = /^\s*model\s*=\s*(?<path>\S.*)$/m
+    .exec(status?.preset ?? '')
+    ?.groups?.['path']?.trimEnd();
   if (preset !== undefined) return { kind: 'file', path: preset };
   // A llama-server with one model and no alias names the model by its path.
   return id.startsWith('/') ? { kind: 'file', path: id } : { kind: 'unknown' };

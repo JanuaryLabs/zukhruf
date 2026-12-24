@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 
 /** Waits for the next animation frame, after each frame asked for before it. */
 export function nextFrame(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
 }
 
 /** Types text into a React input: the value setter of the prototype, then an input event. */
 export function typeInto(input: HTMLInputElement, text: string): void {
-  const setter = Object.getOwnPropertyDescriptor(
+  const { value } = Object.getOwnPropertyDescriptors(
     HTMLInputElement.prototype,
-    'value',
-  )?.set;
-  setter?.call(input, text);
+  );
+  assert.ok(value.set, 'the prototype has a value setter');
+  value.set.call(input, text);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -46,9 +48,9 @@ export function buttonName(): string | undefined {
     hidden.remove();
   }
   for (const labelled of button.querySelectorAll('[aria-label]')) {
-    labelled.replaceWith(` ${labelled.getAttribute('aria-label')} `);
+    labelled.replaceWith(` ${labelled.getAttribute('aria-label') ?? ''} `);
   }
-  return button.textContent?.replace(/\s+/g, ' ').trim();
+  return button.textContent.replace(/\s+/g, ' ').trim();
 }
 
 /** The names of the status elements that are not inside an aria-hidden element. */

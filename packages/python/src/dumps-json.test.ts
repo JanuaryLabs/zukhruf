@@ -51,7 +51,7 @@ void test.each(
     },
   ],
   ({ indent, text }) =>
-    test(`dumpsJson writes a list that two places hold in each place, as json.dumps does (indent ${indent})`, () => {
+    test(`dumpsJson writes a list that two places hold in each place, as json.dumps does (indent ${indent ?? 'none'})`, () => {
       const shared: JsonData[] = [1n];
 
       const written = dumpsJson(

@@ -16,10 +16,12 @@ test('the height cap of the stylesheet selects the content of an open Dialog', a
   // Base UI mounts the portal of a dialog only in a browser.
   const css = await buildAppStylesheet();
   const cap =
-    /([^{};]+)\{\s*max-height:\s*calc\(100dvh - 2rem\);\s*overflow-y:\s*auto;?\s*\}/.exec(
-      css,
-    );
-  assert.ok(cap?.[1], 'The stylesheet must cap the height of a dialog');
+    /([^{};]+)\{\s*max-height:\s*calc\(100dvh - 2rem\);\s*overflow-y:\s*auto;?\s*\}/
+      .exec(css)?.[1]
+      ?.trim();
+  if (cap === undefined) {
+    throw new Error('The stylesheet must cap the height of a dialog');
+  }
   GlobalRegistrator.register();
   try {
     const { act, createElement } = await import('react');
@@ -47,11 +49,8 @@ test('the height cap of the stylesheet selects the content of an open Dialog', a
       });
 
       // Assert
-      const content = document.querySelector(cap[1].trim());
-      assert.ok(
-        content,
-        `The cap selector ${cap[1].trim()} must match the open dialog`,
-      );
+      const content = document.querySelector(cap);
+      assert.ok(content, `The cap selector ${cap} must match the open dialog`);
       assert.equal(
         content.querySelector('[data-slot="dialog-title"]')?.textContent,
         'Title',

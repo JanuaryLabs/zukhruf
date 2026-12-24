@@ -88,7 +88,7 @@ test('a socket that this process listens on is a listener with its address, port
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
     const listeners = new ProcessListeners({
       platform,
       clock: globalThis,
@@ -465,7 +465,7 @@ test('an abort while ps runs rejects the list with its reason', async () => {
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
     await using folder = await new TemporaryFiles().directory('ss-');
     const env = await standIns(folder.path, {
       output:

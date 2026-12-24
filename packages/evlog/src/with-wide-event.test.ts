@@ -13,7 +13,13 @@ import {
 } from 'evlog';
 import { useLogger } from 'evlog/hono';
 
+import { Latch } from '@zukhruf/async';
+
 import { eventFields, serverPreset, withWideEvent } from './index.ts';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
 
 // evlog keeps one config for the whole process (initLogger), so each test
 // starts a fresh config with its own capture drain and resets the process
@@ -129,14 +135,14 @@ describe('withWideEvent', () => {
 
       await assert.rejects(outcome, thrown);
       const error = events[0]?.error;
-      assert.ok(typeof error === 'object' && error !== null);
+      assert.ok(isRecord(error));
       assert.deepEqual(
         {
           request: Reflect.has(error, 'request'),
           retry: Reflect.has(error, 'retry'),
           mixed: Reflect.has(error, 'mixed'),
-          tags: Reflect.get(error, 'tags'),
-          rows: Reflect.get(error, 'rows'),
+          tags: error.tags,
+          rows: error.rows,
         },
         {
           request: false,
@@ -228,12 +234,9 @@ describe('withWideEvent', () => {
 
       await assert.rejects(outcome, (error) => error === upstream);
       const error = events[0]?.error;
-      assert.ok(typeof error === 'object' && error !== null);
+      assert.ok(isRecord(error));
       assert.equal(events[0]?.level, 'error');
-      assert.match(
-        String(Reflect.get(error, 'stack')),
-        /upstream said not found\n\s*at /,
-      );
+      assert.match(String(error.stack), /upstream said not found\n\s*at /);
     } finally {
       initLogger();
     }
@@ -294,26 +297,28 @@ describe('withWideEvent', () => {
   test('two concurrent works keep their fields apart', async () => {
     try {
       const events = capture();
-      const { promise: bothStarted, resolve: release } =
-        Promise.withResolvers<void>();
+      const bothStarted = new Latch();
       let started = 0;
       const work = (job: string) =>
         withWideEvent(job, async () => {
           started += 1;
-          if (started === 2) release();
-          await bothStarted;
+          if (started === 2) bothStarted.open();
+          await bothStarted.wait();
           useLogger().set({ job });
         });
 
       await Promise.all([work('mail.send'), work('report.build')]);
 
-      const byPath = Object.fromEntries(
-        events.map((event) => [event.path, event.job]),
+      const byPath = new Map(
+        events.map((event) => [event.path, event.job] as const),
       );
-      assert.deepEqual(byPath, {
-        'mail.send': 'mail.send',
-        'report.build': 'report.build',
-      });
+      assert.deepEqual(
+        byPath,
+        new Map([
+          ['mail.send', 'mail.send'],
+          ['report.build', 'report.build'],
+        ]),
+      );
     } finally {
       initLogger();
     }

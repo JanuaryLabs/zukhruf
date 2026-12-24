@@ -70,15 +70,15 @@ export function wrapTranscriptionModel(
       };
       if (transformParams !== undefined || wrapGenerate !== undefined)
         return { ...name, doGenerate };
-      const { doGenerateFromUrl, doStream } = inner;
+
       return {
         ...name,
         doGenerate,
-        ...(doGenerateFromUrl !== undefined && {
-          doGenerateFromUrl: (params) => doGenerateFromUrl.call(inner, params),
+        ...(inner.doGenerateFromUrl !== undefined && {
+          doGenerateFromUrl: inner.doGenerateFromUrl.bind(inner),
         }),
-        ...(doStream !== undefined && {
-          doStream: (params) => doStream.call(inner, params),
+        ...(inner.doStream !== undefined && {
+          doStream: inner.doStream.bind(inner),
         }),
       };
     },

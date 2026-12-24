@@ -222,10 +222,10 @@ test('the miss call carries the abort signal, headers, provider options and dime
   // Assert
   const call = fake.doEmbedCalls[1];
   assert.deepEqual(call?.values, ['b']);
-  assert.equal(call?.abortSignal, controller.signal);
-  assert.equal(call?.headers?.['x-tenant'], 'acme');
-  assert.deepEqual(call?.providerOptions, providerOptions);
-  assert.equal(call?.dimensions, 2);
+  assert.equal(call.abortSignal, controller.signal);
+  assert.equal(call.headers?.['x-tenant'], 'acme');
+  assert.deepEqual(call.providerOptions, providerOptions);
+  assert.equal(call.dimensions, 2);
 });
 
 test('usage counts the tokens of the miss call only, and a full hit reports 0 tokens', async () => {
