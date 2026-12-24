@@ -2,7 +2,6 @@ import nodeTest from 'eslint-node-test';
 
 import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT } from '../files.ts';
-import { withoutOffList } from '../off-list.ts';
 import noVitestGlobals from './no-vitest-globals.ts';
 import testsPlugin from './plugin.ts';
 
@@ -18,7 +17,7 @@ export const tests: Concept = {
     // A test can pass without checking anything, such as one whose assertion is
     // in a branch that never runs (ADR 0034). The four rules that are off here
     // stay off.
-    withoutOffList({
+    {
       name: 'zukhruf/tests/node-test',
       files: [...TESTS, ...TEST_SUPPORT],
       rules: {
@@ -38,7 +37,7 @@ export const tests: Concept = {
         // that this rule advises.
         'node-test/prefer-context-mock': 'off',
       },
-    }),
+    },
     {
       name: 'zukhruf/tests',
       files: [...TESTS, ...TEST_SUPPORT],

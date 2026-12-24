@@ -2,6 +2,8 @@
 
 Amended on 2026-12-24 (#9839): `no-unnecessary-type-parameters` of `typescript-eslint` left the off list and stays off. `zukhruf/no-unnecessary-type-parameters` is on in its place (see [Decision](#decision)).
 
+Amended on 2026-12-24 (#9839): the off list is empty, so `OFF_LIST` and `src/off-list.ts` are gone, and each rule of the sets is on, except the rules that stay off. The text about the list below records how the rules came on. A new rule ships with its fixes, as before.
+
 Status: Accepted 2026-12-24 (backlog #9839).
 
 Decision-makers: Ezz, on the place and the severity, on 2026-12-24: "every rule in zkuhrf is strict and must be", and on the order, that the 69 rules that still have old findings get their fixes "now". The context-compiler session of 2026-12-24 on the rest, from the counts and probes below.
@@ -56,7 +58,7 @@ A decision that the package already made on a rule wins over the set. For exampl
 
 ## Confirmation
 
-- `src/strict-rules.test.ts` runs the ESLint CLI. In a TypeScript test file, the rules of the sets that are not errors are exactly the off list and the rules named above. A line too many or too few in the list fails that test. The other tests show a finding of each set, and that a rule that a repo turned on before the presets stays on. Five of the seven tests failed before the change.
+- `src/strict-rules.test.ts` runs the ESLint CLI. In a TypeScript test file, the rules of the sets that are not errors are exactly the rules named above. The other tests show a finding of each set, and that `no-explicit-any` and `no-non-null-assertion` are errors over a preset that only warns on them. Five of the seven tests failed before the change.
 - `src/severity.test.ts` still finds only the two warnings of ADR 0031.
 - **The counts.** Each rule of the sets ran over the 2,992 JavaScript and TypeScript files of the 75 projects, with the project service, on a1bf4abbf and the fixes of this decision. The 57 rules of the list have 5,474 findings, from 890 of `no-non-null-assertion` to 1 of `no-useless-constructor`. Each other rule has none, except the rules that stay off.
 - **An auto-fix is not always safe.** For `no-unnecessary-boolean-literal-compare`, `--fix` would have changed `key.verify(…) === true` in the server of `@zukhruf/ssh` into `key.verify(…)`. ssh2 1.17.0 gives back an `Error` when the check itself fails, and an `Error` is truthy, so that server would accept the key. The types of ssh2 do not say so. The value is `unknown` there now.

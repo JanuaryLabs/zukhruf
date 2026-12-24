@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { test } from 'node:test';
 
 import mysql, { type RowDataPacket } from 'mysql2/promise';
@@ -243,7 +242,9 @@ test("mysqlPool's disposal destroys a connection that is still checked out, and 
   await using database = await mysqlServer.database();
   const helper = mysqlPool({ uri: database.connectionString });
   const leaked = await helper.pool.getConnection();
-  const ended: Promise<unknown> = once(leaked.connection, 'end');
+  const ended = new Promise<unknown>((resolve, reject) => {
+    leaked.connection.once('end', resolve).once('error', reject);
+  });
 
   // Act & Assert
   await assert.rejects(async () => helper[Symbol.asyncDispose](), {

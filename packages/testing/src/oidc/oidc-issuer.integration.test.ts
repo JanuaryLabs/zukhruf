@@ -847,11 +847,12 @@ test('a container on the network of a secure service that has only NODE_EXTRA_CA
     ([name]) => name.endsWith('_endpoint') || name === 'jwks_uri',
   );
   assert.ok(endpoints.length >= 3, output);
-  for (const [name, endpoint] of endpoints)
-    assert.ok(
-      String(endpoint).startsWith(secure.url.href),
-      `${name} is ${String(endpoint)}`,
-    );
+  assert.deepEqual(
+    endpoints.filter(
+      ([, endpoint]) => !String(endpoint).startsWith(secure.url.href),
+    ),
+    [],
+  );
 });
 
 test('a client signs an email in at the url of a secure service through a client document, and its access token has that url as iss and verifies against the key set there', async (t) => {
