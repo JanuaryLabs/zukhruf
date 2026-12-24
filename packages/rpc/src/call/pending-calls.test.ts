@@ -145,6 +145,31 @@ describe('A call that went out on a connection that was lost', () => {
     }
   });
 
+  test('with atReconnect as a method of an object calls it on that object', async (t) => {
+    // Arrange: a try reached the first thread.
+    await using threads = threadConnector<Request>(recorder);
+    const { link, calls } = pendingOver(threads);
+    const policy = {
+      answer: 'busy',
+      atReconnect(call: { resolve: (answer: string) => void }) {
+        call.resolve(this.answer);
+      },
+    };
+    const answer = calls.add('try', { id: 'try' }, policy);
+    const first = present(threads.threads[0]);
+    assert.deepEqual(await report(first, t.signal), { heard: { id: 'try' } });
+
+    try {
+      // Act
+      await first.terminate();
+
+      // Assert
+      assert.equal(await untilAborted(answer, t.signal), 'busy');
+    } finally {
+      await link.close();
+    }
+  });
+
   test('with atReconnect waits through the loss, is given to it when the next connection opens, and is never sent again', async (t) => {
     // Arrange: a try reached the first thread.
     await using threads = threadConnector<Request>(recorder);
