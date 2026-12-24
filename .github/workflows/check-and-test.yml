@@ -1,4 +1,4 @@
-name: CI
+name: Check and test
 
 on:
   pull_request:
@@ -52,7 +52,7 @@ env:
   NX_SKIP_NX_CACHE: ${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) }}
 
 jobs:
-  ci:
+  checks:
     runs-on: ubuntu-latest
     # On a push to main, the read-write token of the shared cache. deployment:
     # false uses the environment's secret without a deployment record. The

@@ -51,9 +51,8 @@ runs:
         IMAGE: ${{ inputs.image }}
       run: echo "repository=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE" >> "$GITHUB_OUTPUT"
 
-    # BuildKit comes from mirror.gcr.io, pinned by tag and digest, as in
-    # ci.yml's Set up Buildx (#8831): Docker Hub answers a runner's anonymous
-    # pull with 429. Bump both pins together.
+    # From mirror.gcr.io, because Docker Hub answers a runner's anonymous pull
+    # with 429.
     - uses: docker/setup-buildx-action@v4
       with:
         driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c

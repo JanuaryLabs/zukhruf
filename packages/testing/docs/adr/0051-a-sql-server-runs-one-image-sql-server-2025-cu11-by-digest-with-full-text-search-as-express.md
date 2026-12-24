@@ -6,6 +6,8 @@ Amended on 2026-12-11 (#7853): the retry on `ELOGIN` in `#ping` has a test again
 
 Status: Accepted 2026-12-10. Decided by Ezz's plan "SQL Server, fixed at the root" (step 5, one image), from the measurement of step 4 (`~/.claude/scratch/research/sqlserver-test-server-measurement.md`). It supersedes the `image` and `fullTextSearch` options of `SqlServer` and the export `SQL_SERVER_FULL_IMAGE` ([ADR 0027](./0027-a-sql-server-with-full-text-search-runs-an-image-that-the-fixture-builds-on-the-engine-from-the-plain-image.md), [ADR 0020](./0020-a-reaper-container-removes-a-runs-engine-objects-when-the-attach-that-holds-it-closes-and-recovery-keeps-the-local-records.md) item 8).
 
+Amended on 2026-12-24 (#8854, #9906): decision 6 moved to the action `.github/actions/sqlserver-image`, which each repository can call. It builds with the engine's own builder and the GitHub Actions cache, and without the cache when that build fails or takes over five minutes.
+
 `SqlServer` ran the floating tag `mcr.microsoft.com/mssql/server:2022-latest` by default. A test could name another image with `image`, and get Full-Text Search with `fullTextSearch: true`, an image that the fixture built on the engine from `image` (ADR 0027). Thus each engine ran up to four SQL Server images at once: `2022-latest`, `2025-latest`, and the Full-Text Search build of each. Each image is a request of its own, so a shared server of its own (ADR 0019), and the servers loaded one engine together. The facts:
 
 - **A floating tag changes under a cached result.** A shared server's fingerprint hashes its request, and the request named the tag, not the image the tag pointed to. After a new `2022-latest`, a test that Nx replayed from its cache had passed on the old server (#6687).
