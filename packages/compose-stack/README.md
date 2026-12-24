@@ -32,10 +32,12 @@ const stacks = new ComposeStack({
   clock: globalThis,
   name: 'shop',
   files: ['/repo/infra/compose.yml', '/repo/infra/compose.test.yml'],
-  logDirectory: '/repo/test-output/stacks',
 });
 
-await using stack = await stacks.start({ start: ['api'] });
+await using stack = await stacks.start({
+  start: ['api'],
+  logDirectory: '/repo/test-output/stacks/api-is-healthy',
+});
 const response = await stack.fetch('http://api:3000/health');
 ```
 
@@ -64,6 +66,7 @@ A stack can use a server that many stacks share, such as one database server for
 await using orders = await postgres.database(); // of @zukhruf/testing/postgres
 
 await using stack = await stacks.start({
+  logDirectory,
   containers: { postgres: orders.containerId },
   variables: {
     ORDERS_HOST: 'postgres',
@@ -114,7 +117,7 @@ It sends the stop signal of the service, waits for the end and gives the exit co
 ## Find out why it failed
 
 - A start that fails rejects with `ComposeStackStartError`. Its message has the last lines of each failed service, for a person to read.
-- The disposal writes the full output of each service to `<logDirectory>/<project>/<service>.log`. Keep that directory out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
+- The disposal writes the full output of each service to `<logDirectory>/<service>.log`. Name the directory after the test, so that the log of a failed test is easy to find. Keep that directory out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
 
 ## API
 
@@ -134,10 +137,11 @@ export interface ComposeStackOptions {
   readonly name: string;
   /** Absolute paths. */
   readonly files: readonly [string, ...string[]];
-  readonly logDirectory: string;
 }
 
 export interface StartSettings {
+  /** Where the disposal writes `<service>.log` of each service. An absolute path, one for each start. */
+  readonly logDirectory: string;
   /** What to start, with what it depends on. Default: each service. */
   readonly start?: readonly [string, ...string[]];
   /** The variables of the Compose files. No `.env` file and no variable of this process is read. */
@@ -149,7 +153,7 @@ export interface StartSettings {
 export class ComposeStack {
   constructor(options: ComposeStackOptions);
   start(
-    settings?: StartSettings,
+    settings: StartSettings,
     cancel?: CancelOptions,
   ): Promise<StartedComposeStack>;
 }
