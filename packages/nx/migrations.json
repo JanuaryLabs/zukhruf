@@ -274,6 +274,11 @@
       "version": "0.8.759",
       "description": "Each TypeScript root config of Vitest or Vite (vitest.config, vite.config, vitest.workspace or vitest.projects with .ts, .mts or .cts), such as the vitest.config.mts that @nx/vitest wrote for a react-app, is in a tsconfig, so the root lint of @zukhruf/nx/lint can parse it (#8925, ADR 0022). A file that TypeScript finds neither in the root tsconfig.json nor in a tsconfig it reaches through references goes into the root tsconfig.scripts.json that react-app writes now, whose reference comes first in the root tsconfig.json; a tsconfig.scripts.json that is there gets the file at the end of its include, and both files keep their comments. A workspace whose tsconfigs include the files already, that has no such file, or that does not register @zukhruf/nx/lint gets no change. A file that the exclude of tsconfig.scripts.json names stays out and is logged, and so is a workspace with such a file and no root tsconfig.json.",
       "implementation": "./dist/migrations/update-0-8-759/type-check-root-vitest-config.js"
+    },
+    "compare-dev-port-with-empty": {
+      "version": "0.8.761",
+      "description": "The port line of the dev server in the vite.config.ts of a react-app passes the strict rules of @zukhruf/eslint (#10109): it compares PORT with the empty string, where it used the variable as a condition. An empty PORT still means not set, and a port that a person put in place of 5173 stays. A line in another form gets no change.",
+      "implementation": "./dist/migrations/update-0-8-761/compare-dev-port-with-empty.js"
     }
   },
   "packageJsonUpdates": {
