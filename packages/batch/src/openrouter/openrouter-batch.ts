@@ -60,7 +60,7 @@ export class OpenRouterBatch implements BatchApi {
         value: requests,
         message: 'requests must not be empty',
       });
-    const bodies: { readonly custom_id: string; readonly body: unknown }[] = [];
+    const bodies: Create['requests'][number][] = [];
     let sent: Sent | undefined;
     for (const request of requests) {
       if (request.type !== 'text')
@@ -96,18 +96,16 @@ export class OpenRouterBatch implements BatchApi {
       bodies.push({ custom_id: request.id, body });
     }
     if (sent === undefined) throw new TypeError('No request was built');
-    // OpenRouter reads the batch as a stream, and answers 400 unless
-    // endpoint, model, provider and callback_url come before requests.
     const created = await this.#call(sent, {
       method: 'POST',
       path: 'batches',
-      body: JSON.stringify({
+      body: {
         endpoint: '/v1/chat/completions',
         model,
         ...(this.#routing === undefined ? {} : { provider: this.#routing }),
         ...(webhookUrl === undefined ? {} : { callback_url: webhookUrl }),
         requests: bodies,
-      }),
+      },
       abortSignal,
     });
     const batch = batchSchema.parse(created);
@@ -286,7 +284,7 @@ export class OpenRouterBatch implements BatchApi {
     }: {
       readonly method: 'GET' | 'POST';
       readonly path: string;
-      readonly body?: string;
+      readonly body?: Create;
       readonly abortSignal: AbortSignal | undefined;
     },
   ): Promise<unknown> {
@@ -295,7 +293,7 @@ export class OpenRouterBatch implements BatchApi {
     const response = await fetch(url, {
       method,
       headers: sent.headers,
-      ...(body === undefined ? {} : { body }),
+      ...(body === undefined ? {} : { body: json(body) }),
       ...(abortSignal === undefined ? {} : { signal: abortSignal }),
     });
     const text = await response.text();
@@ -375,6 +373,33 @@ type ItemResult =
 type CallOptions = Parameters<
   ReturnType<ReturnType<typeof createOpenRouter>['chat']>['doGenerate']
 >[0];
+
+// The body of a batch create.
+type Create = {
+  readonly endpoint: string;
+  readonly model: string;
+  readonly provider?: Routing;
+  readonly callback_url?: string;
+  readonly requests: readonly {
+    readonly custom_id: string;
+    readonly body: unknown;
+  }[];
+};
+
+// The JSON of a create, one request at a time, because the JSON of a large
+// batch is longer than a JavaScript string can be. OpenRouter reads the batch
+// as a stream, and answers 400 unless every other field comes before requests.
+function json({ requests, ...head }: Create): Blob {
+  return new Blob([
+    JSON.stringify(head).slice(0, -1),
+    ',"requests":[',
+    ...requests.flatMap((request, index) => [
+      index === 0 ? '' : ',',
+      JSON.stringify(request),
+    ]),
+    ']}',
+  ]);
+}
 
 type Sent = {
   readonly url: string;

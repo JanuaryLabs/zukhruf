@@ -29,3 +29,4 @@ export {
   WaitForEnd,
 } from './sending.ts';
 export { UnknownPriceError } from './unknown-price-error.ts';
+export { UnknownStartError } from './unknown-start-error.ts';

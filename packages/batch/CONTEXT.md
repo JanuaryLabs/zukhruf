@@ -25,7 +25,7 @@ One batch API and the model it runs: the model and provider options that a reque
 _Avoid_: Provider (the AI SDK's provider id, which a route's API carries), endpoint, lane
 
 **Sending**:
-How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls, ends without answering some requests, or its route refuses to start a batch; and what a send rejects with once its last route refused (`refused(last, earlier)`: WaitForEnd its route's own error, Failover an AggregateError of every refusal).
+How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls, ends without answering some requests, or its route is refused; and what a send rejects with once its last route refused (`refused(last, earlier)`: WaitForEnd its route's own error, Failover an AggregateError of every refusal).
 _Avoid_: Strategy, policy, mode
 
 **Attempt**:
@@ -37,19 +37,27 @@ An attempt whose count of completed requests has not risen for the time that the
 _Avoid_: Timeout, hang, deadline
 
 **Failover**:
-The sending that starts the next route, with every request that has no answer yet, when an attempt stalls or ends without answering some requests, or when a route refuses to start a batch.
+The sending that starts the next route, with every request that has no answer yet, when an attempt stalls or ends without answering some requests, or when a route is refused.
 _Avoid_: Fallback, retry
 
 **Refused**:
-A route whose provider answered a batch start with an error, such as no eligible endpoint for the model. No batch exists on it, so it is no attempt, nothing is paid and the reference does not hold it. A failover starts the same requests on the next route at once. Once the last route refused, the send waits for its attempts that still run; only with none does it reject with every refusal.
+A route whose start failed with an error that proves that nothing started, such as a 404 for a model with no eligible endpoint, an overloaded provider's 503 or a refused connection ([ADR 0013](./docs/adr/0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). No batch exists on it, so it is no attempt, nothing is paid and its entry leaves the reference. The progress event `refused` has the outcome `nothing-started`. A failover starts the same requests on the next route at once. Once the last route refused, the send waits for its attempts that still run; only with none does it reject with every refusal.
 _Avoid_: Failed attempt, rejected batch
+
+**Start**:
+The one call that asks a route's provider to run a batch. Its entry is in the reference before the call, with the provider and model that are asked, and gets the batch after it.
+_Avoid_: Launch, submit
+
+**Unknown start**:
+A start with no batch in the reference and no proof that nothing started: the process ended, the signal aborted or the answer was lost during the call. A batch may run and cost money, so no route starts until a person made sure that no process still sends with the reference, and then adds the batch to the entry or deletes the entry. The progress event `refused` has the outcome `unknown`.
+_Avoid_: Orphan, failed start, lost batch
 
 **Local batch**:
 A batch that runs each request as its own call from this process, a limited number at once, at the full price.
 _Avoid_: Fallback, emulated batch, live batch
 
 **Reference**:
-The file that holds every attempt of a send: its route, its batch, the ids it holds and the sha256 of those requests (with its route's model and provider options filled in) and output, so that a new process can attach to the same batches.
+The file that holds every attempt of a send: its route, its batch, the ids it holds, the sha256 of those requests (with its route's model and provider options filled in) and output, and the time of its start. An entry with no batch is an unknown start, or one that a live send is making. It is there so that a new process can attach to the same batches.
 _Avoid_: Checkpoint, state file, handle
 
 **Output**:

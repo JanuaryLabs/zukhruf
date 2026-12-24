@@ -1,5 +1,3 @@
-import type { APICallError } from 'ai';
-
 import type { Running } from './attempt.ts';
 import type { Route } from './route.ts';
 
@@ -24,11 +22,11 @@ export class NoNewCompletedFor implements StallRule {
   }
 }
 
-// A route whose provider answered a batch start with an error, so no batch
-// exists on it and nothing was paid (#9138).
+// A route whose batch start failed with an error that proves that no batch
+// exists on it, so nothing was paid (#9138, ADR 0013).
 export type Refusal = {
   readonly route: Route;
-  readonly error: APICallError;
+  readonly error: Error;
 };
 
 // How a provider batch sends its requests (Strategy): the routes it may run
