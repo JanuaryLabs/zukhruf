@@ -1,0 +1,24 @@
+name: Prepare the SQL Server image
+description: Builds the SQL Server image that the SqlServer of the installed @zukhruf/testing runs, with the GitHub Actions cache, so no test waits for the build. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/sqlserver-image@main.
+
+runs:
+  using: composite
+  steps:
+    # Only a JavaScript action gets the token of the cache. As outputs, the
+    # values reach the build and not the job's later steps, such as the tests.
+    - name: Read the access to the cache
+      id: cache
+      uses: actions/github-script@v9
+      with:
+        script: |
+          core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN);
+          core.setOutput('token', process.env.ACTIONS_RUNTIME_TOKEN);
+          core.setOutput('url', process.env.ACTIONS_RESULTS_URL);
+
+    - name: Build the image
+      shell: bash
+      env:
+        ACTIONS_RUNTIME_TOKEN: ${{ steps.cache.outputs.token }}
+        ACTIONS_RESULTS_URL: ${{ steps.cache.outputs.url }}
+        ACTIONS_CACHE_SERVICE_V2: 'true'
+      run: bash "$GITHUB_ACTION_PATH/sqlserver-image.sh"

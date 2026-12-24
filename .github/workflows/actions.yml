@@ -16,11 +16,15 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/run-planned-tests/**
       - .github/actions/setup-docker/**
       - .github/actions/setup-workspace/**
+      - .github/actions/test-plan/**
+      - .github/actions/sqlserver-image/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
+      - tools/test-split/**
   push:
     branches: [main]
     paths:
@@ -29,11 +33,15 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/run-planned-tests/**
       - .github/actions/setup-docker/**
       - .github/actions/setup-workspace/**
+      - .github/actions/test-plan/**
+      - .github/actions/sqlserver-image/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
+      - tools/test-split/**
 
 permissions:
   # affected-range reads this workflow's runs to find the last green commit.
@@ -349,6 +357,112 @@ jobs:
           REFUSED: ${{ steps.refused.outcome }}
         run: '[ "$REFUSED" = failure ] || { echo "a refused tag passed" >&2; exit 1; }'
 
+  planned-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # In place of this repository's checkout, a workspace of three projects,
+      # whose tests pass, fail, and leave a file that git does not ignore.
+      - name: Make a workspace
+        run: |
+          cp -r .github tools "$RUNNER_TEMP"
+          nx="$(node -p "require('./package.json').devDependencies.nx")"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          cp -r "$RUNNER_TEMP/.github" "$RUNNER_TEMP/tools" .
+          printf '%s\n' node_modules .nx test-cpu.jsonl .github tools > .gitignore
+          echo '{ "name": "root", "private": true, "workspaces": ["packages/*"] }' > package.json
+          echo '{}' > nx.json
+          project() {
+            mkdir -p "packages/$1"
+            echo "{ \"name\": \"$1\", \"version\": \"0.0.0\", \"scripts\": { \"test\": \"$2\" } }" > "packages/$1/package.json"
+          }
+          project green 'echo {} > test-cpu.jsonl'
+          project red 'echo {} > test-cpu.jsonl; exit 1'
+          project litter 'echo left > left.txt'
+          npm install --no-audit --no-fund --save-dev "nx@$nx" > /dev/null
+          git init -q -b main
+          git config user.name test
+          git config user.email test@example.com
+          git add .
+          git commit -q -m 'chore: start the workspace'
+
+      - name: Plan the tests of the green project
+        id: plan
+        uses: $/.github/actions/test-plan
+        with:
+          selection: run-many
+          target-minutes: '10'
+          max-machines: '3'
+          exclude: red,litter
+
+      - name: Run the one machine of the plan
+        uses: $/.github/actions/run-planned-tests
+        with:
+          entry: ${{ toJSON(fromJSON(steps.plan.outputs.matrix).include[0]) }}
+
+      - name: Plan when nothing changed
+        id: unchanged
+        uses: $/.github/actions/test-plan
+        env:
+          NX_BASE: HEAD
+          NX_HEAD: HEAD
+        with:
+          selection: affected
+          target-minutes: '10'
+          max-machines: '3'
+
+      - name: Plan an unknown selection
+        id: unknown
+        continue-on-error: true
+        uses: $/.github/actions/test-plan
+        with:
+          selection: all
+          target-minutes: '10'
+          max-machines: '3'
+
+      - name: Tests that fail
+        id: red
+        continue-on-error: true
+        uses: $/.github/actions/run-planned-tests
+        with:
+          entry: '{ "machine": "red", "projects": "red", "files": "" }'
+
+      - name: Tests that leave a file
+        id: litter
+        continue-on-error: true
+        uses: $/.github/actions/run-planned-tests
+        with:
+          entry: '{ "machine": "litter", "projects": "litter", "files": "" }'
+
+      - name: Read back the reports of the red machine
+        uses: actions/download-artifact@v7
+        with:
+          name: test-red
+          path: ${{ runner.temp }}/test-red
+
+      - name: Each outcome is the one that the tests ask for, and a red machine keeps its reports
+        env:
+          MACHINES: ${{ steps.plan.outputs.machines }}
+          UNCHANGED: ${{ steps.unchanged.outputs.machines }}
+          UNKNOWN: ${{ steps.unknown.outcome }}
+          RED: ${{ steps.red.outcome }}
+          LITTER: ${{ steps.litter.outcome }}
+        run: |
+          expect() { [ "$2" = "$3" ] || { echo "$1: '$2', not '$3'" >&2; exit 1; }; }
+          expect 'machines for one project' "$MACHINES" 1
+          expect 'machines when nothing changed' "$UNCHANGED" 0
+          expect 'an unknown selection' "$UNKNOWN" failure
+          expect 'failing tests' "$RED" failure
+          expect 'tests that leave a file' "$LITTER" failure
+          cd "$RUNNER_TEMP/test-red"
+          jq -e '.setup > 0 and .setup < 600' machine.json
+          [ -s .nx/nx-profile.json ] && [ -s packages/red/test-cpu.jsonl ] || { find . -type f >&2; echo "a report is missing" >&2; exit 1; }
+
   setup-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -394,6 +508,36 @@ jobs:
         env:
           OUTCOME: ${{ steps.no-number.outcome }}
         run: '[ "$OUTCOME" = failure ] || { echo "min-free-gb: 20 GB passed" >&2; exit 1; }'
+
+  sqlserver-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Without the package
+        id: absent
+        continue-on-error: true
+        uses: $/.github/actions/sqlserver-image
+
+      # As npm links a workspace's own package.
+      - name: Link the package
+        run: mkdir -p node_modules/@zukhruf && ln -s ../../packages/testing node_modules/@zukhruf/testing
+
+      - name: Prepare the image
+        uses: $/.github/actions/sqlserver-image
+
+      - name: The image runs, the later steps hold no token of the cache, and a missing package fails
+        env:
+          ABSENT: ${{ steps.absent.outcome }}
+        run: |
+          [ "$ABSENT" = failure ] || { echo "a missing package passed" >&2; exit 1; }
+          [ -z "${ACTIONS_RUNTIME_TOKEN:-}" ] || { echo "the token of the cache reaches the later steps" >&2; exit 1; }
+          image="$(docker image ls zukhruf-testing-sqlserver-fts --format '{{.Repository}}:{{.Tag}}')"
+          docker run --rm --entrypoint /opt/mssql/bin/sqlservr "$image" --version
 
   setup-workspace:
     runs-on: ubuntu-latest

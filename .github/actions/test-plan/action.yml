@@ -1,0 +1,40 @@
+name: Plan the test machines
+description: Deals the workspace's tests to machines by the time that each test file took in earlier runs of the calling workflow, and gives the matrix of the test job. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/test-plan@main.
+
+inputs:
+  selection:
+    description: "'affected' for the tests of what changed since NX_BASE, which affected-range sets, or 'run-many' for every test."
+    required: true
+  target-minutes:
+    description: The minutes that one machine may take, its setup included.
+    required: true
+  max-machines:
+    description: The most machines that a plan may use.
+    required: true
+  exclude:
+    description: Projects to leave out, as nx --exclude takes them.
+    required: false
+    default: ''
+
+outputs:
+  matrix:
+    description: The matrix of the test job, as JSON. run-planned-tests takes one entry of it.
+    value: ${{ steps.plan.outputs.matrix }}
+  machines:
+    description: The number of machines in the matrix. '0' when no test needs to run, and then the test job must not start.
+    value: ${{ steps.plan.outputs.machines }}
+
+runs:
+  using: composite
+  steps:
+    - name: Plan the machines
+      id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        SELECTION: ${{ inputs.selection }}
+        TARGET_MINUTES: ${{ inputs.target-minutes }}
+        MAX_MACHINES: ${{ inputs.max-machines }}
+        EXCLUDE: ${{ inputs.exclude }}
+      run: bash "$GITHUB_ACTION_PATH/test-plan.sh"

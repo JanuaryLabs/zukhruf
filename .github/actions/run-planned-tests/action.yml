@@ -1,0 +1,25 @@
+name: Run planned tests
+description: Runs the tests of one machine of a test-plan matrix, keeps the reports that the next plan reads, and fails when the tests changed git's tree. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/run-planned-tests@main.
+
+inputs:
+  entry:
+    description: The machine's entry of the matrix that test-plan gives, as toJSON(matrix).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Run the tests
+      shell: bash
+      env:
+        ENTRY: ${{ inputs.entry }}
+      run: bash "$GITHUB_ACTION_PATH/run-planned-tests.sh"
+
+    # test-plan finds the reports by this name.
+    - name: Keep the reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: test-${{ fromJSON(inputs.entry).machine }}
+        path: ${{ runner.temp }}/test-reports
+        include-hidden-files: true
