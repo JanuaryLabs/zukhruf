@@ -94,12 +94,7 @@ services:
             "resource": "http://api:3000",
             "scopes": ["openid", "email"],
             "identityClaims": ["email"]
-          }],
-          "clients": [{
-            "name": "test",
-            "redirectUris": ["http://127.0.0.1/callback"]
-          }],
-          "accessTokenTtlSeconds": 3600
+          }]
         }
     ports: ['8080']
 ```
