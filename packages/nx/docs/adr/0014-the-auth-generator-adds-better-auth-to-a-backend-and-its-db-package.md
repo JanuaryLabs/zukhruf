@@ -2,6 +2,8 @@
 
 Amended on 2026-12-24 (#10124) for decision 1: the first guard reads the line `// @nx-target-name: serve` of `src/server.ts`, because a backend can drop `sdk-it.config.ts` with its generated client.
 
+Amended on 2026-12-25 (#10000) for decision 1: a fourth guard stops the generator when the `.env.example` of the backend has no line `PORT=<number>`, where `BETTER_AUTH_URL` got port 3000. `pair` and `dokploy` read the port in the same way and stop too.
+
 Amended on 2026-12-24 (#10109) for decision 3: `src/auth.cli.ts` reads no variable. It passes the placeholder `createPrisma({ connectionString: 'postgresql://localhost' })`, because the CLI opens no connection and the module loads no `env.ts`, so `CONNECTION_STRING` can be missing there.
 
 Amended on 2026-12-24 (#10013, #10076) for decision 9: neither `node-app` nor this generator rewrites its targets on a second run. `auth:generate`, `auth:check`, `better-auth` and `@zukhruf/authentication` are added when they are missing and stay when they are there. The raise of a lower `react-router` (decision 16) is the one exception. This is the second-run rule of [ADR 0017](./0017-nx-migrations-bring-a-change-of-generated-output-to-the-repos-that-ran-the-generator-before.md) decision 4.
