@@ -11,6 +11,7 @@ import moveBackendsToZukhrufEvlog from '../../migrations/update-0-8-639/move-bac
 import moveBackendsToSdkItFieldBuilder from '../../migrations/update-0-8-645/move-backends-to-sdk-it-field-builder.ts';
 import exit1AfterACrash from '../../migrations/update-0-8-680/exit-1-after-a-crash.ts';
 import moveBackendsToSdkIt05343 from '../../migrations/update-0-8-682/move-backends-to-sdk-it-0-53-43.ts';
+import serveBackendsOnNode from '../../migrations/update-0-8-730/serve-backends-on-node.ts';
 import type { GeneratedManifest } from '../../testing/generated-json.ts';
 import {
   fileContents,
@@ -71,6 +72,7 @@ void test.each(
     ['move-backends-to-sdk-it-field-builder', moveBackendsToSdkItFieldBuilder],
     ['exit-1-after-a-crash', exit1AfterACrash],
     ['move-backends-to-sdk-it-0-53-43', moveBackendsToSdkIt05343],
+    ['serve-backends-on-node', serveBackendsOnNode],
   ] as const,
   ([name, migrate]) =>
     test(`${name} finds a backend that has no sdk-it.config.ts`, async () => {
@@ -98,7 +100,9 @@ void test.each(
       const server = 'apps/backend/src/server.ts';
       tree.write(
         server,
-        generatedFile(tree, server).replace(`  ${onShutdownOption}`, ''),
+        generatedFile(tree, server)
+          .replace(`  ${onShutdownOption}`, '')
+          .replace('#!/usr/bin/env node\n', '#!/usr/bin/env tsx\n'),
       );
       const before = fileContents(tree);
 

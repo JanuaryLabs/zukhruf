@@ -16,7 +16,7 @@ import {
   tsxPlugin,
 } from '../../generators/node-app/project/nx-json.ts';
 import {
-  projectRootsWith,
+  nodeAppRoots,
   sourceFiles,
   updateJsonIfChanged,
 } from '../workspace.ts';
@@ -67,25 +67,24 @@ function tsxShebangArguments(content: string): string[] | undefined {
  * src/server.ts, and @nx/node registered @nx/js/tsx in nx.json and tsx in the
  * root package.json, so serve ran `tsx watch src/server.ts`. Node runs the
  * TypeScript itself, so node-app writes `#!/usr/bin/env node` now and
- * @nx/js/node infers serve as `node --watch src/server.ts` in the project
- * root, with the project's .env that Nx loads. In each backend that node-app
- * wrote (a project with sdk-it.config.ts), a src/server.ts whose first line is
- * a tsx shebang with no arguments gets the node one, and `-S node --import
- * ./src/instrumentation.ts` when the project has that module, so it loads
- * before the server as in the image. nx.json registers @nx/js/node right after
- * @nx/js/tsx, so before the plugins of the generators that ran after node-app,
- * as in a fresh workspace (#10170). Once no
+ * @nx/js/node infers serve as `node --watch src/server.ts` in the project root,
+ * with the project's .env that Nx loads. In each backend that node-app wrote, a
+ * src/server.ts whose first line is a tsx shebang with no arguments gets the
+ * node one, and `-S node --import ./src/instrumentation.ts` when the project
+ * has that module, so it loads before the server as in the image. nx.json
+ * registers @nx/js/node right after @nx/js/tsx, so before the plugins of the
+ * generators that ran after node-app, as in a fresh workspace (#10170). Once no
  * file runs tsx (a tsx shebang, an import of tsx in source, a `tsx` command in
  * a package.json, project.json or nx.json), @nx/js/tsx leaves nx.json and tsx
  * the root package.json; otherwise both stay, and each use is logged. A tsx
- * shebang with arguments, which node may not take, stays and is logged with
- * its file.
+ * shebang with arguments, which node may not take, stays and is logged with its
+ * file.
  */
 export default async function serveBackendsOnNode(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  const backends = projectRootsWith(tree, 'sdk-it.config.ts');
+  const backends = nodeAppRoots(tree);
   if (backends.length === 0) return { nextSteps };
   for (const root of backends) {
     const path = joinPathFragments(root, 'src/server.ts');
