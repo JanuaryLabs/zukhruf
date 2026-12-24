@@ -117,7 +117,7 @@ _Avoid_: Schema version (no person keeps a schema number), migration, user_versi
 _Avoid_: Worker (paper v2's name, `NotificationsWorker`), async notifications, off-thread notifications
 
 **Host**:
-The thread that made a `NotificationsThread`, where the `notification` and `error` events are emitted.
+The thread that made a `NotificationsThread`, where the `notification`, `error` and `warning` events are emitted.
 _Avoid_: Main thread (a host can be a worker thread too), parent, client
 
 **Host clock**:

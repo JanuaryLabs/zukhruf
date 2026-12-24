@@ -2,7 +2,7 @@
 
 A program sends jobs to a queue, and workers do the jobs later, also after the program restarts. [pg-boss](https://github.com/timgit/pg-boss) is a job queue that keeps its jobs in Postgres. A program that has no Postgres server, for example a desktop app or a CLI, cannot use it. This package keeps the jobs in one SQLite file through `node:sqlite`, and gives the API of pg-boss: the same method names, the same options, the same results and the same errors. The API is a declared subset of pg-boss: 19 methods of `PgBoss`.
 
-Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: one release of the package works on a queue file, where pg-boss lets an older release run on a newer schema ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), and `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
+Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: one release of the package works on a queue file, where pg-boss lets an older release run on a newer schema ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)), and a `warning` of `@zukhruf/sqlite-notify`, after which no notification is missing, is a `warning` of the type `notifier_warning`, which pg-boss does not have ([ADR 0019 of `@zukhruf/sqlite-notify`](../notify/docs/adr/0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -328,7 +328,8 @@ interface SqliteJobQueueOptions
   useListenNotify?: boolean; // default: false
 }
 
-// The events are error, warning, wip and stopped, with the payloads of pg-boss.
+// The events are error, warning, wip and stopped, with the payloads of pg-boss,
+// except the warning of the type notifier_warning, which pg-boss does not have.
 class SqliteJobQueue
   extends EventEmitter<
     Pick<PgBossEventMap, 'error' | 'warning' | 'wip' | 'stopped'>

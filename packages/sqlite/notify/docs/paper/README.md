@@ -63,7 +63,11 @@ import type { Clock } from '@zukhruf/async';
 import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 
 export class Notifications
-  extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
+  extends EventEmitter<{
+    notification: [Notification];
+    error: [unknown];
+    warning: [unknown];
+  }>
   implements AsyncDisposable
 {
   /**
@@ -98,7 +102,11 @@ export class Notifications
 import type { Clock } from '@zukhruf/async';
 
 export class NotificationsThread
-  extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
+  extends EventEmitter<{
+    notification: [Notification];
+    error: [unknown];
+    warning: [unknown];
+  }>
   implements AsyncDisposable
 {
   /**
@@ -143,7 +151,7 @@ export const notifyDeclaration = {
 | `new Notifications(database, options)`    | Reads `database.connection.location()` (no query): `null` throws `TypeError`, as today. Prepares no statement: a `prepare` on a missing table throws "no such table", so the statements are prepared after the first provision. Nothing else runs.                                                                                                                                                                                                                                                                                                                                      |
 | the first `listen` or `notify`            | `database.provision(notifyDeclaration, { rows: 'keep' })`, synchronous. With `migrate` (the default), `SqliteDeclaration.apply` reads the drift with no lock, returns when the file fits, and else opens `BEGIN IMMEDIATE` and reads the objects and the ledger again inside it before it changes anything (`apply` of `packages/schema-drift/src/sqlite/sqlite-declaration.ts`). With `migrate: false`, `check` throws `SchemaDriftError`. A file whose tables 0.8.x made and whose version table is gone fits, and nothing runs but the read. Then the statements are prepared, once. |
 | a later `listen` or `notify`              | The provision is settled: `provision` returns at its `#provisioned` check (`SqliteDatabase.provision` of `packages/database/src/sqlite/sqlite-database.ts`), no query.                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `notify` inside `database.transaction`    | The same connection: the provision (the first time) and the insert run inside the host's transaction. A rollback drops both, and the database forgets the provision (`#inTransaction` of `SqliteDatabase`), so the next operation runs it again. The insert uses a `SAVEPOINT` of `@zukhruf/sqlite-transaction`, as today. The wakes go out on the next microtask (ADR 0004).                                                                                                                                                                                                           |
+| `notify` inside `database.transaction`    | The same connection: the provision (the first time) and the insert run inside the host's transaction. A rollback drops both, and the database forgets the provision (`#inTransaction` of `SqliteDatabase`), so the next operation runs it again. The insert uses a `SAVEPOINT` of `@zukhruf/sqlite-transaction`, as today. The sender connects to each listener inside the transaction, and the wakes go out inside the call that ends it (ADR 0019).                                                                                                                                   |
 | `listen(channel)` (first)                 | As today: opens the listener's own connection by the path of `database.connection.location()`, takes its presence, serves a socket, and inserts the listener and channel rows in `BEGIN IMMEDIATE`. The listener needs a connection of its own: it reads outside the transaction that the caller can have open on the host's connection (README "The rules").                                                                                                                                                                                                                           |
 | `[Symbol.asyncDispose]()`                 | As today, but never closes `database.connection`: the host built it, and closes it after the dispose.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `new NotificationsThread(options)`        | Nothing runs: no thread, no clock attach.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
