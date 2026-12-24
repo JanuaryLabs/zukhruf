@@ -238,6 +238,42 @@ test('a loose file that an owner names through a hard link is one model with the
   );
 });
 
+test('loose hard links of one file are one model with each source and id once', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('models-', {
+    files: { 'first/model.gguf': llama },
+  });
+  const first = join(folder.path, 'first/model.gguf');
+  const second = join(folder.path, 'second/model.gguf');
+  const renamed = join(folder.path, 'second/renamed.gguf');
+  await mkdir(join(folder.path, 'second'));
+  await link(first, second);
+  await link(first, renamed);
+  const inventory = new ModelInventory([
+    discoverer('disk-walk', [
+      stored('disk walk', 'model', 'loose', first),
+      stored('disk walk', 'model', 'loose', second),
+      stored('disk walk', 'renamed', 'loose', renamed),
+    ]),
+    discoverer('spotlight', [stored('Spotlight', 'model', 'loose', first)]),
+  ]);
+
+  // Act
+  const { models } = await inventory.list(new AbortController().signal);
+
+  // Assert
+  assert.deepEqual(
+    models.map((model) => model.names),
+    [
+      [
+        { source: 'Spotlight', id: 'model', claim: 'loose' },
+        { source: 'disk walk', id: 'model', claim: 'loose' },
+        { source: 'disk walk', id: 'renamed', claim: 'loose' },
+      ],
+    ],
+  );
+});
+
 test('a loose file beside an owner file stays a loose model', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('models-', {
